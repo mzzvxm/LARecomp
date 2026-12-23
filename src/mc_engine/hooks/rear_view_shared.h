@@ -10,6 +10,7 @@
 //   2. THE MARKERS that bracket the game's mirror phase for the host: one BEGIN and one END per phase, never nested, never an END without a BEGIN, a lost END closed at the next frame.
 //   3. THE CAMERA: the mirror camera's field of view and aspect from the host's request (sub_8217D460's f1 is the VERTICAL field in DEGREES, f2 the aspect w/h).
 //   4. THE CADENCE: the view's every-Nth-frame rate is the larger of the debug setting's and the host's.
+//   5. THE PLACES of the HUD mirror on the screen (rearview_position).
 // ===========================================================================
 
 #include <algorithm>
@@ -24,6 +25,36 @@
 namespace larecomp::rearview_shared {
 
 namespace vlink = mcla::gpu::mirror_view;  // the link header's namespace; not `link`: unistd.h declares a function of that name
+
+// --- the HUD mirror's places ------------------------------------------------------------------------------------------------------------------------
+// All in the game's 1280x720 picture. The frame mesh's window has its top left at (kWindowX, kWindowY) before any shift; the mirror's picture is the rectangle kWindowDx to the right of it,
+// kWindowW wide (the defaults of rearview_window_dx and rearview_window_w). A position is a shift of both from there.
+inline constexpr int kScreenW = 1280;
+inline constexpr int kWindowX = 894;
+inline constexpr int kWindowY = 60;
+inline constexpr int kWindowDx = 22;
+inline constexpr int kWindowW = 229;
+
+// The centre of the picture after a shift.
+constexpr double PictureCentreX(int shift_x) { return double(kWindowX + kWindowDx + shift_x) + double(kWindowW) / 2.0; }
+// The shift that puts the picture in the middle of the screen, to the whole pixel on the left (the width is odd). The picture, not the frame ring: the ring reaches further to the right of its
+// window than to the left, and without rearview_frame only the picture is seen. The picture is stamped into the scene at these coordinates on every aspect ratio, so the middle stays the middle.
+inline constexpr int kCentreShiftX = (kScreenW - kWindowW) / 2 - (kWindowX + kWindowDx);
+
+struct RearViewPreset {
+  const char* name;
+  int x;
+  int y;
+};
+// "stock" is 60 px under the race position digits, which sit where the frame used to.
+inline constexpr RearViewPreset kPresets[] = {
+    {"stock", 0, 60},
+    {"left_top", -852, 78},
+    {"middle_top", kCentreShiftX, 2},
+    {"left_down", -857, 298},
+    {"middle_footer", kCentreShiftX, 565},
+    {"right_down", 24, 349},
+};
 
 // Keep identities of cars whose main-view prep reached the lamp update this
 // guest frame, so mirror prep skips only a real duplicate, not a stale

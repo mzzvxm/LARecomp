@@ -152,27 +152,11 @@ static constexpr uint32_t kMirrorPassPtr    = 0x8288D004u;  // dword_8288D004: v
 static constexpr float kFrameDefaultX = 209.0f;
 static constexpr float kFrameDefaultY = 85.0f;
 
-// The window's top-left in the unshifted layout, measured from rear_view_1bg.
-static constexpr int kWindowX = 894;
-static constexpr int kWindowY = 60;
-
-// Where each position puts the frame, as a shift from its unshifted layout (centre
-// at 1058.5, 83.5 in 1280x720). "stock" is 60 px under the race position digits,
-// which sit where the frame used to; the others centre the frame on the boxes drawn
-// over a 1920x1080 screenshot (every number scaled by 2/3).
-struct RearViewPreset {
-    const char* name;
-    int x;
-    int y;
-};
-static constexpr RearViewPreset kPresets[] = {
-    {"stock",         0,    60},
-    {"left_top",      -852, 78},
-    {"middle_top",    -436, 2},
-    {"left_down",     -857, 298},
-    {"middle_footer", -425, 565},
-    {"right_down",    24,   349},
-};
+// The window's top-left in the unshifted layout and the places of rearview_position: rear_view_shared.h.
+using larecomp::rearview_shared::kPresets;
+using larecomp::rearview_shared::kWindowX;
+using larecomp::rearview_shared::kWindowY;
+using larecomp::rearview_shared::RearViewPreset;
 
 static RearViewPreset ResolvePreset() {
     const std::string name = larecomp::settings::rearview_position.Get();
