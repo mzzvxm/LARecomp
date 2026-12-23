@@ -244,6 +244,12 @@ void VolumetricClouds::BeginFrame() {
   draw_camera_samples_ = 0;
   draw_camera_confirmed_ = false;
   env_composited_this_frame_ = false;
+  sky_ps_id_ = 0;
+  sky_vs_id_ = 0;
+  pre_copy_color_only_draws_ = 0;
+  pre_copy_fog_draws_ = 0;
+  post_copy_fog_draws_ = 0;
+  resolve_seen_this_frame_ = false;
   if (!clouds_on) {
     pano_ready_ = false;
   }
@@ -266,6 +272,13 @@ void VolumetricClouds::NoteSkyDraw(const ConstantBanks::Banks& banks, uint64_t p
 
   const uint8_t* vs = banks.vs.data();
   const uint8_t* ps = banks.ps.data();
+
+  sky_ps_id_ = ps_identity;
+  for (uint32_t r = 0; r < 5u; ++r) {
+    for (uint32_t comp = 0; comp < 4u; ++comp) {
+      raw_sky_moon_regs_[r][comp] = SafeFloat(BankFloat(ps, 79u + r, comp), 0.0f);
+    }
+  }
 
   float sun[3];
   ReadF3(ps, m->sun_dir, sun);
@@ -299,7 +312,24 @@ void VolumetricClouds::NoteSkyDraw(const ConstantBanks::Banks& banks, uint64_t p
     ReadF3(ps, m->moon_col, sky_.moon_col);
     sky_.moon_vis = std::clamp(BankFloat(ps, m->moon_vis, 0), 0.0f, 1.0f);
   } else {
-    sky_.moon_vis = 0.0f;
+    // MCLA's main night sky uses xSkyhat ps_main_withstarfield (no moon uniform registers)
+    // and draws the moon sprite separately. Synthesize opposite-sun lunar direction & visibility
+    // so night clouds receive crisp RDR1-calibrated silver-blue moonlight and lunar rims.
+    const float mx = -sky_.sun_dir[0];
+    const float my = std::max(-sky_.sun_dir[1], 0.28f);
+    const float mz = -sky_.sun_dir[2];
+    const float mlen = std::sqrt(mx * mx + my * my + mz * mz);
+    if (mlen > 1e-4f) {
+      sky_.moon_dir[0] = mx / mlen;
+      sky_.moon_dir[1] = my / mlen;
+      sky_.moon_dir[2] = mz / mlen;
+    }
+    sky_.moon_col[0] = 2.2f;
+    sky_.moon_col[1] = 2.5f;
+    sky_.moon_col[2] = 3.0f;
+    // Smoothly fade moonlight in as the sun drops below the horizon (0 at +0.05 -> 1 at -0.12)
+    const float t = std::clamp((0.05f - sky_.sun_dir[1]) / 0.17f, 0.0f, 1.0f);
+    sky_.moon_vis = t * t * (3.0f - 2.0f * t);
   }
 
   // VS sky gradient & engine wind offset (DetailOffset at VS c69)
@@ -333,10 +363,13 @@ void VolumetricClouds::NoteSkyDraw(const ConstantBanks::Banks& banks, uint64_t p
 }
 
 void VolumetricClouds::OnMainDraw(const temporal::MainMatch& match,
-                                  const ConstantBanks::Banks& banks, uint64_t /*vs_identity*/,
+                                  const ConstantBanks::Banks& banks, uint64_t vs_identity,
                                   uint64_t ps_identity, int32_t exp_bias) {
   if (!active_this_frame_) return;
-  if (match.depth && !draw_camera_confirmed_ && draw_camera_reads_ < 16u &&
+  if (!resolve_seen_this_frame_ && match.color && !match.depth) {
+    ++pre_copy_color_only_draws_;
+  }
+  if (match.depth && match.color && !draw_camera_confirmed_ && draw_camera_reads_ < 256u &&
       (draw_camera_reads_ == 0u || draw_camera_bank_ != banks.vs_version)) {
     ++draw_camera_reads_;
     draw_camera_bank_ = banks.vs_version;
@@ -351,7 +384,7 @@ void VolumetricClouds::OnMainDraw(const temporal::MainMatch& match,
       draw_camera_samples_ = match.samples;
     }
   }
-  if (match.color) {
+  if (match.color && match.depth) {
     exp_bias_ = exp_bias;
     const uint8_t* vs = banks.vs.data();
     temporal::Mat4 candidate{};
@@ -360,10 +393,16 @@ void VolumetricClouds::OnMainDraw(const temporal::MainMatch& match,
       raw[i] = LoadBe32(vs + 12 * 16 + i * 4);
       candidate.m[i / 4][i % 4] = double(std::bit_cast<float>(raw[i]));
     }
-    if (PoseSane(candidate)) {
+    const double pos_len2 = candidate.m[3][0] * candidate.m[3][0] +
+                            candidate.m[3][1] * candidate.m[3][1] +
+                            candidate.m[3][2] * candidate.m[3][2];
+    if (PoseSane(candidate) && pos_len2 > 1.0) {
       std::memcpy(vs_view_inverse_, raw, sizeof(raw));
       ++vs_view_inverse_draws_;
     }
+  }
+  if (FindSkyMap(ps_identity)) {
+    sky_vs_id_ = vs_identity;
   }
   NoteSkyDraw(banks, ps_identity);
   OnFogDraw(banks, ps_identity);
@@ -379,6 +418,11 @@ void VolumetricClouds::OnMainDraw(const temporal::MainMatch& match,
 void VolumetricClouds::OnFogDraw(const ConstantBanks::Banks& banks, uint64_t ps_identity) {
   if (!active_this_frame_) return;
   if (ps_identity != kFogInFogPs && ps_identity != kFogAboveFogPs) return;
+  if (resolve_seen_this_frame_) {
+    ++post_copy_fog_draws_;
+  } else {
+    ++pre_copy_fog_draws_;
+  }
   const uint8_t* ps = banks.ps.data();
   for (int i = 0; i < 4; ++i) {
     const float v = BankFloat(ps, kPsFogColour, i);
@@ -675,6 +719,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   if (world == menu_world::World::kGarage) {
     return false;
   }
+  resolve_seen_this_frame_ = true;
 
   // Locate the main HDR colour target & depth target matching this mid-scene depth copy
   EdramKey colour_key{};
@@ -921,7 +966,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   c.cloud_col[3] = sky_.cloud_threshold;
   c.sunset_col[3] = sky_.cloud_bias;
   c.top_cloud_col[3] = sky_.cloud_shadow_strength;
-  // Pass MCLA's host target 2^exp_bias factor so cloud radiance matches xSkyhat's HDR scale 1:1.
+  // Pass MCLA's host target 2^exp_bias factor in fog_col[3] and live fog opacity in noise_slots1[3].
   c.fog_col[3] = exp_factor;
 
   c.weather_w0[0] = w[0];
@@ -956,7 +1001,8 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   c.noise_slots1[0] = ns.worley_swirley;
   c.noise_slots1[1] = ns.worley_noise;
   c.noise_slots1[2] = 0u;
-  c.noise_slots1[3] = 0u;
+  c.noise_slots1[3] = std::bit_cast<uint32_t>(
+      fog_seen_ ? std::clamp(fog_col_[3], 0.0f, 1.0f) : 0.0f);
 
   for (int i = 0; i < 6; ++i) {
     const auto& p = settings_.presets[i];
@@ -1182,6 +1228,52 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
                 sky_.cloud_col[0], sky_.cloud_col[1], sky_.cloud_col[2],
                 sky_.top_cloud_col[0], sky_.top_cloud_col[1], sky_.top_cloud_col[2],
                 sky_.sky_zenith[0], sky_.sky_zenith[1], sky_.sky_zenith[2]);
+  }
+
+  // Diagnostic probe (only when a cloud debug view is active so normal logs stay clean)
+  if (settings_.debug_view != clouds::DebugView::kOff &&
+      (probe_last_frame_ == 0 || (frame_ - probe_last_frame_) >= 180u ||
+       (sky_ps_id_ != 0 && sky_ps_id_ != probe_last_sky_ps_))) {
+    probe_last_frame_ = frame_;
+    probe_last_sky_ps_ = sky_ps_id_;
+    const char* cam_src = (draw_camera_ && draw_camera_confirmed_ &&
+                           draw_camera_samples_ == summary.source_key.samples)
+                              ? "draw_cam"
+                              : (used_vs_pose ? "vs_inv" : "anchor");
+    REXLOG_INFO("[clouds-probe] f={} world={} cam={} reads={} conf={} pos=({:.1f},{:.1f},{:.1f}) "
+                "fwd=({:.2f},{:.2f},{:.2f}) right=({:.2f},{:.2f},{:.2f}) up=({:.2f},{:.2f},{:.2f}) "
+                "tan=({:.3f},{:.3f}) anchor_pos=({:.1f},{:.1f},{:.1f}) pre_col_only={} pre_fog={} post_fog={}",
+                frame_, int(world), cam_src, draw_camera_reads_, draw_camera_confirmed_,
+                live_pos[0], live_pos[1], live_pos[2],
+                live_fwd[0], live_fwd[1], live_fwd[2],
+                live_right[0], live_right[1], live_right[2],
+                live_up[0], live_up[1], live_up[2],
+                tan_x, tan_y,
+                cam_cur_.position[0], cam_cur_.position[1], cam_cur_.position[2],
+                pre_copy_color_only_draws_, pre_copy_fog_draws_, post_copy_fog_draws_);
+    REXLOG_INFO("[clouds-probe] sky_vs={:016X} sky_ps={:016X} hour={:.2f} "
+                "sun=({:.2f},{:.2f},{:.2f}) sun_col=({:.2f},{:.2f},{:.2f}) hdr_exp={:.3f} sun_exp={:.3f} "
+                "moon_dir=({:.2f},{:.2f},{:.2f}) moon_col=({:.2f},{:.2f},{:.2f}) moon_vis={:.3f} "
+                "fog=({:.2f},{:.2f},{:.2f},{:.2f}) seen={}",
+                sky_vs_id_, sky_ps_id_, cur_hour,
+                sky_.sun_dir[0], sky_.sun_dir[1], sky_.sun_dir[2],
+                sky_.sun_col[0], sky_.sun_col[1], sky_.sun_col[2],
+                sky_.hdr_exposure, sky_.hdr_sun_exposure,
+                sky_.moon_dir[0], sky_.moon_dir[1], sky_.moon_dir[2],
+                sky_.moon_col[0], sky_.moon_col[1], sky_.moon_col[2], sky_.moon_vis,
+                fog_col_[0], fog_col_[1], fog_col_[2], fog_col_[3], fog_seen_);
+    REXLOG_INFO("[clouds-probe] sky_raw c79=({:.2f},{:.2f},{:.2f},{:.2f}) c80=({:.2f},{:.2f},{:.2f},{:.2f}) "
+                "c81=({:.2f},{:.2f},{:.2f},{:.2f}) c82=({:.2f},{:.2f},{:.2f},{:.2f}) c83=({:.2f},{:.2f},{:.2f},{:.2f}) "
+                "zen=({:.2f},{:.2f},{:.2f}) azW=({:.2f},{:.2f},{:.2f}) cld=({:.2f},{:.2f},{:.2f}) top=({:.2f},{:.2f},{:.2f})",
+                raw_sky_moon_regs_[0][0], raw_sky_moon_regs_[0][1], raw_sky_moon_regs_[0][2], raw_sky_moon_regs_[0][3],
+                raw_sky_moon_regs_[1][0], raw_sky_moon_regs_[1][1], raw_sky_moon_regs_[1][2], raw_sky_moon_regs_[1][3],
+                raw_sky_moon_regs_[2][0], raw_sky_moon_regs_[2][1], raw_sky_moon_regs_[2][2], raw_sky_moon_regs_[2][3],
+                raw_sky_moon_regs_[3][0], raw_sky_moon_regs_[3][1], raw_sky_moon_regs_[3][2], raw_sky_moon_regs_[3][3],
+                raw_sky_moon_regs_[4][0], raw_sky_moon_regs_[4][1], raw_sky_moon_regs_[4][2], raw_sky_moon_regs_[4][3],
+                sky_.sky_zenith[0], sky_.sky_zenith[1], sky_.sky_zenith[2],
+                sky_.sky_az_west[0], sky_.sky_az_west[1], sky_.sky_az_west[2],
+                sky_.cloud_col[0], sky_.cloud_col[1], sky_.cloud_col[2],
+                sky_.top_cloud_col[0], sky_.top_cloud_col[1], sky_.top_cloud_col[2]);
   }
 
   return true;
