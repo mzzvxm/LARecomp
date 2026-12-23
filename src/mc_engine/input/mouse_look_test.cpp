@@ -408,10 +408,10 @@ void TestLookBackKeep() {
     const float left = s.yaw;
     CHECK(left > 1.0f);
     run(3);  // the device changes before the button is read
-    CHECK(std::fabs(s.yaw - left) < 0.01f);  // the swing has only just started
-    const float kept = s.yaw;
+    CHECK(s.yaw != left);  // the swing has started
     run(120, true);
-    CHECK(s.yaw == kept);
+    const float kept = s.yaw;
+    CHECK(kept == left);  // and is undone
     run(600);
     CHECK(s.yaw == kept);
     // The car drives off: the view waits the delay, as after the mouse, then comes back behind.
@@ -440,11 +440,22 @@ void TestLookBackKeep() {
     // The pad's right stick takes the view: the mouse's angle swings away at once, parked or not.
     turn();
     run(1, true);
-    run(1);
+    run(30);
     CHECK(s.yaw == left);
     tick(false, false, true, 0.0f);
     run(600);
     CHECK(s.yaw == 0.0f);
+    // Look Back with the stick pulled down: it travels for a while before Look Back is read, and springs back through the dead zone
+    // after it. Neither counts as moving the stick.
+    turn();
+    for (int i = 0; i < 8; ++i) tick(false, false, true, 0.0f);
+    for (int i = 0; i < 60; ++i) tick(true, false, true, 0.0f);
+    for (int i = 0; i < 5; ++i) tick(false, false, true, 0.0f);
+    CHECK(k.kept);
+    const float after = s.yaw;
+    CHECK(after == left);
+    run(600);
+    CHECK(s.yaw == after);
     // Anything besides the device takes the view, during the hold or after it: mouse look off, a cutscene, a menu.
     for (const bool during : {true, false}) {
         turn();

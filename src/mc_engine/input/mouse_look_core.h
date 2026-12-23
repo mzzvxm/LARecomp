@@ -413,35 +413,44 @@ inline void StepLook(LookState& s, bool engaged, float dx, float dy, float dt, c
 // the mouse's angle away behind the game's look back. So a press right after the mouse had the view keeps it: it does not move while the
 // button is held, and afterwards it is treated as the mouse left it (it stays while parked, and comes back behind a moving car after the
 // delay). It ends when the mouse is used again, the pad's right stick moves (the stick takes the view), the angle is back to zero, or
-// anything besides the device takes the view (mouse look off, a cutscene, a menu, the map, the phone, an overlay, the focus).
+// anything besides the device takes the view (mouse look off, a cutscene, a menu, the map, the phone, an overlay, the focus). The
+// controller's own Look Back is the right stick pulled down, so the stick springing back after it does not count as moving it.
 struct LookBackKeep {
-  int away = 1000;  // ticks since the mouse's look was on
+  float away = 1000.0f;      // seconds since the mouse's look was on
+  float released = 1000.0f;  // seconds since Look Back was let go
   bool kept = false;
+  float yaw = 0.0f, pitch = 0.0f;  // where the view was on the last tick of the mouse's look
 };
-constexpr int kLookBackJustUsedTicks = 6;  // the device can change a tick or two before the button is read
+constexpr float kLookBackJustUsedS = 0.25f;  // the stick travels, and the device changes, before Look Back is read
+constexpr float kLookBackSpringS = 0.2f;     // the stick is back at rest this long after Look Back is let go
 enum class LookBackStep { kNormal, kFrozen, kAsMouse };
-inline LookBackStep StepLookBackKeep(LookBackKeep& s, bool held, bool engaged, bool device_alone, bool has_angle, bool pad_stick) {
-  s.away = engaged ? 0 : std::min(s.away + 1, 1000);
+inline LookBackStep StepLookBackKeep(LookBackKeep& s, bool held, bool engaged, bool device_alone, bool has_angle, bool pad_stick,
+                                     float dt) {
+  s.away = engaged ? 0.0f : std::min(s.away + dt, 1000.0f);
+  s.released = held ? 0.0f : std::min(s.released + dt, 1000.0f);
   if (!engaged && !device_alone) s.kept = false;
   if (held) {
-    if (has_angle && s.away <= kLookBackJustUsedTicks && (engaged || device_alone)) s.kept = true;
+    if (has_angle && s.away <= kLookBackJustUsedS && (engaged || device_alone)) s.kept = true;
     return s.kept && !engaged ? LookBackStep::kFrozen : LookBackStep::kNormal;
   }
-  if (engaged || pad_stick || !has_angle) s.kept = false;
+  if (engaged || (pad_stick && s.released > kLookBackSpringS) || !has_angle) s.kept = false;
   return s.kept ? LookBackStep::kAsMouse : LookBackStep::kNormal;
 }
 
 // The camera tick's step of the look angles, with Look Back.
 inline void StepLookWithLookBack(LookState& s, LookBackKeep& keep, bool look_back_held, bool engaged, bool device_alone, bool pad_stick,
                                  float dx, float dy, float dt, const LookParams& p) {
+  const bool was_kept = keep.kept;
   const LookBackStep step =
-      StepLookBackKeep(keep, look_back_held, engaged, device_alone, s.yaw != 0.0f || s.pitch != 0.0f, pad_stick);
+      StepLookBackKeep(keep, look_back_held, engaged, device_alone, s.yaw != 0.0f || s.pitch != 0.0f, pad_stick, dt);
   if (step == LookBackStep::kFrozen) {
+    if (!was_kept) s.yaw = keep.yaw, s.pitch = keep.pitch;  // undo what the swing moved before Look Back was read
     s.swinging = false;
     s.idle = 0.0f;  // the delay is counted from the release
     return;
   }
   StepLook(s, engaged || step == LookBackStep::kAsMouse, dx, dy, dt, p);
+  if (engaged) keep.yaw = s.yaw, keep.pitch = s.pitch;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------
