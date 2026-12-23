@@ -267,10 +267,17 @@ struct CarMotion {
   static constexpr float kJumpAfterGap = 10.0f;  // m moved while the camera was not running
   double t = 0.0;
   float x = 0.0f, y = 0.0f, z = 0.0f;
-  // True when the car has jumped.
-  bool Sample(double now, float px, float py, float pz) {
+  uint32_t from = 0;  // the camera the samples come from
+  double seen = 0.0;
+  // True when the car has jumped. `camera` names who reports: each camera view has its own idea of the car's frame (half a metre apart),
+  // so one is followed, and another only once that one has been silent for a quarter of a second.
+  bool Sample(double now, uint32_t camera, float px, float py, float pz) {
     if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pz)) return false;
-    if (!have || now < t || now - t > 0.5) {
+    if (have && camera != from && now - seen < 0.25 && now >= seen) return false;
+    const bool other = camera != from;
+    from = camera;
+    seen = now;
+    if (!have || other || now < t || now - t > 0.5) {
       const float gx = px - x, gy = py - y, gz = pz - z;
       const bool jumped = have && std::sqrt(gx * gx + gy * gy + gz * gz) > kJumpAfterGap;
       have = true;

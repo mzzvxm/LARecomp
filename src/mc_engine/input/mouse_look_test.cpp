@@ -426,11 +426,50 @@ void TestPauseWhileParked() {
 
 void TestCarJump() {
     CarMotion m;
-    CHECK(!m.Sample(0.0, 0.0f, 0.0f, 0.0f));
-    CHECK(!m.Sample(0.2, 10.0f, 0.0f, 0.0f) && !m.parked);  // 180 km/h is driving
-    CHECK(m.Sample(0.4, 500.0f, 0.0f, 0.0f) && m.parked);
-    CHECK(!m.Sample(5.0, 500.5f, 0.0f, 0.0f));  // a pause
-    CHECK(m.Sample(9.0, 900.0f, 0.0f, 0.0f));   // somewhere else after a load
+    CHECK(!m.Sample(0.0, 1, 0.0f, 0.0f, 0.0f));
+    CHECK(!m.Sample(0.2, 1, 10.0f, 0.0f, 0.0f) && !m.parked);  // 180 km/h is driving
+    CHECK(m.Sample(0.4, 1, 500.0f, 0.0f, 0.0f) && m.parked);
+    CHECK(!m.Sample(5.0, 1, 500.5f, 0.0f, 0.0f));  // a pause
+    CHECK(m.Sample(9.0, 1, 900.0f, 0.0f, 0.0f));   // somewhere else after a load
+}
+
+// Other camera views report the same car half a metre higher: that must not read as driving or as a jump, while a real drive off and
+// a car put somewhere else are still seen.
+void TestCarTwoCameras() {
+    for (float fps : {30.0f, 144.0f}) {
+        CarMotion m;
+        double t = 0.0;
+        float x = 0.0f;
+        int frame = 0, jumps = 0;
+        // Camera 1 reports, camera 2 (0.5 m higher) every `every` frames besides; `first` can fall silent.
+        const auto run = [&](float seconds, float speed, int every, bool first) {
+            for (int i = 0; i < int(seconds * fps); ++i, ++frame) {
+                t += 1.0 / fps;
+                x += speed / fps;
+                if (first) jumps += m.Sample(t, 1, x, 0.0f, 0.0f);
+                if (every && frame % every == 0) jumps += m.Sample(t, 2, x, 0.5f, 0.0f);
+            }
+        };
+        run(5.0f, 0.0f, 3, true);
+        CHECK(m.parked && jumps == 0);
+        run(0.2f, 0.0f, 1, false);  // the first quiet for under a quarter second, then back
+        CHECK(m.parked && jumps == 0);
+        run(1.0f, 0.0f, 3, true);
+        CHECK(m.parked && jumps == 0 && m.from == 1u);
+        run(2.0f, 0.0f, 1, false);  // a look back held: the other is followed
+        CHECK(m.parked && jumps == 0 && m.from == 2u);
+        run(2.0f, 0.0f, 3, true);  // and it keeps being followed while it reports
+        CHECK(m.parked && jumps == 0);
+        run(1.0f, 0.0f, 0, true);  // until it is quiet
+        CHECK(m.parked && jumps == 0 && m.from == 1u);
+        run(1.0f, 20.0f, 3, true);  // a real drive off
+        CHECK(!m.parked && jumps == 0);
+        run(1.0f, 0.0f, 3, true);
+        CHECK(m.parked);
+        x += 800.0f;  // put somewhere else while both report
+        run(0.5f, 0.0f, 3, true);
+        CHECK(jumps == 1 && m.parked);
+    }
 }
 
 void TestCarMotion() {
@@ -443,7 +482,7 @@ void TestCarMotion() {
             for (int i = 0; i < int(seconds * fps); ++i) {
                 t += 1.0 / fps;
                 x += kmh / 3.6f / fps;
-                m.Sample(t, x, 5.0f, 0.0f);
+                m.Sample(t, 1, x, 5.0f, 0.0f);
             }
         };
         drive(0.0f, 1.0f);
@@ -918,6 +957,7 @@ int main() {
     TestCarMotion();
     TestPauseWhileParked();
     TestCarJump();
+    TestCarTwoCameras();
     TestDecide();
     TestMenuDrag();
     TestGate();
