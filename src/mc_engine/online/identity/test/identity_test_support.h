@@ -21,6 +21,9 @@
 #include <vector>
 
 #include "../../master_server/identity_registry.h"
+#ifdef LARECOMP_SQLITE_TEST
+#include "../../sqlite_store.h"
+#endif
 #include "../../protocol/identity_protocol.h"
 
 #ifdef _WIN32
@@ -132,6 +135,7 @@ public:
                int per_ip_per_day = idn::kDefaultRegistrationsPerIpPerDay) {
         std::error_code ec;
         fs::create_directories(dir, ec);
+        dir_ = dir;
         idn::RegistryConfig cfg;
         cfg.dir = (dir / "").string();  // with a trailing separator
         cfg.transfer_hold_sec = hold_sec;
@@ -145,6 +149,24 @@ public:
     const uint8_t (&public_key() const)[32] { return registry_.public_key(); }
     std::string Address() const { return "127.0.0.1:" + std::to_string(port_); }
     int posts() const { return posts_; }
+    // The next nick the registry writes is refused by its storage. (Built without the registry's
+    // database, as the check against the code before it is: its text file is blocked instead.)
+    void FailNextSave() {
+#ifdef LARECOMP_SQLITE_TEST
+        larecomp::online::SqliteTestFailNextWrite();
+#else
+        std::error_code ec;
+        fs::create_directory(dir_ / "identity_db.txt.tmp", ec);
+#endif
+    }
+    void AllowSaves() {
+#ifdef LARECOMP_SQLITE_TEST
+        larecomp::online::SqliteTestClearWriteFailure();
+#else
+        std::error_code ec;
+        fs::remove(dir_ / "identity_db.txt.tmp", ec);
+#endif
+    }
     // The next requests count as coming from this IP (the registry limits per IP).
     void SetPeer(const std::string& ip) {
         std::lock_guard<std::mutex> lk(mtx_);
@@ -218,6 +240,7 @@ private:
     uint16_t port_ = 0;
     std::atomic<bool> stop_{false};
     std::thread thread_;
+    fs::path dir_;
     idn::Registry registry_;
     std::mutex mtx_;
     std::string peer_ = "10.0.0.1";
