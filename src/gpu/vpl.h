@@ -33,6 +33,9 @@ class VirtualBounce {
   void Initialize(Device&, FrameRing&, BindlessHeap&, HostPasses&, EdramTargets&, PassTiming&,
                   LightManager&, CarRtScene&, CarFrame&, ScreenShared&, AmbientOcclusion&, GBuffer&, RtWorldFrame&, RtSceneService&);
   void Shutdown();
+  // At the renderer's start, before the render thread: when the saved settings have light that bounces, its pipelines for the sample counts the start draws at are made on the worker while the game loads,
+  // so a new player does not see the light appear seconds into play. Other counts and formats are made when first drawn.
+  void Prewarm(const std::vector<uint32_t>& sample_counts, plume::RenderFormat format);
   void BeginFrame(uint64_t frame);
   struct Direct {
     vpl::DirectFrame frame{};
@@ -65,7 +68,9 @@ class VirtualBounce {
 
   enum : uint32_t { kHit, kHitRay, kIrradiance, kCombinedIrradiance, kComposite, kCombinedComposite, kPieces };
   static std::unique_ptr<plume::RenderPipeline>& Piece(Programs&, uint32_t piece);
-  void MakePieces(uint32_t pieces, uint32_t samples, plume::RenderFormat format);
+  void EnsureRayLayout();
+  void StartBuild(plume::RenderFormat format);
+  void MakePieces(uint32_t index, plume::RenderFormat format);
   void AdoptBuild();
 
   bool Record(const ResolveCache::Summary&, plume::RenderCommandList*, bool planes, uint32_t index,
@@ -96,11 +101,10 @@ class VirtualBounce {
   RtWorldFrame* world_ = nullptr;
   RtSceneService* rt_service_ = nullptr;
 
-  // One job at a time: the pieces asked for, for which Programs, and what the worker made.
+  // One job at a time: the pieces asked for, per Programs (1, 2, 4 and 8 samples), and what the worker made.
   BackgroundBuild build_;
-  Programs build_made_;
-  uint32_t build_index_ = 0;
-  uint32_t build_pieces_ = 0;
+  std::array<Programs, 4> build_made_;
+  std::array<uint32_t, 4> build_pieces_{};
   plume::RenderFormat build_format_ = plume::RenderFormat::UNKNOWN;
   uint32_t build_failed_ = 0;  // a bit per Programs and piece
 
