@@ -1,0 +1,805 @@
+// MCLA GPU renderer -- volumetric clouds (ported from RealityFX RDR1). See clouds.h.
+
+#include "clouds.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+
+#include <rex/logging/log_category.h>
+
+#include "descriptors.h"
+#include "device.h"
+#include "host_shaders.h"
+#include "mc_engine/cinematic/capture_mode.h"
+#include "mc_engine/gameplay/time_of_day.h"
+#include "pass_timing.h"
+#include "scene_noise.h"
+#include "upload.h"
+
+namespace mcla::gpu {
+namespace {
+
+constexpr const char* kPrefix = "[clouds]";
+constexpr uint8_t kWriteRgb = uint8_t(plume::RenderColorWriteEnable::RED) |
+                              uint8_t(plume::RenderColorWriteEnable::GREEN) |
+                              uint8_t(plume::RenderColorWriteEnable::BLUE);
+constexpr plume::RenderTextureFlags kStorageFlags =
+    plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS;
+
+constexpr uint32_t kVsReflection = 43;
+constexpr uint64_t kFogInFogPs = 0x0E5798C2CF01820Bull;
+constexpr uint64_t kFogAboveFogPs = 0x51A47627B1B209BFull;
+constexpr uint32_t kPsFogColour = 64;
+
+constexpr float kCutStepMetres = 25.0f;
+constexpr float kCutCosAngle = 0.76f;  // ~40 deg sudden turn
+
+float BankFloat(const uint8_t* bank, uint32_t reg, uint32_t comp) {
+  return std::bit_cast<float>(LoadBe32(bank + reg * 16 + comp * 4));
+}
+
+void ReadF3(const uint8_t* bank, uint32_t reg, float out[3]) {
+  out[0] = BankFloat(bank, reg, 0);
+  out[1] = BankFloat(bank, reg, 1);
+  out[2] = BankFloat(bank, reg, 2);
+}
+
+bool Finite3(const float v[3]) {
+  return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+}
+
+// Per-shader PS register layout for MCLA's xSkyhat main-view pixel shaders (audited in Phase 0).
+struct SkyRegMap {
+  uint64_t ps_id;
+  uint8_t sun_dir;
+  uint8_t sun_col;
+  uint8_t cloud_col;
+  uint8_t sunset_col;
+  uint8_t top_cloud_col;
+  uint8_t cloud_thresh;
+  uint8_t cloud_bias;
+  uint8_t cloud_shadow;
+  uint8_t inscatter;
+  uint8_t hdr_exp;
+  uint8_t hdr_sun_exp;
+  uint8_t moon_pos;   // 0 if no moon
+  uint8_t moon_col;
+  uint8_t moon_vis;
+};
+
+constexpr SkyRegMap kSkyMaps[] = {
+    // xSkyhat ps_main
+    {0xC7D5174E04D352E4ull, 65, 66, 67, 68, 73, 69, 70, 74, 75, 78, 79, 0, 0, 0},
+    // xSkyhat ps_main_cheap
+    {0x37BB7CE96694769Eull, 65, 66, 67, 68, 73, 69, 70, 74, 0, 77, 78, 0, 0, 0},
+    // xSkyhat ps_main_withmoon
+    {0x45484886A2840899ull, 65, 66, 68, 69, 74, 70, 71, 75, 76, 101, 102, 82, 81, 79},
+    // xSkyhat ps_main_withstarfield
+    {0xD3B9FE4A90C0EF08ull, 65, 66, 67, 68, 73, 69, 70, 74, 75, 79, 80, 0, 0, 0},
+    // xSkyhat ps_main_withstarfield_withmoon
+    {0xCE703509D1285287ull, 65, 66, 68, 69, 74, 70, 71, 75, 76, 102, 103, 83, 82, 80},
+};
+
+const SkyRegMap* FindSkyMap(uint64_t ps_id) {
+  for (const SkyRegMap& m : kSkyMaps) {
+    if (m.ps_id == ps_id) return &m;
+  }
+  return nullptr;
+}
+
+uint32_t SampleBucket(uint32_t samples) {
+  if (samples >= 8) return 3;
+  if (samples >= 4) return 2;
+  if (samples >= 2) return 1;
+  return 0;
+}
+
+}  // namespace
+
+VolumetricClouds::~VolumetricClouds() = default;
+
+void VolumetricClouds::Initialize(Device& device, FrameRing& frames, BindlessHeap& heap,
+                                  HostPasses& passes, EdramTargets& edram,
+                                  PassTiming& pass_timing) {
+  clouds::RegisterSettings();
+  device_ = &device;
+  frames_ = &frames;
+  heap_ = &heap;
+  passes_ = &passes;
+  edram_ = &edram;
+  pass_timing_ = &pass_timing;
+  pipelines_failed_ = false;
+}
+
+void VolumetricClouds::Shutdown() {
+  ReleaseTargets();
+  noise_.Shutdown(heap_, frames_);
+  for (auto& s : cb_set_) s.reset();
+  for (auto& b : cb_) b.reset();
+  for (auto& p : composite_pipelines_) p.reset();
+  for (auto& s : composite_shaders_) s.reset();
+  march_pipeline_.reset();
+  resolve_pipeline_.reset();
+  pano_pipeline_.reset();
+  march_shader_.reset();
+  resolve_shader_.reset();
+  pano_shader_.reset();
+  compute_layout_.reset();
+  device_ = nullptr;
+  frames_ = nullptr;
+  heap_ = nullptr;
+  passes_ = nullptr;
+  edram_ = nullptr;
+  pass_timing_ = nullptr;
+  pipelines_failed_ = false;
+  pano_ready_ = false;
+  hist_valid_ = false;
+}
+
+void VolumetricClouds::ReleaseTargets() {
+  march_uav_.reset();
+  for (auto& s : resolve_uav_) s.reset();
+  for (auto& s : pano_uav_) s.reset();
+  auto drop = [&](HostImage& img) {
+    if (img.slot != kInvalidBindlessSlot && heap_) {
+      heap_->ReleaseTexture(img.slot, TextureDimension::k2D);
+    }
+    if (frames_) {
+      if (img.framebuffer) frames_->Retire(std::move(img.framebuffer));
+      if (img.view) frames_->Retire(std::move(img.view));
+      if (img.texture) frames_->Retire(std::move(img.texture));
+    }
+    img = HostImage{};
+  };
+  drop(cur_tex_);
+  drop(depth_tex_);
+  drop(hist_[0]);
+  drop(hist_[1]);
+  drop(pano_[0]);
+  drop(pano_[1]);
+  march_w_ = 0;
+  march_h_ = 0;
+  hist_valid_ = false;
+  pano_ready_ = false;
+}
+
+uint64_t VolumetricClouds::HeldBytes() const {
+  uint64_t bytes = noise_.HeldBytes();
+  auto add = [&](const HostImage& img, uint32_t bpp) {
+    if (img.texture) bytes += uint64_t(img.width) * img.height * bpp;
+  };
+  add(cur_tex_, 8);
+  add(depth_tex_, 4);
+  add(hist_[0], 8);
+  add(hist_[1], 8);
+  add(pano_[0], 8);
+  add(pano_[1], 8);
+  return bytes;
+}
+
+void VolumetricClouds::BeginFrame() {
+  ++frame_;
+  settings_ = clouds::ReadSettings();
+  active_this_frame_ = (settings_.quality != clouds::Quality::kOff) && !pipelines_failed_;
+  if (settings_.quality != last_quality_) {
+    hist_valid_ = false;
+    last_quality_ = settings_.quality;
+  }
+  sky_.seen = false;
+  if (!active_this_frame_) {
+    pano_ready_ = false;
+  }
+
+  const double now_ms = mc::cinematic::SceneClockNowMs(frame_);
+  if (last_clock_ms_ > 0.0 && now_ms > last_clock_ms_) {
+    const float dt = static_cast<float>(std::min((now_ms - last_clock_ms_) * 1e-3, 0.25));
+    cloud_time_s_ += dt;
+  } else {
+    cloud_time_s_ += 1.0f / 60.0f;
+  }
+  last_clock_ms_ = now_ms;
+}
+
+void VolumetricClouds::NoteSkyDraw(const ConstantBanks::Banks& banks, uint64_t ps_identity) {
+  const SkyRegMap* m = FindSkyMap(ps_identity);
+  if (!m) return;
+
+  const uint8_t* vs = banks.vs.data();
+  const uint8_t* ps = banks.ps.data();
+
+  float sun[3];
+  ReadF3(ps, m->sun_dir, sun);
+  const float len = std::sqrt(sun[0] * sun[0] + sun[1] * sun[1] + sun[2] * sun[2]);
+  if (len > 1e-4f && Finite3(sun)) {
+    sky_.sun_dir[0] = sun[0] / len;
+    sky_.sun_dir[1] = sun[1] / len;
+    sky_.sun_dir[2] = sun[2] / len;
+  }
+
+  ReadF3(ps, m->sun_col, sky_.sun_col);
+  ReadF3(ps, m->cloud_col, sky_.cloud_col);
+  ReadF3(ps, m->sunset_col, sky_.sunset_col);
+  ReadF3(ps, m->top_cloud_col, sky_.top_cloud_col);
+  sky_.cloud_threshold = BankFloat(ps, m->cloud_thresh, 0);
+  sky_.cloud_bias = BankFloat(ps, m->cloud_bias, 0);
+  sky_.cloud_shadow_strength = BankFloat(ps, m->cloud_shadow, 0);
+  sky_.inscattering_range = m->inscatter ? BankFloat(ps, m->inscatter, 0) : 1.0f;
+  sky_.hdr_exposure = std::max(BankFloat(ps, m->hdr_exp, 0), 0.001f);
+  sky_.hdr_sun_exposure = std::max(BankFloat(ps, m->hdr_sun_exp, 0), 0.0f);
+
+  if (m->moon_pos != 0) {
+    float mp[3];
+    ReadF3(ps, m->moon_pos, mp);
+    const float mlen = std::sqrt(mp[0] * mp[0] + mp[1] * mp[1] + mp[2] * mp[2]);
+    if (mlen > 1e-4f && Finite3(mp)) {
+      sky_.moon_dir[0] = mp[0] / mlen;
+      sky_.moon_dir[1] = mp[1] / mlen;
+      sky_.moon_dir[2] = mp[2] / mlen;
+    }
+    ReadF3(ps, m->moon_col, sky_.moon_col);
+    sky_.moon_vis = std::clamp(BankFloat(ps, m->moon_vis, 0), 0.0f, 1.0f);
+  } else {
+    sky_.moon_vis = 0.0f;
+  }
+
+  // VS sky gradient & engine wind offset (DetailOffset at VS c69)
+  ReadF3(vs, 72, sky_.sky_zenith);
+  ReadF3(vs, 75, sky_.sky_az_west);
+  ReadF3(vs, 96, sky_.sky_az_east);
+  sky_.az_height = std::max(BankFloat(vs, 97, 0), 0.05f);
+  sky_.az_strength = std::max(BankFloat(vs, 65, 0), 0.0f);
+
+  const float dx_off = BankFloat(vs, 69, 0);
+  const float dz_off = BankFloat(vs, 69, 1);
+  if (std::isfinite(dx_off) && std::isfinite(dz_off)) {
+    if (have_prev_detail_offset_) {
+      const float vx = dx_off - prev_detail_offset_[0];
+      const float vz = dz_off - prev_detail_offset_[1];
+      const float vlen = std::sqrt(vx * vx + vz * vz);
+      if (vlen > 1e-6f && vlen < 0.5f) {
+        // Smoothly track MCLA's live engine wind direction from DetailOffset drift
+        engine_wind_[0] = engine_wind_[0] * 0.9f + (vx / vlen) * 0.1f;
+        engine_wind_[1] = engine_wind_[1] * 0.9f + (vz / vlen) * 0.1f;
+      }
+    }
+    prev_detail_offset_[0] = dx_off;
+    prev_detail_offset_[1] = dz_off;
+    have_prev_detail_offset_ = true;
+  }
+
+  sky_.seen = true;
+}
+
+void VolumetricClouds::OnMainDraw(const temporal::MainMatch& match,
+                                  const ConstantBanks::Banks& banks, uint64_t /*vs_identity*/,
+                                  uint64_t ps_identity) {
+  if (!active_this_frame_) return;
+  NoteSkyDraw(banks, ps_identity);
+  OnFogDraw(banks, ps_identity);
+
+  if (match.depth) {
+    const float w = BankFloat(banks.vs.data(), kVsReflection, 0);
+    if (std::isfinite(w) && w >= 0.0f && w <= 4.0f) {
+      wetness_ = w;
+    }
+  }
+}
+
+void VolumetricClouds::OnFogDraw(const ConstantBanks::Banks& banks, uint64_t ps_identity) {
+  if (!active_this_frame_) return;
+  if (ps_identity != kFogInFogPs && ps_identity != kFogAboveFogPs) return;
+  const uint8_t* ps = banks.ps.data();
+  for (int i = 0; i < 4; ++i) {
+    const float v = BankFloat(ps, kPsFogColour, i);
+    if (std::isfinite(v)) fog_col_[i] = v;
+  }
+  fog_seen_ = true;
+}
+
+void VolumetricClouds::OnAnchor(const ConstantBanks::Banks& banks) {
+  if (!active_this_frame_) return;
+  const uint8_t* ps = banks.ps.data();
+  const float width = BankFloat(ps, 62, 0);
+  const float height = BankFloat(ps, 62, 1);
+  if (!(width >= 16.0f && width <= 16384.0f && height >= 16.0f && height <= 16384.0f)) {
+    return;
+  }
+  temporal::Camera cam;
+  if (temporal::ExtractCamera(ps, uint32_t(width + 0.5f), uint32_t(height + 0.5f), frame_, &cam) !=
+      temporal::Reject::kNone) {
+    return;
+  }
+  if (have_cam_) {
+    cam_prev_ = cam_cur_;
+    have_prev_cam_ = true;
+  }
+  cam_cur_ = cam;
+  have_cam_ = true;
+  cam_frame_ = frame_;
+}
+
+void VolumetricClouds::ComputeWeatherWeights(float out_w[6]) const {
+  for (int i = 0; i < 6; ++i) out_w[i] = 0.0f;
+  if (!settings_.weather_auto) {
+    out_w[std::clamp(settings_.weather_preset, 0, 5)] = 1.0f;
+    return;
+  }
+
+  // Read live 4-weather blend weights from MCLA guest memory:
+  //   0 = Nice, 1 = Cloudy, 2 = Stormy, 3 = Foggy
+  float mw[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  if (Weather_GetWeights(mw)) {
+    // Map MCLA weathers to RDR1's 6 cloud presets (Clear, Fair, Cloudy, Rainy, Stormy, Overcast):
+    //   Nice   -> 35% Clear + 65% Fair (light sunny California cumulus)
+    //   Cloudy -> 100% Cloudy
+    //   Stormy -> blend Rainy & Stormy by live wetness (VS c43.x)
+    //   Foggy  -> 100% Overcast (soft coastal marine layer)
+    const float wet_t = std::clamp((wetness_ - 0.15f) / 0.85f, 0.0f, 1.0f);
+    out_w[0] += mw[0] * 0.35f;                 // Clear
+    out_w[1] += mw[0] * 0.65f;                 // Fair
+    out_w[2] += mw[1];                         // Cloudy
+    out_w[3] += mw[2] * (1.0f - wet_t * 0.6f); // Rainy
+    out_w[4] += mw[2] * (wet_t * 0.6f);        // Stormy
+    out_w[5] += mw[3];                         // Overcast / Foggy
+    return;
+  }
+
+  // Fallback: estimate coverage from xSkyhat CloudThreshold & CloudBias (same as RDR1 fallback)
+  const float est = 4.0f * std::clamp((0.55f * sky_.cloud_threshold - sky_.cloud_bias + 0.50f) * 1.15f, 0.0f, 1.0f);
+  const int lo = std::clamp(int(std::floor(est)), 0, 5);
+  const int hi = std::clamp(lo + 1, 0, 5);
+  const float f = est - float(lo);
+  out_w[lo] += 1.0f - f;
+  out_w[hi] += f;
+}
+
+bool VolumetricClouds::EnsurePipelines(uint32_t host_samples) {
+  if (pipelines_failed_ || !device_ || !passes_ || !heap_) return false;
+
+  if (!compute_layout_) {
+    cb_builder_.begin();
+    cb_builder_.addByteAddressBuffer(0);  // t0, space 2: CloudGpuConstants
+    cb_builder_.end();
+
+    uav_builder_.begin();
+    uav_builder_.addReadWriteTexture(0);  // u0, space 3: primary RGBA16F
+    uav_builder_.addReadWriteTexture(1);  // u1, space 3: secondary RG16F
+    uav_builder_.end();
+
+    plume::RenderPipelineLayoutBuilder b;
+    b.begin(/*isLocal=*/false, /*allowInputLayout=*/false);
+    b.addDescriptorSet(heap_->texture_set_builder());  // set 0, space 0
+    b.addDescriptorSet(heap_->sampler_set_builder());  // set 1, space 1
+    b.addDescriptorSet(cb_builder_);                   // set 2, space 2
+    b.addDescriptorSet(uav_builder_);                  // set 3, space 3
+    b.addPushConstant(0, 4, sizeof(ComputePush), plume::RenderShaderStageFlag::COMPUTE);
+    b.end();
+    compute_layout_ = device_->CreatePipelineLayout(b, "clouds compute layout");
+    if (!compute_layout_) {
+      REXLOG_ERROR("{} failed to create compute pipeline layout", kPrefix);
+      pipelines_failed_ = true;
+      return false;
+    }
+
+    auto make_cs = [&](HostShaderBlob blob, std::unique_ptr<plume::RenderShader>& sh,
+                       std::unique_ptr<plume::RenderPipeline>& pipe, const char* label) {
+      sh = device_->CreateShader(blob.data, blob.size, "main", blob.name);
+      if (!sh) return false;
+      plume::RenderComputePipelineDesc desc;
+      desc.pipelineLayout = compute_layout_.get();
+      desc.computeShader = sh.get();
+      pipe = device_->CreateComputePipeline(desc, label);
+      return pipe != nullptr;
+    };
+
+    if (!make_cs(CloudsMarchShader(), march_shader_, march_pipeline_, "clouds march") ||
+        !make_cs(CloudsResolveShader(), resolve_shader_, resolve_pipeline_, "clouds resolve") ||
+        !make_cs(CloudsPanoShader(), pano_shader_, pano_pipeline_, "clouds pano")) {
+      REXLOG_ERROR("{} failed to create compute pipelines", kPrefix);
+      pipelines_failed_ = true;
+      return false;
+    }
+
+    for (uint32_t i = 0; i < 2; ++i) {
+      const HostShaderBlob blob = CloudsCompositeShader(i != 0);
+      composite_shaders_[i] = passes_->CreateShader(blob.data, blob.size, blob.name);
+      if (!composite_shaders_[i]) {
+        REXLOG_ERROR("{} failed to create composite pixel shader {}", kPrefix, i);
+        pipelines_failed_ = true;
+        return false;
+      }
+    }
+  }
+
+  const uint32_t bucket = SampleBucket(host_samples);
+  if (!composite_pipelines_[bucket]) {
+    plume::RenderBlendDesc blend = {};
+    blend.blendEnabled = true;
+    blend.srcBlend = plume::RenderBlend::ONE;
+    blend.dstBlend = plume::RenderBlend::SRC_ALPHA;
+    blend.blendOp = plume::RenderBlendOperation::ADD;
+    blend.srcBlendAlpha = plume::RenderBlend::ZERO;
+    blend.dstBlendAlpha = plume::RenderBlend::ONE;
+    blend.blendOpAlpha = plume::RenderBlendOperation::ADD;
+    blend.renderTargetWriteMask = kWriteRgb;
+
+    const bool ms = host_samples > 1;
+    composite_pipelines_[bucket] = passes_->CreatePipeline(
+        passes_->layout(), *composite_shaders_[ms ? 1 : 0],
+        plume::RenderFormat::R16G16B16A16_FLOAT, blend, host_samples, "clouds composite");
+    if (!composite_pipelines_[bucket]) {
+      REXLOG_ERROR("{} failed to create composite pipeline ({}x)", kPrefix, host_samples);
+      pipelines_failed_ = true;
+      return false;
+    }
+  }
+
+  return true;
+}
+
+bool VolumetricClouds::EnsureBuffers(uint32_t frame_slot) {
+  if (frame_slot >= kFramesInFlight) return false;
+  if (cb_[frame_slot] && cb_set_[frame_slot]) return true;
+
+  const uint64_t size = sizeof(clouds::CloudGpuConstants);
+  cb_[frame_slot] = device_->CreateBuffer(
+      plume::RenderBufferDesc::UploadBuffer(size, plume::RenderBufferFlag::STORAGE),
+      "clouds constants");
+  if (!cb_[frame_slot]) return false;
+
+  cb_set_[frame_slot] = device_->CreateDescriptorSet(cb_builder_, 1, 0, "clouds constants set");
+  if (!cb_set_[frame_slot]) {
+    cb_[frame_slot].reset();
+    return false;
+  }
+  cb_set_[frame_slot]->setBuffer(0, cb_[frame_slot].get(), size);
+  return true;
+}
+
+bool VolumetricClouds::EnsureTargets(uint32_t march_w, uint32_t march_h, bool want_pano) {
+  if (march_w_ != march_w || march_h_ != march_h || !cur_tex_.texture) {
+    ReleaseTargets();
+
+    auto make_img = [&](HostImage& img, uint32_t w, uint32_t h, plume::RenderFormat fmt,
+                        const char* name) -> bool {
+      return passes_->EnsureImage(img, w, h, fmt, name, kStorageFlags, 1);
+    };
+
+    if (!make_img(cur_tex_, march_w, march_h, plume::RenderFormat::R16G16B16A16_FLOAT, "clouds cur") ||
+        !make_img(depth_tex_, march_w, march_h, plume::RenderFormat::R16G16_FLOAT, "clouds depth") ||
+        !make_img(hist_[0], march_w, march_h, plume::RenderFormat::R16G16B16A16_FLOAT, "clouds hist 0") ||
+        !make_img(hist_[1], march_w, march_h, plume::RenderFormat::R16G16B16A16_FLOAT, "clouds hist 1")) {
+      ReleaseTargets();
+      return false;
+    }
+
+    march_uav_ = device_->CreateDescriptorSet(uav_builder_, 1, 0, "clouds march uav");
+    if (!march_uav_) {
+      ReleaseTargets();
+      return false;
+    }
+    march_uav_->setTexture(0, cur_tex_.texture.get(), plume::RenderTextureLayout::GENERAL, cur_tex_.view.get());
+    march_uav_->setTexture(1, depth_tex_.texture.get(), plume::RenderTextureLayout::GENERAL, depth_tex_.view.get());
+
+    for (uint32_t p = 0; p < 2; ++p) {
+      resolve_uav_[p] = device_->CreateDescriptorSet(uav_builder_, 1, 0, "clouds resolve uav");
+      if (!resolve_uav_[p]) {
+        ReleaseTargets();
+        return false;
+      }
+      resolve_uav_[p]->setTexture(0, hist_[p].texture.get(), plume::RenderTextureLayout::GENERAL, hist_[p].view.get());
+      resolve_uav_[p]->setTexture(1, depth_tex_.texture.get(), plume::RenderTextureLayout::GENERAL, depth_tex_.view.get());
+    }
+
+    march_w_ = march_w;
+    march_h_ = march_h;
+    hist_valid_ = false;
+  }
+
+  if (want_pano && !pano_[0].texture) {
+    for (uint32_t p = 0; p < 2; ++p) {
+      if (!passes_->EnsureImage(pano_[p], kPanoWidth, kPanoHeight,
+                                plume::RenderFormat::R16G16B16A16_FLOAT, "clouds pano",
+                                kStorageFlags, 1)) {
+        return false;
+      }
+      pano_uav_[p] = device_->CreateDescriptorSet(uav_builder_, 1, 0, "clouds pano uav");
+      if (!pano_uav_[p]) return false;
+      pano_uav_[p]->setTexture(0, pano_[p].texture.get(), plume::RenderTextureLayout::GENERAL, pano_[p].view.get());
+      pano_uav_[p]->setTexture(1, depth_tex_.texture.get(), plume::RenderTextureLayout::GENERAL, depth_tex_.view.get());
+    }
+    pano_ready_ = false;
+  }
+
+  return true;
+}
+
+bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache::Summary& summary,
+                                 plume::RenderCommandList* list, uint32_t frame_slot,
+                                 UploadRing& upload) {
+  if (!active_this_frame_ || !list || !edram_ || !heap_ || !passes_ || !pass_timing_) return false;
+  if ((record.flags & kEventInsideEndTiling) || summary.clears_depth ||
+      summary.dest_address != kTriggerDestination || !summary.source || !have_cam_) {
+    return false;
+  }
+  if (!sky_.seen) return false;
+
+  // Locate the main HDR colour target & depth target matching this mid-scene depth copy
+  EdramKey colour_key{};
+  colour_key.base_tiles = temporal::kMainColorBase;
+  colour_key.pitch = temporal::kMainPitch;
+  colour_key.depth = 0;
+  colour_key.format = uint8_t(xe::ColorRenderTargetFormat::k_2_10_10_10_FLOAT);
+  colour_key.samples = summary.source_key.samples;
+
+  auto get_target = [&](const EdramKey& key) -> EdramTargets::Target* {
+    const EdramTargets::Target* found = edram_->Find(key);
+    if (!found || !found->texture) return nullptr;
+    bool unset = false;
+    return edram_->Get(key, found->height, found->scale, 0, list, &unset);
+  };
+
+  EdramTargets::Target* colour_target = get_target(colour_key);
+  EdramTargets::Target* depth_target = get_target(summary.source_key);
+  if (!colour_target || !depth_target || !colour_target->texture || !depth_target->texture) return false;
+
+  uint32_t depth_slot = 0;
+  uint32_t stencil_slot = 0;
+  if (!edram_->SampleSlots(*depth_target, &depth_slot, &stencil_slot)) return false;
+
+  EdramTargets::Target* only[1] = {colour_target};
+  plume::RenderFramebuffer* framebuffer = edram_->Framebuffer(only, 1, nullptr);
+  if (!framebuffer) return false;
+
+  const uint32_t render_w = colour_target->width;
+  const uint32_t render_h = colour_target->height;
+  if (render_w < 64 || render_h < 64) return false;
+
+  const uint32_t div = (settings_.quality == clouds::Quality::kQuarter) ? 4u
+                       : (settings_.quality == clouds::Quality::kHalf)  ? 2u
+                                                                        : 1u;
+  const uint32_t march_w = std::max(render_w / div, 64u);
+  const uint32_t march_h = std::max(render_h / div, 36u);
+  const bool want_pano = settings_.reflections || settings_.sun_occlusion > 0.01f;
+
+  if (!noise_.EnsureUploaded(*device_, *frames_, *heap_, upload, frame_slot, list)) return false;
+  if (!EnsurePipelines(colour_target->host_samples)) return false;
+  if (!EnsureBuffers(frame_slot)) return false;
+  if (!EnsureTargets(march_w, march_h, want_pano)) return false;
+
+  // Detect camera cut/teleport for temporal history reset
+  bool reset_hist = !hist_valid_ || !have_prev_cam_;
+  if (!reset_hist) {
+    const float dx = float(cam_cur_.position[0] - cam_prev_.position[0]);
+    const float dy = float(cam_cur_.position[1] - cam_prev_.position[1]);
+    const float dz = float(cam_cur_.position[2] - cam_prev_.position[2]);
+    if (dx * dx + dy * dy + dz * dz > kCutStepMetres * kCutStepMetres) {
+      reset_hist = true;
+    }
+    const float dot_fwd = float(cam_cur_.forward[0] * cam_prev_.forward[0] +
+                                cam_cur_.forward[1] * cam_prev_.forward[1] +
+                                cam_cur_.forward[2] * cam_prev_.forward[2]);
+    if (dot_fwd < kCutCosAngle) {
+      reset_hist = true;
+    }
+  }
+
+  // Pack CloudGpuConstants
+  clouds::CloudGpuConstants c{};
+  c.cam_pos[0] = float(cam_cur_.position[0]);
+  c.cam_pos[1] = float(cam_cur_.position[1]);
+  c.cam_pos[2] = float(cam_cur_.position[2]);
+  c.cam_pos[3] = cloud_time_s_;
+
+  const float tan_y = std::tan(float(cam_cur_.fov_y) * 0.5f);
+  const float aspect = float(render_w) / std::max(float(render_h), 1.0f);
+  c.cam_right[0] = float(cam_cur_.right[0]);
+  c.cam_right[1] = float(cam_cur_.right[1]);
+  c.cam_right[2] = float(cam_cur_.right[2]);
+  c.cam_right[3] = tan_y * aspect;
+
+  c.cam_up[0] = float(cam_cur_.up[0]);
+  c.cam_up[1] = float(cam_cur_.up[1]);
+  c.cam_up[2] = float(cam_cur_.up[2]);
+  c.cam_up[3] = tan_y;
+
+  c.cam_fwd[0] = float(cam_cur_.forward[0]);
+  c.cam_fwd[1] = float(cam_cur_.forward[1]);
+  c.cam_fwd[2] = float(cam_cur_.forward[2]);
+  c.cam_fwd[3] = float(frame_ & 0xFFFFu);
+
+  const temporal::Mat4& prev_vp = have_prev_cam_ ? cam_prev_.view_projection : cam_cur_.view_projection;
+  for (int r = 0; r < 4; ++r) {
+    for (int col = 0; col < 4; ++col) {
+      c.prev_vp[r][col] = float(prev_vp.m[r][col]);
+    }
+  }
+
+  for (int i = 0; i < 3; ++i) {
+    c.sun_dir[i] = sky_.sun_dir[i];
+    c.sun_col[i] = sky_.sun_col[i];
+    c.moon_dir[i] = sky_.moon_dir[i];
+    c.moon_col[i] = sky_.moon_col[i];
+    c.sky_zenith[i] = sky_.sky_zenith[i];
+    c.sky_az_west[i] = sky_.sky_az_west[i];
+    c.sky_az_east[i] = sky_.sky_az_east[i];
+    c.cloud_col[i] = sky_.cloud_col[i];
+    c.sunset_col[i] = sky_.sunset_col[i];
+    c.top_cloud_col[i] = sky_.top_cloud_col[i];
+    c.fog_col[i] = fog_seen_ ? fog_col_[i] : sky_.sky_az_west[i];
+  }
+  c.sun_dir[3] = sky_.hdr_exposure;
+  c.sun_col[3] = sky_.hdr_sun_exposure;
+  c.moon_dir[3] = sky_.moon_vis;
+  c.moon_col[3] = wetness_;
+  c.sky_zenith[3] = sky_.az_height;
+  c.sky_az_west[3] = sky_.az_strength;
+  c.sky_az_east[3] = sky_.inscattering_range;
+  c.cloud_col[3] = sky_.cloud_threshold;
+  c.sunset_col[3] = sky_.cloud_bias;
+  c.top_cloud_col[3] = sky_.cloud_shadow_strength;
+  c.fog_col[3] = fog_seen_ ? fog_col_[3] : 0.0f;
+
+  float w[6];
+  ComputeWeatherWeights(w);
+  c.weather_w0[0] = w[0];
+  c.weather_w0[1] = w[1];
+  c.weather_w0[2] = w[2];
+  c.weather_w0[3] = w[3];
+  c.weather_w1[0] = w[4];
+  c.weather_w1[1] = w[5];
+  c.weather_w1[2] = engine_wind_[0];
+  c.weather_w1[3] = engine_wind_[1];
+
+  c.shape_params[0] = settings_.coverage;
+  c.shape_params[1] = settings_.density;
+  c.shape_params[2] = settings_.base_height;
+  c.shape_params[3] = settings_.thickness;
+
+  c.detail_params[0] = settings_.detail;
+  c.detail_params[1] = settings_.wind_speed;
+  c.detail_params[2] = settings_.evolution;
+  c.detail_params[3] = float(settings_.march_steps);
+
+  c.light_params[0] = settings_.sun_intensity;
+  c.light_params[1] = settings_.ambient_intensity;
+  c.light_params[2] = settings_.silver_lining;
+  c.light_params[3] = settings_.fog_blend;
+
+  const CloudNoiseSlots& ns = noise_.slots();
+  c.noise_slots0[0] = ns.noise_2d;
+  c.noise_slots0[1] = ns.curl_2d;
+  c.noise_slots0[2] = ns.cloud_types_2d;
+  c.noise_slots0[3] = ns.worley_bubbly;
+  c.noise_slots1[0] = ns.worley_swirley;
+  c.noise_slots1[1] = ns.worley_noise;
+  c.noise_slots1[2] = 0u;
+  c.noise_slots1[3] = 0u;
+
+  void* mapped = cb_[frame_slot]->map();
+  if (!mapped) return false;
+  std::memcpy(mapped, &c, sizeof(c));
+  cb_[frame_slot]->unmap();
+
+  using Layout = plume::RenderTextureLayout;
+  namespace Stage = plume::RenderBarrierStage;
+  auto transition = [&](plume::RenderBarrierStages stages,
+                        std::initializer_list<std::pair<HostImage*, Layout>> changes) {
+    plume::RenderTextureBarrier barriers[4];
+    uint32_t count = 0;
+    for (const auto& ch : changes) {
+      barriers[count++] = plume::RenderTextureBarrier(ch.first->texture.get(), ch.second);
+      ch.first->layout = ch.second;
+    }
+    list->barriers(stages, nullptr, 0, barriers, count);
+  };
+
+  const uint32_t noise_frame = uint32_t(scene_noise::NoiseIndex(frame_));
+  const uint32_t write_hist = hist_parity_ ^ 1u;
+  const uint32_t read_hist = hist_parity_;
+
+  list->setComputePipelineLayout(compute_layout_.get());
+  list->setComputeDescriptorSet(heap_->texture_set(), 0);
+  list->setComputeDescriptorSet(heap_->sampler_set(), 1);
+  list->setComputeDescriptorSet(cb_set_[frame_slot].get(), 2);
+
+  // 1. Primary raymarch
+  pass_timing_->Mark(list, "clouds march");
+  transition(Stage::COMPUTE, {{&cur_tex_, Layout::GENERAL}, {&depth_tex_, Layout::GENERAL}});
+  list->setComputeDescriptorSet(march_uav_.get(), 3);
+  list->setPipeline(march_pipeline_.get());
+  ComputePush push{};
+  push.dim_slots[0] = march_w;
+  push.dim_slots[1] = march_h;
+  push.extra[3] = noise_frame;
+  list->setComputePushConstants(0, &push, 0, sizeof(push));
+  list->dispatch((march_w + 7u) / 8u, (march_h + 7u) / 8u, 1u);
+
+  // 2. Temporal resolve
+  pass_timing_->Mark(list, "clouds resolve");
+  transition(Stage::COMPUTE, {{&cur_tex_, Layout::SHADER_READ},
+                              {&depth_tex_, Layout::SHADER_READ},
+                              {&hist_[read_hist], Layout::SHADER_READ},
+                              {&hist_[write_hist], Layout::GENERAL}});
+  list->setComputeDescriptorSet(resolve_uav_[write_hist].get(), 3);
+  list->setPipeline(resolve_pipeline_.get());
+  push.dim_slots[2] = cur_tex_.slot;
+  push.dim_slots[3] = depth_tex_.slot;
+  push.extra[0] = hist_[read_hist].slot;
+  push.extra[2] = reset_hist ? 1u : 0u;
+  list->setComputePushConstants(0, &push, 0, sizeof(push));
+  list->dispatch((march_w + 7u) / 8u, (march_h + 7u) / 8u, 1u);
+
+  hist_parity_ = write_hist;
+  hist_valid_ = true;
+
+  // 3. 512x128 upper-hemisphere panorama (for reflections & sun-shaft occlusion)
+  if (want_pano && pano_[0].texture && pano_[1].texture) {
+    const uint32_t write_pano = pano_parity_ ^ 1u;
+    const uint32_t read_pano = pano_parity_;
+    pass_timing_->Mark(list, "clouds pano");
+    transition(Stage::COMPUTE,
+               {{&pano_[read_pano], Layout::SHADER_READ}, {&pano_[write_pano], Layout::GENERAL}});
+    list->setComputeDescriptorSet(pano_uav_[write_pano].get(), 3);
+    list->setPipeline(pano_pipeline_.get());
+    ComputePush pano_push{};
+    pano_push.dim_slots[0] = kPanoWidth;
+    pano_push.dim_slots[1] = kPanoHeight;
+    pano_push.dim_slots[2] = pano_[read_pano].slot;
+    pano_push.extra[2] = pano_ready_ ? 0u : 1u;
+    pano_push.extra[3] = noise_frame;
+    list->setComputePushConstants(0, &pano_push, 0, sizeof(pano_push));
+    list->dispatch((kPanoWidth + 7u) / 8u, (kPanoHeight + 7u) / 8u, 1u);
+    transition(Stage::GRAPHICS | Stage::COMPUTE, {{&pano_[write_pano], Layout::SHADER_READ}});
+    pano_parity_ = write_pano;
+    pano_ready_ = true;
+  }
+
+  // 4. Composite onto main HDR colour target BEFORE SunShafts::RecordSky()
+  pass_timing_->Mark(list, "clouds composite");
+  transition(Stage::GRAPHICS, {{&hist_[hist_parity_], Layout::SHADER_READ}});
+  edram_->Transition(list, *depth_target, Layout::SHADER_READ);
+  edram_->Transition(list, *colour_target, Layout::COLOR_WRITE);
+
+  CompositePush comp_push{};
+  comp_push.slots[0] = depth_slot;
+  comp_push.slots[1] = (settings_.debug_view == clouds::DebugView::kMarch)
+                           ? cur_tex_.slot
+                           : hist_[hist_parity_].slot;
+  comp_push.slots[2] = pano_ready_ ? pano_[pano_parity_].slot : hist_[hist_parity_].slot;
+  comp_push.slots[3] = (colour_target->host_samples & 0xFFu) |
+                       (uint32_t(settings_.debug_view) << 8u);
+  comp_push.sizes[0] = float(render_w);
+  comp_push.sizes[1] = float(render_h);
+  comp_push.sizes[2] = 1e-5f;
+  comp_push.sizes[3] = 0.0f;
+
+  const uint32_t bucket = SampleBucket(colour_target->host_samples);
+  list->setFramebuffer(framebuffer);
+  const plume::RenderViewport viewport{0.0f, 0.0f, float(render_w), float(render_h)};
+  list->setViewports(&viewport, 1);
+  const plume::RenderRect scissor(0, 0, int32_t(render_w), int32_t(render_h));
+  list->setScissors(&scissor, 1);
+  passes_->Bind(list, nullptr);
+  list->setPipeline(composite_pipelines_[bucket].get());
+  list->setGraphicsPushConstants(0, &comp_push, 0, sizeof(comp_push));
+  list->drawInstanced(3, 1, 0, 0);
+  list->setFramebuffer(nullptr);
+  pass_timing_->Mark(list, "after clouds");
+
+  if (!first_logged_) {
+    first_logged_ = true;
+    REXLOG_INFO("{} active: {}x{} march -> {}x{} ({}x MSAA), pano={} ({}x{}), weather_auto={}",
+                kPrefix, march_w, march_h, render_w, render_h, colour_target->host_samples,
+                pano_ready_ ? "on" : "off", kPanoWidth, kPanoHeight,
+                settings_.weather_auto ? "true" : "false");
+  }
+
+  return true;
+}
+
+void VolumetricClouds::OnPresent() {}
+
+}  // namespace mcla::gpu
