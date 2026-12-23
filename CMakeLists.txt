@@ -434,6 +434,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/system_link.cpp
     src/mc_engine/online/relay_info.cpp
     src/mc_engine/online/relay_info_config.cpp
+    src/mc_engine/online/server_alias_game.cpp
     src/mc_engine/online/online_toast.cpp
     src/mc_engine/online/chat/chat.cpp
     src/mc_engine/online/xbox_live.cpp
@@ -2841,6 +2842,11 @@ else()
     add_executable(larecomp_pause_parity_test EXCLUDE_FROM_ALL src/mc_engine/menus/pause_parity_rows_test.cpp)
     add_executable(larecomp_pause_tab_rows_test EXCLUDE_FROM_ALL src/mc_engine/menus/pause_tab_rows_test.cpp)
     add_executable(larecomp_system_link_rows_test EXCLUDE_FROM_ALL src/mc_engine/menus/system_link_rows_test.cpp)
+    # The official server's name and number are one server, and its look-up makes nobody wait (server_alias.h).
+    add_executable(larecomp_server_alias_test EXCLUDE_FROM_ALL src/mc_engine/online/server_alias_test.cpp)
+    if(WIN32)
+        target_link_libraries(larecomp_server_alias_test PRIVATE ws2_32)
+    endif()
     add_executable(larecomp_online_version_test EXCLUDE_FROM_ALL src/mc_engine/online/online_version_test.cpp)
     # Which tournament replies may still be written into the game, and the server browser's refresh pace and master-list reuse:
     # pure logic, no SDK. cmake --build <build dir> --target <name>, then run it (exit 0 = passed).

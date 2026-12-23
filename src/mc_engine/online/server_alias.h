@@ -1,0 +1,121 @@
+// The official server has a name and a numeric address, and both are the same server.
+//
+// What the player sees, what is compared, proved to the nick server and saved uses the name. The online
+// client (in the SDK) looks its server up on the thread that asked for the network, so its setting always
+// holds the numeric address: that look-up returns at once. The name is looked up once at start on a thread
+// nobody waits for, so that the numeric address follows the name if the server ever moves.
+//
+// Header only and free of the SDK: the game, the online tool and the tests use the same rules.
+#pragma once
+
+#include <cctype>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace larecomp::server_alias {
+
+inline constexpr const char* kName = "play.larecomp.com";
+inline constexpr const char* kBuiltInAddress = "62.83.162.74";
+
+namespace detail {
+
+struct State {
+    std::mutex mutex;
+    std::string name = kName;
+    std::string built_in = kBuiltInAddress;
+    std::string current = kBuiltInAddress;  // what the SDK is given: the built-in one until the name says another
+};
+
+// Never destroyed: the look-up thread may still be running when the program ends.
+inline State& Get() {
+    static State* state = new State;
+    return *state;
+}
+
+inline bool SameText(const std::string& a, const std::string& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
+            return false;
+    return true;
+}
+
+// "host:port" into "host" and ":port" (empty without one).
+inline std::pair<std::string, std::string> Split(const std::string& address) {
+    const size_t colon = address.rfind(':');
+    if (colon == std::string::npos) return {address, {}};
+    return {address.substr(0, colon), address.substr(colon)};
+}
+
+}  // namespace detail
+
+inline std::string Name() {
+    detail::State& s = detail::Get();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    return s.name;
+}
+
+inline bool IsOfficial(const std::string& host) {
+    detail::State& s = detail::Get();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    return detail::SameText(host, s.name) || host == s.built_in || host == s.current;
+}
+
+// The host as it is shown, compared, signed and saved.
+inline std::string ShownHost(const std::string& host) { return IsOfficial(host) ? Name() : host; }
+
+// The host to connect to where nobody may wait for a look-up.
+inline std::string DialHost(const std::string& host) {
+    if (!IsOfficial(host)) return host;
+    detail::State& s = detail::Get();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    return s.current;
+}
+
+// The same for "host" or "host:port"; the port is left as it is.
+inline std::string ShownAddress(const std::string& address) {
+    const auto [host, port] = detail::Split(address);
+    return IsOfficial(host) ? Name() + port : address;
+}
+
+inline std::string DialAddress(const std::string& address) {
+    const auto [host, port] = detail::Split(address);
+    return IsOfficial(host) ? DialHost(host) + port : address;
+}
+
+// What the name answered. An empty answer (the look-up failed) changes nothing, and so does one that still
+// holds the address in use. True when the address in use changed.
+inline bool Adopt(const std::vector<std::string>& answers) {
+    if (answers.empty()) return false;
+    detail::State& s = detail::Get();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    for (const std::string& a : answers)
+        if (a == s.current) return false;
+    s.current = answers.front();
+    return true;
+}
+
+using Resolver = std::function<std::vector<std::string>(const std::string& name)>;
+
+// Looks the name up on a thread of its own and returns at once. `moved` runs on that thread when the
+// address in use changed.
+inline void StartLookup(Resolver resolve, std::function<void()> moved) {
+    std::thread([resolve = std::move(resolve), moved = std::move(moved), name = Name()] {
+        if (Adopt(resolve(name)) && moved) moved();
+    }).detach();
+}
+
+// Tests: another pair in place of the official one, and back with the official values as arguments.
+inline void SetPairForTests(const std::string& name, const std::string& address) {
+    detail::State& s = detail::Get();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    s.name = name;
+    s.built_in = address;
+    s.current = address;
+}
+
+}  // namespace larecomp::server_alias

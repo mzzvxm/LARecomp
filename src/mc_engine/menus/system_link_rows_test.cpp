@@ -1,6 +1,8 @@
 // The rows online play adds to the SYSTEM LINK and XBOX LIVE menus (system_link_rows.h).
 #include "system_link_rows.h"
 #include "../online/online_switch_check.h"
+#include "../online/server_alias.h"
+#include "../online/server_alias_game.h"
 #include <atomic>
 #include <cstdio>
 #include <cstdint>
@@ -44,6 +46,9 @@ bool LookupCachedRange(const std::string&, uint16_t, online_version::Range* out)
     return true;
 }
 }  // namespace larecomp::relay_info
+namespace larecomp::server_alias {
+void StartForGame() {}
+}  // namespace larecomp::server_alias
 namespace larecomp {
 std::vector<std::string> toast_notices;
 void OnlineToastNotice(const char* message) {
