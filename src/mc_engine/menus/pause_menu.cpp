@@ -1567,7 +1567,7 @@ constexpr double kFovValues[] = {0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4,
 constexpr double kChaseDistVals[]     = {0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6};
 constexpr double kChaseHeightVals[]   = {-0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0};
 constexpr double kChaseAimVals[]      = {-0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0};
-constexpr double kCockpitHeightVals[] = {-0.2, -0.15, -0.1, -0.05, 0.0, 0.05, 0.1, 0.15, 0.2};
+constexpr double kCockpitHeightVals[] = {-0.05, 0.0, 0.05, 0.1, 0.15, 0.2};
 constexpr double kCockpitMoveVals[]   = {-0.2, -0.15, -0.1, -0.05, 0.0, 0.05, 0.1, 0.15, 0.2};
 constexpr double kCockpitTiltVals[]   = {-10.0, -8.0, -6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0, 8.0, 10.0};
 // World detail distances and densities are displayed in their own units.
@@ -2080,7 +2080,7 @@ const ItemDef kCamChaseItems[] = {
 
 const ItemDef kCamCockpitItems[] = {
     Dbl ("PM_RxFov1P",          "fov_1p_scale", "FOV: ", kFovValues, 13, "%.1fX"),
-    Dbl ("PM_RxCockpitHeight",  "cam_cockpit_height", "SEAT HEIGHT: ", kCockpitHeightVals, 9, "%+.2f M"),
+    Dbl ("PM_RxCockpitHeight",  "cam_cockpit_height", "SEAT HEIGHT: ", kCockpitHeightVals, 6, "%+.2f M"),
     Dbl ("PM_RxCockpitForward", "cam_cockpit_forward", "SEAT FORWARD: ", kCockpitMoveVals, 9, "%+.2f M"),
     Dbl ("PM_RxCockpitSide",    "cam_cockpit_side", "SEAT SIDE: ", kCockpitMoveVals, 9, "%+.2f M"),
     Dbl ("PM_RxCockpitTilt",    "cam_cockpit_tilt", "TILT: ", kCockpitTiltVals, 11, "%+.0f DEG"),

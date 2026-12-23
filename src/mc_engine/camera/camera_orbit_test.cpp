@@ -502,6 +502,10 @@ void TestPlayerAdjust() {
   Check(std::fabs(target.z - eye.z - 5.0f) < 1e-4f && std::fabs(target.y - eye.y) < 1e-4f, "cockpit: the view direction stands", __LINE__);
   ApplyCockpitAdjust(eye, target, {0.0f, 0.0f, 0.0f, 0.1f});
   Check(target.y > eye.y, "cockpit: positive tilt looks up", __LINE__);
+  eye = {0.0f, 1.0f, 0.0f};
+  target = {0.0f, 1.0f, 5.0f};
+  ApplyCockpitAdjust(eye, target, {-0.2f, 0.0f, 0.0f, 0.0f});
+  Check(std::fabs(eye.y - 0.95f) < 1e-4f && std::fabs(target.y - eye.y) < 1e-4f, "cockpit: a height below the floor counts as the floor", __LINE__);
 }
 
 // The camera view decides, not the length of the arm: a chase view pulled close still orbits the car.
