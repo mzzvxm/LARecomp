@@ -858,6 +858,7 @@ void CarFrame::FillDraw(const MainDraw& d, uint32_t order, uint32_t id, const Re
   out->geometry = *d.geometry;
   if (d.viewport) {
     out->viewport = *d.viewport;
+    out->world_min_depth = d.world_min_depth;
     out->depth_word = d.depth_word;
     out->depth_bias = d.depth_bias;
     out->depth_bias_slope = d.depth_bias_slope;

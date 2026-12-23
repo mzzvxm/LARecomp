@@ -27,7 +27,21 @@ struct CarFrameIdentityTest {
 };
 }  // namespace mcla::gpu
 
+// A body draw whose depth range a large guest offset moved: the car's effects draw with the range before the move, the draw's own stays.
+static bool WorldViewportIsUnshifted() {
+  mcla::gpu::car_frame::Draw draw;
+  draw.viewport.viewport = plume::RenderViewport(2.0f, 3.0f, 1280.0f, 720.0f, 0.038f, 1.0f);
+  draw.world_min_depth = 0.0f;
+  const plume::RenderViewport world = mcla::gpu::car_frame::WorldViewport(draw);
+  return world.minDepth == 0.0f && world.maxDepth == 1.0f && world.x == 2.0f && world.y == 3.0f && world.width == 1280.0f &&
+         world.height == 720.0f && draw.viewport.viewport.minDepth == 0.038f;
+}
+
 int main() {
+  if (!WorldViewportIsUnshifted()) {
+    std::fprintf(stderr, "FAIL: the car effects' viewport keeps a moved depth range\n");
+    return 1;
+  }
   if (!mcla::gpu::CarFrameIdentityTest::Check()) {
     std::fprintf(stderr, "FAIL: player depth uses a previous frame's ID or loses a confirmed ID\n");
     return 1;

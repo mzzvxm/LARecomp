@@ -2358,7 +2358,9 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
     memo.shared = shared;
   }
   // A large guest depth offset moves the near end of the draw's depth range (depth_offset_rules.h). After the memo: it is the draw's, not the viewport's.
-  if (d.bias.range_shift != 0.0f) {
+  // A shader that writes its depth never had the offset (a depth bias moves the interpolated depth alone), and the range would clamp what it writes.
+  d.world_min_depth = d.viewport.viewport.minDepth;
+  if (d.bias.range_shift != 0.0f && !ps_writes_depth) {
     d.viewport.viewport.minDepth = depth_offset::ShiftedMinDepth(d.viewport.viewport.minDepth, d.viewport.viewport.maxDepth, d.bias.range_shift);
   }
   if (issues & ~constants_issues_reported_) {
@@ -2872,6 +2874,7 @@ void Scene::NoteAmbientOcclusion(const ConstantBanks::Banks& banks, const Prepar
     frame.cache = geometry_;
     frame.shared = &last_shared_;  // the draw's texture slots (the environment map's, for the ray traced cars' light): Prepare uploaded them for this draw
     frame.viewport = &d.viewport;  // where the draw landed (the glass overlay repeats it: mirror_overlay.h)
+    frame.world_min_depth = d.world_min_depth;
     frame.depth_word = d.key.depth;
     frame.depth_bias = d.bias.constant;
     frame.depth_bias_slope = d.bias.slope;
