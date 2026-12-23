@@ -178,7 +178,8 @@ void SqliteDb::Close() {
   db_ = nullptr;
 }
 
-bool SqliteDb::Open(const std::filesystem::path& path, bool wal, std::string* error) {
+bool SqliteDb::Open(const std::filesystem::path& path, bool wal, std::string* error,
+                    bool quick_check) {
   Close();
   const std::string name = SqlitePathUtf8(path);
   const int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX;
@@ -188,7 +189,7 @@ bool SqliteDb::Open(const std::filesystem::path& path, bool wal, std::string* er
     return false;
   }
   sqlite3_busy_timeout(db_, 2000);
-  if (wal && !IntegrityCheck(error)) {
+  if (wal && !IntegrityCheck(error, quick_check)) {
     Close();
     return false;
   }
@@ -250,10 +251,10 @@ void SqliteDb::Rollback() {
   sqlite3_free(message);
 }
 
-bool SqliteDb::IntegrityCheck(std::string* error) {
+bool SqliteDb::IntegrityCheck(std::string* error, bool quick) {
   SqliteStatement statement;
   std::string detail;
-  if (!Prepare(statement, "PRAGMA integrity_check;", &detail)) {
+  if (!Prepare(statement, quick ? "PRAGMA quick_check;" : "PRAGMA integrity_check;", &detail)) {
     if (error) *error = "integrity check: " + detail;
     return false;
   }

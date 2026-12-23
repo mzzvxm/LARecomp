@@ -78,7 +78,10 @@ class SqliteDb {
 
   // Opens with WAL and synchronous=FULL (server storage), or rollback journal
   // for building an import file, and runs an integrity check on server opens.
-  bool Open(const std::filesystem::path& path, bool wal, std::string* error = nullptr);
+  // quick_check leaves out comparing the indexes with their tables, which on
+  // millions of rows is nearly all of the time a start takes.
+  bool Open(const std::filesystem::path& path, bool wal, std::string* error = nullptr,
+            bool quick_check = false);
   void Close();
 
   bool Exec(const char* sql, std::string* error = nullptr);
@@ -86,7 +89,7 @@ class SqliteDb {
   bool Begin(std::string* error = nullptr);
   bool Commit(std::string* error = nullptr);
   void Rollback();
-  bool IntegrityCheck(std::string* error = nullptr);
+  bool IntegrityCheck(std::string* error = nullptr, bool quick = false);
   // Folds the WAL into the main file and forces a write transaction; used at
   // SaveNow/shutdown so a read-only or locked store is reported like before.
   // A checkpoint refused by a reader is reported in *warning (or stderr) but
