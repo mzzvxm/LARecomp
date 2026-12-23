@@ -503,6 +503,14 @@ inline HostShaderBlob VolumetricsApplyShader(bool multisampled, bool shafts) {
   return multisampled ? MCLA_GPU_HOST_SHADER_BLOB(volumetrics_apply_ms_ps) : MCLA_GPU_HOST_SHADER_BLOB(volumetrics_apply_ps);
 }
 
+// Volumetric clouds (clouds.h, hlsl/clouds_*).
+inline HostShaderBlob CloudsMarchShader() { return MCLA_GPU_HOST_SHADER_BLOB(clouds_march_cs); }
+inline HostShaderBlob CloudsResolveShader() { return MCLA_GPU_HOST_SHADER_BLOB(clouds_resolve_cs); }
+inline HostShaderBlob CloudsPanoShader() { return MCLA_GPU_HOST_SHADER_BLOB(clouds_pano_cs); }
+inline HostShaderBlob CloudsCompositeShader(bool multisampled) {
+  return multisampled ? MCLA_GPU_HOST_SHADER_BLOB(clouds_composite_ms_ps) : MCLA_GPU_HOST_SHADER_BLOB(clouds_composite_ps);
+}
+
 // The sun shafts' passes (shafts.h, hlsl/shafts_*_ps.hlsl), numbered as SunShafts::Pass: 0 the sky's
 // brightness from the depth and colour planes, 1 the same from multisampled planes, 2 the radial
 // blur toward the sun, 3 the light added to the scene colour, 4 the blurred image averaged over frames (no temporal upscaler: noise_resolve.h).
