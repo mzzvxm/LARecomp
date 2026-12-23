@@ -106,7 +106,6 @@ class MirrorOverlay {
   std::unique_ptr<plume::RenderPipeline> MakePipeline(uint32_t variant, mirror_overlay::RasterBias bias = {}, bool coverage = false);
   plume::RenderPipeline* Pipeline(uint32_t id, uint32_t variant, mirror_overlay::RasterBias bias, bool* pending);
   plume::RenderPipeline* CoveragePipeline(uint32_t id, uint32_t variant, mirror_overlay::RasterBias bias);
-  void FlushListing();
   void Count(mirror_overlay::Why why);
   void Census(bool force);
   void LogFirst(const Inputs& in, uint32_t drawn);
@@ -134,7 +133,6 @@ class MirrorOverlay {
   std::unordered_set<uint32_t> listed_;
   std::unordered_set<uint32_t> failed_;
   mirror_overlay::BiasedVariants biased_variants_;
-  std::vector<HostPrecache::Item> to_list_;
 
   // The settings of the frame.
   bool on_ = false;
