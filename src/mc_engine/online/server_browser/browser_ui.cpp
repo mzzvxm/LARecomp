@@ -437,6 +437,13 @@ private:
         return std::to_string(n) + " " + (n == 1 ? one : many);
     }
 
+    // Everyone connected to the server, in a room or not, and the rooms. Never "in": most may be in no room.
+    static std::string Facts(const br::ServerView& s) {
+        if (!s.players) return "Empty";
+        std::string out = std::to_string(s.players) + " online";
+        if (Rooms(s)) out += " - " + Count(Rooms(s), "room", "rooms");
+        return out;
+    }
     static int Rooms(const br::ServerView& s) { return s.legacy ? s.rooms : int(s.room_list.size()); }
 
     void DrawToolbar() {
@@ -546,8 +553,7 @@ private:
             under = label;
             tint = mcla::ui::kColorBad;
         } else if (s.answered) {
-            under = s.players ? Count(s.players, "player", "players") : "Empty";
-            if (Rooms(s)) under += " in " + Count(Rooms(s), "room", "rooms");
+            under = Facts(s);
             if (!s.region.empty()) under = s.region + " - " + under;
             if (s.players) tint = mcla::ui::kColorCyan;
         } else {
@@ -633,7 +639,7 @@ private:
         ImGui::TextColored(mcla::ui::kColorYellow, "%s", s.name.empty() ? s.address.c_str() : s.name.c_str());
         ImGui::PopFont();
         if (s.answered) {
-            std::string facts = Count(s.players, "player", "players") + "  -  " + Count(Rooms(s), "room", "rooms");
+            std::string facts = Facts(s);
             if (!s.region.empty()) facts += "  -  " + s.region;
             ImGui::TextUnformatted(facts.c_str());
             const ImVec2 at = ImGui::GetCursorScreenPos();
