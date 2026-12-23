@@ -9,7 +9,10 @@
 #pragma once
 
 #include <cctype>
+#include <chrono>
 #include <functional>
+#include <future>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -29,6 +32,9 @@ struct State {
     std::string name = kName;
     std::string built_in = kBuiltInAddress;
     std::string current = kBuiltInAddress;  // what the SDK is given: the built-in one until the name says another
+    bool looked_up_at_start = false;        // the game: nobody waits for the name
+    bool asked = false;                     // otherwise the first connection asks it, once
+    std::mutex asking;
 };
 
 // Never destroyed: the look-up thread may still be running when the program ends.
@@ -127,6 +133,40 @@ inline void StartLookup(Resolver resolve, std::function<void()> moved) {
     }).detach();
 }
 
+// The program looks the name up itself at its start, with StartLookup, and no connection waits for it.
+inline void LookedUpAtStart() {
+    detail::State& s = detail::Get();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    s.looked_up_at_start = true;
+}
+
+// The host to open a connection to. A number, or a name of the player's own, is left as it is. For the
+// official name it is a number that needs no look-up: in the game the one in use; in a program that did not
+// look the name up at its start, the name is asked first, for at most `limit`, and the built-in number stays
+// when it has no useful answer in that time.
+inline std::string ConnectHost(const std::string& host, const Resolver& resolve, std::chrono::milliseconds limit) {
+    detail::State& s = detail::Get();
+    {
+        std::lock_guard<std::mutex> lock(s.mutex);
+        if (!detail::SameText(host, s.name)) return host;
+        if (s.looked_up_at_start) return s.current;
+    }
+    {
+        std::lock_guard<std::mutex> first(s.asking);
+        if (!s.asked) {
+            s.asked = true;
+            auto done = std::make_shared<std::promise<void>>();
+            std::future<void> answered = done->get_future();
+            std::thread([resolve, done, name = Name()] {
+                Adopt(resolve(name));
+                done->set_value();
+            }).detach();
+            answered.wait_for(limit);
+        }
+    }
+    return DialHost(host);
+}
+
 // Tests: another pair in place of the official one, and back with the official values as arguments.
 inline void SetPairForTests(const std::string& name, const std::string& address) {
     detail::State& s = detail::Get();
@@ -134,6 +174,8 @@ inline void SetPairForTests(const std::string& name, const std::string& address)
     s.name = name;
     s.built_in = address;
     s.current = address;
+    s.looked_up_at_start = false;
+    s.asked = false;
 }
 
 }  // namespace larecomp::server_alias

@@ -14,6 +14,8 @@
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include "../server_alias_lookup.h"
+
 using socket_t = SOCKET;
 #define ID_CLOSESOCK closesocket
 #else
@@ -49,7 +51,7 @@ bool Resolve(const std::string& host, uint16_t port, sockaddr_in& out) {
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_DGRAM;
     addrinfo* res = nullptr;
-    if (getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0 || !res) return false;
+    if (getaddrinfo(larecomp::server_alias::ConnectHost(host).c_str(), nullptr, &hints, &res) != 0 || !res) return false;
     out = *reinterpret_cast<sockaddr_in*>(res->ai_addr);
     out.sin_port = htons(port);
     freeaddrinfo(res);

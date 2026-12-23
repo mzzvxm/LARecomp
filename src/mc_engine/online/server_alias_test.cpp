@@ -110,9 +110,53 @@ void Lookups() {
     Check(!*moved && alias::DialHost(alias::kName) == alias::kBuiltInAddress, "a failure tells nobody");
 }
 
+// The host a connection is opened to, in the game and in a program that did not look the name up at its start.
+void Connecting() {
+    using std::chrono::milliseconds;
+    const auto fails = [](const std::string&) { return std::vector<std::string>(); };
+    Reset();
+    Check(alias::ConnectHost(alias::kName, fails, milliseconds(200)) == alias::kBuiltInAddress,
+          "a look-up that fails: the built-in number");
+    Check(alias::ConnectHost("example.com", fails, milliseconds(200)) == "example.com", "another name is left alone");
+    Check(alias::ConnectHost("203.0.113.1", fails, milliseconds(200)) == "203.0.113.1", "a number is left alone");
+    Reset();
+    Check(alias::ConnectHost(alias::kName, [](const std::string&) { return Addresses({"0.0.0.0"}); }, milliseconds(200)) ==
+              alias::kBuiltInAddress,
+          "a useless answer: the built-in number");
+    Reset();
+    Check(alias::ConnectHost(alias::kName, [](const std::string&) { return Addresses({"203.0.113.5"}); },
+                             milliseconds(2000)) == "203.0.113.5",
+          "the name is asked first");
+    Reset();
+    const auto start = std::chrono::steady_clock::now();
+    const std::string slow = alias::ConnectHost(
+        alias::kName,
+        [](const std::string&) {
+            std::this_thread::sleep_for(std::chrono::seconds(5));
+            return Addresses({"203.0.113.5"});
+        },
+        milliseconds(300));
+    Check(slow == alias::kBuiltInAddress && std::chrono::steady_clock::now() - start < std::chrono::seconds(2),
+          "a slow look-up costs its limit and no more");
+    Reset();
+    alias::LookedUpAtStart();
+    bool asked = false;
+    Check(alias::ConnectHost(
+              alias::kName,
+              [&asked](const std::string&) {
+                  asked = true;
+                  return std::vector<std::string>();
+              },
+              milliseconds(2000)) == alias::kBuiltInAddress &&
+              !asked,
+          "the game waits for nothing");
+    Reset();
+}
+
 }  // namespace
 
 int main() {
+    Connecting();
     Spellings();
     Lookups();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);

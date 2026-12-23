@@ -1,23 +1,9 @@
 #include "server_alias_game.h"
 
-#ifdef _WIN32
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
-#include <arpa/inet.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#endif
-
-#include <cstdlib>
-#include <string>
-#include <utility>
-#include <vector>
-
 #include <rex/logging/log_category.h>
 
 #include "server_alias.h"
+#include "server_alias_lookup.h"
 #include "settings/larecomp_settings.h"
 
 namespace larecomp::server_alias {
@@ -26,27 +12,8 @@ namespace {
 constexpr const char* kServerSetting = "mcla_online_server";
 
 std::vector<std::string> Lookup(const std::string& name) {
-    std::vector<std::string> out;
-#ifdef _WIN32
-    WSADATA data;
-    if (WSAStartup(MAKEWORD(2, 2), &data) != 0) return out;
-#endif
-    addrinfo hints{};
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_DGRAM;
-    addrinfo* res = nullptr;
-    if (getaddrinfo(name.c_str(), nullptr, &hints, &res) == 0) {
-        for (const addrinfo* it = res; it; it = it->ai_next) {
-            char text[INET_ADDRSTRLEN] = {};
-            const auto* in = reinterpret_cast<const sockaddr_in*>(it->ai_addr);
-            if (inet_ntop(AF_INET, &in->sin_addr, text, sizeof(text))) out.emplace_back(text);
-        }
-        if (res) freeaddrinfo(res);
-    }
+    std::vector<std::string> out = SystemLookup(name);
     REXLOG_INFO("[online] {} looked up: {}", name, out.empty() ? "no answer" : out.front().c_str());
-#ifdef _WIN32
-    WSACleanup();
-#endif
     return out;
 }
 
@@ -73,6 +40,7 @@ void StartForGame(Resolver resolve) {
         if (comma != std::string::npos && text.compare(comma + 1, 4, "127.") == 0)
             SetPairForTests(text.substr(0, comma), text.substr(comma + 1));
     }
+    LookedUpAtStart();
     KeepNumeric();
     larecomp::cvar::RegisterChangeCallback(kServerSetting,
                                            [](std::string_view, std::string_view) { KeepNumeric(); });
