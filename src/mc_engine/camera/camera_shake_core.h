@@ -2,8 +2,9 @@
 //
 // The game's shake generator adds a fresh random jolt to its waves on every update. On the console that is 30 new positions a second; at a
 // higher frame rate the camera was jolted that many times a second instead, each jolt as large, which reads as a much stronger and harsher
-// shake. So above 30 updates a second a generator's output is taken 30 times a second of game time and held in between: what is on screen at
-// any moment is what the console would show.
+// shake. So above 30 updates a second a generator's output is taken 30 times a second and held in between: what is on screen at any moment is
+// what the console would show. The 30 a second are of real time: the console draws a jolt per update whatever the game's time scale, so slow
+// motion must not make the jolts fewer.
 #pragma once
 
 #include <cmath>
@@ -17,14 +18,19 @@ struct ShakeClock {
     bool taken = false;  // a value is held
 };
 
-// Once per update and generator, with the update's time step. True when this update's value is the one to show and to hold.
-// Every update takes its own value at 30 updates a second or fewer, when no time passes, and on the first call.
-inline bool ShakeTakesNewValue(ShakeClock& c, double dt) {
+// Once per update and generator, with the time step the generator was given (game time: 0 when nothing passes) and the frame's real time
+// step. True when this update's value is the one to show and to hold. Every update takes its own value at 30 updates a second or fewer,
+// when no game time passes, and on the first call.
+inline bool ShakeTakesNewValue(ShakeClock& c, double dt, double real_dt) {
     if (!(dt > 0.0)) return true;
-    c.steps += dt * kConsoleShakeHz;
+    const double frame = (real_dt > 0.0 ? real_dt : dt) * kConsoleShakeHz;  // this update in console steps
+    c.steps += frame;
     constexpr double kRound = 0.001;  // 30 updates of 1/60 s are not exactly 15 console steps in floating point
-    if (c.taken && c.steps < 1.0 - kRound) return false;
-    c.steps = c.taken ? c.steps - std::floor(c.steps + kRound) : 0.0;
+    // Frames at a 30 limit come a millisecond early or late. A frame that long takes its own value, whatever is left over.
+    constexpr double kConsoleFrame = 0.95;  // 31.7 ms
+    const bool console_frame = frame >= kConsoleFrame;
+    if (c.taken && !console_frame && c.steps < 1.0 - kRound) return false;
+    c.steps = c.taken && !console_frame ? c.steps - std::floor(c.steps + kRound) : 0.0;
     c.taken = true;
     return true;
 }

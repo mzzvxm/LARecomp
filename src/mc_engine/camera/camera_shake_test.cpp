@@ -38,7 +38,7 @@ Run Drive(Dt dt_of, double seconds) {
         const double dt = dt_of(i);
         t += dt;
         r.worst_frame = std::max(r.worst_frame, dt);
-        if (ShakeTakesNewValue(clock, dt)) {
+        if (ShakeTakesNewValue(clock, dt, dt)) {
             held = t;
             ++changes;
         }
@@ -61,7 +61,7 @@ int main() {
         ShakeClock c;
         const double dt = fps == 30.0 ? double(f30) : 1.0 / fps;
         int taken = 0;
-        for (int i = 0; i < 3000; ++i) taken += ShakeTakesNewValue(c, dt) ? 1 : 0;
+        for (int i = 0; i < 3000; ++i) taken += ShakeTakesNewValue(c, dt, dt) ? 1 : 0;
         Check(taken == 3000, "at or under 30 updates a second every update is new", taken);
     }
 
@@ -82,8 +82,31 @@ int main() {
 
     // No time passing (a pause) leaves the game's behaviour.
     ShakeClock c;
-    ShakeTakesNewValue(c, 0.01);
-    Check(ShakeTakesNewValue(c, 0.0), "no time step: the game's own value", 0.0);
+    ShakeTakesNewValue(c, 0.01, 0.01);
+    Check(ShakeTakesNewValue(c, 0.0, 0.01), "no time step: the game's own value", 0.0);
+
+    // A 30 frame limit with frames a millisecond early or late: every update is new.
+    {
+        ShakeClock j;
+        int taken = 0;
+        for (int i = 0; i < 3000; ++i) {
+            const double dt = double(f30) + (std::rand() / double(RAND_MAX) - 0.5) * 0.002;
+            taken += ShakeTakesNewValue(j, dt, dt) ? 1 : 0;
+        }
+        Check(taken == 3000, "a 30 limit with jitter: every update is new", taken);
+    }
+
+    // Slow motion: the game's time step shrinks, the frames do not. The jolts stay 30 a second of real time.
+    for (const double fps : {30.0, 60.0}) {
+        for (const double scale : {0.5, 0.25}) {
+            ShakeClock s;
+            const double real = double(float(1.0 / fps));
+            int taken = 0;
+            const int updates = int(10 * fps);
+            for (int i = 0; i < updates; ++i) taken += ShakeTakesNewValue(s, real * scale, real) ? 1 : 0;
+            Check(std::abs(taken - 300) <= 1, "slow motion: 30 changes a real second", taken / 10.0);
+        }
+    }
 
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

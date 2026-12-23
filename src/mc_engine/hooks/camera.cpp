@@ -336,6 +336,8 @@ extern "C" REX_FUNC(rex_sub_82314E58) {
     }
     const uint32_t out = ctx.r3.u32, phases = ctx.r4.u32;
     const double dt = ctx.f3.f64;
+    // dt follows the game's time scale when the camera does; the jolts are counted in the frame's unscaled time (the clock's +0x58).
+    const double real_dt = ReadGuestF32(base, 0x827D7558);
     __imp__rex_sub_82314E58(ctx, base);
     struct Generator {
         uint32_t phases = 0;
@@ -357,7 +359,7 @@ extern "C" REX_FUNC(rex_sub_82314E58) {
     if (g->phases != phases || now - g->last > std::chrono::milliseconds(100)) g->clock = {};
     g->phases = phases;
     g->last = now;
-    if (larecomp::camshake::ShakeTakesNewValue(g->clock, dt))
+    if (larecomp::camshake::ShakeTakesNewValue(g->clock, dt, real_dt))
         std::memcpy(g->value, base + out, sizeof(g->value));
     else
         std::memcpy(base + out, g->value, sizeof(g->value));
