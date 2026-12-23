@@ -10619,7 +10619,7 @@
  },
  "net_lift_big_session_limits": {
   "type": "bool",
-  "default": "false",
+  "default": "true",
   "category": "MCLA/Online",
   "help": "\"Sessions of more than 8 players keep damage, debris, world props, the Traffic option and the \"\n    \"default session settings that MCLA turns off above 8. Applies to the next \"\n    \"session you host or join.\"",
   "traits": [],
