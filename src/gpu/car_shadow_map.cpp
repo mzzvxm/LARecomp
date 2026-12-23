@@ -658,7 +658,8 @@ bool CarShadowMap::OnResolve(const ResolveRecord& record, const ResolveCache::Su
     item.dented = dented;
     item.pipeline = pipeline;
     item.key.mesh = d.mesh_key;
-    item.key.variant = variant;
+    // The key says which shader: a car repaired (or just dented) is drawn again, never kept from the other shape.
+    item.key.variant = dented ? variant | rules::kDamagedVariant : variant;
     item.key.position_offset = d.position_offset;
     rules::ModelToClip(fit, d.model_to_world, item.key.clip);
   }
