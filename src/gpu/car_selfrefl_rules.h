@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "temporal_camera.h"
 #include "temporal_math.h"
 
 namespace mcla::gpu::car_selfrefl {
@@ -22,6 +23,26 @@ enum class Mode : uint8_t { kOff = 0, kOcclusion = 1, kReflection = 2 };
 
 constexpr Mode ModeOfTest(int value) {
   return value <= 0 ? Mode::kOff : (value == 1 ? Mode::kOcclusion : Mode::kReflection);
+}
+
+// Whether the frame being drawn starts a new shot against the history's camera. The history is the frame before's and this frame's
+// camera reaches the anchor only after the paint is drawn, so the paint asks its own vertex constants (c12 to c15, the view inverse,
+// row vectors): on a cut the history would be read from the old shot's place in the picture, a one-frame dark patch on the car.
+// False for constants that are no camera.
+inline bool CutFromHistory(const temporal::Mat4& view_inverse, const temporal::Camera& history) {
+  const auto& m = view_inverse.m;
+  const double length = m[2][0] * m[2][0] + m[2][1] * m[2][1] + m[2][2] * m[2][2];
+  if (!temporal::Finite(view_inverse) || !(length > 0.9 && length < 1.1) || std::fabs(m[3][3] - 1.0) > 1e-3) {
+    return false;
+  }
+  temporal::Camera now = history;  // the lens is not in these constants: unchanged
+  for (int i = 0; i < 3; ++i) {
+    now.position[i] = m[3][i];
+    now.right[i] = m[0][i];
+    now.up[i] = m[1][i];
+    now.forward[i] = -m[2][i];
+  }
+  return temporal::TestCut(now, history, temporal::CutMotion{}).fires;
 }
 
 // The 112 bytes after the SharedConstants of a draw of the paint variant: g_CarReflM0..M3, g_CarReflA, g_CarReflB and

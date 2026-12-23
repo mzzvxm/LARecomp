@@ -3305,7 +3305,8 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
                     sp::chain::LayoutConstants(sp::chain::FeatureBit(sp::kFeatureCarChrome)).windows[0].bytes);
       car_selfrefl::CarSelfReflConstants block = car_selfrefl::OffConstants();
       if (car_refl_) {
-        car_refl_->FillConstants(d.state, UpscalerRunning(), d.ps ? d.ps->key : 0, &block);
+        const bool main_view = d.key.color_count != 0 && temporal::MainColorSamples(ColorEdramKey(d.state, 0)) != 0;
+        car_refl_->FillConstants(d.state, UpscalerRunning(), d.ps ? d.ps->key : 0, &block, main_view ? banks.vs.data() : nullptr);
       }
       if (d.ps && d.ps->key == sp::kCarPaint.key && larecomp::settings::mcla_gpu_specular_occlusion.Get() &&
           d.key.color_count != 0 && temporal::MainColorSamples(ColorEdramKey(d.state, 0)) != 0) {
