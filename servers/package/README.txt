@@ -14,16 +14,16 @@ With only the relay running, players on your server have no Rate My Ride,
 leaderboards or tournament: the game looks for them at your address. To offer
 them, run larecomp_rmr_server as well and open TCP 31002.
 
-A new relay is NOT announced to any server list. Only people you give the
-address to will know about it (see "Settings" to be listed).
+A server of your own does not appear in the game's official server list yet;
+your friends add it by its address (step 3).
 
 WHAT HOSTING SHOWS: friends who join, and anybody who sees the server in a
 list, can see its address. At home, that is your own IP address.
 
 1. Start it
 -----------
-Windows: unpack the zip and double-click larecomp_relay_server.exe. If Windows
-asks, allow it on the network. If the window closes at once, start it from a
+Windows: unpack the whole zip first (do not run it from inside the zip), then
+double-click larecomp_relay_server.exe. If Windows asks, allow it on the network. If the window closes at once, start it from a
 terminal in this folder to read why:  .\larecomp_relay_server.exe
 If "Windows protected your PC" appears: More info, then Run anyway.
 
@@ -69,15 +69,21 @@ text editor. Replace the sample text. Changes apply within a few seconds.
 
   name, description   What players see.
   region, tags        Optional labels.
-  master              The server list to appear on. Empty = not listed. For the
-                      list the game uses, copy the address the launcher shows
-                      under "Server list" on the Servers tab.
-  public_address      The tunnel or forwarded address, if you use one.
-  identity_master_key Nick check: each gamertag only plays from the PC that
-                      owns it. Open http://LIST:31003/identity/v1/pubkey (LIST
-                      is the list's host name) and paste the long code here.
-                      If you are not listed, also set
-                      identity_master = "LIST:31003".
+  master              A server list you run yourself. Empty = not listed.
+  public_address      The exact address friends type, with the port.
+
+Nick check (optional). Without it, anybody can play under any gamertag, yours
+and your friends' included. With it, a gamertag only plays from the PC that
+owns it. To turn it on:
+
+  1. In the launcher, Online page, Servers tab, read the address under
+     "Server list". LIST below is that address without the ":31003".
+  2. Open http://LIST:31003/identity/v1/pubkey in a browser and copy the long
+     code.
+  3. In server.toml put the code in identity_master_key, and set
+     identity_master = "LIST:31003"
+  4. Set public_address to the exact address friends type, or they are refused
+     from outside your network.
 
 Control page (players, kick, ban): on the hosting machine, open
 http://127.0.0.1:31001/?key=KEY with KEY being the text in relay_admin.key.
@@ -87,6 +93,15 @@ this page's port, so never share the key.
 5. Update
 ---------
 Use the server download from the same release as the game your players run.
+When the versions do not match, the server list marks it "Different version"
+and a player who tries to join reads one of these:
+
+  "Your version of LARecomp is too old for this server. Update the game, then
+  try again."                        The player updates their game.
+  "This server hasn't been updated for your version of LARecomp yet. Try
+  another server, or switch to Stable in the launcher."
+                                     You update the server.
+
 Stop the server, copy the new programs over the old ones, start it again. Keep
 your data files:
 

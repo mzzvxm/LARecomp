@@ -4,8 +4,8 @@ name: Server downloads
 # files and SHA256SUMS are left as artifacts of the run.
 #
 # Start by hand with the commit or tag to build and the version text. A push to
-# ci-test/servers/<commit or tag>/<version> does the same; any other ci-test/**
-# branch builds the pushed commit as version 0.0.0-test.
+# ci-test/servers/<commit or tag>/<version> does the same; any other
+# ci-test/servers/** branch builds the pushed commit as version 0.0.0-test.
 on:
   workflow_dispatch:
     inputs:
@@ -18,7 +18,7 @@ on:
         required: true
         type: string
   push:
-    branches: ['ci-test/**']
+    branches: ['ci-test/servers/**']
 
 permissions:
   contents: read
@@ -114,12 +114,15 @@ jobs:
           path: src
           ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
-      # The C++ runtime is linked in, so a clean Windows needs nothing.
+      # The C++ runtime is linked in, so a clean Windows needs nothing. The
+      # image's newest C++ library wants a newer Clang than it installs, so the
+      # build uses the 14.44 toolset (Visual Studio 2022), which the image keeps.
       - name: Build
         shell: cmd
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VS=%%i"
-          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" -vcvars_ver=14.44 || exit /b 1
+          echo VC tools %VCToolsVersion%
           cmake -S src\servers -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_EXE_LINKER_FLAGS=/Brepro "-DLARECOMP_SERVER_VERSION=%VERSION%" || exit /b 1
           cmake --build build --parallel 4 || exit /b 1
       - name: Host tests

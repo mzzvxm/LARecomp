@@ -28,7 +28,7 @@ PROGRAMS = ("larecomp_relay_server", "larecomp_master_server", "larecomp_rmr_ser
 # Ubuntu 22.04 has glibc 2.35, Debian 12 has 2.36.
 GLIBC_LIMIT = (2, 35)
 # Imports that need a redistributable or a toolchain's own runtime.
-BAD_DLL = re.compile(r"(vcruntime|msvcp|msvcr\d|ucrtbase|api-ms-win-crt|concrt|libc\+\+|libstdc\+\+|libgcc|libwinpthread)", re.I)
+BAD_DLL = re.compile(r"(vcruntime|msvcp|msvcr\d|ucrtbase|api-ms-win-crt|concrt|libc\+\+|libstdc\+\+|libgcc|libwinpthread)", re.IGNORECASE)
 # Debian and Ubuntu ship the licence of the linked-in C++ libraries, with the
 # runtime library exception, in one of these.
 GCC_COPYRIGHT = ("/usr/share/doc/gcc-12-base/copyright", "/usr/share/doc/libstdc++6/copyright")
@@ -42,7 +42,7 @@ def run(*command: str) -> str:
 
 
 def check_windows(path: Path, readobj: str) -> str:
-    dlls = re.findall(r"^\s*Name:\s*(\S+\.dll)\s*$", run(readobj, "--coff-imports", str(path)), re.M | re.I)
+    dlls = re.findall(r"^\s*Name:\s*(\S+\.dll)\s*$", run(readobj, "--coff-imports", str(path)), re.MULTILINE | re.IGNORECASE)
     if not dlls:
         sys.exit(f"{path.name}: no imports read")
     bad = [name for name in dlls if BAD_DLL.search(name)]
@@ -103,9 +103,9 @@ def collect(args: argparse.Namespace, commit: str) -> list[tuple[str, bytes, int
         if not found:
             sys.exit("the licence of the GCC runtime libraries was not found (--gcc-copyright)")
         entries.append(("licenses/gcc-runtime-libraries.txt", text(found[0]), 0o644))
-    readobj = None
+    readobj = ""
     if windows:
-        readobj = args.readobj or shutil.which("llvm-readobj")
+        readobj = args.readobj or shutil.which("llvm-readobj") or ""
         if not readobj:
             sys.exit("llvm-readobj was not found (--readobj)")
     for name in PROGRAMS:
@@ -116,7 +116,7 @@ def collect(args: argparse.Namespace, commit: str) -> list[tuple[str, bytes, int
 
 
 def write_zip(out: Path, top: str, entries: list[tuple[str, bytes, int]], when: int) -> None:
-    stamp = dt.datetime.fromtimestamp(when, dt.timezone.utc).timetuple()[:6]
+    stamp = dt.datetime.fromtimestamp(when, dt.UTC).timetuple()[:6]
     with zipfile.ZipFile(out, "w") as archive:
         for name, data, mode in entries:
             info = zipfile.ZipInfo(f"{top}/{name}", stamp)

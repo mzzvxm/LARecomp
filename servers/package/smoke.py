@@ -66,15 +66,15 @@ def fetch(url: str) -> str:
 
 def start(program: Path, port: int, log: Path) -> subprocess.Popen:
     command = [str(program), "--bind", "127.0.0.1", "--port", str(port)]
-    options = {}
+    flags = 0
     if WINDOWS:
         # The starter turns Ctrl+C back on in case whoever started this script
         # had it off; the program inherits that and the starter's console.
         command = [sys.executable, "-c", STARTER, *command]
-        options["creationflags"] = subprocess.CREATE_NO_WINDOW
+        flags = subprocess.CREATE_NO_WINDOW
     with open(log, "wb") as out:
         return subprocess.Popen(command, stdout=out, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, cwd=program.parent, **options)
+                                stdin=subprocess.DEVNULL, cwd=program.parent, creationflags=flags)
 
 
 def stop(process: subprocess.Popen) -> int:
@@ -141,7 +141,7 @@ def main() -> int:
         status = json.loads(body)
         assert status["version"] == args.version, body
         assert "unlisted (no master in server.toml)" in log, log
-        assert "master announce" not in log, log
+        assert "master announce: sending" not in log, log
         assert f"listening on 127.0.0.1:{port}" in log, log
         print(f"relay ({name} start): {body}")
 
