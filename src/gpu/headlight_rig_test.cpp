@@ -10,6 +10,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <vector>
@@ -2162,6 +2164,22 @@ void CheckSoftShadow() {
   CheckNear(hr::SoftShadow(float(E), 9.0f, edge), 0.5, 1e-6, "a receiver on the edge is half lit");
 }
 
+// The colour of a light in the set, and that the rig writes it with this rule: the rig itself needs the renderer, so its one line is read from its source,
+// found next to this file.
+void CheckSetColor() {
+  hr::Tracked t;
+  t.has_color = true;
+  t.color[2] = 1.0f;
+  float set[3];
+  hr::LightColor(t, 0.5f, set);
+  Check(set[2] > 2.0f * set[0] && set[2] > 0.5f * hr::kColor[2], "a blue lamp's light in the set is blue, times the strength");
+  std::string path = __FILE__;
+  path = path.substr(0, path.find_last_of("/\\") + 1) + "headlight_rig.cpp";
+  std::ifstream file(path);
+  const std::string rig((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  Check(rig.find("rules::LightColor(t, scale, h.color);") != std::string::npos && rig.find("h.color[c] =") == std::string::npos, "the rig writes the set's colour with LightColor: " + path);
+}
+
 int main() {
   const hr::LensBoxStamps stamps{7, 11};
   Check(stamps.Matches({7, 11}), "unchanged vertex and index ranges reuse the lens box");
@@ -2193,6 +2211,7 @@ int main() {
     CheckBlock();
     CheckPoints();
     CheckColor();
+    CheckSetColor();
   }
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;

@@ -792,6 +792,18 @@ void LightsChecks() {
   cl::MakePointLights(*car3, 0u, &nothing);
   Check(nothing.empty(), "no family asked, no light");
 
+  // a point's lamp colour reaches the car's lamp (the ray traced headlight reads it there)
+  auto coloured = traffic;
+  for (lp::Point& p : coloured) {
+    p.color[0] = 0.25f;
+    p.color[2] = 1.0f;
+    p.has_color = true;
+  }
+  cl::CarLightsFrame blue;
+  cl::Build(coloured, {}, nullptr, &blue);
+  Check(!blue.cars.empty() && blue.cars[0].lamp_count > 0 && blue.cars[0].lamps[0].has_color && blue.cars[0].lamps[0].color[0] == 0.25f && blue.cars[0].lamps[0].color[2] == 1.0f,
+        "a car's lamp keeps the colour of its point");
+
   // the player's lamps carry the player's flag
   const auto racer_off_and_player = Parse(kRecorded_frame_3603, 0xBF100000u);
   cl::CarLightsFrame g;
