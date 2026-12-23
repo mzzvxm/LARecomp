@@ -16,8 +16,9 @@ namespace larecomp::friends {
 
 enum class Who { kSelf, kFriend, kIncoming, kSent, kRecent, kBlocked, kUnknown };
 
-inline Who FindByNumber(const View& view, uint64_t xuid, const Person*& out) {
-    if (xuid == view.self.xuid) {
+// `own_ride_key` is the number the player's own Rate My Ride records carry, 0 while there is none.
+inline Who FindByNumber(const View& view, uint64_t xuid, uint64_t own_ride_key, const Person*& out) {
+    if (xuid == view.self.xuid || (own_ride_key && xuid == own_ride_key)) {
         out = &view.self;
         return Who::kSelf;
     }
