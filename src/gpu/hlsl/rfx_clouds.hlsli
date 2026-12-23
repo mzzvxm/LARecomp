@@ -825,7 +825,7 @@ static uint g_l1_profile_count;
 bool rfx_l1_active()
 {
     return g_textures[BindlessTexture2DIndex(CloudU4(kO_noise_slots0).z)].Load(int3(6, 64, 0)).a > 0.0f
-        && dot(g_textures[BindlessTexture2DIndex(CloudU4(kO_noise_slots1).y)].Load(int3(0, 0, 0)), 1.0f) > 0.0f;
+        && dot(g_textures_3d[BindlessTexture3DIndex(CloudU4(kO_noise_slots1).y)].Load(int4(0, 0, 0, 0)), 1.0f) > 0.0f;
 }
 
 int rfx_l1_column(float type)

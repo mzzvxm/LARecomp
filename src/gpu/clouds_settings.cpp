@@ -31,6 +31,28 @@ DebugView ParseDebugView(const std::string& raw) {
   return DebugView::kOff;
 }
 
+#define DEFINE_WEATHER_SETTINGS(tag, label, l0cmin, l0cmax, l0alt, l0thk, l0ext, l1cmin, l1cmax, l1alt, l1thk, l1ext, wnd, evo, sat, air) \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_l0_cov_min, l0cmin, label " preset: L0 cumulus coverage min (0.0 to 1.0). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_l0_cov_max, l0cmax, label " preset: L0 cumulus coverage max (0.0 to 1.0). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_l0_alt, l0alt, label " preset: L0 cumulus base altitude in m (100 to 6000). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_l0_thickness, l0thk, label " preset: L0 cumulus thickness in m (100 to 6000). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_l0_ext, l0ext, label " preset: L0 cumulus light extinction (0.1 to 20.0). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_l0_stratus, 0.0, label " preset: L0 cumulus-to-stratus blend (0.0 to 1.0). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_l1_cov_min, l1cmin, label " preset: L1 altocumulus coverage min (0.0 to 1.0). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_l1_cov_max, l1cmax, label " preset: L1 altocumulus coverage max (0.0 to 1.0). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_l1_alt, l1alt, label " preset: L1 altocumulus base altitude in m (100 to 6000). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_l1_thickness, l1thk, label " preset: L1 altocumulus thickness in m (100 to 6000). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_l1_ext, l1ext, label " preset: L1 altocumulus light extinction (0.1 to 20.0). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_sun, 1.0, label " preset: direct sun power multiplier (0.0 to 3.0). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_sky, 1.0, label " preset: sky inscatter multiplier (0.0 to 3.0). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_amb, 1.0, label " preset: ambient scatter multiplier (0.0 to 3.0). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_lum, 1.0, label " preset: luminescence brightness multiplier (0.0 to 3.0). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_wind, wnd, label " preset: wind drift speed (0 to 500). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_evo, evo, label " preset: cloud billow evolution speed (0.0 to 3.0). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_sat, sat, label " preset: ambient color saturation (0.0 to 3.0). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_aerial, air, label " preset: aerial perspective strength (0.0 to 5.0). Live."); \
+  REX_SETTING(rex::f64, mcla_gpu_clouds_w_##tag##_height, 0.0, label " preset: global base height offset in m (-2000 to 4000). Live.");
+
 class CloudSettingsOwner final : public rex::SettingOwner {
  public:
   CloudSettingsOwner() : SettingOwner("larecomp") { larecomp::settings::RegisterExtraOwner(*this); }
@@ -79,7 +101,17 @@ class CloudSettingsOwner final : public rex::SettingOwner {
 
   REX_SETTING(std::string, mcla_gpu_clouds_debug_view, "off",
               "Diagnostic view for volumetric clouds: off, march, hist, transmittance, pano. Live.");
+
+  // Per-weather presets initialized to exact RealityFX RDR1 defaults
+  DEFINE_WEATHER_SETTINGS(clear,    "Clear",    0.0,   0.0,  950.0,  750.0,  8.6, 0.30,  0.15,  500.0, 1200.0, 10.0, 85.0, 0.55, 1.15, 3.0)
+  DEFINE_WEATHER_SETTINGS(fair,     "Fair",     0.30,  0.25, 650.0,  700.0, 10.0, 0.0,   0.0,  1800.0, 1300.0,  3.0, 85.0, 0.55, 1.00, 3.0)
+  DEFINE_WEATHER_SETTINGS(cloudy,   "Cloudy",   0.0,   0.0,  800.0, 1100.0,  6.0, 0.50,  0.30,  400.0, 1700.0,  8.0, 85.0, 0.55, 2.00, 3.0)
+  DEFINE_WEATHER_SETTINGS(rainy,    "Rainy",    0.0,   0.0,  550.0, 1050.0,  6.0, 0.855, 0.555, 400.0, 1300.0, 10.0, 85.0, 0.85, 2.00, 1.0)
+  DEFINE_WEATHER_SETTINGS(stormy,   "Stormy",   0.0,   0.0,  500.0, 1100.0,  6.0, 0.89,  0.51,  600.0, 1800.0, 10.0, 85.0, 0.85, 2.00, 3.0)
+  DEFINE_WEATHER_SETTINGS(overcast, "Overcast", 0.30,  0.42, 700.0, 1000.0, 10.0, 0.0,   0.0,  1650.0, 1300.0,  8.0, 85.0, 0.55, 2.00, 3.0)
 };
+
+#undef DEFINE_WEATHER_SETTINGS
 
 CloudSettingsOwner& Owner() {
   static CloudSettingsOwner* owner = new CloudSettingsOwner();
@@ -120,15 +152,52 @@ SettingsSnapshot ReadSettings() {
   s.march_steps = (raw_steps <= 0) ? 0 : std::clamp(raw_steps, 16, 96);
 
   s.debug_view = ParseDebugView(o.mcla_gpu_clouds_debug_view.Get());
+
+#define READ_WEATHER_SETTINGS(idx, tag) \
+  do { \
+    auto& p = s.presets[idx]; \
+    p.l0_cov_min = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_l0_cov_min.Get()), 0.0f, 1.0f); \
+    p.l0_cov_max = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_l0_cov_max.Get()), 0.0f, 1.0f); \
+    p.l0_alt = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_l0_alt.Get()), 100.0f, 6000.0f); \
+    p.l0_thickness = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_l0_thickness.Get()), 100.0f, 6000.0f); \
+    p.l0_ext = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_l0_ext.Get()), 0.1f, 20.0f); \
+    p.l0_stratus = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_l0_stratus.Get()), 0.0f, 1.0f); \
+    p.l1_cov_min = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_l1_cov_min.Get()), 0.0f, 1.0f); \
+    p.l1_cov_max = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_l1_cov_max.Get()), 0.0f, 1.0f); \
+    p.l1_alt = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_l1_alt.Get()), 100.0f, 6000.0f); \
+    p.l1_thickness = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_l1_thickness.Get()), 100.0f, 6000.0f); \
+    p.l1_ext = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_l1_ext.Get()), 0.1f, 20.0f); \
+    p.sun_mul = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_sun.Get()), 0.0f, 3.0f); \
+    p.sky_mul = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_sky.Get()), 0.0f, 3.0f); \
+    p.amb_mul = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_amb.Get()), 0.0f, 3.0f); \
+    p.lum_mul = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_lum.Get()), 0.0f, 3.0f); \
+    p.wind_speed = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_wind.Get()), 0.0f, 500.0f); \
+    p.wind_evo = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_evo.Get()), 0.0f, 3.0f); \
+    p.saturation = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_sat.Get()), 0.0f, 3.0f); \
+    p.aerial_perspective = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_aerial.Get()), 0.0f, 5.0f); \
+    p.height_offset = std::clamp(static_cast<float>(o.mcla_gpu_clouds_w_##tag##_height.Get()), -2000.0f, 4000.0f); \
+  } while (0)
+
+  READ_WEATHER_SETTINGS(0, clear);
+  READ_WEATHER_SETTINGS(1, fair);
+  READ_WEATHER_SETTINGS(2, cloudy);
+  READ_WEATHER_SETTINGS(3, rainy);
+  READ_WEATHER_SETTINGS(4, stormy);
+  READ_WEATHER_SETTINGS(5, overcast);
+
+#undef READ_WEATHER_SETTINGS
   return s;
 }
 
 float EffectiveNative2dOpacity() {
-  const SettingsSnapshot s = ReadSettings();
-  if (s.quality == Quality::kOff || !s.hide_vanilla_2d) {
+  const CloudSettingsOwner& o = Owner();
+  if (ParseQuality(o.mcla_gpu_clouds.Get()) == Quality::kOff) {
     return 1.0f;
   }
-  return s.native_2d_opacity;
+  if (!o.mcla_gpu_clouds_hide_vanilla.Get()) {
+    return 1.0f;
+  }
+  return std::clamp(static_cast<float>(o.mcla_gpu_clouds_native_2d_opacity.Get()), 0.0f, 1.0f);
 }
 
 }  // namespace mcla::gpu::clouds
