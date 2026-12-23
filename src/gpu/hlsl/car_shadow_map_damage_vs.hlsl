@@ -7,6 +7,8 @@
 // The push block, 116 bytes (within the 128 both APIs promise): the clip matrix and the rest matrix by columns (clip w is 1,
 // the view being orthographic), the centre (w: the depth) and the two bindless slots.
 
+#include "bindless_slots.hlsli"
+
 struct DamagedShadowPush {
   float4 clip[3];
   float4 rest[3];
@@ -32,7 +34,7 @@ float4 main(VsInput input) : SV_Position {
   const float4 p = float4(position, 1.0f);
   const float3 rest = float3(dot(p, g_push.rest[0]), dot(p, g_push.rest[1]), dot(p, g_push.rest[2]));
   const float2 uv = rest.xz * rsqrt(max(dot(rest, rest), 1e-20f)) * 0.5f + 0.5f;
-  const float2 dent = g_textures[g_push.slots & 0xFFFFu].SampleLevel(g_samplers[g_push.slots >> 16], uv, 0.0f).xy;
+  const float2 dent = g_textures[BindlessTexture2DIndex(g_push.slots & 0xFFFFu)].SampleLevel(g_samplers[BindlessSamplerIndex(g_push.slots >> 16)], uv, 0.0f).xy;
   const float3 inward = g_push.centre.xyz - rest;
   position += inward * rsqrt(max(dot(inward, inward), 1e-20f)) * (dent.x * dent.y * g_push.centre.w);
   // The same operations in the same order as car_shadow_map_vs.hlsl, so a part whose texture holds no dent lands on the same
