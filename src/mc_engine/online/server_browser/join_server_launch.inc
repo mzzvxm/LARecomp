@@ -12,14 +12,16 @@ void LarecompApp::ApplyJoinServerLaunch(rex::SettingsRegistry& settings) {
   const js::ParseResult parsed = js::Parse(*value);
   if (!parsed.ok) return;
   const larecomp::online_version::PreflightResult refusal = larecomp::online_version::Preflight(
-      [&] { return larecomp::relay_info::CachedQueryRange(parsed.target.host, parsed.target.port, 400); });
+      [&] {
+        return larecomp::relay_info::CachedQueryRange(larecomp::server_alias::DialHost(parsed.target.host), parsed.target.port, 400);
+      });
   if (refusal) {
     cli_notes_.push_back(refusal.message);
     return;
   }
-  const std::string address = plan.server;
+  const std::string address = larecomp::server_alias::DialAddress(plan.server);
   // The same two settings typed on the command line lose to it: the join has to go where the argument says.
-  if (const auto typed = cli::LastValueOf(cli_options_, "mcla_online_server"); typed && *typed != address) {
+  if (const auto typed = cli::LastValueOf(cli_options_, "mcla_online_server"); typed && larecomp::server_alias::DialAddress(*typed) != address) {
     cli_notes_.push_back("--mcla_online_server=" + *typed + " is overridden by --join_server (" + address + ")");
   }
   if (const auto typed = cli::LastValueOf(cli_options_, "mcla_online_enable"); typed && *typed != "true") {

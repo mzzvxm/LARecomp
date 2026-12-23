@@ -14,6 +14,7 @@
 
 #include "online_common.h"
 #include "system_link.h"
+#include "server_alias.h"
 #include "session_address.h"
 #include "room_leader.h"
 
@@ -640,11 +641,11 @@ void JudgeRelay() {
     }
     if (OnlineLive()) {
         std::vector<larecomp::profiles::ConfigEdit> edits;
-        edits.push_back({kServerCvar, larecomp::profiles::QuoteTomlString(next)});
+        edits.push_back({kServerCvar, larecomp::profiles::QuoteTomlString(larecomp::server_alias::ShownAddress(next))});
         edits.push_back({kOnlineCvar, "true"});
         if (!larecomp::profiles::EditConfig(rex::platform::GetExecutableFolder() / "larecomp.toml", edits))
             LARECOMP_APP_WARN("[online] could not write the new server to larecomp.toml");
-        LARECOMP_APP_INFO("[online] now on {}", next);
+        LARECOMP_APP_INFO("[online] now on {}", larecomp::server_alias::ShownAddress(next));
         return;
     }
     LARECOMP_APP_WARN("[online] {} did not answer; back to {}", next, previous);

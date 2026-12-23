@@ -18,6 +18,7 @@
 #include "../identity/identity_rename.h"
 #include "../rate_my_ride/rmr_net.h"
 #include "../../../profile/larecomp_profile_store.h"
+#include "../server_alias.h"
 
 namespace larecomp::online_tool {
 namespace {
@@ -381,6 +382,7 @@ MasterWord MasterError(const std::string& status, const net::Fields& reply, cons
 bool ParseServer(const std::string& in, std::string& host, uint16_t& port) {
     port = 31000;
     rmr::net::SplitHostPort(in, host, port);
+    host = larecomp::server_alias::ShownHost(host);
     return !host.empty() && host.size() <= 253;
 }
 
