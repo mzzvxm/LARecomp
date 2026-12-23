@@ -361,7 +361,9 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
   const float3 body_base = cloud_col * lerp(1.15f, 1.0f, twilight);
   const float3 body_amb  = body_base * lerp(0.35f, 1.15f, saturate(amb_scatter_k * 0.65f))
                          + body_base * max(amb_scatter_k - 1.0f, 0.0f) * 0.35f;
-  const float3 sky_fill  = sky_ambient * sky_inscatter_k * lerp(1.35f, 1.0f, twilight);
+  // Blend twilight warmth into sky ambient fill so thin wispy sunset edges dissolve into the
+  // warm horizon glow instead of leaving a darker grey-brown outline against the sunset sky.
+  const float3 sky_fill  = (sky_ambient + sunset_col * (0.30f * grazing * sun_up)) * sky_inscatter_k * lerp(1.35f, 1.0f, twilight);
   const float sky_mix    = lerp(0.55f, 0.35f, twilight);
   const float3 ambient_col = lerp(body_amb, sky_fill, sky_mix);
   const float shadow_att = min(shadow * lerp(0.68f, 0.38f, saturate(amb_scatter_k * 0.5f)), 0.75f);
@@ -387,7 +389,9 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
   float3 body = ambient_col * max(1.0f - shadow_att, 0.22f);
   const float3 rim_col = lerp(moon_tint * 0.22f, sun_key_tint * max(sun_col_luma, 0.35f) * sun_exposure, twilight);
 
-  const float density_w = opacity * sqrt(opacity);
+  // Final output is already premultiplied by opacity; avoid opacity^2.5 edge collapse that
+  // would leave thin sunset/twilight rims darker than the warm sky behind them.
+  const float density_w = lerp(0.55f, 1.0f, sqrt(opacity));
   const float sunset_scatter = exp(-(1.0f - sun_cos) * 4.0f) * 0.55f * grazing;
   const float sunset_direct = (0.30f + 0.25f * sun_cos) * (0.35f + 0.65f * sun_vis);
   const float under_mask = (1.0f - smoothstep(0.0f, 0.70f, top)) * grazing;
