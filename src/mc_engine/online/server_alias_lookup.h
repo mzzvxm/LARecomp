@@ -13,6 +13,10 @@
 #endif
 
 #include <chrono>
+#if defined(LARECOMP_TEST_BUILD)
+#include <cstdio>
+#include <cstdlib>
+#endif
 #include <string>
 #include <vector>
 
@@ -49,6 +53,22 @@ inline std::vector<std::string> SystemLookup(const std::string& name) {
 inline constexpr std::chrono::milliseconds kLookupLimit{1000};
 
 // The host to open a connection to. The request keeps the name wherever it carries the host inside it.
-inline std::string ConnectHost(const std::string& host) { return ConnectHost(host, SystemLookup, kLookupLimit); }
+inline std::string ConnectHost(const std::string& host) {
+#if defined(LARECOMP_TEST_BUILD)
+    // No test build reaches the official server: a test that gets here has not put its own in its place.
+    if (detail::SameText(host, kName) || host == kBuiltInAddress) {
+        std::fprintf(stderr, "a test tried to connect to the official server (%s)\n", host.c_str());
+        std::abort();
+    }
+#endif
+    const std::string to = ConnectHost(host, SystemLookup, kLookupLimit);
+#if defined(LARECOMP_TEST_BUILD)
+    if (detail::SameText(to, kName) || to == kBuiltInAddress) {
+        std::fprintf(stderr, "a test tried to connect to the official server (%s)\n", to.c_str());
+        std::abort();
+    }
+#endif
+    return to;
+}
 
 }  // namespace larecomp::server_alias
