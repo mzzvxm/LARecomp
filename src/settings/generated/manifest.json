@@ -1760,6 +1760,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_city_rt_films": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"Debug: traces the city's sun shadows in the game's films too. Off (the default), a film is lit by the game's own sun shadows, as its people are meant to be. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_city_rt_check": {
   "type": "bool",
   "default": "false",

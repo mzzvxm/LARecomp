@@ -129,6 +129,16 @@ double MeanVisibility(V3 point, V3 normal, V3 to_sun, float sun_tan, uint32_t ra
   return sum / double(samples);
 }
 
+void TestSunTraced() {
+  // Play: the pass runs. A film: the game's own sun shadows stand, unless the comparison setting asks for the trace.
+  CHECK(SunTraced(true, true, false, false, false));
+  CHECK(!SunTraced(true, true, false, true, false));
+  CHECK(SunTraced(true, true, false, true, true));
+  CHECK(!SunTraced(false, true, false, false, true));  // the setting is off
+  CHECK(!SunTraced(true, false, false, false, true));  // nothing would read it
+  CHECK(!SunTraced(true, true, true, false, true));    // indoors
+}
+
 void TestNumbers() {
   CHECK(std::fabs(kSunRadiusTan - std::tan(0.2666 * 3.14159265358979 / 180.0)) < 2e-6);
   CHECK(kDefaultSunScale >= kMinSunScale && kDefaultSunScale <= kMaxSunScale);
@@ -844,6 +854,7 @@ int main(int argc, char** argv) {
     FillSampleShift(none, render, 960, 1080, x, y);
     CHECK(x == 0.0f && y == 0.0f);
   }
+  TestSunTraced();
   TestNumbers();
   CHECK(CoverageFadeStart(200.0f) == 150.0f && CoverageFadeStart(170.0f) == 150.0f &&
         CoverageFadeStart(160.0f) == 140.0f && CoverageFadeStart(20.0f) == 10.0f);
