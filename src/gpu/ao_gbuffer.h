@@ -249,13 +249,22 @@ inline Pick PickViewNormal(gb::Vec2 rt1, gb::Vec3 pc, const Rows& rows) {
 // Whether a pick is the surface the depth is of (the twin of AoGbAgrees): a NaN disagrees.
 inline bool NormalsAgree(gb::Vec3 gb_normal, gb::Vec3 depth_normal, float agree_cos = kAgreeCos) { return gb::Dot(gb_normal, depth_normal) >= agree_cos; }
 
+// A character's blend band and the plane's share (the twins of kAoGbSkinBelow, kAoGbSkinBlend and AoGbPlaneWeight).
+inline constexpr float kSkinBelow = 0.35f;
+inline constexpr float kSkinBlend = 0.2f;
+inline float PlaneWeight(float cosine, float agree_cos, bool skin) {
+  if (!skin) return cosine >= agree_cos ? 1.0f : 0.0f;
+  const float share = (cosine - (agree_cos - kSkinBelow)) * (1.0f / kSkinBlend);
+  return share > 0.0f ? std::min(share, 1.0f) : 0.0f;
+}
+
 // Whether the pixel is on the edge of the normal image, where the depth's normal is the placeholder (the twin of AoGbOnBorder).
 inline bool OnBorder(int x, int y, int width, int height) { return x <= 0 || y <= 0 || x >= width - 1 || y >= height - 1; }
 
 // The normal the normal pass (hlsl/ao_normal_ps.hlsl) gives a pixel, the twin of AoGbChooseNormal: (0, 0, -1) for the sky; else RT1's where the texel has a normal that faces the camera
 // and agrees with `depth_normal` (not asked on the image's edge, `border`), else the depth's. `from_plane` (optional) says whether it is the plane's.
 inline gb::Vec3 ChooseViewNormal(gb::Vec2 rt1, gb::Vec3 pc, const Rows& rows, gb::Vec3 depth_normal, bool* from_plane = nullptr, bool sky = false, bool border = false,
-                                 float agree_cos = kAgreeCos) {
+                                 float agree_cos = kAgreeCos, bool skin = false) {
   if (sky) {
     if (from_plane) {
       *from_plane = false;
@@ -263,11 +272,13 @@ inline gb::Vec3 ChooseViewNormal(gb::Vec2 rt1, gb::Vec3 pc, const Rows& rows, gb
     return {0.0f, 0.0f, -1.0f};
   }
   const Pick pick = PickViewNormal(rt1, pc, rows);
-  const bool take = pick.taken && (border || NormalsAgree(pick.normal, depth_normal, agree_cos));
+  const float share = !pick.taken ? 0.0f : border ? 1.0f : PlaneWeight(gb::Dot(pick.normal, depth_normal), agree_cos, skin);
   if (from_plane) {
-    *from_plane = take;
+    *from_plane = share >= 1.0f;
   }
-  return take ? pick.normal : depth_normal;
+  if (share >= 1.0f) return pick.normal;
+  if (!(share > 0.0f)) return depth_normal;
+  return gb::Normalize(depth_normal + (pick.normal - depth_normal) * share);
 }
 
 // ---------------------------------------------------------------------------
