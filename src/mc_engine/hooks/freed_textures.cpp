@@ -73,7 +73,7 @@ extern "C" REX_FUNC(rex_sub_82189CE0) {
     uint32_t destroy = 0;
     {
         const std::lock_guard lock(g_mutex);
-        g_registry.Bound(slot, texture);
+        g_registry.Bound(mem, slot, texture);
         if (const uint32_t old = mem.Read(slot)) {
             ctx.r3.u64 = old + 8;
             __imp__rex_sub_821CE100(ctx, base);
