@@ -3305,7 +3305,10 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
                     sp::chain::LayoutConstants(sp::chain::FeatureBit(sp::kFeatureCarChrome)).windows[0].bytes);
       car_selfrefl::CarSelfReflConstants block = car_selfrefl::OffConstants();
       if (car_refl_) {
-        const bool main_view = d.key.color_count != 0 && temporal::MainColorSamples(ColorEdramKey(d.state, 0)) != 0;
+        // The mirror draws the cars into the main colour target with a camera that looks backwards: not the main view.
+        const bool main_view = d.key.color_count != 0 && temporal::MainColorSamples(ColorEdramKey(d.state, 0)) != 0 &&
+                               !(mirror_view_ && mirror_view_->redirecting()) &&
+                               !gbuffer::IsSubViewport(uint32_t(std::abs(d.state.viewport[0]) * 2.0f), d.state.surface_pitch);
         car_refl_->FillConstants(d.state, UpscalerRunning(), d.ps ? d.ps->key : 0, &block, main_view ? banks.vs.data() : nullptr);
       }
       if (d.ps && d.ps->key == sp::kCarPaint.key && larecomp::settings::mcla_gpu_specular_occlusion.Get() &&

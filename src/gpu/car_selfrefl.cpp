@@ -815,6 +815,9 @@ void CarSelfRefl::FillConstants(const XenosState& state, bool upscaler_running, 
   // A cut: the history is the old shot's. The game's own paint for this frame; the anchor makes the new shot's history valid.
   if (main_view_vs_bank && car_selfrefl::CutFromHistory(car_dump::BankMatrix(main_view_vs_bank, car_frame_rules::kViewInverseRegister), history_camera_)) {
     history_valid_ = false;
+    if (++cut_drops_ <= 8) {
+      REXLOG_INFO("{} a camera cut: the history of frame {} is not used by the paint of frame {} (drop {} since the start)", kPrefix, history_frame_, frame_, cut_drops_);
+    }
     return;
   }
   // The vehicle this draw belongs to: the ID its stencil write names (4 ID + {0, 1}).
@@ -943,11 +946,11 @@ void CarSelfRefl::Census() {
   // not on the screen (the title and the loading frames), and in a run's first lines that is all there is.
   REXLOG_INFO("{} frame {}: {} view, mode {}, history {}; paint draws in the last {} frames: {}, {} with a history ({} of "
               "them in the pause view's worlds); since the start: {} triggers ({} history passes, {} of them from the shared colour, {} with no paint draw in "
-              "the frame, {} without the previous frame's camera, {} lens changes, {} in a world with no effect), {} paint draws, {} with a history ({} with "
+              "the frame, {} without the previous frame's camera, {} lens changes, {} in a world with no effect, {} histories dropped at a camera cut), {} paint draws, {} with a history ({} with "
               "the vehicle's motion, {} without a stencil ID, {} with the ray traced image); traffic paint draws since the start: {} with a stencil ID, {} without ({}); {:.1f} MiB{}",
               kPrefix, frame_, pause_view_ ? "pause/map" : "play", ModeName(mode_), history_valid_ ? "valid" : "none",
               kCensusFrames, paint_draws_ - census_paint_, paint_with_history_ - census_with_history_,
-              paint_pause_ - census_pause_, triggers_, passes_run_, passes_shared_, skipped_no_car_, no_camera_, lens_changed_, world_skipped_,
+              paint_pause_ - census_pause_, triggers_, passes_run_, passes_shared_, skipped_no_car_, no_camera_, lens_changed_, world_skipped_, cut_drops_,
               paint_draws_, paint_with_history_, paint_motion_, paint_no_id_, paint_with_rt_, traffic_with_id_, traffic_no_id_,
               car_rt_instances::NoStencilNote(traffic_with_id_, traffic_no_id_), double(HeldBytes()) / (1024.0 * 1024.0),
               rt_ ? rt_->CensusText() : std::string());
