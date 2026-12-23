@@ -483,6 +483,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     ao_.SetScreenShared(&screen_);  // ... and hand their depth chain to the shared screen products (ao.h, screen_shared.h)
     car_refl_.SetScreenShared(&screen_);  // ... and the car self-reflection reads the frames' cameras and the colour capture from them (car_selfrefl.h)
     scene_.SetSunShafts(&shafts_);
+    shafts_.SetClouds(&clouds_);
     scene_.SetClouds(&clouds_);
     scene_.SetVolumetrics(&volumetrics_);
     scene_.SetGBuffer(&gbuffer_);
