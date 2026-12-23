@@ -632,7 +632,7 @@ help = "Mirror the vertical axis."
 help = "How long the view waits after your last turn before it swings back behind the car. INSTANT starts right away."
 
 [rows.PM_RxFlRate]
-help = "How quickly the view eases back once the delay is up, as a fraction of the remaining angle per second."
+help = "How fast the view swings back behind the car once the delay is up. Higher is faster."
 
 [rows.PM_RxGpuCarAoRt]
 help = "Adds traced creases and short sun shadows around cars."
