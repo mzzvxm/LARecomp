@@ -377,6 +377,13 @@ void TestSwing() {
     }
 }
 
+void TestOrbitTurnUnits() {
+    CHECK(std::fabs(OrbitTurnUnits(3.14159265f, -180.0f, 180.0f) - 180.0f) < 0.001f);
+    CHECK(std::fabs(OrbitTurnUnits(-0.68f, -3.14159265f, 3.14159265f) + 0.68f) < 0.0001f);
+    CHECK(OrbitTurnUnits(1.0f, 0.0f, 0.0f) == 0.0f);
+    CHECK(OrbitTurnUnits(1.0f, 5.0f, -5.0f) == 0.0f);
+}
+
 void TestTakeOverAndDevice() {
     LookParams p = Chase();
     LookState s;
@@ -1065,6 +1072,7 @@ int main() {
     TestDecide();
     TestMenuDrag();
     TestDragTurn();
+    TestOrbitTurnUnits();
     TestGate();
     TestSteerRamp();
     TestSteerAxis();
