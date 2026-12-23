@@ -59,7 +59,8 @@ bool MenuMouseGarageCamera() { return false; }
 bool MenuMouseCaptureFocus(bool focused) { return focused || (settings::input_test_camera_focus.value && menu); }
 namespace pointer { enum class Owner { kMouseLook }; void Want(Owner, rex::PointerMode value) { ++wants; mode = value; } }
 }
-bool CutscenePlaying() { return false; }
+bool cutscene = false;
+bool CutscenePlaying() { return cutscene; }
 bool MapMouseWantsPointer() { return false; }
 bool OverlayWantsMouse() { return false; }
 bool Engaged() { return true; }
@@ -69,7 +70,9 @@ bool Fresh(Client, int64_t) { return false; }
 int64_t NowMs() { static int64_t now = 1000; return now += 16; }
 DeltaSum g_capture_motion;
 DeltaSum g_virtual_look_motion;
+DeltaSum g_turn_motion;
 std::atomic<bool> g_virtual_look{false};
+std::atomic<bool> g_keep_view{false};
 bool g_capture_listening = false, g_logged_want = false, g_logged_cutscene = false;
 Why g_logged_why = Why::Off;
 int g_mode_lines = 0; constexpr int kMaxModeLines = 400;
@@ -87,6 +90,10 @@ int main() {
     registered(move);
     Tick();
     if (!g_drag_on || !g_drag_axes || g_locked || wants) return 2;
+    float turn_x = 0, turn_y = 0;
+    g_turn_motion.Take(turn_x, turn_y);  // the drag's counts, for the cameras that turn by distance
+    if (turn_x != 30 || turn_y != 0) return 6;
+    if (!g_keep_view) return 7;  // a parked view stays for the keyboard and mouse
     ui.focused = true;
     Tick();
     if (!g_locked || mode != rex::PointerMode::kLocked || wants != 1) return 3;
@@ -96,6 +103,9 @@ int main() {
     menu = false; dragging = true; driving = true;
     Tick();
     if (g_drag_on || g_locked) return 5;
+    cutscene = true;
+    Tick();
+    if (g_keep_view) return 8;  // and not through a cutscene
     return 0;
 }
 '''
