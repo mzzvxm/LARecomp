@@ -52,6 +52,7 @@
 #include "car_mesh_read.h"
 #include "car_model_walk.h"
 #include "car_rt_instances_rules.h"
+#include "car_shadow_map_rules.h"
 #include "constants.h"
 #include "geometry.h"
 #include "input_layout.h"
@@ -109,6 +110,9 @@ struct Draw {
   // vertex and index views (byte-swapped host copies), the host topology (strips and fans already converted where the host
   // needs it), counts and base vertex. Valid until the frame's command lists are submitted.
   DrawGeometry geometry;
+  // The dent the draw's own vertex shader applied, for a map that draws it again (car_shadow_map_rules.h "the dents"). From this
+  // draw's constants and bindings; valid false: not dented, or not known.
+  car_shadow_map::Damage damage;
   uint32_t position_slot = 0;    // the vertex view in `geometry` that holds POSITION
   uint32_t position_offset = 0;  // bytes into a vertex of that view
   uint32_t position_stride = 0;  // bytes

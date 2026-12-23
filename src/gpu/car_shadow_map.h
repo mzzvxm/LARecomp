@@ -154,6 +154,7 @@ class CarShadowMap {
     const car_frame::Draw* draw = nullptr;
     plume::RenderPipeline* pipeline = nullptr;
     car_shadow_map::PartKey key;
+    bool dented = false;  // drawn with the dented vertex shader
   };
 
   // The keys below the depth variants' (VariantKey is at least 256: a stride of 1 byte and over): 0 the matrix texture's pass, 16 + n
@@ -219,6 +220,9 @@ class CarShadowMap {
   const AmbientOcclusion* ao_ = nullptr;
   std::unique_ptr<plume::RenderPipelineLayout> layout_;  // no sets: a push block of 64 bytes (vertex), an input layout
   std::unique_ptr<plume::RenderShader> vertex_shader_;
+  std::unique_ptr<plume::RenderPipelineLayout> damaged_layout_;  // the heap's textures and samplers, DamagedPush
+  std::unique_ptr<plume::RenderShader> damaged_shader_;
+  bool dented_logged_ = false;
   std::unique_ptr<plume::RenderShader> matrix_shader_;
   std::unique_ptr<plume::RenderShader> view_shader_;
   bool ready_ = false;
