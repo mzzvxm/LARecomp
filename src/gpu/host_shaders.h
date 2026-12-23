@@ -509,6 +509,9 @@ inline HostShaderBlob VolumetricsApplyShader(bool multisampled, bool shafts) {
 
 // Volumetric clouds (clouds.h, hlsl/clouds_*).
 inline HostShaderBlob CloudsMarchShader() { return MCLA_GPU_HOST_SHADER_BLOB(clouds_march_cs); }
+inline HostShaderBlob CloudsCoverShader(bool multisampled) {
+  return multisampled ? MCLA_GPU_HOST_SHADER_BLOB(clouds_cover_ms_cs) : MCLA_GPU_HOST_SHADER_BLOB(clouds_cover_cs);
+}
 inline HostShaderBlob CloudsResolveShader() { return MCLA_GPU_HOST_SHADER_BLOB(clouds_resolve_cs); }
 inline HostShaderBlob CloudsPanoShader() { return MCLA_GPU_HOST_SHADER_BLOB(clouds_pano_cs); }
 inline HostShaderBlob CloudsCompositeShader(bool multisampled) {

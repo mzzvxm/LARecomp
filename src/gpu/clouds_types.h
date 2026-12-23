@@ -48,6 +48,8 @@ struct alignas(16) CloudGpuConstants {
   float pbr_sky1[4];                         // 912: x=rayleigh, y=ozone, z=multiscatter, w=sun_glow
   float pbr_sky2[4];                         // 928: x=unused, y=steps, z=debug_view, w=sky_lut_slot (as float bits)
   float pbr_sky3[4];                         // 944: x=exposure, y=blue_depth, z=unused, w=unused
+  float cover_lin[4];                        // 960: the projection's depth rows (P22, P23, P32, P33)
+  float cover_view[4];                       // 976: x=tan_half_fov_x, y=tan_half_fov_y, z=nearest cloud distance, w=unused
 };
 
 static_assert(offsetof(CloudGpuConstants, cam_pos) == 0);
@@ -78,6 +80,8 @@ static_assert(offsetof(CloudGpuConstants, pbr_sky0) == 896);
 static_assert(offsetof(CloudGpuConstants, pbr_sky1) == 912);
 static_assert(offsetof(CloudGpuConstants, pbr_sky2) == 928);
 static_assert(offsetof(CloudGpuConstants, pbr_sky3) == 944);
-static_assert(sizeof(CloudGpuConstants) == 960);
+static_assert(offsetof(CloudGpuConstants, cover_lin) == 960);
+static_assert(offsetof(CloudGpuConstants, cover_view) == 976);
+static_assert(sizeof(CloudGpuConstants) == 992);
 
 }  // namespace mcla::gpu::clouds

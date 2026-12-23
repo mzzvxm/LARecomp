@@ -3,11 +3,21 @@
 // mean cloud distance + opacity to g_out1 (RG16F).
 
 #include "clouds_common.hlsli"
+#include "clouds_cover.hlsli"
+#define CLOUD_MASK(q) g_textures[BindlessTexture2DIndex(g_push.dim_slots.z)].Load(int3(q, 0)).x
+#include "clouds_keep.hlsli"
 
 [numthreads(8, 8, 1)]
 void main(uint3 tid : SV_DispatchThreadID) {
   const uint2 dim = g_push.dim_slots.xy;
   if (tid.x >= dim.x || tid.y >= dim.y) {
+    return;
+  }
+
+  // Nothing near this texel shows: it is left marked (alpha -1) so that the resolve takes no history from it.
+  if (!CloudTexelKept(int2(tid.xy), int2(dim))) {
+    g_out0[tid.xy] = float4(0.0f, 0.0f, 0.0f, -1.0f);
+    g_out1[tid.xy] = float2(kCloudFar, 0.0f);
     return;
   }
 

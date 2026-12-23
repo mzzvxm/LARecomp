@@ -154,6 +154,8 @@ class VolumetricClouds {
     kVComposite = 4,
     kVEnvComposite = 8,
     kVSkyComposite = 12,
+    kVCover = 16,  // single-sample scene depth
+    kVCoverMs,     // multisampled
   };
   bool MakeLayoutAndShaders();
   std::vector<uint32_t> Variants() const;
@@ -181,6 +183,8 @@ class VolumetricClouds {
   plume::RenderDescriptorSetBuilder cb_builder_;
   plume::RenderDescriptorSetBuilder uav_builder_;
   std::unique_ptr<plume::RenderPipelineLayout> compute_layout_;
+  std::unique_ptr<plume::RenderShader> cover_shaders_[2];
+  std::unique_ptr<plume::RenderPipeline> cover_pipelines_[2];
   std::unique_ptr<plume::RenderShader> march_shader_;
   std::unique_ptr<plume::RenderShader> resolve_shader_;
   std::unique_ptr<plume::RenderShader> pano_shader_;
@@ -210,10 +214,12 @@ class VolumetricClouds {
   // Intermediate targets
   HostImage cur_tex_;
   HostImage depth_tex_;
+  HostImage mask_tex_;  // which march texels have anything to show (clouds_cover.hlsli)
   HostImage hist_[2];
   HostImage pano_[2];
   HostImage sky_lut_;
   HostImage sky_delta_lut_;
+  std::unique_ptr<plume::RenderDescriptorSet> cover_uav_;
   std::unique_ptr<plume::RenderDescriptorSet> march_uav_;
   std::unique_ptr<plume::RenderDescriptorSet> resolve_uav_[2];
   std::unique_ptr<plume::RenderDescriptorSet> pano_uav_[2];
