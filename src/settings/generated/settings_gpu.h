@@ -1246,7 +1246,7 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(i32, mcla_gpu_rtao_view, 0, "Debug: Traced AO debug image. 0 is the result, 1 raw, 2 filtered, 3 coverage, 4 history length, 5 rays, and 6 vehicle IDs. Live.", rex::kDebugOnly, rex::Range{0, 6});
   REX_SETTING(i32, mcla_gpu_rtao_blend_car, 0, "Debug: Keep the car pass's occlusion term in a traced AO frame for comparison. 0 combines only its sun term. Live.", rex::kDebugOnly, rex::Range{0, 1});
 
-  REX_SETTING(std::string, mcla_gpu_rt_lights, "off", "Ray traces shadows from nearby headlights, neon and street lamps in the deferred light pass. Live.", rex::Allowed("auto", "off", "on"));
+  REX_SETTING(std::string, mcla_gpu_rt_lights, "off", "Ray traces shadows from nearby neon and street lamps in the deferred light pass. Live.", rex::Allowed("auto", "off", "on"));
 
   REX_SETTING(bool, mcla_gpu_rt_lights_history_free, false, "Debug: Run local NRD shadows without per-light history for comparison. Live.", rex::kDebugOnly);
 
