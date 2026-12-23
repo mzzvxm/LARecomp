@@ -23,6 +23,13 @@ namespace mc::freed_textures {
 // The immediate mode's own copy of the texture it bound last.
 inline constexpr uint32_t kCurrentTexture = 0x82839710u;
 
+// Whether a page with this protection and allocation state can be read and
+// written. A decommitted page keeps its protection, so the protection alone
+// says yes where the access faults (memory the host has given back).
+constexpr bool PageUsable(uint32_t protect, uint32_t state, uint32_t read_write, uint32_t committed) {
+    return (state & committed) != 0 && (protect & read_write) == read_write;
+}
+
 // The slot sub_82189CE0 stores into, or 0 when it stores nothing. `block` is
 // its parameter block, whose first word is the array, and `index` counts from 1.
 template <typename Memory> uint32_t Slot(Memory& mem, uint32_t block, uint32_t index) {
