@@ -27,9 +27,8 @@ namespace larecomp::identity {
 // New nicks per caller address per day: a carrier-grade NAT can hold dozens of
 // players who all register on launch day.
 inline constexpr int kDefaultRegistrationsPerIpPerDay = 50;
-// New nicks per day across every address. A guard against a runaway, not a
-// ceiling a launch day should reach.
-inline constexpr int kDefaultRegistrationsPerDay = 20000;
+// New nicks per day across every address: no cap, the limit per address is the guard.
+inline constexpr int kDefaultRegistrationsPerDay = 0;
 // An owner claiming a nick it already holds only moves last_seen; that is
 // written to disk when the stored value is this old. Expiry allows for this gap even
 // after a restart.

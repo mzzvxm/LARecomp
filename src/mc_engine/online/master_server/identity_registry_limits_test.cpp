@@ -50,8 +50,8 @@ int main() {
         const id::RegistryConfig defaults;
         check(defaults.registrations_per_ip_per_day == 50 &&
                   defaults.requests_per_ip_per_minute > 30 &&
-                  defaults.registrations_per_day == 20000,
-              "default registration limits allow a carrier address and cap new nicks at 20000/day");
+                  defaults.registrations_per_day == 0,
+              "by default an address registers 50 new nicks a day and the whole server has no cap");
     }
     id::TicketBody body{};
     std::puts("checking ticket and display");
