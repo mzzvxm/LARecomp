@@ -59,7 +59,18 @@ function Build-Variant([string]$root, [string]$exe, [bool]$withCore) {
     $files += (Join-Path $online 'relay_info.cpp')
     $files += (Join-Path $online 'rate_my_ride\rmr_net.cpp')
     $files += (Join-Path $online 'master_server\identity_registry.cpp')
-    $args2 = @('-std=c++23', '-O1', '-D_CRT_SECURE_NO_WARNINGS', '-I', (Join-Path $idDir 'test\stubs')) + $files +
+    $defines = @('-D_CRT_SECURE_NO_WARNINGS')
+    if ($withCore) {
+        # The nick registry's database: only in the tree of today.
+        $sqlite = Join-Path $Work 'sqlite3.o'
+        & $Clang -O1 -DSQLITE_THREADSAFE=1 -DSQLITE_DQS=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_DEPRECATED `
+            -DSQLITE_DEFAULT_FOREIGN_KEYS=1 -x c -c (Join-Path $root 'thirdparty\sqlite\sqlite3.c') -o $sqlite
+        if ($LASTEXITCODE -ne 0) { throw 'build failed: sqlite3.c' }
+        $files += (Join-Path $online 'sqlite_store.cpp')
+        $files += $sqlite
+        $defines += '-DLARECOMP_SQLITE_TEST=1'
+    }
+    $args2 = @('-std=c++23', '-O1') + $defines + @('-I', (Join-Path $idDir 'test\stubs')) + $files +
         @('-x', 'c++', (Join-Path $root 'thirdparty\monocypher\monocypher.c'), '-lws2_32', '-lcrypt32', '-o', $exe)
     & $Clang @args2
     if ($LASTEXITCODE -ne 0) { throw "build failed: $exe" }
