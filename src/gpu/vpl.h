@@ -4,6 +4,7 @@
 #include <memory>
 #include <vector>
 
+#include "background_build.h"
 #include "frame.h"
 #include "host_passes.h"
 #include "local_lights_sources.h"
@@ -62,6 +63,11 @@ class VirtualBounce {
     plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
   };
 
+  enum : uint32_t { kHit, kHitRay, kIrradiance, kCombinedIrradiance, kComposite, kCombinedComposite, kPieces };
+  static std::unique_ptr<plume::RenderPipeline>& Piece(Programs&, uint32_t piece);
+  void MakePieces(uint32_t pieces, uint32_t samples, plume::RenderFormat format);
+  void AdoptBuild();
+
   bool Record(const ResolveCache::Summary&, plume::RenderCommandList*, bool planes, uint32_t index,
               float field_share, bool combined, GiApply*, const Direct*);
   bool EnsureResources(uint32_t slot);
@@ -89,6 +95,14 @@ class VirtualBounce {
   GBuffer* gbuffer_ = nullptr;
   RtWorldFrame* world_ = nullptr;
   RtSceneService* rt_service_ = nullptr;
+
+  // One job at a time: the pieces asked for, for which Programs, and what the worker made.
+  BackgroundBuild build_;
+  Programs build_made_;
+  uint32_t build_index_ = 0;
+  uint32_t build_pieces_ = 0;
+  plume::RenderFormat build_format_ = plume::RenderFormat::UNKNOWN;
+  uint32_t build_failed_ = 0;  // a bit per Programs and piece
 
   uint64_t frame_ = 0;
   uint64_t history_frame_ = 0;

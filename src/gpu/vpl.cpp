@@ -3,6 +3,7 @@
 #include "pbr_screen_switch.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <utility>
@@ -106,6 +107,10 @@ void VirtualBounce::Shutdown() {
     slot.set.reset();
     slot.input.reset();
   }
+  // The background build's job uses the layouts below: it ends first.
+  build_.Join();
+  build_made_ = {};
+  build_failed_ = 0;
   for (Programs& p : programs_) p = {};
   history_.reset();
   rt_layout_.reset();
@@ -190,14 +195,88 @@ bool VirtualBounce::EnsureResources(uint32_t index) {
   return true;
 }
 
-bool VirtualBounce::EnsurePrograms(Format format, uint32_t samples, bool ray, bool beams, bool direct, bool combined) {
-  if (!passes_ || !layout_ || !device_ || !heap_ || samples == 0 || samples > 8 || (samples & (samples - 1)) != 0) return false;
-  Programs& p = programs_[samples == 8 ? 3 : samples == 4 ? 2 : samples == 2 ? 1 : 0];
+std::unique_ptr<plume::RenderPipeline>& VirtualBounce::Piece(Programs& p, uint32_t piece) {
+  switch (piece) {
+    case kHit: return p.hit;
+    case kHitRay: return p.hit_rt;
+    case kIrradiance: return p.irradiance;
+    case kCombinedIrradiance: return p.combined_irradiance;
+    case kComposite: return p.composite;
+    default: return p.combined_composite;
+  }
+}
+
+// Worker thread. Reads only the layouts, which live until Shutdown has joined this job.
+void VirtualBounce::MakePieces(uint32_t pieces, uint32_t samples, Format format) {
   const auto shader = [this, samples](uint32_t stage) {
     const HostShaderBlob blob = VirtualBounceShader(stage, samples > 1);
     return passes_->CreateShader(blob.data, blob.size, blob.name);
   };
-  if (ray && !rt_layout_ && rt_) {
+  const auto wanted = [pieces](uint32_t piece) { return (pieces & (1u << piece)) != 0; };
+  for (const uint32_t piece : {kHit, kHitRay}) {
+    if (!wanted(piece)) continue;
+    const bool ray = piece == kHitRay;
+    if (const auto cs = shader(ray ? 1u : 0u)) {
+      Piece(build_made_, piece) =
+          device_->CreateComputePipeline({ray ? rt_layout_.get() : layout_.get(), cs.get(), 16, 1, 1}, "vpl hit");
+    }
+  }
+  if (wanted(kIrradiance)) {
+    if (const auto ps = shader(2)) {
+      build_made_.irradiance = passes_->CreatePipeline(*layout_, *ps, kIrradianceFormat, "vpl irradiance");
+    }
+  }
+  if (wanted(kCombinedIrradiance)) {
+    if (const auto ps = shader(4)) {
+      const Format formats[] = {kIrradianceFormat, kIrradianceFormat};
+      build_made_.combined_irradiance = passes_->CreateMrtPipeline(*layout_, *ps, formats, 2, "light irradiance");
+    }
+  }
+  for (const uint32_t piece : {kComposite, kCombinedComposite}) {
+    if (!wanted(piece)) continue;
+    const bool combined = piece == kCombinedComposite;
+    if (const auto ps = shader(combined ? 5u : 3u)) {
+      auto blend = plume::RenderBlendDesc::Copy();
+      blend.blendEnabled = true;
+      blend.srcBlend = plume::RenderBlend::ONE;
+      blend.dstBlend = plume::RenderBlend::ONE;
+      blend.renderTargetWriteMask = uint8_t(plume::RenderColorWriteEnable::RED) | uint8_t(plume::RenderColorWriteEnable::GREEN) |
+                                    uint8_t(plume::RenderColorWriteEnable::BLUE);
+      Piece(build_made_, piece) =
+          passes_->CreatePipeline(*layout_, *ps, format, blend, samples, combined ? "light composite" : "vpl composite");
+    }
+  }
+}
+
+// Render thread, once Collect says the job ended.
+void VirtualBounce::AdoptBuild() {
+  Programs& p = programs_[build_index_];
+  for (uint32_t piece = 0; piece < kPieces; ++piece) {
+    if ((build_pieces_ & (1u << piece)) == 0) continue;
+    std::unique_ptr<plume::RenderPipeline>& made = Piece(build_made_, piece);
+    if (!made) {
+      // Device logged why. Not tried again this session.
+      build_failed_ |= 1u << (build_index_ * kPieces + piece);
+      continue;
+    }
+    std::unique_ptr<plume::RenderPipeline>& slot = Piece(p, piece);
+    if (slot && frames_) frames_->Retire(std::move(slot));
+    slot = std::move(made);
+    if (piece == kComposite) p.format = build_format_;
+    if (piece == kCombinedComposite) p.combined_format = build_format_;
+  }
+  build_made_ = {};
+}
+
+// The pipelines are made on a worker thread (background_build.h): their sample count changes with the
+// upscaler, and the driver's compile of one takes seconds, which on the render thread froze the game at
+// the first switch to an upscaler. False, and no bounce light, until they are there.
+bool VirtualBounce::EnsurePrograms(Format format, uint32_t samples, bool ray, bool beams, bool direct, bool combined) {
+  if (!passes_ || !layout_ || !device_ || !heap_ || samples == 0 || samples > 8 || (samples & (samples - 1)) != 0) return false;
+  if (build_.Collect()) AdoptBuild();
+  const uint32_t index = samples == 8 ? 3 : samples == 4 ? 2 : samples == 2 ? 1 : 0;
+  Programs& p = programs_[index];
+  if (ray && !rt_layout_ && rt_ && !build_.Busy()) {
     plume::RenderPipelineLayoutBuilder desc;
     desc.begin(false, false);
     for (uint32_t i = 0; i < 4; ++i) desc.addDescriptorSet(heap_->texture_set_builder());
@@ -206,39 +285,22 @@ bool VirtualBounce::EnsurePrograms(Format format, uint32_t samples, bool ray, bo
     desc.end();
     rt_layout_ = device_->CreatePipelineLayout(desc, "virtual bounce ray layout");
   }
-  auto& hit = ray ? p.hit_rt : p.hit;
-  if (beams && !hit && (!ray || rt_layout_)) {
-    if (const auto cs = shader(ray ? 1u : 0u)) {
-      hit = device_->CreateComputePipeline({ray ? rt_layout_.get() : layout_.get(), cs.get(), 16, 1, 1}, "vpl hit");
-    }
-  }
-  if (beams && !direct && !p.irradiance) {
-    if (const auto ps = shader(2)) {
-      p.irradiance = passes_->CreatePipeline(*layout_, *ps, kIrradianceFormat, "vpl irradiance");
-    }
-  }
-  if (direct && !p.combined_irradiance) {
-    if (const auto ps = shader(4)) {
-      const Format formats[] = {kIrradianceFormat, kIrradianceFormat};
-      p.combined_irradiance = passes_->CreateMrtPipeline(*layout_, *ps, formats, 2, "light irradiance");
-    }
-  }
-  auto& pipeline = combined ? p.combined_composite : p.composite;
-  auto& pipeline_format = combined ? p.combined_format : p.format;
-  if (!pipeline || pipeline_format != format) {
-    if (const auto ps = shader(combined ? 5u : 3u)) {
-      auto blend = plume::RenderBlendDesc::Copy();
-      blend.blendEnabled = true;
-      blend.srcBlend = plume::RenderBlend::ONE;
-      blend.dstBlend = plume::RenderBlend::ONE;
-      blend.renderTargetWriteMask = uint8_t(plume::RenderColorWriteEnable::RED) | uint8_t(plume::RenderColorWriteEnable::GREEN) |
-                                    uint8_t(plume::RenderColorWriteEnable::BLUE);
-      auto result = passes_->CreatePipeline(*layout_, *ps, format, blend, samples, combined ? "light composite" : "vpl composite");
-      if (!result) return false;
-      if (pipeline && frames_) frames_->Retire(std::move(pipeline));
-      pipeline = std::move(result);
-      pipeline_format = format;
-    }
+  const auto& hit = ray ? p.hit_rt : p.hit;
+  const auto& pipeline = combined ? p.combined_composite : p.composite;
+  const Format pipeline_format = combined ? p.combined_format : p.format;
+  uint32_t missing = 0;
+  if (beams && !hit && (!ray || rt_layout_)) missing |= 1u << (ray ? kHitRay : kHit);
+  if (beams && !direct && !p.irradiance) missing |= 1u << kIrradiance;
+  if (direct && !p.combined_irradiance) missing |= 1u << kCombinedIrradiance;
+  if (!pipeline || pipeline_format != format) missing |= 1u << (combined ? kCombinedComposite : kComposite);
+  missing &= ~(build_failed_ >> (index * kPieces));
+  if (missing != 0 && !build_.Busy()) {
+    build_index_ = index;
+    build_pieces_ = missing;
+    build_format_ = format;
+    REXLOG_INFO("[gpu] vpl: {} pipeline(s) for {} sample(s) are made on a worker thread, no bounce light until they are",
+                std::popcount(missing), samples);
+    build_.Start([this, missing, samples, format] { MakePieces(missing, samples, format); });
   }
   return (!beams || (hit && (direct || p.irradiance))) &&
          (!direct || p.combined_irradiance) && pipeline && pipeline_format == format;
