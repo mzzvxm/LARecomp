@@ -1247,6 +1247,39 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
                 sky_.sky_zenith[0], sky_.sky_zenith[1], sky_.sky_zenith[2]);
   }
 
+  // Always-on lightweight hourly / weather-change sky telemetry (at most ~24 lines per 24h cycle)
+  {
+    const int32_t cur_hour_bin = (cur_hour >= 0.0f && cur_hour < 24.0f) ? int32_t(std::floor(cur_hour)) : -1;
+    const float w_mcla[4] = {w[1], w[2], w[4], w[5]};
+    int32_t dom_weather = 0;
+    for (int32_t i = 1; i < 4; ++i) {
+      if (w_mcla[i] > w_mcla[dom_weather]) dom_weather = i;
+    }
+    if ((cur_hour_bin >= 0 && cur_hour_bin != last_logged_hour_) || dom_weather != last_logged_weather_) {
+      last_logged_hour_ = cur_hour_bin;
+      last_logged_weather_ = dom_weather;
+      static constexpr const char* kWNames[4] = {"Nice", "Cloudy", "Stormy", "Foggy"};
+      REXLOG_INFO("{} sky: h={:.2f} w={}({:.2f},{:.2f},{:.2f},{:.2f}) sun_y={:.2f} "
+                  "hdr_exp={:.3f} sun_exp={:.3f} bias={} sky=({:.2f},{:.2f},{:.2f}) "
+                  "azW=({:.2f},{:.2f},{:.2f}) azE=({:.2f},{:.2f},{:.2f}) azH={:.2f} azS={:.2f} "
+                  "cld=({:.2f},{:.2f},{:.2f}) top=({:.2f},{:.2f},{:.2f}) sunC=({:.2f},{:.2f},{:.2f}) "
+                  "set=({:.2f},{:.2f},{:.2f}) inscat={:.2f} moonV={:.2f} pbr={}({:.2f}/{:.2f}/{:.2f}/{:.2f})",
+                  kPrefix, cur_hour, kWNames[dom_weather], w_mcla[0], w_mcla[1], w_mcla[2], w_mcla[3],
+                  sky_.sun_dir[1], sky_.hdr_exposure, sky_.hdr_sun_exposure, exp_bias_,
+                  sky_.sky_zenith[0], sky_.sky_zenith[1], sky_.sky_zenith[2],
+                  sky_.sky_az_west[0], sky_.sky_az_west[1], sky_.sky_az_west[2],
+                  sky_.sky_az_east[0], sky_.sky_az_east[1], sky_.sky_az_east[2],
+                  sky_.az_height, sky_.az_strength,
+                  sky_.cloud_col[0], sky_.cloud_col[1], sky_.cloud_col[2],
+                  sky_.top_cloud_col[0], sky_.top_cloud_col[1], sky_.top_cloud_col[2],
+                  sky_.sun_col[0], sky_.sun_col[1], sky_.sun_col[2],
+                  sky_.sunset_col[0], sky_.sunset_col[1], sky_.sunset_col[2],
+                  sky_.inscattering_range, sky_.moon_vis,
+                  pbr_on ? "on" : "off", settings_.pbr_sky_strength, settings_.pbr_sky_exposure,
+                  settings_.pbr_sky_palette, settings_.pbr_sky_blue_depth);
+    }
+  }
+
   // Diagnostic probe (only when a cloud debug view is active so normal logs stay clean)
   if (settings_.debug_view != clouds::DebugView::kOff &&
       (probe_last_frame_ == 0 || (frame_ - probe_last_frame_) >= 180u ||
