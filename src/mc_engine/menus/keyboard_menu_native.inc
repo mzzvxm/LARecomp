@@ -36,7 +36,7 @@ size_t g_keyboard_inspect_page = 0;
 size_t g_keyboard_conflict_page = 0;
 int g_keyboard_pending_mouse = 0;
 int g_keyboard_mouse_delay = 0;
-std::array<bool, 42> g_keyboard_pending_settings{};
+std::array<bool, kb::actions().size()> g_keyboard_pending_settings{};
 std::array<bool, 5> g_keyboard_pending_views{};
 kb::Values g_keyboard_saved_values;
 std::array<std::string, 5> g_keyboard_saved_views{};
