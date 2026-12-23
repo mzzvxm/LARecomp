@@ -337,7 +337,8 @@ bool VehicleFxPass::Record(plume::RenderCommandList* list, const Inputs& in, Edr
   list->setFramebuffer(framebuffer);
   const plume::RenderRect scissor(0, 0, int32_t(colour->scale.Edge(colour->width)), int32_t(colour->scale.Edge(colour->height)));
   list->setScissors(&scissor, 1);
-  list->setViewports(&vp.viewport, 1);
+  const plume::RenderViewport viewport = car_frame::WorldViewport(*body);  // the effects are in the world, not in the cockpit's depth range
+  list->setViewports(&viewport, 1);
   passes_->Bind(list, layout_.get());
   list->setPipeline(pipeline);
   const plume::RenderVertexBufferView vertices(span.reference(), uint32_t(bytes));

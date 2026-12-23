@@ -331,6 +331,7 @@ class Scene {
     PipelineKey key;
     DepthBias bias;
     ViewportInfo viewport;
+    float world_min_depth = 0.0f;  // the viewport's minDepth before a large guest offset moved it (depth_offset_rules.h)
     UploadSpan vs_constants;
     UploadSpan ps_constants;
     UploadSpan shared_constants;
