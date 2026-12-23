@@ -443,6 +443,8 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/xbox_live.cpp
     src/mc_engine/online/friends/friends.cpp
     src/mc_engine/online/friends/friends_ui.cpp
+    # Names behind the numbers Rate My Ride and the leaderboards give their players.
+    src/mc_engine/online/known_players.cpp
     src/mc_engine/online/privileges.cpp
     src/mc_engine/online/ranked_arbitration.cpp
     src/mc_engine/online/race_props.cpp

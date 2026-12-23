@@ -27,7 +27,9 @@
 
 #include "../../modloader/modsbrowser/mod_browser_ui.h"
 #include "friends.h"
+#include "../known_players.h"
 #include "../local_date.h"
+#include "../protocol/identity_protocol.h"
 #include "picture_cache.h"
 #include "picture.h"
 #include "mc_engine/ui/hub.h"
@@ -227,6 +229,22 @@ private:
                     out = &p;
                     return who;
                 }
+        // Rate My Ride and the leaderboards number their players in their own way: look for the name that came
+        // with the number. A guest's name is checked by nobody, so it stands for no one.
+        larecomp::online::KnownPlayer known;
+        if (!larecomp::online::FindKnownPlayer(xuid, known)) return Who::kUnknown;
+        const std::string nick = identity::NormalizeNick(known.name);
+        if (nick.empty()) return Who::kUnknown;
+        if (nick == identity::NormalizeNick(view_.self.nick)) {
+            out = &view_.self;
+            return Who::kSelf;
+        }
+        for (const auto& [people, who] : lists)
+            for (const fr::Person& p : *people)
+                if (!p.guest && nick == identity::NormalizeNick(p.nick)) {
+                    out = &p;
+                    return who;
+                }
         return Who::kUnknown;
     }
 
@@ -379,6 +397,18 @@ private:
         const Who who = Find(card_xuid_, found);
         if (who == Who::kSelf) {
             DrawOwnCard();
+            return;
+        }
+        larecomp::online::KnownPlayer known;
+        if (who == Who::kUnknown && larecomp::online::FindKnownPlayer(card_xuid_, known)) {
+            CardHead(known.name, "Not in your lists");
+            if (known.ratings) {
+                char rating[48];
+                std::snprintf(rating, sizeof(rating), "%.1f from %u rating%s", known.average, known.ratings,
+                              known.ratings == 1 ? "" : "s");
+                Field("Rate My Ride", rating);
+            }
+            Dim("To add this player, ask for their friend code.");
             return;
         }
         if (who == Who::kUnknown) {
