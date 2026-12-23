@@ -937,7 +937,7 @@ void TemporalSystem::UpdatePath(plume::RenderCommandList* list) {
   }
   // A change whose targets could not be made waits quietly for its next try: the menu's (APPLYING) is for
   // a context that is being made.
-  PublishUpscalerSwitching(now >= retry_after_);
+  PublishUpscalerSwitching(upscale_modes::SwitchingShown(now >= retry_after_, switch_failure_logged_));
   if (now < retry_after_) {
     return;
   }
