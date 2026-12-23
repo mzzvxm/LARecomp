@@ -32,13 +32,16 @@ int main() {
     view.recent = {Named("Visitor", 3, true)};
 
     const fr::Person* p = nullptr;
-    Check(fr::FindByNumber(view, 1, p) == fr::Who::kSelf && p == &view.self, "your own number");
-    Check(fr::FindByNumber(view, 2, p) == fr::Who::kFriend && p == &view.friends[0], "a friend by number");
-    Check(fr::FindByNumber(view, 3, p) == fr::Who::kRecent && p == &view.recent[0], "a guest by number");
+    Check(fr::FindByNumber(view, 1, 70, p) == fr::Who::kSelf && p == &view.self, "your own number");
+    Check(fr::FindByNumber(view, 2, 70, p) == fr::Who::kFriend && p == &view.friends[0], "a friend by number");
+    Check(fr::FindByNumber(view, 3, 70, p) == fr::Who::kRecent && p == &view.recent[0], "a guest by number");
+
+    Check(fr::FindByNumber(view, 70, 70, p) == fr::Who::kSelf && p == &view.self, "your own ride's number");
+    Check(fr::FindByNumber(view, 0, 0, p) == fr::Who::kUnknown, "no ride key stands for no number");
 
     // A stranger's number, whatever name comes with it, is nobody on the lists.
     p = nullptr;
-    Check(fr::FindByNumber(view, 99, p) == fr::Who::kUnknown && !p, "a stranger's number");
+    Check(fr::FindByNumber(view, 99, 70, p) == fr::Who::kUnknown && !p, "a stranger's number");
 
     Check(fr::NameLooksKnown(view, "Alice"), "a stranger with a friend's name");
     Check(fr::NameLooksKnown(view, "A1ic3"), "look-alike letters");

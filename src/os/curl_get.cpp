@@ -53,7 +53,8 @@ const Curl& Library() {
   static std::once_flag once;
   std::call_once(once, [] {
 #if defined(__APPLE__)
-    const char* const kNames[] = {"libcurl.4.dylib"};  // part of macOS; the loader finds it by this name
+    // Part of macOS. By its full path: a bare name may be looked for in the current folder first.
+    const char* const kNames[] = {"/usr/lib/libcurl.4.dylib"};
 #else
     const char* const kNames[] = {"libcurl.so.4", "libcurl-gnutls.so.4"};
 #endif

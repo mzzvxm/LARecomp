@@ -29,7 +29,9 @@
 #include "card_choice.h"
 #include "friends.h"
 #include "../known_players.h"
+#include "../identity/identity_store.h"
 #include "../local_date.h"
+#include "../rate_my_ride/rmr_protocol.h"
 #include "picture_cache.h"
 #include "picture.h"
 #include "mc_engine/ui/hub.h"
@@ -213,7 +215,11 @@ private:
         if (who == Who::kSelf) std::snprintf(about_, sizeof(about_), "%s", view_.about.c_str());
     }
 
-    Who Find(uint64_t xuid, const fr::Person*& out) const { return fr::FindByNumber(view_, xuid, out); }
+    Who Find(uint64_t xuid, const fr::Person*& out) const {
+        // The stored token only: rmr::client::PlayerOwnerKey() would make one where there is none.
+        const auto token = identity::RmrToken();
+        return fr::FindByNumber(view_, xuid, token ? rmr::OwnerKeyFromToken(*token) : 0, out);
+    }
 
     // The picture, or the name's first letter where it would be.
     bool Avatar(const std::shared_ptr<const fr::Picture>& picture, const std::string& nick, float side) {
