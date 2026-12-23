@@ -452,7 +452,7 @@ void GuestOcclusion::Finish(uint64_t serial) {
   if (use.lost) {
     return;
   }
-  const double rounded = std::round(use.samples);
+  const double rounded = std::round(use.samples * sun_visibility_);
   const uint32_t samples = rounded >= double(UINT32_MAX) ? UINT32_MAX : uint32_t(rounded);
   occlusion::Publish(use.query, use.use, samples);
   ++delivered_;

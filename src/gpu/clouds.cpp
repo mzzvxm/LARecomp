@@ -3,6 +3,7 @@
 #include "clouds.h"
 
 #include "clouds_motion_rules.h"
+#include "clouds_sun_rules.h"
 
 #include <algorithm>
 #include <bit>
@@ -487,6 +488,11 @@ void VolumetricClouds::ComputeWeatherWeights(float out_w[6]) const {
   out_w[kMclaToShaderSlot[lo]] += 1.0f - f;
   out_w[kMclaToShaderSlot[hi]] += f;
 }
+
+namespace {
+// Texels a row of the sun's readback buffer holds: the copy's rows are 256 bytes apart.
+constexpr uint32_t kSunReadbackRow = 32;
+}  // namespace
 
 bool VolumetricClouds::EnsurePipelines(uint32_t host_samples) {
   if (pipelines_failed_ || !device_ || !passes_ || !heap_) return false;
@@ -1100,6 +1106,16 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
     pbrsky_ready_ = true;
   }
 
+  // The slot's fence has been waited for: what it copied last time is readable.
+  if (sun_readback_frame_[frame_slot] != 0 && sun_readback_frame_[frame_slot] != frame_) {
+    if (const void* mapped = sun_readback_[frame_slot]->map()) {
+      sun_transmittance_ =
+          clouds::BoxTransmittance(static_cast<const uint16_t*>(mapped), kSunReadbackRow);
+      sun_readback_[frame_slot]->unmap();
+    }
+    sun_readback_frame_[frame_slot] = 0;
+  }
+
   if (clouds_on) {
     const uint32_t write_hist = hist_parity_ ^ 1u;
     const uint32_t read_hist = hist_parity_;
@@ -1151,6 +1167,23 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
       pano_push.extra[3] = noise_frame;
       list->setComputePushConstants(0, &pano_push, 0, sizeof(pano_push));
       list->dispatch((kPanoWidth + 7u) / 8u, (kPanoHeight + 7u) / 8u, 1u);
+      if (!sun_readback_[frame_slot]) {
+        sun_readback_[frame_slot] = device_->CreateBuffer(
+            plume::RenderBufferDesc::ReadbackBuffer(kSunReadbackRow * clouds::kSunBox * 8u),
+            "clouds sun readback");
+      }
+      if (sun_readback_[frame_slot]) {
+        const clouds::SunBox at = clouds::SunPanoBox(sky_.sun_dir, kPanoWidth, kPanoHeight);
+        const plume::RenderBox box(at.x, at.y, at.x + clouds::kSunBox, at.y + clouds::kSunBox);
+        transition(Stage::COPY, {{&pano_[write_pano], Layout::COPY_SOURCE}});
+        list->copyTextureRegion(
+            plume::RenderTextureCopyLocation::PlacedFootprint(
+                sun_readback_[frame_slot].get(), plume::RenderFormat::R16G16B16A16_FLOAT,
+                clouds::kSunBox, clouds::kSunBox, 1, kSunReadbackRow, 0),
+            plume::RenderTextureCopyLocation::Subresource(pano_[write_pano].texture.get()), 0, 0, 0,
+            &box);
+        sun_readback_frame_[frame_slot] = frame_;
+      }
       transition(Stage::GRAPHICS | Stage::COMPUTE, {{&pano_[write_pano], Layout::SHADER_READ}});
       pano_parity_ = write_pano;
       pano_ready_ = true;
@@ -1328,6 +1361,11 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
 }
 
 void VolumetricClouds::OnPresent() {}
+
+float VolumetricClouds::SunGlareVisibility() const {
+  if (!active_this_frame_ || settings_.quality == clouds::Quality::kOff || !pano_ready_) return 1.0f;
+  return clouds::GlareVisibility(sun_transmittance_, settings_.sun_occlusion);
+}
 
 bool VolumetricClouds::BeforeResolve(const ResolveRecord& record, plume::RenderCommandList* list) {
   const bool want_env_clouds = settings_.reflections && pano_ready_;

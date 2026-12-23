@@ -398,6 +398,8 @@ add_executable(larecomp_volumetrics_strength_test EXCLUDE_FROM_ALL volumetrics_s
 # shaders' constants and byte offsets are the header's) likewise:
 #   cmake --build <dir> --target larecomp_clouds_motion_rules_test, then run src/gpu/larecomp_clouds_motion_rules_test (exit 0 = passed).
 add_executable(larecomp_clouds_motion_rules_test EXCLUDE_FROM_ALL clouds_motion_rules_test.cpp)
+#   cmake --build <dir> --target larecomp_clouds_sun_rules_test, then run src/gpu/larecomp_clouds_sun_rules_test (exit 0 = passed).
+add_executable(larecomp_clouds_sun_rules_test EXCLUDE_FROM_ALL clouds_sun_rules_test.cpp)
 #   cmake --build <dir> --target larecomp_volumetrics_rules_test, then run src/gpu/larecomp_volumetrics_rules_test <src/gpu dir> (exit 0 = passed).
 add_executable(larecomp_volumetrics_rules_test EXCLUDE_FROM_ALL volumetrics_rules_test.cpp)
 # The volumetric light inputs test covers the lamp law, selection hysteresis and fades (volumetrics_lamps.h),

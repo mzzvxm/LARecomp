@@ -89,6 +89,8 @@ class VolumetricClouds {
   // Bindless slot of the current 512x128 upper-hemisphere cloud panorama (kInvalidBindlessSlot if off/not ready).
   uint32_t PanoSlot() const { return pano_ready_ ? pano_[pano_parity_].slot : kInvalidBindlessSlot; }
   float SunOcclusionStrength() const { return settings_.sun_occlusion; }
+  // The share of the game's sun glare the clouds toward the sun leave, 1 with the clouds off.
+  float SunGlareVisibility() const;
   void GetSunDirection(float out_dir[3]) const {
     out_dir[0] = sky_.sun_dir[0];
     out_dir[1] = sky_.sun_dir[1];
@@ -184,6 +186,10 @@ class VolumetricClouds {
   // Per-frame-slot constant buffers
   std::array<std::unique_ptr<plume::RenderBuffer>, kFramesInFlight> cb_;
   std::array<std::unique_ptr<plume::RenderDescriptorSet>, kFramesInFlight> cb_set_;
+  // The panorama's texels around the sun, copied per frame slot and read when the slot comes round.
+  std::array<std::unique_ptr<plume::RenderBuffer>, kFramesInFlight> sun_readback_;
+  std::array<uint64_t, kFramesInFlight> sun_readback_frame_{};  // the frame that copied, 0: none
+  float sun_transmittance_ = 1.0f;
 
   // Intermediate targets
   HostImage cur_tex_;
