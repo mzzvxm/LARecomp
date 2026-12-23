@@ -105,21 +105,21 @@ void main(uint3 tid : SV_DispatchThreadID) {
   const float3 raw_ratio = pbr / safe_stock;
   const float day_w = smoothstep(-0.08f, 0.12f, sun.y);
   const float hor_band = 1.0f - smoothstep(0.00f, 0.12f, saturate(d.y));
+  const float raw_ratio_lum = max(rfx_sky_lum(raw_ratio), 1e-4f);
   float3 ratio;
   if (dbg != 0) {
     // Debug views (1=Physical colours, 3=Raw model) bypass tight clamping so they display accurately.
     ratio = clamp(raw_ratio, 0.02f, 4.0f);
   } else {
-    const float ratio_lum = max(rfx_sky_lum(raw_ratio), 1e-4f);
     // Keep the low horizon strip bright and airy instead of dipping into muddy brown extinction.
     const float min_lum = lerp(0.55f, 1.05f, hor_band * day_w);
-    float target_lum = max(ratio_lum, min_lum);
+    float target_lum = max(raw_ratio_lum, min_lum);
     if (target_lum > 1.12f) {
       // Smooth soft-knee shoulder: allows bright Mie sun aureole up to ~1.75x without HDR blowout.
       const float over = target_lum - 1.12f;
       target_lum = 1.12f + (over * 0.63f) / (over + 0.63f);
     }
-    ratio = clamp(raw_ratio * (target_lum / ratio_lum), 0.25f, 2.00f);
+    ratio = clamp(raw_ratio * (target_lum / raw_ratio_lum), 0.25f, 2.00f);
   }
 
   // Cyan-to-deep-blue shift: attenuates cyan green/red cast in blue-dominant daytime sky while
@@ -135,8 +135,10 @@ void main(uint3 tid : SV_DispatchThreadID) {
                                  1.0f + 0.16f * blue_shift);
   if (dbg == 0) {
     ratio *= deep_mul;
-    // Gentle horizon lift + upper-sky balance so horizon stays bright alongside the upper sky.
-    const float hor_lift = lerp(1.0f, 1.28f, hor_band * day_w * pbr_w);
+    // Apply the horizon lift only where the horizon is still dim (< 1.15), so the already-bright
+    // sun-side Mie glow during 7:00-10:30 and 14:00-17:30 isn't double-boosted.
+    const float dim_hor = 1.0f - smoothstep(0.75f, 1.15f, raw_ratio_lum);
+    const float hor_lift = lerp(1.0f, 1.28f, hor_band * day_w * pbr_w * dim_hor);
     const float exp_mul = lerp(1.0f, clamp(pbr3.x, 0.10f, 2.0f), pbr_w) * hor_lift;
     ratio = clamp(ratio * exp_mul, 0.05f, 2.40f);
   }

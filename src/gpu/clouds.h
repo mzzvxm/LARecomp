@@ -247,6 +247,8 @@ class VolumetricClouds {
   bool have_prev_cam_ = false;
   bool first_logged_ = false;
   bool env_first_logged_ = false;
+  int32_t last_logged_hour_ = -1;
+  int32_t last_logged_weather_ = -1;
 
   // Diagnostic probe state (logs camera, sky/moon/fog registers, and pre-copy sky/transparent draws)
   uint64_t sky_ps_id_ = 0;
