@@ -47,6 +47,8 @@ class VolumetricClouds {
   static constexpr uint32_t kTriggerDestination = 0x078B0000;
   static constexpr uint32_t kPanoWidth = 512;
   static constexpr uint32_t kPanoHeight = 128;
+  static constexpr uint32_t kSkyLutWidth = 256;
+  static constexpr uint32_t kSkyLutHeight = 128;
 
   VolumetricClouds() = default;
   ~VolumetricClouds();
@@ -105,6 +107,14 @@ class VolumetricClouds {
   };
   static_assert(sizeof(CompositePush) == 64);
 
+  struct PbrSkyPush {
+    float cam_right[4];
+    float cam_up[4];
+    float cam_fwd[4];
+    uint32_t slots[4];
+  };
+  static_assert(sizeof(PbrSkyPush) == 64);
+
   struct SkyCapture {
     bool seen = false;
     bool ever_seen = false;
@@ -133,7 +143,7 @@ class VolumetricClouds {
 
   bool EnsurePipelines(uint32_t host_samples);
   bool EnsureBuffers(uint32_t frame_slot);
-  bool EnsureTargets(uint32_t march_w, uint32_t march_h, bool want_pano);
+  bool EnsureTargets(uint32_t march_w, uint32_t march_h, bool want_pano, bool want_clouds, bool want_pbr);
   void ReleaseTargets();
   void NoteSkyDraw(const ConstantBanks::Banks& banks, uint64_t ps_identity);
   void ComputeWeatherWeights(float out_w[6]) const;
@@ -154,15 +164,19 @@ class VolumetricClouds {
   std::unique_ptr<plume::RenderShader> march_shader_;
   std::unique_ptr<plume::RenderShader> resolve_shader_;
   std::unique_ptr<plume::RenderShader> pano_shader_;
+  std::unique_ptr<plume::RenderShader> pbrsky_cs_shader_;
   std::unique_ptr<plume::RenderPipeline> march_pipeline_;
   std::unique_ptr<plume::RenderPipeline> resolve_pipeline_;
   std::unique_ptr<plume::RenderPipeline> pano_pipeline_;
+  std::unique_ptr<plume::RenderPipeline> pbrsky_cs_pipeline_;
 
   // Composite pixel shader & pipelines (indexed by log2(samples): 0=1x, 1=2x, 2=4x, 3=8x)
   std::unique_ptr<plume::RenderShader> composite_shaders_[2];
   std::unique_ptr<plume::RenderPipeline> composite_pipelines_[4];
   std::unique_ptr<plume::RenderShader> env_composite_shaders_[2];
   std::unique_ptr<plume::RenderPipeline> env_composite_pipelines_[4];
+  std::unique_ptr<plume::RenderShader> pbrsky_ps_shaders_[2];
+  std::unique_ptr<plume::RenderPipeline> pbrsky_ps_pipelines_[4];
   bool env_composited_this_frame_ = false;
   bool pipelines_failed_ = false;
 
@@ -175,15 +189,19 @@ class VolumetricClouds {
   HostImage depth_tex_;
   HostImage hist_[2];
   HostImage pano_[2];
+  HostImage sky_lut_;
+  HostImage sky_delta_lut_;
   std::unique_ptr<plume::RenderDescriptorSet> march_uav_;
   std::unique_ptr<plume::RenderDescriptorSet> resolve_uav_[2];
   std::unique_ptr<plume::RenderDescriptorSet> pano_uav_[2];
+  std::unique_ptr<plume::RenderDescriptorSet> pbrsky_uav_;
   uint32_t march_w_ = 0;
   uint32_t march_h_ = 0;
   uint32_t hist_parity_ = 0;
   uint32_t pano_parity_ = 0;
   bool hist_valid_ = false;
   bool pano_ready_ = false;
+  bool pbrsky_ready_ = false;
 
   // Per-frame state
   clouds::SettingsSnapshot settings_{};

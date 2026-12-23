@@ -44,6 +44,9 @@ struct alignas(16) CloudGpuConstants {
   uint32_t noise_slots0[4];  // 384: noise_2d, curl_2d, cloud_types_2d, worley_bubbly (3D)
   uint32_t noise_slots1[4];  // 400: worley_swirley (3D), worley_noise (3D), flags, reserved
   CloudWeatherPresetGpu weather_presets[6];  // 416: 6 x 80 = 480 bytes (Clear..Overcast)
+  float pbr_sky0[4];                         // 896: x=enable, y=strength, z=palette, w=turbidity
+  float pbr_sky1[4];                         // 912: x=rayleigh, y=ozone, z=multiscatter, w=sun_glow
+  float pbr_sky2[4];                         // 928: x=hdr_limit, y=steps, z=debug_view, w=sky_lut_slot (as float bits)
 };
 
 static_assert(offsetof(CloudGpuConstants, cam_pos) == 0);
@@ -70,6 +73,9 @@ static_assert(offsetof(CloudGpuConstants, light_params) == 368);
 static_assert(offsetof(CloudGpuConstants, noise_slots0) == 384);
 static_assert(offsetof(CloudGpuConstants, noise_slots1) == 400);
 static_assert(offsetof(CloudGpuConstants, weather_presets) == 416);
-static_assert(sizeof(CloudGpuConstants) == 896);
+static_assert(offsetof(CloudGpuConstants, pbr_sky0) == 896);
+static_assert(offsetof(CloudGpuConstants, pbr_sky1) == 912);
+static_assert(offsetof(CloudGpuConstants, pbr_sky2) == 928);
+static_assert(sizeof(CloudGpuConstants) == 944);
 
 }  // namespace mcla::gpu::clouds

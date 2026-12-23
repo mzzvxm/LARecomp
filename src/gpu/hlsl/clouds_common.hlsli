@@ -73,6 +73,9 @@ static const uint kO_light_params   = 368u;  // float4: x=sun_intensity, y=ambie
 static const uint kO_noise_slots0   = 384u;  // uint4: noise_2d, curl_2d, cloud_types_2d, worley_bubbly (3D)
 static const uint kO_noise_slots1   = 400u;  // uint4: worley_swirley (3D), worley_noise (3D), flags, reserved
 static const uint kO_weather_presets = 416u; // 6 x 5 float4s = 480 bytes (live F4 per-weather overrides)
+static const uint kO_pbr_sky0       = 896u;  // float4: enable, strength, palette, turbidity
+static const uint kO_pbr_sky1       = 912u;  // float4: rayleigh, ozone, multiscatter, sun_glow
+static const uint kO_pbr_sky2       = 928u;  // float4: hdr_limit, steps, debug_view, sky_lut_slot (as float bits)
 
 float4 CloudF4(uint offset) { return asfloat(g_clouds.Load4(offset)); }
 uint4  CloudU4(uint offset) { return g_clouds.Load4(offset); }
@@ -486,6 +489,13 @@ float3 rfx_sky_rdr_gradient(float3 d, float3 skyCol, float3 azCol, float3 azEast
 
 float3 rfx_rdr1_sky_color(float3 cloud_dir_yup) {
   const float3 vd = normalize(float3(cloud_dir_yup.x, cloud_dir_yup.y, -cloud_dir_yup.z));
+  const uint sky_lut_slot = CloudU4(kO_pbr_sky2).w;
+  if (CloudF4(kO_pbr_sky0).x > 0.5f && sky_lut_slot != 0xFFFFFFFFu) {
+    const float pano_u = frac(atan2(vd.x, -vd.z) * (1.0f / (2.0f * kPi)) + 0.5f);
+    const float pano_v = saturate(1.0f - sqrt(saturate(vd.y)));
+    return max(g_textures[BindlessTexture2DIndex(sky_lut_slot)].SampleLevel(
+        g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], float2(pano_u, pano_v), 0.0f).rgb, 0.0f);
+  }
   const float3 azEast = max(rfx_sky_g(13u).xyz, 0.0f);
   const float3 skyCol = max(rfx_sky_g(23u).xyz, 0.0f);
   const float3 azCol  = max(rfx_sky_g(22u).xyz, 0.0f);
