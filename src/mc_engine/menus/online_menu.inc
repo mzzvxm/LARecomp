@@ -5,6 +5,7 @@
 // not end up written into the file.
 void InitOnlineSettings() {
     if (!larecomp::cvar::GetFlagInfo(kOnlineEnableCvar)) return;
+    larecomp::server_alias::StartForGame();
 
     bool on = larecomp::cvar::GetFlagByName(kOnlineEnableCvar) == "true";
     if (on) {
@@ -12,7 +13,8 @@ void InitOnlineSettings() {
         uint16_t port = 0;
         larecomp::relay_info::ConfiguredServer(host, port);
         const larecomp::online_version::PreflightResult refusal = larecomp::online_version::Preflight(
-            [&] { return larecomp::relay_info::CachedQueryRange(host, port, 400); });
+            // The numeric address for the official server: this thread must not wait for a look-up.
+            [&] { return larecomp::relay_info::CachedQueryRange(larecomp::server_alias::DialHost(host), port, 400); });
         if (refusal) {
             MC_WARN("[online] boot online refused for {}:{}: {}", host, port, refusal.message);
             larecomp::OnlineToastNotice(refusal.message);

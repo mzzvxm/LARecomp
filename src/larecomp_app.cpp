@@ -99,6 +99,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "mc_engine/online/friends/friends_ui.h"
 #include "mc_engine/online/online_toast.h"
 #include "mc_engine/online/relay_info.h"
+#include "mc_engine/online/server_alias.h"
 #include "mc_engine/online/chat/chat.h"
 #include "mc_engine/online/friends/friends.h"
 #include "mc_engine/online/online_version.h"
@@ -567,7 +568,7 @@ void LarecompApp::ApplyStartupDefaults(rex::SettingsRegistry&) {
   // (online_master_server) is on. Rate My Ride, the leaderboards and the weekly tournament go to the same host while online is
   // on. Online itself stays off by default. A mcla_online.server in larecomp.toml, the environment or the command line wins.
   // The SDK's own default is 127.0.0.1; the setting's owner may register later, and the value waits for it.
-  def("mcla_online.server", "62.83.162.74:443");
+  def("mcla_online.server", "62.83.162.74:443");  // the official server's address: see mc_engine/online/server_alias.h
 
   // Texture cache limits from the adapter's VRAM (a flat 2560/4096 is the whole of a 4 GB card): half the VRAM for the
   // hard ceiling, three quarters of that for the soft one, floored at the SDK stock and capped at 2560/4096.

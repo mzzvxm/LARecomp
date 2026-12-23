@@ -804,6 +804,20 @@ void CheckTargets() {
         CheckEq(list[2].address, "weird:31000", "targets: port 0 keeps the default");
         CheckEq(list[3].address, "high:31000", "targets: port 70000 keeps the default");
     }
+    // The official server is one row however it is spelled; the listed, saved and current marks merge on it.
+    std::vector<br::Target> official;
+    std::set<std::string> official_seen;
+    br::AddTarget(official, official_seen, "play.larecomp.com:443", true, false, false);
+    br::AddTarget(official, official_seen, "62.83.162.74:443", false, true, false);
+    br::AddTarget(official, official_seen, "PLAY.LARECOMP.COM:443", false, false, true);
+    br::AddTarget(official, official_seen, "62.83.162.74:31000", true, false, false);
+    CheckInt(official.size(), 2, "official server: one row per port");
+    if (official.size() == 2) {
+        CheckEq(official[0].address, "play.larecomp.com:443", "official server: shown by name");
+        Check(official[0].listed && official[0].favorite && official[0].current, "official server: marks kept");
+        CheckEq(official[1].address, "play.larecomp.com:31000", "official server: another port is another server");
+    }
+
     // the cap
     std::vector<br::Target> many;
     std::set<std::string> many_seen;

@@ -40,6 +40,8 @@
 #include "mc_engine/online/online_preflight.h"
 #include "mc_engine/online/online_switch_check.h"
 #include "mc_engine/online/relay_info.h"
+#include "mc_engine/online/server_alias.h"
+#include "mc_engine/online/server_alias_game.h"
 #include "mc_engine/online/server_browser/browser_ui.h"
 #include "mc_engine/online/friends/friends_ui.h"
 #include "ui_forms.h"
