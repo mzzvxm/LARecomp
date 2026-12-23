@@ -23,8 +23,9 @@ list, can see its address. At home, that is your own IP address.
 1. Start it
 -----------
 Windows: unpack the whole zip first (do not run it from inside the zip), then
-double-click larecomp_relay_server.exe. If Windows asks, allow it on the network. If the window closes at once, start it from a
-terminal in this folder to read why:  .\larecomp_relay_server.exe
+double-click larecomp_relay_server.exe. If Windows asks, allow it on the
+network. If the window closes at once, start it from a terminal in this folder
+to read why:  .\larecomp_relay_server.exe
 If "Windows protected your PC" appears: More info, then Run anyway.
 
 Linux (x86-64; Ubuntu 22.04, Debian 12 or newer):
