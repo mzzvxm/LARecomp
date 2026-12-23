@@ -94,6 +94,7 @@ std::vector<NavKey> g_nav_keys;
 std::vector<uint8_t> g_disarmed;
 uint32_t g_nav_mapper = 100;
 bool g_menu_was_open = true, g_game_entered = true, menu_open = true;
+bool g_pause_page = false;
 bool photo_front = false, key_down = false;
 larecomp::prompts::PhotoKeyRouting g_photo_routing;
 uint32_t bindings_gen = 0;
@@ -133,6 +134,15 @@ int main() {
     if (last_value != (0xFF000000u | sc)) return 6;
     UpdateNavEntries(&dummy, 0);
     if (last_value != 0xFF000000u) return 7;
+    // The pause page counts as an open menu even while MenuOpen says none is: its key is not Start.
+    menu_open = false;
+    UpdateNavEntries(&dummy, 0);
+    if (last_value != (0xFF000000u | sc)) return 25;
+    g_pause_page = true;
+    UpdateNavEntries(&dummy, 0);
+    if (last_value != 0xFF000000u) return 26;
+    g_pause_page = false; menu_open = true;
+    UpdateNavEntries(&dummy, 0);
     // Photo pan key: suppressed in photo, and still suppressed after leaving until released.
     g_nav_keys.push_back({1, 0x12, false, 0x12, 1, false});
     g_photo_routing = larecomp::prompts::PhotoKeyRoutingForLists({0x21}, {0x22});

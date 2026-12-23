@@ -156,8 +156,8 @@ int main() {
   if (ReadGuestU32(b, 148) != 6 || g_glyph_tex["shared_1.dds"].art.id != "mouse_wheel") return 20;
   if (ReadGuestU32(b, 140) != 5 || g_glyph_tex["shared_10.dds"].art.id != "mouse_drag" ||
       g_glyph_tex["shared_41.dds"].art.id != "mouse_drag" || g_glyph_tex["shared_12.dds"].art.id != "mouse_wheel") return 2;
-  if (ReadGuestU32(b, 156) != 7 || g_glyph_tex["shared_43.dds"].art.id != "camera_keys" ||
-      g_glyph_tex["shared_48.dds"].art.id != "camera_keys") return 27;
+  if (ReadGuestU32(b, 156) != 7 || g_glyph_tex["shared_43.dds"].art.id != "arrow_keys:w,a,s,d" ||
+      g_glyph_tex["shared_48.dds"].art.id != "arrow_keys:w,a,s,d") return 27;
   larecomp::settings::keyboard_native.value = false;
   UpdateCameraPrompt(b, true);
   if (ReadGuestU32(b, 156) != 40) return 28;
