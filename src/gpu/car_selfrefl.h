@@ -351,6 +351,7 @@ class CarSelfRefl {
   uint64_t triggers_ = 0;
   uint64_t no_camera_ = 0;
   uint64_t lens_changed_ = 0;
+  uint64_t cut_drops_ = 0;  // histories the paint did not use because the camera cut (FillConstants)
   uint64_t world_skipped_ = 0;  // triggers in a world the effect does not run in (the map)
   uint64_t skipped_no_car_ = 0;  // triggers of a frame with no draw of the paint variant: no history pass
   uint64_t paint_draws_ = 0;

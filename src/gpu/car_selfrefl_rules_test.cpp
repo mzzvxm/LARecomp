@@ -711,6 +711,9 @@ int main() {
     Check(cr::CutFromHistory(back, history), "looking back is a cut");
     tp::Mat4 none;
     Check(!cr::CutFromHistory(none, history), "constants that are no camera are no cut");
+    tp::Mat4 world = Translation(-500.0, 2.0, 800.0);
+    world.m[0][3] = 4.0;
+    Check(!cr::CutFromHistory(world, history), "another matrix in those registers is no cut");
   }
 
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
