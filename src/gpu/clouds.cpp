@@ -700,9 +700,9 @@ bool VolumetricClouds::EnsureTargets(uint32_t march_w, uint32_t march_h, bool wa
 
   if (want_pbr && !pbrsky_uav_) {
     if (!make_img(sky_lut_, kSkyLutWidth, kSkyLutHeight,
-                  plume::RenderFormat::R16G16B16A16_FLOAT, "clouds pbrsky lut") ||
+                  plume::RenderFormat::R16G16B16A16_FLOAT, "clouds sky table") ||
         !make_img(sky_delta_lut_, kSkyLutWidth, kSkyLutHeight,
-                  plume::RenderFormat::R16G16B16A16_FLOAT, "clouds pbrsky delta lut")) {
+                  plume::RenderFormat::R16G16B16A16_FLOAT, "clouds sky tint table")) {
       return false;
     }
     pbrsky_uav_ = device_->CreateDescriptorSet(uav_builder_, 2, 0, "clouds pbrsky uav");

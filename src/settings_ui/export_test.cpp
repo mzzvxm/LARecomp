@@ -1011,7 +1011,7 @@ fallback_values = [{id = "1", label = "100%"}]
           !presets["items"]["enhanced"]["needs"], "only the RT presets need a ray tracing tier, and say why");
     check(!presets["items"]["custom"]["values"], "CUSTOM has no values of its own");
     const auto* covers = presets["covers"].as_array();
-    check(covers && covers->size() == 39, "39 covered settings");  // Contact shadows left the preset when screen-space blockers were retired.
+    check(covers && covers->size() == 41, "41 covered settings");  // Contact shadows left the preset when screen-space blockers were retired; the sky and clouds joined.
     const auto covered = [covers](std::string_view key) {
         return covers && std::ranges::any_of(*covers, [key](const toml::node& node) {
             return node.value_or(std::string_view{}) == key;
