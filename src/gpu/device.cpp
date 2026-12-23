@@ -839,6 +839,12 @@ std::unique_ptr<plume::RenderPipeline> Device::CreateComputePipeline(
   }
   const PipelineBuildGate::Attempt build(pipeline_builds_);
   if (!build) return nullptr;
+  // Metal dispatches with the desc's thread group size. D3D12 and Vulkan do not read it, so a missing one would pass there
+  // unnoticed: refused on every API.
+  if (!desc.threadGroupSizeX || !desc.threadGroupSizeY || !desc.threadGroupSizeZ) {
+    REXLOG_ERROR("[gpu] compute pipeline '{}' has no thread group size", name ? name : "?");
+    return nullptr;
+  }
 #if defined(LARECOMP_GPU_HAS_METAL)
   const auto metal_start = std::chrono::steady_clock::now();
 #endif

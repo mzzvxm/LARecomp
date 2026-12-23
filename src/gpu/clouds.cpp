@@ -519,10 +519,8 @@ bool VolumetricClouds::EnsurePipelines(uint32_t host_samples) {
                        std::unique_ptr<plume::RenderPipeline>& pipe, const char* label) {
       sh = device_->CreateShader(blob.data, blob.size, "main", blob.name);
       if (!sh) return false;
-      plume::RenderComputePipelineDesc desc;
-      desc.pipelineLayout = compute_layout_.get();
-      desc.computeShader = sh.get();
-      pipe = device_->CreateComputePipeline(desc, label);
+      // Metal dispatches with these sizes; D3D12 and Vulkan read the shader's own. All four cloud shaders are 8 x 8 x 1.
+      pipe = device_->CreateComputePipeline(plume::RenderComputePipelineDesc(compute_layout_.get(), sh.get(), 8, 8, 1), label);
       return pipe != nullptr;
     };
 
