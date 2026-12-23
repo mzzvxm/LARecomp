@@ -2,6 +2,8 @@
 
 #include "clouds.h"
 
+#include "clouds_motion_rules.h"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -718,6 +720,13 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   if (world == menu_world::World::kGarage) {
     return false;
   }
+  // The game copies the depth once for every tile of the screen, and the whole picture is there at
+  // the first. A second run would overwrite the constants of the first before the GPU reads them
+  // (its "previous camera" is this frame's, so the history would not be reprojected at all), and
+  // would put the clouds over the picture twice.
+  if (!clouds::FirstCopyOfFrame(recorded_frame_, frame_)) {
+    return false;
+  }
   resolve_seen_this_frame_ = true;
 
   // Locate the main HDR colour target & depth target matching this mid-scene depth copy
@@ -938,18 +947,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   // Build camera-relative prev_vp in double precision so clouds_resolve_cs projects (ray * dist)
   // directly with zero float32 cancellation even at 1e6 m sky distances.
   const temporal::Mat4& prev_vp = have_prev_vp_ ? prev_vp_ : cur_vp;
-  for (int r = 0; r < 3; ++r) {
-    for (int col = 0; col < 4; ++col) {
-      c.prev_vp[r][col] = float(prev_vp.m[r][col]);
-    }
-  }
-  for (int col = 0; col < 4; ++col) {
-    const double t = live_pos[0] * prev_vp.m[0][col] +
-                     live_pos[1] * prev_vp.m[1][col] +
-                     live_pos[2] * prev_vp.m[2][col] +
-                     prev_vp.m[3][col];
-    c.prev_vp[3][col] = float(t);
-  }
+  clouds::CameraRelativePrevVp(prev_vp, live_pos, c.prev_vp);
   prev_vp_ = cur_vp;
   have_prev_vp_ = true;
 
