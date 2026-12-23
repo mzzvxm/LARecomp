@@ -77,7 +77,7 @@ class VolumetricClouds {
 
   // Live native 2D procedural cloud opacity control on MCLA's xSkyhat draws (no shaderpack rebuild needed).
   // Returns false when volumetric clouds are off or native_2d_opacity is 1.0 (hands full control back to game).
-  bool NeedsSkyConstantPatch(uint64_t ps_identity) const;
+  bool NeedsSkyConstantPatch(uint64_t ps_identity, bool mirror) const;
   void PatchSkyConstants(uint64_t ps_identity, uint8_t* host_ps_bank) const;
 
   void OnPresent();
@@ -286,6 +286,7 @@ class VolumetricClouds {
   uint32_t pre_copy_fog_draws_ = 0;
   uint32_t post_copy_fog_draws_ = 0;
   bool resolve_seen_this_frame_ = false;
+  uint64_t drawn_frame_ = 0;  // the frame the clouds went over the main view last, 0: never
   uint64_t probe_last_frame_ = 0;
   uint64_t probe_last_sky_ps_ = 0;
 };

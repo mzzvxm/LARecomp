@@ -65,6 +65,18 @@ void Panorama() {
   Check(!WantPanorama(false, true, 1.0f, 0.5f, true), "no clouds, no panorama");
 }
 
+void Views() {
+  using namespace mcla::gpu::clouds;
+  using World = mcla::gpu::menu_world::World;
+  Check(TakesClouds(World::kPlay) && TakesClouds(World::kPause), "the city takes clouds, in play and paused");
+  Check(!TakesClouds(World::kGarage) && !TakesClouds(World::kMap), "the garage and the map take none");
+  Check(ThinGameClouds(false, true, true, false), "the game's clouds are thinned under ours");
+  Check(!ThinGameClouds(true, true, true, true) && !ThinGameClouds(true, false, true, true), "a mirror keeps the game's clouds");
+  Check(!ThinGameClouds(false, true, false, true), "a view with none of ours keeps the game's clouds");
+  Check(ThinGameClouds(false, false, false, true) && !ThinGameClouds(false, false, true, false),
+        "the environment map follows its own composite");
+}
+
 void Floor() {
   using mcla::gpu::clouds::NearestCloudDistance;
   mcla::gpu::clouds::WeatherPresetSnapshot presets[2];
@@ -100,6 +112,7 @@ int main(int argc, char** argv) {
   Pipelines(clouds);
   Floor();
   Panorama();
+  Views();
   Teardown(Read(dir + "/renderer.cpp"));
   std::printf("clouds rules: %d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;

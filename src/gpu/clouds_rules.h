@@ -5,6 +5,7 @@
 #include <cstddef>
 
 #include "clouds_settings.h"
+#include "menu_world.h"
 
 namespace mcla::gpu::clouds {
 
@@ -23,6 +24,18 @@ float NearestCloudDistance(const WeatherPresetSnapshot (&presets)[N], float came
 // shafts.cpp) and its own debug view. Without one it is not made.
 inline bool WantPanorama(bool clouds_on, bool reflections, float sun_occlusion, float sun_height, bool debug_view) {
   return clouds_on && (reflections || debug_view || (sun_occlusion > 0.01f && sun_height > -0.05f));
+}
+
+// The views that get volumetric clouds and the physically based sky: the city, in play and behind the pause menu. The
+// garage is indoors, and the map looks straight down, where clouds would cover it.
+inline bool TakesClouds(menu_world::World world) {
+  return world != menu_world::World::kGarage && world != menu_world::World::kMap;
+}
+
+// The game's own 2D clouds are thinned only where volumetric clouds go over the same sky. A mirror has none, nor has a view
+// that takes none; the environment map's sky has them when the panorama is composited onto it.
+inline bool ThinGameClouds(bool mirror, bool main_view_shader, bool main_view_has_clouds, bool env_map_has_clouds) {
+  return !mirror && (main_view_shader ? main_view_has_clouds : env_map_has_clouds);
 }
 
 }  // namespace mcla::gpu::clouds

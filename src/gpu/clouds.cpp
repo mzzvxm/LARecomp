@@ -804,11 +804,11 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   }
   if (!sky_.ever_seen) return false;
 
-  // Classify current 3D view (game, pause/photo, garage, overhead map): skip indoor garage.
+  // Classify current 3D view (game, pause/photo, garage, overhead map).
   const bool is_pause_view = temporal::IsPauseView(summary.source_key.samples);
   const menu_world::World world =
       menu_world::Classify(is_pause_view, menu_world::LensOf(&cam_cur_), menu_world::GarageLighting());
-  if (world == menu_world::World::kGarage) {
+  if (!clouds::TakesClouds(world)) {
     return false;
   }
   resolve_seen_this_frame_ = true;
@@ -1347,6 +1347,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
     list->setPipeline(composite_pipelines_[bucket].get());
     list->setGraphicsPushConstants(0, &comp_push, 0, sizeof(comp_push));
     list->drawInstanced(3, 1, 0, 0);
+    drawn_frame_ = frame_;
   }
 
   list->setFramebuffer(nullptr);
@@ -1573,12 +1574,15 @@ bool VolumetricClouds::BeforeResolve(const ResolveRecord& record, plume::RenderC
   return true;
 }
 
-bool VolumetricClouds::NeedsSkyConstantPatch(uint64_t ps_identity) const {
+bool VolumetricClouds::NeedsSkyConstantPatch(uint64_t ps_identity, bool mirror) const {
   if (!active_this_frame_ || settings_.quality == clouds::Quality::kOff ||
       !settings_.hide_vanilla_2d || settings_.native_2d_opacity >= 0.999f) {
     return false;
   }
-  return FindSkyMap(ps_identity) != nullptr;
+  const SkyRegMap* m = FindSkyMap(ps_identity);
+  // The sky is drawn before this frame's clouds are: what the view and the map had in the frame before answers for them.
+  return m && clouds::ThinGameClouds(mirror, m->is_main_view, drawn_frame_ != 0 && frame_ - drawn_frame_ <= 1,
+                                     settings_.reflections && pano_ready_);
 }
 
 void VolumetricClouds::PatchSkyConstants(uint64_t ps_identity, uint8_t* host_ps_bank) const {
