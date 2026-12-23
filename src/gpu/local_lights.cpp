@@ -107,6 +107,7 @@ void LocalLights::Initialize(Device& device, FrameRing& frames, BindlessHeap& he
 
 void LocalLights::Shutdown() {
   // The GPU is idle and the FrameRing drained: the framebuffers the draws used belong to the EDRAM's cache, the rest goes at once.
+  if (passes_) passes_->precache().Stop();  // the host builder's functions name this object's layout and shaders: stop it first
   pipelines_.clear();
   shaders_ = {};
   for (Slot& slot : slots_) {
@@ -204,16 +205,14 @@ bool LocalLights::EnsureSlot(uint32_t frame_slot) {
   return true;
 }
 
-plume::RenderPipeline* LocalLights::PipelineFor(plume::RenderFormat format, uint32_t samples) {
-  for (PipelineEntry& entry : pipelines_) {
-    if (entry.format == format && entry.samples == samples) {
-      return entry.pipeline.get();
-    }
-  }
-  if (pipelines_failed_ || !layout_ || !shaders_[samples > 1 ? 1 : 0]) {
-    return nullptr;
-  }
-  // ADD (ONE, ONE) on the colour, the alpha never written; no depth. Made here, on first use (a short stutter: the first frame with the pass on).
+namespace {
+uint64_t PipelineKeyOf(plume::RenderFormat format, uint32_t samples) {
+  return HostPrecache::Key(HostPrecache::kLocalLights, (uint32_t(format) << 8) | samples);
+}
+}  // namespace
+
+std::unique_ptr<plume::RenderPipeline> LocalLights::MakePipeline(plume::RenderFormat format, uint32_t samples) {
+  // ADD (ONE, ONE) on the colour, the alpha never written; no depth.
   plume::RenderBlendDesc blend = plume::RenderBlendDesc::Copy();
   blend.blendEnabled = true;
   blend.srcBlend = plume::RenderBlend::ONE;
@@ -223,10 +222,34 @@ plume::RenderPipeline* LocalLights::PipelineFor(plume::RenderFormat format, uint
   blend.dstBlendAlpha = plume::RenderBlend::ONE;
   blend.blendOpAlpha = plume::RenderBlendOperation::ADD;
   blend.renderTargetWriteMask = kWriteRgb;
+  return passes_->CreatePipeline(*layout_, *shaders_[samples > 1 ? 1 : 0], format, blend, samples, "local lights");
+}
+
+void LocalLights::Prewarm(const std::vector<uint32_t>& sample_counts, plume::RenderFormat format) {
+  if (!passes_ || !EnsureResources()) return;
+  std::vector<uint32_t> counts = sample_counts;
+  counts.push_back(1);  // the builder's list ignores a repeat
+  std::vector<HostPrecache::Item> items;
+  for (const uint32_t samples : counts) {
+    items.push_back({PipelineKeyOf(format, samples), "local lights", [this, format, samples] { return MakePipeline(format, samples); }});
+  }
+  passes_->precache().AddLive("local lights", std::move(items));
+}
+
+plume::RenderPipeline* LocalLights::PipelineFor(plume::RenderFormat format, uint32_t samples) {
+  for (PipelineEntry& entry : pipelines_) {
+    if (entry.format == format && entry.samples == samples) {
+      return entry.pipeline.get();
+    }
+  }
+  if (pipelines_failed_ || !layout_ || !shaders_[samples > 1 ? 1 : 0]) {
+    return nullptr;
+  }
+  // Taken from the builder when Prewarm listed it: waited for if it is being made, made here if not begun. A lamp is never left out for want of its pipeline.
   PipelineEntry entry;
   entry.format = format;
   entry.samples = samples;
-  entry.pipeline = passes_->CreatePipeline(*layout_, *shaders_[samples > 1 ? 1 : 0], format, blend, samples, "local lights");
+  entry.pipeline = passes_->precache().Acquire(PipelineKeyOf(format, samples), "local lights", [this, format, samples] { return MakePipeline(format, samples); });
   if (!entry.pipeline) {
     pipelines_failed_ = true;
     REXLOG_ERROR("{} the pipeline could not be made ({} host samples): no local light pass this session (reported once)", kPrefix, samples);
