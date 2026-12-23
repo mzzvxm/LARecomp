@@ -1,13 +1,13 @@
 // Unit test of the libcurl GET (os/curl_get.h) against a tiny HTTP server on 127.0.0.1 in this process. No network, no game.
 //   clang++ -std=c++20 -I src src/os/curl_get_test.cpp src/os/curl_get.cpp -ldl -pthread -o curl_get_test && ./curl_get_test
-// Exit code 0 = passed (also when there is no libcurl on this machine: the test says so and skips). Off Linux it only checks the "not here" answer.
+// Exit code 0 = passed (also when there is no libcurl on this machine: the test says so and skips). Elsewhere it only checks the "not here" answer.
 #include "os/curl_get.h"
 
 #include <chrono>
 #include <cstdio>
 #include <string>
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -28,7 +28,7 @@ void Check(bool ok, const std::string& what) {
   }
 }
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 
 // One connection, one canned answer: reads the request up to its blank line, remembers it, answers, closes. `answer` empty: reads the request and
 // then says nothing (a server that never answers); `hold_ms` keeps the connection open that long before closing.
@@ -50,7 +50,14 @@ class OneShotServer {
     thread_ = std::thread([this] { Serve(); });
   }
   ~OneShotServer() {
-    if (listen_ >= 0) shutdown(listen_, SHUT_RDWR);  // wakes an accept that nobody came to
+    // Wakes an accept that nobody came to: by a connection, since macOS does not wake one when the listener is shut.
+    const int wake = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(uint16_t(port_));
+    inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+    connect(wake, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+    close(wake);
     if (thread_.joinable()) thread_.join();
     if (listen_ >= 0) close(listen_);
   }
@@ -99,10 +106,10 @@ int main() {
   using larecomp::os::HttpGetAvailable;
   using std::chrono::milliseconds;
 
-#if !defined(__linux__)
-  Check(!HttpGetAvailable(), "off Linux there is no libcurl client");
+#if !defined(__linux__) && !defined(__APPLE__)
+  Check(!HttpGetAvailable(), "there is no libcurl client here");
   const auto answer = HttpGet("http://127.0.0.1:1/", milliseconds(100));
-  Check(!answer.ok && !answer.why.empty(), "off Linux a GET says why it did not run");
+  Check(!answer.ok && !answer.why.empty(), "a GET says why it did not run");
 #else
   if (!HttpGetAvailable()) {
     std::printf("curl_get_test: skipped: no libcurl.so.4 on this machine (a request answers !ok with a reason)\n");
