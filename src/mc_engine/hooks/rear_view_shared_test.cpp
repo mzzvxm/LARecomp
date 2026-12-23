@@ -715,6 +715,19 @@ void TestEffectiveEvery() {
   Check(rs::EffectiveEvery(1, big, true) == int(vlink::kMaxEvery), "a host cadence over the range is held at the top");
 }
 
+// The middle places put the mirror's picture in the middle of the screen (the picture, which the frame ring is not centred on).
+void TestPlaces() {
+  int middle = 0;
+  for (const auto& p : rs::kPresets) {
+    const std::string name = p.name;
+    if (name.rfind("middle_", 0) != 0) continue;
+    ++middle;
+    Check(std::fabs(rs::PictureCentreX(p.x) - 640.0) <= 0.5, "a middle place centres the picture on the screen");
+  }
+  Check(middle == 2, "both middle places are in the table");
+  Check(rs::PictureCentreX(0) == 1030.5, "the unshifted picture is at x 916, 229 wide");
+}
+
 }  // namespace
 
 int main() {
@@ -734,6 +747,7 @@ int main() {
   TestHudField();
   TestLampUpdateFlow();
   TestEffectiveEvery();
+  TestPlaces();
   std::printf("rear_view_shared_test: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
 }
