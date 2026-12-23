@@ -1240,7 +1240,7 @@ class AmbientOcclusion {
   uint32_t draws_at_anchor_ = 0;      // ... after the anchor (the UI's depth-only draw, 1x)
   uint32_t view4x_draws_ = 0;         // main view draws at the pause/map samples, whenever
   ao_light::Votes<LightRaw> light_votes_;  // this frame's colour draws' light constants
-  ao_light::Held<LightRaw> light_held_;    // the last world light, for a frame of vehicle draws alone
+  ao_light::Held<LightRaw> light_held_;    // the last world light, for a frame of cars' draws alone
   LightRaw first_light_;
   LightRaw last_light_;
   float depth_clear_z_ = -1.0f;
