@@ -174,7 +174,6 @@ class CarShadowMap {
   // The pipeline of `variant` if it is made; else null with *pending set (it is listed, or being made), or null (it failed).
   plume::RenderPipeline* Pipeline(uint32_t variant, bool* pending);
   // Hands the variants asked for this frame that nobody had listed to the precache's background builder.
-  void FlushListing();
 
   bool EnsureMap(uint32_t size);
   bool EnsureMatrix();
@@ -231,7 +230,6 @@ class CarShadowMap {
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> pipelines_;
   std::unordered_set<uint32_t> listed_;
   std::unordered_set<uint32_t> failed_;
-  std::vector<uint32_t> to_list_;  // variants asked for this frame that nobody had listed
   Map map_;
   HostImage matrix_;  // R32G32B32A32_FLOAT, 4x1
   std::vector<Item> items_;

@@ -188,7 +188,6 @@ void CarShadowMap::Shutdown() {
   pipelines_.clear();
   listed_.clear();
   failed_.clear();
-  to_list_.clear();
   view_shader_.reset();
   matrix_shader_.reset();
   vertex_shader_.reset();
@@ -277,8 +276,8 @@ std::unique_ptr<plume::RenderPipeline> CarShadowMap::MakePipeline(uint32_t varia
 
 void CarShadowMap::ListBase(bool at_start, const std::string& note) {
   std::vector<uint32_t> variants = {kMatrixVariant};
-  for (uint32_t stride : rules::kKnownStrides) {
-    variants.push_back(rules::VariantKey(rules::PositionKind::kFloat3, TriangleList(), stride));
+  for (uint32_t variant : rules::BaseVariants(TriangleList(), damaged_layout_ && damaged_shader_)) {
+    variants.push_back(variant);
   }
   HostPrecache& precache = passes_->precache();
   if (at_start) {
@@ -304,18 +303,6 @@ void CarShadowMap::ListBase(bool at_start, const std::string& note) {
   base_listed_ = true;
 }
 
-void CarShadowMap::FlushListing() {
-  if (to_list_.empty()) {
-    return;
-  }
-  std::vector<HostPrecache::Item> fresh;
-  for (uint32_t variant : to_list_) {
-    fresh.push_back({PrecacheKey(variant), VariantName(variant), [this, variant] { return MakePipeline(variant); }});
-  }
-  to_list_.clear();
-  passes_->precache().AddLive("car shadow map", std::move(fresh));
-}
-
 plume::RenderPipeline* CarShadowMap::Pipeline(uint32_t variant, bool* pending) {
   const auto found = pipelines_.find(variant);
   if (found != pipelines_.end()) {
@@ -325,8 +312,9 @@ plume::RenderPipeline* CarShadowMap::Pipeline(uint32_t variant, bool* pending) {
     return nullptr;
   }
   if (listed_.insert(variant).second) {
-    // Nobody listed it (a stride the census did not see): the background builder makes it; no map until it is made.
-    to_list_.push_back(variant);
+    // Nobody listed it (a stride the census did not see): the background builder makes it; no map until it is made. It is handed
+    // over now, not at the frame's end: the next draw of the same stride must find it being made, or it would compile it itself.
+    passes_->precache().AddLive("car shadow map", {{PrecacheKey(variant), VariantName(variant), [this, variant] { return MakePipeline(variant); }}});
     *pending = true;
     return nullptr;
   }
@@ -663,7 +651,6 @@ bool CarShadowMap::OnResolve(const ResolveRecord& record, const ResolveCache::Su
     item.key.position_offset = d.position_offset;
     rules::ModelToClip(fit, d.model_to_world, item.key.clip);
   }
-  FlushListing();
   draws_skinned_ += skinned;
   last_skinned_ = skinned;
   draws_unusable_ += unusable;
