@@ -202,6 +202,11 @@ inline constexpr uint32_t kOwnAfterFrames = 3;
 inline constexpr float kOwnTakeStrength = 0.995f;
 inline constexpr float kOwnKeepStrength = 0.9f;
 
+// Whether the traced sun passes leave the player's own parts out of the rays from the car's own pixels (cabin_shadow_rules.hlsli
+// DentSunMask): the car is dented, and this frame's map, which follows the dents, is there at the strength at which it owns
+// the car's shadow. With a low sun or rain the map fades out and the rays stay.
+constexpr bool SkipOwnCarRays(bool map_valid, bool map_owns, bool dented) { return map_valid && map_owns && dented; }
+
 struct Owner {
   uint32_t valid_run = 0;  // frames in a row that drew a map with the strength at kOwnTakeStrength or more
   bool owns = false;

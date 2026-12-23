@@ -66,6 +66,7 @@ struct Draw;
 struct CarShadowMapView {
   bool valid = false;           // the recorded map is usable with this frame's receiver transform
   bool world_caster = false;    // the guest omitted the player from this frame's cascades
+  bool dented = false;          // the map recorded this frame draws at least one part with its dent
   uint32_t slot = 0xFFFFFFFFu;  // bindless texture slot of the map: one float channel, depth from the sun (0 nearest the sun,
                                 // 1 farthest), 1 where no part of the car is. A reader treats a stored 1 as "no car here" BEFORE it
                                 // compares: a point behind the car's far plane has a depth above 1, and (1 < depth - bias) would

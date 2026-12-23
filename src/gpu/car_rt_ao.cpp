@@ -311,7 +311,8 @@ CarRtAo::Result CarRtAo::Record(plume::RenderCommandList* list, const Inputs& in
   push.slots[1] = in.depth->width;
   push.slots[2] = in.depth->height;
   push.slots[3] = (terms.occlusion ? rules::kPushOcclusion : 0u) | (sun ? rules::kPushSun : 0u) | (rays << rules::kPushRaysShift) |
-                  (others << rules::kPushBoxesShift) | (sun && in.cabin_sun ? cabin_shadow::kCabinRtFlag : 0u);
+                  (others << rules::kPushBoxesShift) | (sun && in.cabin_sun ? cabin_shadow::kCabinRtFlag : 0u) |
+                  (sun && in.dent_skip ? rules::kPushDentSkip : 0u);
   push.rect[0] = rect.x0;
   push.rect[1] = rect.y0;
   push.rect[2] = rect.x1;

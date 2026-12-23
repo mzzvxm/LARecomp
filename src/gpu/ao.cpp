@@ -3277,6 +3277,10 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     std::copy_n(camera.motion, 12, visibility_motion.motion.begin());
   }
   rt_contact_slot_ = kNoSlot;
+  // A dented player car: its traced structure is undamaged, so its own pixels take their own shadow from the car's map.
+  const bool dent_skip = contact && !plan.contact.indoor && car_shadow_map_ &&
+                         car_shadow_map::SkipOwnCarRays(car_shadow_map_->View().valid, car_shadow_map_->View().world_caster,
+                                                        car_shadow_map_->View().dented);
   const auto record_car = [&](bool rtao_runs) {
     if (!rt_ao_ || !rt_ao_->wanted())
       return;
@@ -3292,6 +3296,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     in.compute_read = (rtao_runs && in.occlusion) || (contact && city_shadow_ && city_shadow_->wanted());
     in.contact = contact;
     in.cabin_sun = cabin_shadow::CabinTraceCarSun(plan.cabin_shadow_mode);
+    in.dent_skip = dent_skip;
     in.ultra = plan.mode == Mode::kUltra;
     for (int i = 0; i < 3; ++i) {
       in.to_sun[i] = base.light[i];
@@ -3325,6 +3330,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     city_in.sun_frame = (noise_resolve::Varies(plan.upscaler, plan.contact_history || denoise_visibility) ? uint32_t(scene_noise::NoiseIndex(frame_) & 1023) : 0u) | (larecomp::settings::mcla_gpu_ao_blue_noise.Get() ? ao_stable::kBlueNoiseFlag : 0u);
     city_in.car_slot = (rt.recorded && rt.contact) ? rt.raw_slot : CityRtShadow::kNoSlot;
     city_in.cabin_sun = plan.cabin_shadow_mode == cabin_shadow::kCabinOwnCar;
+    city_in.dent_skip = dent_skip;
     city_in.frame = frame_;
     city_in.denoise = visibility_motion;
     city_in.camera = trigger_camera_valid_ ? &trigger_camera_ : nullptr;

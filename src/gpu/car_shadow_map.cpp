@@ -758,6 +758,7 @@ bool CarShadowMap::OnResolve(const ResolveRecord& record, const ResolveCache::Su
   idle_frames_ = 0;
   view_.valid = true;
   view_.world_caster = world_caster;
+  view_.dented = !carry_map && std::any_of(items_.begin(), items_.end(), [](const Item& item) { return item.dented; });
   view_.slot = map_.slot;
   view_.size = size;
   std::memcpy(view_.to_map, to_map, sizeof(to_map));
