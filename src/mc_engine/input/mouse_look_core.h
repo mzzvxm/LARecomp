@@ -121,6 +121,15 @@ inline const char* WhyText(Why w) {
   return "?";
 }
 
+// The controller being the device in use is the one reason the mouse's look is off: with the keyboard and mouse it would be on.
+inline bool OnlyTheDeviceIsAway(Facts f) {
+  if (f.keyboard_mouse) return false;
+  f.keyboard_mouse = true;
+  f.drag = false;
+  const Why why = Decide(f);
+  return why == Why::On || why == Why::NotDriving;  // NotDriving is the soft reason, ridden out by the caller as the gate does
+}
+
 class Gate {
  public:
   // How long everything must say yes before relative mode is taken, and how long a soft "no" (NotDriving) is ridden out.
@@ -400,6 +409,54 @@ inline void StepLook(LookState& s, bool engaged, float dx, float dy, float dt, c
   s.pitch = std::clamp(s.pitch, -p.pitch_limit_up, p.pitch_limit_down);
 }
 
+// Look Back after the mouse turned the view. A controller's Look Back makes the controller the device in use, which by itself would swing
+// the mouse's angle away behind the game's look back. So a press right after the mouse had the view keeps it: it does not move while the
+// button is held, and afterwards it is treated as the mouse left it (it stays while parked, and comes back behind a moving car after the
+// delay). It ends when the mouse is used again, the pad's right stick moves (the stick takes the view), the angle is back to zero, or
+// anything besides the device takes the view (mouse look off, a cutscene, a menu, the map, the phone, an overlay, the focus). The
+// controller's own Look Back is the right stick pulled down, so the stick counts as moving only once it has been out for longer than its
+// way down takes, and not while it springs back after a release. Until it counts, the view does not start to swing.
+struct LookBackKeep {
+  float away = 1000.0f;      // seconds since the mouse's look was on
+  float released = 1000.0f;  // seconds since Look Back was let go
+  float stick = 0.0f;        // seconds the right stick has been out without a break
+  bool kept = false;
+  float yaw = 0.0f, pitch = 0.0f;  // where the view was on the last tick of the mouse's look
+};
+constexpr float kLookBackJustUsedS = 0.25f;  // the stick travels, and the device changes, before Look Back is read
+constexpr float kLookBackSpringS = 0.2f;     // the stick is back at rest this long after Look Back is let go
+enum class LookBackStep { kNormal, kFrozen, kAsMouse };
+inline LookBackStep StepLookBackKeep(LookBackKeep& s, bool held, bool engaged, bool device_alone, bool has_angle, bool pad_stick,
+                                     float dt) {
+  s.away = engaged ? 0.0f : std::min(s.away + dt, 1000.0f);
+  s.released = held ? 0.0f : std::min(s.released + dt, 1000.0f);
+  s.stick = pad_stick ? std::min(s.stick + dt, 1000.0f) : 0.0f;
+  if (!engaged && !device_alone) s.kept = false;
+  if (held) {
+    if (has_angle && s.away <= kLookBackJustUsedS && (engaged || device_alone)) s.kept = true;
+    return s.kept && !engaged ? LookBackStep::kFrozen : LookBackStep::kNormal;
+  }
+  if (engaged || (s.stick > kLookBackJustUsedS && s.released > kLookBackSpringS) || !has_angle) s.kept = false;
+  if (!s.kept) return LookBackStep::kNormal;
+  return pad_stick ? LookBackStep::kFrozen : LookBackStep::kAsMouse;
+}
+
+// The camera tick's step of the look angles, with Look Back.
+inline void StepLookWithLookBack(LookState& s, LookBackKeep& keep, bool look_back_held, bool engaged, bool device_alone, bool pad_stick,
+                                 float dx, float dy, float dt, const LookParams& p) {
+  const bool was_kept = keep.kept;
+  const LookBackStep step =
+      StepLookBackKeep(keep, look_back_held, engaged, device_alone, s.yaw != 0.0f || s.pitch != 0.0f, pad_stick, dt);
+  if (step == LookBackStep::kFrozen) {
+    if (!was_kept) s.yaw = keep.yaw, s.pitch = keep.pitch;  // undo what the swing moved before Look Back was read
+    s.swinging = false;
+    s.idle = 0.0f;  // the delay is counted from the release
+    return;
+  }
+  StepLook(s, engaged || step == LookBackStep::kAsMouse, dx, dy, dt, p);
+  if (engaged) keep.yaw = s.yaw, keep.pitch = s.pitch;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------------
 // The mouse as the right stick, off the road
 // ---------------------------------------------------------------------------------------------------------------------------------------
@@ -518,6 +575,13 @@ inline PhotoSteps SplitPhotoTurn(float yaw, float pitch) {
   s.yaw = yaw * share / float(s.count);
   s.pitch = pitch * share / float(s.count);
   return s;
+}
+
+// The garage's part preview camera keeps its two angles in its own unit and wraps the one across between `low` and `high`, a whole turn.
+// This is what a turn of `turn` radians is in that unit; 0 when the two are not a range.
+inline float OrbitTurnUnits(float turn, float low, float high) {
+  const float range = high - low;
+  return range > 0.0f && range < 10000.0f ? turn * range / 6.28318531f : 0.0f;
 }
 
 // How much slower a zoomed picture turns: in the proportion the picture is magnified. Fields of view in degrees; `unzoomed` is the camera's

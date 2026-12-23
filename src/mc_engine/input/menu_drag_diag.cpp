@@ -27,7 +27,6 @@ REX_EXTERN(__imp__rex_sub_82251FD0);
 REX_EXTERN(__imp__rex_sub_8262A688);
 REX_EXTERN(__imp__rex_sub_82641F10);
 REX_EXTERN(__imp__rex_sub_826AB520);
-REX_EXTERN(__imp__rex_sub_8271FAC8);
 REX_EXTERN(__imp__rex_sub_82727010);
 REX_EXTERN(__imp__rex_sub_8260B990);
 
@@ -74,6 +73,12 @@ inline bool On() { return larecomp::settings::mouse_drag_diag.Get(); }
 
 // From mouse_look.cpp's Tick, every frame: the report comes even on a screen where none of the readers runs.
 namespace larecomp::mouselook {
+// The part preview camera's update is wrapped in hooks/camera.cpp; it is counted here with the other readers.
+void MenuDragDiagOrbit(const uint8_t* base) {
+    if (!On()) return;
+    g_calls[4].fetch_add(1, std::memory_order_relaxed);
+    Report(base);
+}
 void MenuDragDiagTick() {
     if (!On()) return;
     const uint8_t* base = larecomp::guest::Membase();
@@ -95,7 +100,6 @@ DRAG_DIAG_WRAP(82251FD0, 0)
 DRAG_DIAG_WRAP(8262A688, 1)
 DRAG_DIAG_WRAP(82641F10, 2)
 DRAG_DIAG_WRAP(826AB520, 3)
-DRAG_DIAG_WRAP(8271FAC8, 4)
 DRAG_DIAG_WRAP(82727010, 5)
 DRAG_DIAG_WRAP(8260B990, 6)
 

@@ -72,6 +72,7 @@ class VirtualBounce {
   void StartBuild(plume::RenderFormat format);
   void MakePieces(uint32_t index, plume::RenderFormat format);
   void AdoptBuild();
+  void StartLater();
 
   bool Record(const ResolveCache::Summary&, plume::RenderCommandList*, bool planes, uint32_t index,
               float field_share, bool combined, GiApply*, const Direct*);
@@ -107,6 +108,9 @@ class VirtualBounce {
   std::array<uint32_t, 4> build_pieces_{};
   plume::RenderFormat build_format_ = plume::RenderFormat::UNKNOWN;
   uint32_t build_failed_ = 0;  // a bit per Programs and piece
+  // The one-sample pieces an upscaler draws with, when the start's job did not make them: a second job makes them after it, so
+  // that the first switch to an upscaler finds them. Pipelines only, no images or buffers.
+  uint32_t later_ = 0;
 
   uint64_t frame_ = 0;
   uint64_t history_frame_ = 0;

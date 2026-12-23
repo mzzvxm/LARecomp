@@ -9,6 +9,7 @@
 #include <cmath>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -26,8 +27,10 @@
 #include "mc_engine/camera/camera_orbit_core.h"
 #include "mc_engine/camera/final_camera.h"
 #include "mc_engine/camera/menu_camera.h"
+#include "mc_engine/input/menu_mouse.h"
 #include "mc_engine/input/mouse_look.h"
 #include "mc_engine/input/mouse_look_core.h"
+#include "mc_engine/keyboard_native.h"
 #include "mc_engine/core/logging.h"
 #include "larecomp_guest.h"
 #include "../sdk_access.h"
@@ -525,6 +528,44 @@ extern "C" REX_FUNC(rex_sub_822A4BB8) {
     if (value == 0.0f) return;
     const bool positive = input == 67 || input == 64;
     ctx.f1.f64 = (value > 0.0f) == positive ? std::fabs(value) : 0.0f;
+}
+
+// The garage's part preview camera turns with the mouse's drag. sub_8271FAC8 is its update: it adds the right stick's push to the camera's
+// angle across (+208) and up and down (+196), then wraps the first and holds the second to its limits. The frame's share of a held button's
+// drag is added to the two angles before it runs, so the wrap and the limits are the game's. A held button gives no stick meanwhile
+// (mouselook::TakeDragTurn); the pad and the zoom are read as before. The garage's car view and photo mode turn their own cameras.
+REX_EXTERN(__imp__rex_sub_8271FAC8);
+namespace larecomp::mouselook {
+void MenuDragDiagOrbit(const uint8_t* base);  // menu_drag_diag.cpp
+}
+extern "C" REX_FUNC(rex_sub_8271FAC8) {
+    constexpr uint32_t kEnabled = 227, kAcrossEnabled = 224, kUpDown = 196, kAcross = 208;
+    constexpr uint32_t kWrapLow = 0x82010980, kWrapHigh = 0x82003A84;  // the two numbers it wraps +208 between
+    larecomp::mouselook::MenuDragDiagOrbit(base);
+    const uint32_t camera = ctx.r3.u32;
+    char movie[32] = {};
+    larecomp::keyboard::CurrentMovieName(movie, sizeof(movie));
+    if (camera && base[camera + kEnabled] && base[camera + kAcrossEnabled] && std::strcmp(movie, "GARAGEMOVIE") == 0 &&
+        !larecomp::MenuMouseGarageCamera() && !PhotoSnapShotInFront(base)) {
+        using Clock = std::chrono::steady_clock;
+        static Clock::time_point last{};  // the camera tick's thread
+        const Clock::time_point now = Clock::now();
+        const float dt = std::chrono::duration<float>(now - last).count();
+        last = now;
+        float dx = 0.0f, dy = 0.0f;
+        larecomp::mouselook::TakeDragTurn(dt, dx, dy);
+        if (dx != 0.0f || dy != 0.0f) {
+            const float per_count = float(larecomp::settings::cam_freelook_sens.Get());
+            const float low = ReadGuestF32(base, kWrapLow), high = ReadGuestF32(base, kWrapHigh);
+            const float up_down = ReadGuestF32(base, camera + kUpDown), across = ReadGuestF32(base, camera + kAcross);
+            WriteGuestF32(base, camera + kAcross, across + larecomp::mouselook::OrbitTurnUnits(dx * per_count, low, high));
+            WriteGuestF32(base, camera + kUpDown, up_down + larecomp::mouselook::OrbitTurnUnits(dy * per_count, low, high));
+            if (larecomp::settings::mouse_look_log.Get())
+                MC_INFO("[preview-drag] counts=({:.2f}, {:.2f}) per_count={:.6f} wrap=({:.4f}, {:.4f}) across={:.4f} up_down={:.4f}", dx, dy,
+                        per_count, low, high, across, up_down);
+        }
+    }
+    __imp__rex_sub_8271FAC8(ctx, base);
 }
 #else // REXGLUE_HAS_XEO3_TARGET
 // XEO3 stubs: empty implementations so the linker resolves codegen calls.

@@ -48,6 +48,9 @@ int main() {
     check(cs::CabinMarkedDepth(bits) == tagged, "both the car and player bits must be set");
     check(cs::CabinSunMask(4u, bits, 0x15u, 0x5u) == (tagged ? 0x10u : 0x15u), "sun excludes player body and tyres, retains other cars");
     check(cs::CabinSunMask(2u, bits, 0x15u, 0x5u) == 0x15u, "RT mode bit required");
+    check(cs::DentSunMask(true, true, 0x15u, 0x5u) == 0x10u, "a dented car's own pixel leaves the player's parts out, keeps other cars");
+    check(cs::DentSunMask(false, true, 0x15u, 0x5u) == 0x15u, "an undamaged car traces as before");
+    check(cs::DentSunMask(true, false, 0x15u, 0x5u) == 0x15u, "the road and other cars still see a dented player car");
     check(cs::CabinCitySunMask(cs::kCabinCityRtFlag, bits, 0x35u, 0x5u) == (tagged ? 0x30u : 0x35u), "city ray retains the world and traffic");
     check(cs::CabinCitySunMask(0u, bits, 0x35u, 0x5u) == 0x35u, "city ray mask stays intact outside the cabin mode");
     for (unsigned mode = 0; mode <= 5; ++mode) {

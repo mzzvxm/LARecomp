@@ -33,9 +33,10 @@ struct GuestMemory {
         if (address < 0x10000u || (address & 3u) != 0) return false;
         auto* memory = larecomp::guest::AddressSpace();
         auto* heap = memory ? memory->LookupHeap(address) : nullptr;
-        uint32_t protect = 0;
+        uint32_t protect = 0, state = 0;
         constexpr uint32_t kBoth = rex::kernel::kMemoryProtectRead | rex::kernel::kMemoryProtectWrite;
-        return heap && heap->QueryProtect(address, &protect) && (protect & kBoth) == kBoth;
+        return heap && heap->QueryProtect(address, &protect, &state) &&
+               mc::freed_textures::PageUsable(protect, state, kBoth, rex::kernel::kMemoryAllocationCommit);
     }
 };
 
@@ -73,7 +74,7 @@ extern "C" REX_FUNC(rex_sub_82189CE0) {
     uint32_t destroy = 0;
     {
         const std::lock_guard lock(g_mutex);
-        g_registry.Bound(slot, texture);
+        g_registry.Bound(mem, slot, texture);
         if (const uint32_t old = mem.Read(slot)) {
             ctx.r3.u64 = old + 8;
             __imp__rex_sub_821CE100(ctx, base);

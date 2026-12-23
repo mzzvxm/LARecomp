@@ -635,7 +635,12 @@ void UpdateLookAngles() {
     params.keep = larecomp::settings::cam_freelook.Get() && larecomp::mouselook::KeepsViewWhenParked();
     state.yaw = g_yaw;
     state.pitch = g_pitch;
-    larecomp::mouselook::StepLook(state, active, larecomp::mouselook::LookCountsX(dx), larecomp::mouselook::LookCountsY(dy), dt, params);
+    static larecomp::mouselook::LookBackKeep look_back_keep;
+    const uint8_t* guest = GetMembase();
+    const bool pad_stick = guest && larecomp::camorbit::AnyPadRightStick(guest + 0x82905388u);  // the pad records
+    larecomp::mouselook::StepLookWithLookBack(state, look_back_keep, larecomp::keyboard::LookBackHeld(), active,
+                                              larecomp::mouselook::DeviceAloneIsAway(), pad_stick, larecomp::mouselook::LookCountsX(dx),
+                                              larecomp::mouselook::LookCountsY(dy), dt, params);
     g_yaw = state.yaw;
     g_pitch = state.pitch;
 

@@ -234,4 +234,14 @@ struct RetryKey {
   bool operator==(const RetryKey&) const = default;
 };
 
+// ---- what says that a live change is being applied ------------------------------------------------
+
+// A change that could not be made is asked again after a while, and each try ends the way the last
+// one did: the word is for a change's first try only, so it does not flash at every retry.
+constexpr bool SwitchingShown(bool retry_due, bool failed_before) { return retry_due && !failed_before; }
+
+// The settings panel's line. Without video memory room the backend keeps trying and nothing is about
+// to change on screen, so the line does not promise a switch.
+constexpr bool PanelSaysApplying(bool switching, bool no_room) { return switching && !no_room; }
+
 }  // namespace mcla::gpu::upscale_modes
