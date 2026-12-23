@@ -78,7 +78,9 @@ void main(uint3 tid : SV_DispatchThreadID) {
                          min(prev_tex.Load(int3(clamp(corner + int2(0, 1), int2(0, 0), last), 0)).a,
                              prev_tex.Load(int3(clamp(corner + int2(1, 1), int2(0, 0), last), 0)).a));
   if (held < 0.0f) {
-    g_out0[tid.xy] = cur;
+    // Sky that scenery hid until now: one dithered march would show as grain until the history has built up,
+    // so it starts from the march of the texels around it.
+    g_out0[tid.xy] = mean;
     return;
   }
   float4 hist = prev_tex.SampleLevel(g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], sample_uv, 0.0f);
