@@ -74,6 +74,15 @@ out/servers/larecomp_relay_privacy_test
 out/servers/larecomp_relay_state_test
 ```
 
+## Downloads for players
+
+`.github/workflows/server-downloads.yml` builds the three programs for Windows
+and Linux, runs the host tests, packs each system's download with the guide in
+`package/README.txt` and the licences, starts the packed programs on 127.0.0.1
+and leaves the two files and `SHA256SUMS` as artifacts. It publishes nothing.
+Start it by hand with a commit or tag and a version text, or push to
+`ci-test/servers/<commit or tag>/<version>`.
+
 ## Server options
 
 When updating an older relay, change `limit_unanswered_pps = 200` to

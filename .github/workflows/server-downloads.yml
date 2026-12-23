@@ -1,0 +1,166 @@
+name: Server downloads
+
+# Builds the two downloads of the online servers. Nothing is published: the
+# files and SHA256SUMS are left as artifacts of the run.
+#
+# Start by hand with the commit or tag to build and the version text. A push to
+# ci-test/servers/<commit or tag>/<version> does the same; any other ci-test/**
+# branch builds the pushed commit as version 0.0.0-test.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit (40 hex digits) or tag to build
+        required: true
+        type: string
+      version:
+        description: Version text, for example 1.0.0
+        required: true
+        type: string
+  push:
+    branches: ['ci-test/**']
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      ref: ${{ steps.plan.outputs.ref }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - id: plan
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_VERSION: ${{ inputs.version }}
+          BRANCH: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = push ]; then
+            INPUT_REF=$COMMIT
+            INPUT_VERSION=0.0.0-test
+            case "$BRANCH" in
+              ci-test/servers/*/*)
+                rest=${BRANCH#ci-test/servers/}
+                INPUT_REF=${rest%/*}
+                INPUT_VERSION=${rest##*/}
+                ;;
+            esac
+          fi
+          [[ "$INPUT_REF" =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]] || { echo "bad ref"; exit 1; }
+          [[ "$INPUT_VERSION" =~ ^[0-9A-Za-z][0-9A-Za-z._-]{0,39}$ ]] || { echo "bad version"; exit 1; }
+          echo "ref=$INPUT_REF" >> "$GITHUB_OUTPUT"
+          echo "version=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
+
+  linux:
+    needs: plan
+    # The oldest system the download supports: its GLIBC is the floor.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: kit
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          ref: ${{ needs.plan.outputs.ref }}
+          persist-credentials: false
+      - name: Build
+        env:
+          CC: gcc-12
+          CXX: g++-12
+        run: |
+          cmake -S src/servers -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            "-DLARECOMP_SERVER_VERSION=$VERSION" \
+            "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc -s"
+          cmake --build build --parallel 4
+      - name: Host tests
+        run: ctest --test-dir build --output-on-failure --timeout 300
+      - name: Package
+        run: |
+          python3 -B kit/servers/package/package.py --platform linux --version "$VERSION" \
+            --source src --bin-dir build --out-dir out
+      - name: Start the packaged programs
+        run: |
+          python3 -B kit/servers/package/smoke.py --archive out/*.tar.gz \
+            --version "$VERSION" --work "$RUNNER_TEMP/smoke"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: servers-linux
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    needs: plan
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: kit
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          ref: ${{ needs.plan.outputs.ref }}
+          persist-credentials: false
+      # The C++ runtime is linked in, so a clean Windows needs nothing.
+      - name: Build
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VS=%%i"
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -S src\servers -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_EXE_LINKER_FLAGS=/Brepro "-DLARECOMP_SERVER_VERSION=%VERSION%" || exit /b 1
+          cmake --build build --parallel 4 || exit /b 1
+      - name: Host tests
+        run: ctest --test-dir build --output-on-failure --timeout 300
+      - name: Package
+        shell: bash
+        run: |
+          python -B kit/servers/package/package.py --platform windows --version "$VERSION" \
+            --source src --bin-dir build --out-dir out
+      - name: Start the packaged programs
+        shell: bash
+        run: |
+          python -B kit/servers/package/smoke.py --archive out/*.zip \
+            --version "$VERSION" --work "$RUNNER_TEMP/smoke"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: servers-windows
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+
+  list:
+    needs: [plan, linux, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: servers-*
+          merge-multiple: true
+          path: out
+      - name: Write SHA256SUMS
+        working-directory: out
+        run: |
+          cat -- *.sha256 > SHA256SUMS
+          rm -- *.sha256
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: LARecomp-Servers-${{ needs.plan.outputs.version }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
