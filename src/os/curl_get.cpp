@@ -1,8 +1,8 @@
-// An HTTP or HTTPS GET on Linux, through the system's libcurl. See curl_get.h.
+// An HTTP or HTTPS GET on Linux and macOS, through the system's libcurl. See curl_get.h.
 
 #include "os/curl_get.h"
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 
 #include <dlfcn.h>
 
@@ -52,7 +52,11 @@ const Curl& Library() {
   static Curl curl;
   static std::once_flag once;
   std::call_once(once, [] {
+#if defined(__APPLE__)
+    const char* const kNames[] = {"libcurl.4.dylib"};  // part of macOS; the loader finds it by this name
+#else
     const char* const kNames[] = {"libcurl.so.4", "libcurl-gnutls.so.4"};
+#endif
     // What the loader said for each name: "libcurl.so.4: cannot open shared object file" when it is not installed, but also the missing library behind an
     // installed one ("libssl.so.3: ...") or a symbol version it lacks, which "not installed" would report wrongly.
     std::string errors;
@@ -175,7 +179,7 @@ HttpGetResult HttpPostText(const std::string& url, const std::string& text, std:
 
 }  // namespace larecomp::os
 
-#else  // not Linux
+#else  // neither
 
 namespace larecomp::os {
 
