@@ -1248,10 +1248,10 @@ void TestPass(const std::string& gpu_dir) {
   }
   Check(!lp::PixelLampShadowed(sub, units, &w.frame, true, 0, lit_p, normal, albedo, 1.0f, depth, out), "subtract: a lit pixel is left alone (the pass draws nothing: discard)");
   // what the game's grid added here bounds what is taken: nothing for a lamp the pixel's cell does not hold, never more than the term
-  const float none[3] = {0.0f, 0.0f, 0.0f};
+  const float nothing_added[3] = {0.0f, 0.0f, 0.0f};
   const float less[3] = {term[0] * 0.25f, term[1] * 0.25f, term[2] * 0.25f};
   const float more[3] = {term[0] * 4.0f, term[1] * 4.0f, term[2] * 4.0f};
-  Check(!lp::PixelLampShadowed(sub, units, &w.frame, true, 0, p, normal, albedo, 1.0f, depth, out, nullptr, false, 1.0f, none), "subtract: the grid added nothing here: nothing is taken");
+  Check(!lp::PixelLampShadowed(sub, units, &w.frame, true, 0, p, normal, albedo, 1.0f, depth, out, nullptr, false, 1.0f, nothing_added), "subtract: the grid added nothing here: nothing is taken");
   Check(lp::PixelLampShadowed(sub, units, &w.frame, true, 0, p, normal, albedo, 1.0f, depth, out, nullptr, false, 1.0f, less), "subtract: the grid added part of the term");
   CheckNear(out[0], -less[0], 1e-5 * std::fabs(term[0]), "subtract: no more is taken than the grid added");
   lp::PixelLampShadowed(sub, units, &w.frame, true, 0, p, normal, albedo, 1.0f, depth, out, nullptr, false, 1.0f, more);
