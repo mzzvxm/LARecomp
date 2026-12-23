@@ -520,6 +520,13 @@ inline PhotoSteps SplitPhotoTurn(float yaw, float pitch) {
   return s;
 }
 
+// The garage's part preview camera keeps its two angles in its own unit and wraps the one across between `low` and `high`, a whole turn.
+// This is what a turn of `turn` radians is in that unit; 0 when the two are not a range.
+inline float OrbitTurnUnits(float turn, float low, float high) {
+  const float range = high - low;
+  return range > 0.0f && range < 10000.0f ? turn * range / 6.28318531f : 0.0f;
+}
+
 // How much slower a zoomed picture turns: in the proportion the picture is magnified. Fields of view in degrees; `unzoomed` is the camera's
 // own before any zoom. 1 when either is not a field of view.
 inline float DragZoomScale(float fov, float unzoomed) {
