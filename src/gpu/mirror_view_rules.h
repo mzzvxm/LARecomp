@@ -558,6 +558,29 @@ inline IRect HostRectOf(const mirror_draws::Rect& r, uint32_t twentieths) {
   return out;
 }
 
+// The part of the game's motion blur layer under the HUD stamp `r` (guest pixels of the 1280x720 screen), in the layer's own pixels; the layer covers the screen with the viewport given (it is
+// half the picture's size). The tone map samples the layer bilinearly, so one texel more on every side: then no pixel of the mirror reads a texel that still has blur.
+inline IRect BlurCutRect(const mirror_draws::Rect& r, double vp_x, double vp_y, double vp_w, double vp_h) {
+  IRect out;
+  if (!r.valid() || !(vp_w > 0.0) || !(vp_h > 0.0)) {
+    return out;
+  }
+  const double sx = vp_w / 1280.0;
+  const double sy = vp_h / 720.0;
+  out.left = int32_t(std::floor(vp_x + double(r.x) * sx)) - 1;
+  out.top = int32_t(std::floor(vp_y + double(r.y) * sy)) - 1;
+  out.right = int32_t(std::ceil(vp_x + double(r.x + r.w) * sx)) + 1;
+  out.bottom = int32_t(std::ceil(vp_y + double(r.y + r.h) * sy)) + 1;
+  return out;
+}
+
+// What the game's copy of the main colour did to it (a resolve): the upscaler works on the copy, so the stamp drawn over its output needs the same.
+struct CopyConversion {
+  float gain = 1.0f;       // 2 to the copy's exponent bias
+  bool swap_rb = false;    // the destination holds red and blue the other way round
+  float ceiling = 65504.0f;  // the most red, green and blue hold before the factor
+};
+
 // A viewport in host pixels of the main target as a viewport of the view: the rectangle is the whole view, a viewport that is part of it or more than it keeps its place and size in proportion. NOT clamped:
 // the NDC of the draw's vertices is taken against the viewport, so a viewport changed in shape moves the picture; the scissor is what cuts.
 inline Rect MapViewport(const IRect& mirror, const Rect& in, uint32_t view_w, uint32_t view_h) {
