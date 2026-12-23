@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// An HTTP or HTTPS GET on Linux, through the system's libcurl
+// An HTTP or HTTPS GET, or a POST of text, on Linux, through the system's libcurl
 // ===========================================================================
 // Windows has WinHTTP, which the callers use themselves (the real-world weather's HttpsGet). Linux has no HTTPS client in this program and
 // the build has no TLS library, so the one place that needs HTTPS (the weather lookup, which asks two services over HTTPS) had nothing to
@@ -31,5 +31,8 @@ struct HttpGetResult {
 bool HttpGetAvailable();
 
 HttpGetResult HttpGet(const std::string& url, std::chrono::milliseconds timeout, size_t max_body_bytes = 1u << 20);
+
+// A POST of plain text, under the same rules. Here `ok` means that the server answered, whatever the status: `status` and `body` are its answer.
+HttpGetResult HttpPostText(const std::string& url, const std::string& text, std::chrono::milliseconds timeout, size_t max_body_bytes = 1u << 20);
 
 }  // namespace larecomp::os
