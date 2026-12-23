@@ -154,10 +154,10 @@ float3 CloudRayFromUV(float2 uv) {
 #define CLOUD_W_RDR_CLEAR_L0_SKY       (0.30f * CloudWeatherF4(0u, 2u).w)
 #define CLOUD_W_RDR_CLEAR_L0_AMB       (0.55f * CloudWeatherF4(0u, 3u).x)
 #define CLOUD_W_RDR_CLEAR_L0_LUM       (1.05f * CloudWeatherF4(0u, 3u).y)
-#define CLOUD_W_RDR_CLEAR_L1_SUN       (0.50f * CloudWeatherF4(0u, 2u).z)
-#define CLOUD_W_RDR_CLEAR_L1_SKY       (0.30f * CloudWeatherF4(0u, 2u).w)
-#define CLOUD_W_RDR_CLEAR_L1_AMB       (0.55f * CloudWeatherF4(0u, 3u).x)
-#define CLOUD_W_RDR_CLEAR_L1_LUM       (1.05f * CloudWeatherF4(0u, 3u).y)
+#define CLOUD_W_RDR_CLEAR_L1_SUN       (1.50f * CloudWeatherF4(0u, 2u).z)
+#define CLOUD_W_RDR_CLEAR_L1_SKY       (0.50f * CloudWeatherF4(0u, 2u).w)
+#define CLOUD_W_RDR_CLEAR_L1_AMB       (0.40f * CloudWeatherF4(0u, 3u).x)
+#define CLOUD_W_RDR_CLEAR_L1_LUM       (1.50f * CloudWeatherF4(0u, 3u).y)
 #define CLOUD_W_RDR_CLEAR_WIND         CloudWeatherF4(0u, 3u).z
 #define CLOUD_W_RDR_CLEAR_EVO          CloudWeatherF4(0u, 3u).w
 #define CLOUD_W_RDR_CLEAR_SAT          CloudWeatherF4(0u, 4u).x
@@ -203,9 +203,9 @@ float3 CloudRayFromUV(float2 uv) {
 #define CLOUD_W_RDR_FAIR_L0_SKY        (0.35f * CloudWeatherF4(1u, 2u).w)
 #define CLOUD_W_RDR_FAIR_L0_AMB        (0.60f * CloudWeatherF4(1u, 3u).x)
 #define CLOUD_W_RDR_FAIR_L0_LUM        (1.00f * CloudWeatherF4(1u, 3u).y)
-#define CLOUD_W_RDR_FAIR_L1_SUN        (1.00f * CloudWeatherF4(1u, 2u).z)
+#define CLOUD_W_RDR_FAIR_L1_SUN        (0.50f * CloudWeatherF4(1u, 2u).z)
 #define CLOUD_W_RDR_FAIR_L1_SKY        (0.35f * CloudWeatherF4(1u, 2u).w)
-#define CLOUD_W_RDR_FAIR_L1_AMB        (0.60f * CloudWeatherF4(1u, 3u).x)
+#define CLOUD_W_RDR_FAIR_L1_AMB        (0.55f * CloudWeatherF4(1u, 3u).x)
 #define CLOUD_W_RDR_FAIR_L1_LUM        (1.00f * CloudWeatherF4(1u, 3u).y)
 #define CLOUD_W_RDR_FAIR_WIND          CloudWeatherF4(1u, 3u).z
 #define CLOUD_W_RDR_FAIR_EVO           CloudWeatherF4(1u, 3u).w
@@ -252,10 +252,10 @@ float3 CloudRayFromUV(float2 uv) {
 #define CLOUD_W_RDR_CLOUDY_L0_SKY       (0.90f * CloudWeatherF4(2u, 2u).w)
 #define CLOUD_W_RDR_CLOUDY_L0_AMB       (0.60f * CloudWeatherF4(2u, 3u).x)
 #define CLOUD_W_RDR_CLOUDY_L0_LUM       (0.65f * CloudWeatherF4(2u, 3u).y)
-#define CLOUD_W_RDR_CLOUDY_L1_SUN       (0.45f * CloudWeatherF4(2u, 2u).z)
-#define CLOUD_W_RDR_CLOUDY_L1_SKY       (0.90f * CloudWeatherF4(2u, 2u).w)
-#define CLOUD_W_RDR_CLOUDY_L1_AMB       (0.60f * CloudWeatherF4(2u, 3u).x)
-#define CLOUD_W_RDR_CLOUDY_L1_LUM       (0.65f * CloudWeatherF4(2u, 3u).y)
+#define CLOUD_W_RDR_CLOUDY_L1_SUN       (3.00f * CloudWeatherF4(2u, 2u).z)
+#define CLOUD_W_RDR_CLOUDY_L1_SKY       (0.95f * CloudWeatherF4(2u, 2u).w)
+#define CLOUD_W_RDR_CLOUDY_L1_AMB       (0.65f * CloudWeatherF4(2u, 3u).x)
+#define CLOUD_W_RDR_CLOUDY_L1_LUM       (0.80f * CloudWeatherF4(2u, 3u).y)
 #define CLOUD_W_RDR_CLOUDY_WIND         CloudWeatherF4(2u, 3u).z
 #define CLOUD_W_RDR_CLOUDY_EVO          CloudWeatherF4(2u, 3u).w
 #define CLOUD_W_RDR_CLOUDY_SAT          CloudWeatherF4(2u, 4u).x
@@ -301,10 +301,10 @@ float3 CloudRayFromUV(float2 uv) {
 #define CLOUD_W_RDR_RAINY_L0_SKY        (0.30f * CloudWeatherF4(3u, 2u).w)
 #define CLOUD_W_RDR_RAINY_L0_AMB        (1.50f * CloudWeatherF4(3u, 3u).x)
 #define CLOUD_W_RDR_RAINY_L0_LUM        (1.25f * CloudWeatherF4(3u, 3u).y)
-#define CLOUD_W_RDR_RAINY_L1_SUN        (0.15f * CloudWeatherF4(3u, 2u).z)
-#define CLOUD_W_RDR_RAINY_L1_SKY        (0.30f * CloudWeatherF4(3u, 2u).w)
-#define CLOUD_W_RDR_RAINY_L1_AMB        (1.50f * CloudWeatherF4(3u, 3u).x)
-#define CLOUD_W_RDR_RAINY_L1_LUM        (1.25f * CloudWeatherF4(3u, 3u).y)
+#define CLOUD_W_RDR_RAINY_L1_SUN        (1.00f * CloudWeatherF4(3u, 2u).z)
+#define CLOUD_W_RDR_RAINY_L1_SKY        (0.55f * CloudWeatherF4(3u, 2u).w)
+#define CLOUD_W_RDR_RAINY_L1_AMB        (0.15f * CloudWeatherF4(3u, 3u).x)
+#define CLOUD_W_RDR_RAINY_L1_LUM        (1.00f * CloudWeatherF4(3u, 3u).y)
 #define CLOUD_W_RDR_RAINY_WIND          CloudWeatherF4(3u, 3u).z
 #define CLOUD_W_RDR_RAINY_EVO           CloudWeatherF4(3u, 3u).w
 #define CLOUD_W_RDR_RAINY_SAT           CloudWeatherF4(3u, 4u).x
@@ -350,9 +350,9 @@ float3 CloudRayFromUV(float2 uv) {
 #define CLOUD_W_RDR_STORMY_L0_SKY       (0.60f * CloudWeatherF4(4u, 2u).w)
 #define CLOUD_W_RDR_STORMY_L0_AMB       (0.40f * CloudWeatherF4(4u, 3u).x)
 #define CLOUD_W_RDR_STORMY_L0_LUM       (0.50f * CloudWeatherF4(4u, 3u).y)
-#define CLOUD_W_RDR_STORMY_L1_SUN       (0.15f * CloudWeatherF4(4u, 2u).z)
+#define CLOUD_W_RDR_STORMY_L1_SUN       (1.00f * CloudWeatherF4(4u, 2u).z)
 #define CLOUD_W_RDR_STORMY_L1_SKY       (0.60f * CloudWeatherF4(4u, 2u).w)
-#define CLOUD_W_RDR_STORMY_L1_AMB       (0.40f * CloudWeatherF4(4u, 3u).x)
+#define CLOUD_W_RDR_STORMY_L1_AMB       (0.30f * CloudWeatherF4(4u, 3u).x)
 #define CLOUD_W_RDR_STORMY_L1_LUM       (0.50f * CloudWeatherF4(4u, 3u).y)
 #define CLOUD_W_RDR_STORMY_WIND         CloudWeatherF4(4u, 3u).z
 #define CLOUD_W_RDR_STORMY_EVO          CloudWeatherF4(4u, 3u).w
@@ -410,16 +410,27 @@ float3 CloudRayFromUV(float2 uv) {
 #define CLOUD_W_RDR_SNOWY_L0_STRATUS    CloudWeatherF4(5u, 4u).z
 #define CLOUD_W_RDR_SNOWY_HEIGHT        CloudWeatherF4(5u, 4u).w
 
-// Live F4 Settings mapped into rfx_clouds.hlsli knobs
-#define CLOUD_ENABLE             1.0f
-#define CLOUD_COVERAGE           CloudF4(kO_shape_params).x
-#define CLOUD_DENSITY            CloudF4(kO_shape_params).y
-#define CLOUD_DETAIL             CloudF4(kO_detail_params).x
-#define CLOUD_WIND_SPEED         CloudF4(kO_detail_params).y
-#define CLOUD_SUN_POWER          CloudF4(kO_light_params).x
-#define CLOUD_SKY_POWER          CloudF4(kO_light_params).y
-#define CLOUD_SILVER_LINING      CloudF4(kO_light_params).z
-#define CLOUD_AERIAL_PERSPECTIVE CloudF4(kO_light_params).w
+// Live F4 Settings mapped into exact rfx_clouds.hlsli macro names (matching RealityRedemption.fx)
+#define CLOUD_ENABLE              1.0f
+#define CLOUD_COVER               CloudF4(kO_shape_params).x
+#define CLOUD_EXTINCTION          CloudF4(kO_shape_params).y
+#define CLOUD_SCALE               1.0f
+#define CLOUD_DETAIL_SCALE        CloudF4(kO_detail_params).x
+#define CLOUD_WIND_SPEED          CloudF4(kO_detail_params).y
+#define CLOUD_CURL_STRENGTH       0.0f
+#define CLOUD_TRANSLUCENCY        0.2f
+#define CLOUD_VOLUME_SAMPLES      48.0f
+#define CLOUD_RENDER_DISTANCE     100000.0f
+#define CLOUD_SUN_POWER           CloudF4(kO_light_params).x
+#define CLOUD_SKY_POWER           CloudF4(kO_light_params).y
+#define CLOUD_MOON_POWER          1.2f
+#define CLOUD_SILVER_LINING       CloudF4(kO_light_params).z
+#define CLOUD_AERIAL_PERSPECTIVE  CloudF4(kO_light_params).w
+#define CLOUD_TWILIGHT_GLOW       0.0f
+#define CLOUD_TWILIGHT_SUN        1.0f
+#define CLOUD_TWILIGHT_UNDERLIGHT 1.0f
+#define CLOUD_SUN_MID_TINT        0.03f
+#define CLOUD_NIGHT_LUMINANCE     1.0f
 
 static const uint RDR1_CLOUD_MOTION_SLOT = 82u;
 
@@ -668,7 +679,15 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
   const float3 stock_lit = max(top_col_raw + sunset_col * (0.40f * saturate(0.35f + 0.25f * sun_cos)), 0.0f);
   const float3 stock_tint = stock_lit / max(dot(stock_lit, luma_w), 1e-4f);
   const float has_sun_col = smoothstep(0.02f, 0.12f, sun_col_luma);
-  const float3 sun_key_tint = lerp(stock_tint, sun_col_tint, has_sun_col * saturate(lerp(0.55f, 0.90f, grazing)));
+  const float tw_sun_k = clamp(CLOUD_TWILIGHT_SUN, 0.0f, 2.0f);
+  float3 sun_key_tint = lerp(stock_tint, sun_col_tint, has_sun_col * saturate(lerp(0.55f, 0.90f * tw_sun_k, grazing)));
+  if (CLOUD_SUN_MID_TINT > 0.001f) {
+    const float3 mid_col = GAME_SKY_CLOUD_MID_COLOR;
+    const float mid_l = dot(mid_col, luma_w);
+    if (mid_l > 0.01f) {
+      sun_key_tint = lerp(sun_key_tint, mid_col / mid_l, saturate(CLOUD_SUN_MID_TINT));
+    }
+  }
 
   const float moon_fwd_rim = pow(saturate(moon_cos), 6.0f) * moon_amount;
   const float sun_forward = saturate(sun_cos);
@@ -689,8 +708,8 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
   const float density_w = lerp(0.55f, 1.0f, sqrt(opacity));
   const float sunset_scatter = exp(-(1.0f - sun_cos) * 4.0f) * 0.55f * grazing;
   const float sunset_direct = (0.30f + 0.25f * sun_cos) * (0.35f + 0.65f * sun_vis);
-  const float under_mask = (1.0f - smoothstep(0.0f, 0.70f, top)) * grazing;
-  const float sunset_glow = (max(sunset_direct, 0.10f) + sunset_scatter) * (1.0f + 0.55f * grazing) * 0.75f;
+  const float under_mask = (1.0f - smoothstep(0.0f, 0.70f, top)) * grazing * max(CLOUD_TWILIGHT_UNDERLIGHT, 0.0f);
+  const float sunset_glow = (max(sunset_direct, 0.10f) + sunset_scatter) * (1.0f + 0.55f * grazing) * 0.75f * max(CLOUD_TWILIGHT_GLOW, 0.0f);
   body += sunset_col * (sunset_glow + 0.45f * under_mask * (0.4f + 0.6f * sun_vis)) * density_w * (1.0f - 0.50f * shadow) * sun_up;
 
   const float game_cloud = max(max(dot(top_col_raw, luma_w), max(cloud_luma, sun_col_luma * 0.65f)), 1e-3f);
@@ -698,7 +717,8 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
   const float sun_scatter = (exp(-(1.0f - sun_cos) * 7.0f) * 0.55f + exp(-(1.0f - sun_cos) * 1.8f) * 0.25f) * midday_scatter;
   const float sun_diffuse = sun_vis * (1.0f - 0.40f * shadow);
   const float sun_illum = sun_scatter + 0.55f * sun_diffuse;
-  const float3 direct_sun = sun_key_tint * (game_cloud * sun_exposure * s_rfx_sun_power * sun_up * sun_illum
+  const float tw_sun_boost = lerp(1.0f, max(tw_sun_k, 0.0f), grazing);
+  const float3 direct_sun = sun_key_tint * (game_cloud * sun_exposure * s_rfx_sun_power * tw_sun_boost * sun_up * sun_illum
                                             * (0.35f + 0.65f * sun_vis) * (1.0f - 0.25f * opacity));
   const float3 solar_light = direct_sun + rim_col * (lining * twilight);
   const float3 lunar_rim = rim_col * (lining * night);
@@ -707,7 +727,7 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
 
   const float3 moon_color = max(rfx_sky_g(30u).xyz, 0.0f);
   const float moon_color_strength = saturate(max(moon_color.r, max(moon_color.g, moon_color.b)) * 0.28f);
-  const float moon_intensity = 0.22f * moon_amount * moon_color_strength * s_rfx_moon_power * 0.35f;
+  const float moon_intensity = 0.22f * moon_amount * moon_color_strength * s_rfx_moon_power * max(CLOUD_MOON_POWER, 0.0f);
   const float moon_corona = exp(-(1.0f - moon_cos) * 28.0f);
   const float moon_halo   = exp(-(1.0f - moon_cos) * 5.5f);
   const float moon_hemi   = lerp(0.26f, 0.52f, saturate(moon_cos * 0.5f + 0.5f));
@@ -734,6 +754,7 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
   const float ao = 1.0f - min(0.30f * base_w * opacity, 0.85f);
   col *= ao;
   col *= max(s_rfx_lum_power, 0.0f);
+  col *= lerp(1.0f, max(CLOUD_NIGHT_LUMINANCE, 0.0f), night);
 
   return float4(max(col, 0.0f) * opacity, march_res.a);
 }
@@ -742,7 +763,7 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
 // Entry point called by clouds_march_cs and clouds_pano_cs
 // ============================================================================
 float4 MarchVolumetricClouds(float3 ray_yup, float2 pixel_pos, uint frame, int max_steps,
-                             bool high_detail, out float out_dist) {
+                             bool high_detail, bool apply_exposure, out float out_dist) {
   out_dist = kCloudFar;
   if (!(dot(ray_yup, ray_yup) > 0.0f)) {
     return float4(0.0f, 0.0f, 0.0f, 1.0f);
@@ -754,7 +775,7 @@ float4 MarchVolumetricClouds(float3 ray_yup, float2 pixel_pos, uint frame, int m
   // Pass 0 when max_steps <= 0 so rfx_clouds.hlsli uses RDR1's full adaptive step budget per layer.
   const int step_override = high_detail
                                 ? (max_steps <= 0 ? 0 : clamp(max_steps, 16, 96))
-                                : 24;
+                                : 0;
   const float4 march_res = RenderSkyVolumetricClouds(
       pixel_pos, cam_gta, ray_gta, RFX_RDR1_CLOUD_TIME, 0.0f.xxx, step_override, -1.0f);
 
@@ -772,7 +793,7 @@ float4 MarchVolumetricClouds(float3 ray_yup, float2 pixel_pos, uint frame, int m
 
   out_dist = (c.a < 0.999f) ? clamp(s_rfx_cloud_dist, 1.0f, kCloudFar) : kCloudFar;
 
-  // RDR1 aerial perspective + native HDR exposure scaling with hue-preserving safety shoulder.
+  // RDR1 aerial perspective (applied in pre-exposure space so temporal history stays exposure-invariant).
   float air = rfx_aerial_transmittance(
       out_dist,
       float3(cam_gta.x, cam_gta.z, cam_gta.y),
@@ -781,6 +802,10 @@ float4 MarchVolumetricClouds(float3 ray_yup, float2 pixel_pos, uint frame, int m
   const float horizon_w = 1.0f - smoothstep(0.02f, 0.25f, ray_rdr.y);
   air = lerp(lerp(1.0f, air, 0.65f), air, horizon_w);
   c.rgb = c.rgb * air + sky_bg * (1.0f - air) * (1.0f - c.a);
+
+  if (!apply_exposure) {
+    return float4(max(c.rgb, 0.0f), c.a);
+  }
 
   const float exp_scale = rfx_rdr_hdr_exposure();
   float3 out_rgb = c.rgb * exp_scale;
