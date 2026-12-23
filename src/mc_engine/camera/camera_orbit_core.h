@@ -304,14 +304,19 @@ inline bool LatchGarageOrbit(GarageOrbit& g, const V3& pivot, float floor_y, con
   GarageSyncRaw(g, raw);
   return true;
 }
-inline void StepGarageOrbit(GarageOrbit& g, uint8_t rx, uint8_t ry, float dt,
-                            float max_elevation = 0.773f, float floor_margin = 0.15f) {
+// Turns the orbit by angles (the mouse's drag, by as far as it moved), within the same height limits as the stick.
+inline void TurnGarageOrbit(GarageOrbit& g, float yaw, float elevation, float max_elevation = 0.773f, float floor_margin = 0.15f) {
   if (!g.ready) return;
-  dt = std::clamp(dt, 0.0f, 0.1f);
-  g.yaw += GarageAxis(rx) * 3.66f * dt; g.elevation -= GarageAxis(ry) * 3.66f * dt;
+  g.yaw += yaw;
+  g.elevation += elevation;
   const float floor_elev = FloorElevation(g.pivot, g.radius, g.floor_y, floor_margin);
   const float min_elev = std::max(g.base_elevation, floor_elev);
   g.elevation = std::clamp(g.elevation, min_elev, std::max(max_elevation, min_elev));
+}
+inline void StepGarageOrbit(GarageOrbit& g, uint8_t rx, uint8_t ry, float dt,
+                            float max_elevation = 0.773f, float floor_margin = 0.15f) {
+  dt = std::clamp(dt, 0.0f, 0.1f);
+  TurnGarageOrbit(g, GarageAxis(rx) * 3.66f * dt, -GarageAxis(ry) * 3.66f * dt, max_elevation, floor_margin);
 }
 inline AimedPose GaragePose(const GarageOrbit& g) {
   return AimedOrbit(g.pivot, g.radius, g.base_angle + g.yaw, g.elevation);
