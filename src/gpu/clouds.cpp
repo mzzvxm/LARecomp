@@ -1045,7 +1045,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   c.pbr_sky1[1] = settings_.pbr_sky_ozone;
   c.pbr_sky1[2] = settings_.pbr_sky_multiscatter;
   c.pbr_sky1[3] = settings_.pbr_sky_sun_glow;
-  c.pbr_sky2[0] = settings_.pbr_sky_hdr_limit;
+  c.pbr_sky2[0] = 0.0f;
   c.pbr_sky2[1] = float(settings_.pbr_sky_steps);
   c.pbr_sky2[2] = float(settings_.pbr_sky_debug);
   c.pbr_sky2[3] = std::bit_cast<float>(
@@ -1401,9 +1401,24 @@ bool VolumetricClouds::BeforeResolve(const ResolveRecord& record, plume::RenderC
   const plume::RenderRect scissor(0, 0, int32_t(env_w), int32_t(env_h));
   list->setScissors(&scissor, 1);
   passes_->Bind(list, nullptr);
-  list->setPipeline(env_composite_pipelines_[bucket].get());
-  list->setGraphicsPushConstants(0, &push, 0, sizeof(push));
-  list->drawInstanced(3, 1, 0, 0);
+
+  if (want_env_pbr && pbrsky_ps_pipelines_[bucket]) {
+    PbrSkyPush pbr_env_push{};
+    pbr_env_push.cam_fwd[3] = 1e-5f;
+    pbr_env_push.slots[0] = depth_slot;
+    pbr_env_push.slots[1] = sky_delta_lut_.slot;
+    pbr_env_push.slots[2] = (depth->host_samples & 0xFFFFu) | 0x10000u;  // bit 16 = dual-paraboloid env
+    pbr_env_push.slots[3] = (env_w & 0xFFFFu) | ((env_h & 0xFFFFu) << 16u);
+    list->setPipeline(pbrsky_ps_pipelines_[bucket].get());
+    list->setGraphicsPushConstants(0, &pbr_env_push, 0, sizeof(pbr_env_push));
+    list->drawInstanced(3, 1, 0, 0);
+  }
+
+  if (want_env_clouds) {
+    list->setPipeline(env_composite_pipelines_[bucket].get());
+    list->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+    list->drawInstanced(3, 1, 0, 0);
+  }
   list->setFramebuffer(nullptr);
   pass_timing_->Mark(list, "after clouds env");
 

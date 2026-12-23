@@ -1,9 +1,9 @@
-// MCLA GPU renderer -- Physically Based Sky fullscreen MSAA composite (ps_6_0).
+// MCLA GPU renderer -- Physically Based Sky fullscreen & env-map MSAA composite (ps_6_0).
 //
-// Drawn with additive blend (ONE, ONE) on RGB right BEFORE clouds_composite_ps.
-// Adds (pbr_sky - stock_sky) * hdr_exp * target_exp_bias strictly on sky samples
-// (stored depth <= sky_eps), upgrading MCLA's sky gradient to Hillaire 2020 PBR
-// scattering while preserving MCLA's sun disc, moon, starfield, and native 2D clouds!
+// Drawn with multiplicative blend (ZERO, SRC_COLOR) on RGB right BEFORE clouds_composite_ps
+// (main view) and clouds_env_composite_ps (dual-paraboloid reflection env map).
+// Multiplies sky samples (stored depth <= sky_eps) by the calibrated Hillaire 2020 PBR sky
+// ratio, preserving MCLA's sun disc, moon, starfield, and native 2D clouds.
 
 #include "host_pass_common.hlsli"
 #include "host_pass_samplers.hlsli"
@@ -16,7 +16,7 @@ struct PbrSkyPush {
   float4 cam_right;  // xyz = right, w = tan_half_fov_x
   float4 cam_up;     // xyz = up,    w = tan_half_fov_y
   float4 cam_fwd;    // xyz = fwd,   w = sky_eps
-  uint4  slots;      // x = main depth slot, y = sky_delta_lut slot, z = samples, w = width | (height << 16)
+  uint4  slots;      // x = depth slot, y = sky_delta_lut slot, z = samples | (bit 16 = dual-paraboloid env), w = width | (height << 16)
 };
 
 #ifdef __spirv__
@@ -29,7 +29,7 @@ static const float kTwoPi = 6.28318530718f;
 
 float SkyOnlyCoverage(int2 p, float sky_eps) {
 #if PBRSKY_MS
-  const uint samples = max(g_push.slots.z, 1u);
+  const uint samples = max(g_push.slots.z & 0xFFFFu, 1u);
   const Texture2DMS<float4> depth_tex = g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)];
   float sky = 0.0f;
   [loop] for (uint s = 0u; s < samples; ++s) {
@@ -53,10 +53,25 @@ float4 main(float4 position : SV_Position) : SV_Target {
 
   const float2 dim = float2(float(g_push.slots.w & 0xFFFFu), float(g_push.slots.w >> 16u));
   const float2 uv = position.xy / max(dim, 1.0f);
-  const float2 ndc = float2(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f);
-  const float3 ray = normalize(g_push.cam_fwd.xyz
-                               + g_push.cam_right.xyz * (ndc.x * g_push.cam_right.w)
-                               + g_push.cam_up.xyz * (ndc.y * g_push.cam_up.w));
+  float3 ray;
+  if ((g_push.slots.z & 0x10000u) != 0u) {
+    // Invert MCLA 512x256 dual-paraboloid UV (matches clouds_env_composite_ps.hlsl)
+    const bool left = uv.x < 0.5f;
+    const float px = left ? (uv.x - 0.25f) * 4.0f : (0.75f - uv.x) * 4.0f;
+    const float py = (0.5f - uv.y) * 2.0f;
+    const float r2 = px * px + py * py;
+    if (r2 > 1.02f || py <= 0.0f) {
+      return float4(1.0f, 1.0f, 1.0f, 1.0f);
+    }
+    const float inv = 1.0f / (1.0f + r2);
+    ray = normalize(float3(2.0f * px * inv, 2.0f * py * inv,
+                           (left ? -(1.0f - r2) : (1.0f - r2)) * inv));
+  } else {
+    const float2 ndc = float2(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f);
+    ray = normalize(g_push.cam_fwd.xyz
+                    + g_push.cam_right.xyz * (ndc.x * g_push.cam_right.w)
+                    + g_push.cam_up.xyz * (ndc.y * g_push.cam_up.w));
+  }
   if (ray.y < -0.045f) {
     return float4(1.0f, 1.0f, 1.0f, 1.0f);
   }
