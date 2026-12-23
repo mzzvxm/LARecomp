@@ -128,6 +128,20 @@ int main(int argc, char** argv) try {
   Check(rules::VariantStride(rules::VariantKey(rules::PositionKind::kFloat3, 3, 28) | rules::kDamagedVariant) == 28,
         "the dented variant keeps its stride");
 
+  // A repaired part's key differs from the dented one that was drawn, so the kept map is not used for it.
+  rules::PartKey dented_key;
+  dented_key.mesh = 1;
+  dented_key.variant = rules::VariantKey(rules::PositionKind::kFloat3, 3, 28) | rules::kDamagedVariant;
+  rules::PartKey repaired_key = dented_key;
+  repaired_key.variant &= ~rules::kDamagedVariant;
+  rules::Fit fit;
+  fit.half_extent = 3.0;
+  fit.depth_m = 10.0;
+  fit.texel_m = 0.003;
+  const double extent[3] = {1.0, 1.0, 1.0};
+  Check(rules::SamePart(dented_key, dented_key, extent, fit), "the same key is the same part");
+  Check(!rules::SamePart(dented_key, repaired_key, extent, fit), "dented and repaired are not the same part");
+
   ComPtr<IDXGIFactory4> factory;
   ComPtr<IDXGIAdapter> adapter;
   ComPtr<ID3D12Device> device;
