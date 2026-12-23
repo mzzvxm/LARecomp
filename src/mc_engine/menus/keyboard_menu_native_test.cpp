@@ -38,6 +38,8 @@ static int shortcut_key = 0;
 static std::map<uint32_t, uint32_t> guest_words;
 namespace larecomp::keyboard {
 void ReleaseKeysForCapture() {}
+static int radio_step_backs = 0;
+void StepBackRadioKeys() { ++radio_step_backs; }
 bool KeyHasGameScancode(int key) { return key != unmappable_key; }
 bool KeyIsUiShortcut(int key) { return key == shortcut_key; }
 }
@@ -770,5 +772,6 @@ int main() {
     }
     std::printf("100 host binding callbacks, longest: %.3f ms (fake storage)\n",
                 std::chrono::duration<double, std::milli>(longest).count());
+    CHECK(larecomp::keyboard::radio_step_backs > 0);  // opening the page asks again
     std::printf("keyboard native forms: %d checks passed\n", checks);
 }
