@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "ao_light_rules.h"
 #include "ao_stable.h"
 
 using namespace mcla::gpu::ao_stable;
@@ -341,6 +342,58 @@ void CheckShaders(const std::string& gpu_dir) {
   Check(has(cpp, "push->slots2[1] = uint32_t(scene_noise::NoiseIndex(frame_) & 1023) | (use_blue_noise ? ao_stable::kBlueNoiseFlag : 0u);"), "ao.cpp: the other passes keep the frame number in slots2.y (the contact shadows' noise), with the blue noise's flag");
 }
 
+// Which light constants are the frame's (ao_light_rules.h): the cars' draws do not outvote the world's.
+constexpr int kWorld = 1, kCar = 2, kNight = 3;
+
+using LightVotes = mcla::gpu::ao_light::Votes<int>;
+using LightHeld = mcla::gpu::ao_light::Held<int>;
+
+int PickLight(const LightVotes& votes, const LightHeld& held, uint64_t now, uint64_t scene, bool garage) {
+  int out = 0;
+  uint32_t draws = 0;
+  return mcla::gpu::ao_light::Pick(votes, held, now, scene, garage, &out, &draws) ? out : 0;
+}
+
+void CheckFrameLight() {
+  LightVotes low, high, cars;
+  for (int i = 0; i < 900; ++i) low.Note(kWorld, false);
+  for (int i = 0; i < 300; ++i) low.Note(kCar, true);
+  for (int i = 0; i < 40; ++i) high.Note(kWorld, false);
+  for (int i = 0; i < 600; ++i) high.Note(kCar, true);
+  for (int i = 0; i < 600; ++i) cars.Note(kCar, true);
+  const LightHeld none;
+  Check(PickLight(low, none, 1, 0, false) == kWorld, "a low view takes the world's light");
+  Check(PickLight(high, none, 1, 0, false) == kWorld, "cars outnumbering the world do not take the sun");
+  Check(PickLight(high, none, 1, 0, true) == kCar, "the garage votes over all draws, as before");
+  Check(PickLight(LightVotes{}, none, 1, 0, false) == 0, "no draw, no light");
+
+  LightHeld held;
+  held.Keep(low, 10, 7, false);
+  Check(PickLight(cars, held, 11, 7, false) == kWorld, "a frame of cars alone keeps the last world light");
+  Check(PickLight(cars, held, 10 + mcla::gpu::ao_light::kHoldFrames + 1, 7, false) == kCar, "the held light runs out");
+  Check(PickLight(cars, held, 11, 8, false) == kCar, "another scene (view or hour jump) does not get the held light");
+  Check(PickLight(cars, held, 11, 7, true) == kCar, "the garage never gets the outdoor sun");
+  LightVotes night;
+  night.Note(kNight, false);
+  night.Note(kCar, true);
+  night.Note(kCar, true);
+  Check(PickLight(night, held, 11, 7, false) == kNight, "a world draw beats the held light: night stays night");
+  LightHeld kept = held;
+  kept.Keep(cars, 50, 7, false);
+  Check(kept.frame == 10, "a frame of cars alone does not refresh the held light");
+  LightHeld garage_hold;
+  garage_hold.Keep(low, 10, 7, true);
+  Check(!garage_hold.valid, "the garage's light is not held");
+
+  // Eight car lights before the first world draw leave room for the world.
+  LightVotes full;
+  for (int i = 0; i < 8; ++i) full.Note(100 + i, true);
+  for (int i = 0; i < 3; ++i) full.Note(kWorld, false);
+  Check(PickLight(full, none, 1, 0, false) == kWorld, "a full table of car lights does not shut the world out");
+  Check(full.draws == 11 && full.overflow == 1, "the evicted draws are counted as past the table");
+
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -356,6 +409,7 @@ int main(int argc, char** argv) {
   CheckSigma();
   CheckNoise();
   CheckHistory();
+  CheckFrameLight();
   if (!gpu_dir.empty()) {
     CheckShaders(gpu_dir);
   }

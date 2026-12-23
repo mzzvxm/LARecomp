@@ -67,6 +67,7 @@
 #include "ssgi_lights.h"
 #include "ssgi_stable.h"
 #include "texture_bytes.h"
+#include "world_clock.h"
 #include "traffic_shadow.h"
 #include "vram_quality.h"
 
@@ -1548,6 +1549,7 @@ void AmbientOcclusion::OnMainDraw(const MainDraw& draw, const ConstantBanks::Ban
     return;
   }
   ++color_draws_before_;
+  const bool vehicle = (draw.stencil_ids & ~1u) != 0;  // a car's draws carry a light of their own (ao_light_rules.h)
   // The registers the banks of this draw hold (a draw whose shaders do not use them leaves what an
   // earlier one set: the value most colour draws carry is the frame's).
   LightRaw light;
@@ -1559,6 +1561,10 @@ void AmbientOcclusion::OnMainDraw(const MainDraw& draw, const ConstantBanks::Ban
     if (std::isfinite(wet) && wet >= 0.0f && wet <= 4.0f) {
       ++wet_bins_[uint32_t(wet * 10.0f + 0.5f)];
       ++wet_draws_;
+      if (!vehicle) {
+        ++wet_world_bins_[uint32_t(wet * 10.0f + 0.5f)];
+        ++wet_world_draws_;
+      }
     }
   }
   for (uint32_t i = 0; i < 3; ++i) {
@@ -1584,24 +1590,11 @@ void AmbientOcclusion::OnMainDraw(const MainDraw& draw, const ConstantBanks::Ban
     std::copy_n(vs_view_inverse_, 16, bank + 48);
     trigger_cameras_.Observe(frame_, draw.match.samples, bank);
   }
-  if (light_draws_ == 0) {
+  if (light_votes_.draws == 0) {
     first_light_ = light;
   }
   last_light_ = light;
-  ++light_draws_;
-  for (uint32_t i = 0; i < light_count_; ++i) {
-    if (lights_[i].raw == light) {
-      ++lights_[i].draws;
-      return;
-    }
-  }
-  if (light_count_ < kLightSlots) {
-    lights_[light_count_].raw = light;
-    lights_[light_count_].draws = 1;
-    ++light_count_;
-  } else {
-    ++light_overflow_;
-  }
+  light_votes_.Note(light, vehicle);
 }
 
 bool AmbientOcclusion::SunDirection(double to_sun[3]) const {
@@ -1622,24 +1615,15 @@ bool AmbientOcclusion::SunDirection(double to_sun[3]) const {
   return true;
 }
 
+bool AmbientOcclusion::GarageLit() {
+  return view_context::UseStampedMenu() ? view_context::Current().garage : menu_world::GarageLighting();
+}
+
+// The held light's scene: the kind of view and the hour's jumps.
+uint64_t AmbientOcclusion::LightScene() const { return (uint64_t(world_clock::HourJumps()) << 1) | (pause_view_ ? 1u : 0u); }
+
 bool AmbientOcclusion::PickLight(LightRaw* out, uint32_t* draws_with_it) const {
-  if (light_draws_ == 0) {
-    return false;
-  }
-  if (light_count_ == 0) {
-    *out = last_light_;
-    *draws_with_it = 0;
-    return true;
-  }
-  uint32_t best = 0;
-  for (uint32_t i = 1; i < light_count_; ++i) {
-    if (lights_[i].draws >= lights_[best].draws) {
-      best = i;
-    }
-  }
-  *out = lights_[best].raw;
-  *draws_with_it = lights_[best].draws;
-  return true;
+  return ao_light::Pick(light_votes_, light_held_, frame_, LightScene(), GarageLit(), out, draws_with_it);
 }
 
 void AmbientOcclusion::OnDepthClear(const EdramKey& key, float z) {
@@ -4340,9 +4324,10 @@ bool AmbientOcclusion::PickWet(float* value) const {
   if (wet_draws_ == 0) {
     return false;
   }
+  const auto& bins = wet_world_draws_ != 0 && !GarageLit() ? wet_world_bins_ : wet_bins_;
   uint32_t best = 0;
   for (uint32_t i = 1; i < kWetBins; ++i) {
-    if (wet_bins_[i] > wet_bins_[best]) {
+    if (bins[i] > bins[best]) {
       best = i;
     }
   }
@@ -5982,6 +5967,7 @@ void AmbientOcclusion::OnPresent() {
   } else {
     off_frames_ = 0;
   }
+  light_held_.Keep(light_votes_, frame_, LightScene(), GarageLit());  // before the frame's flags are forgotten
   anchor_seen_ = false;
   composite_seen_ = false;
   play_view_ = false;
@@ -5992,15 +5978,15 @@ void AmbientOcclusion::OnPresent() {
   later_tiles_ = 0;
   wet_bins_.fill(0);
   wet_draws_ = 0;
+  wet_world_bins_.fill(0);
+  wet_world_draws_ = 0;
   draws_before_ = 0;
   color_draws_before_ = 0;
   draws_after_ = 0;
   depth_writes_after_ = 0;
   draws_at_anchor_ = 0;
   view4x_draws_ = 0;
-  light_count_ = 0;
-  light_overflow_ = 0;
-  light_draws_ = 0;
+  light_votes_.Clear();
   depth_clears_ = 0;
   depth_resolves_.clear();
   other_resolves_ = 0;
@@ -6170,7 +6156,7 @@ void AmbientOcclusion::Census() {
                 "({} draws past the table); the commonest ({} draws): PS c26 ambient {}, PS c39 sun "
                 "colour {}, VS c16 the direction the light travels {} (length {:.4f}); first draw: "
                 "{} {} {}; last draw: {} {} {}",
-                kPrefix, light_count_ + (light_overflow_ ? 1 : 0), light_draws_, light_overflow_,
+                kPrefix, light_votes_.count + (light_votes_.overflow ? 1 : 0), light_votes_.draws, light_votes_.overflow,
                 with_it, Vec3(ambient), Vec3(sun), Vec3(dir), Length3(dir), Vec3(first_a),
                 Vec3(first_s), Vec3(first_d), Vec3(last_a), Vec3(last_s), Vec3(last_d));
     if (have_camera_) {
