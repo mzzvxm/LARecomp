@@ -107,6 +107,11 @@ bool CloudNoiseTextures::EnsureUploaded(Device& device, FrameRing& frames, Bindl
 
   for (size_t i = 0; i < 6; ++i) {
     const TexSpec& spec = kSpecs[i];
+    // Made by an earlier try that ran out of upload room further on: its copy was recorded then.
+    if (entries_[i].texture) {
+      total_bytes += spec.data_size;
+      continue;
+    }
     const uint8_t* pixels = nullptr;
     if (TryLoadDdsOverride(override_dir / spec.override_file, spec, &override_buf)) {
       pixels = override_buf.data();
