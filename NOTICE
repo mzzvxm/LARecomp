@@ -18,6 +18,9 @@ SQLite is in the public domain. See LICENSES/sqlite_public_domain.txt.
 Bend Studio screen-space shadows: Copyright 2023 Sony Interactive Entertainment,
 Apache-2.0. See thirdparty/bend-sss/LICENSE.txt.
 
+Volumetric clouds and physically based sky by BadassBaboon, from their
+RealityFX project.
+
 The ACES fitted tone curve is by Stephen Hill, from Baking Lab by MJP and
 David Neubelt, under the MIT licence. See LICENSES/bakinglab_mit.txt.
 The GT7 tone-mapping reference is Copyright (c) 2025 Polyphony Digital Inc.,
