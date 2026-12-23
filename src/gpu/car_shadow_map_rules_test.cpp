@@ -590,6 +590,15 @@ void TestVariants() {
     known_in_range = known_in_range && stride >= 12 && stride % 4 == 0;
   }
   Check(known_in_range, "the known strides are whole dwords of at least a float3");
+  const std::vector<uint32_t> ahead = cs::BaseVariants(list, true);
+  const auto has = [&ahead](uint32_t variant) { return std::find(ahead.begin(), ahead.end(), variant) != ahead.end(); };
+  bool both = true;
+  for (uint32_t stride : cs::kKnownStrides) {
+    const uint32_t variant = cs::VariantKey(K::kFloat3, list, stride);
+    both = both && has(variant) && has(variant | cs::kDamagedVariant);
+  }
+  Check(both, "every known stride is made ahead undented and dented");
+  Check(cs::BaseVariants(list, false).size() * 2 == ahead.size(), "without the dented shader no dented pipeline is asked for");
 }
 
 void TestInset() {

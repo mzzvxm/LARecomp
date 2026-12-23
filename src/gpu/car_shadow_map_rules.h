@@ -38,6 +38,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 #include <string>
 #include <string_view>
 
@@ -675,6 +676,20 @@ constexpr bool PositionUsable(PositionKind kind, uint32_t offset, uint32_t strid
 
 // The strides of the player's car meshes the census saw (28 most, 12, 24, 32, 36): pipelines for these are made at the start.
 inline constexpr uint32_t kKnownStrides[] = {12, 24, 28, 32, 36};
+
+// The depth pipelines made ahead: a float3 triangle list of each known stride and, with the dented shader, its dented twin (the
+// first dent must not wait for a compile). `dented` is false where that shader could not be made.
+inline std::vector<uint32_t> BaseVariants(uint32_t triangle_list, bool dented) {
+  std::vector<uint32_t> variants;
+  for (uint32_t stride : kKnownStrides) {
+    const uint32_t variant = VariantKey(PositionKind::kFloat3, triangle_list, stride);
+    variants.push_back(variant);
+    if (dented) {
+      variants.push_back(variant | kDamagedVariant);
+    }
+  }
+  return variants;
+}
 
 // ---------------------------------------------------------------------------
 // the dents
