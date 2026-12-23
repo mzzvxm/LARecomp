@@ -57,6 +57,7 @@ void OnCaptureMotion(rex::InputEvent& event) {
 }
 
 Gate g_gate;  // game thread only
+std::atomic<bool> g_keep_view{false};
 bool g_logged_want = false;
 bool g_logged_cutscene = false;
 Why g_logged_why = Why::Off;
@@ -121,6 +122,7 @@ void Tick() {
     f.drag = larecomp::settings::mouse_menu_drag.Get() && larecomp::MenuMouseDragging() &&
              larecomp::keyboard::MouseDragButtonHeld() && (f.menu || !f.driving);
   }
+  if (!debug_cam) g_keep_view.store(f.keyboard_mouse && !f.cutscene, std::memory_order_relaxed);
   if (f.cutscene != g_logged_cutscene) {
     g_logged_cutscene = f.cutscene;
     MC_INFO("[mouselook] cutscene signal {} (driving={}, menu={}, map={}, phone={})",
@@ -178,6 +180,8 @@ void Tick() {
   }
 }
 
+bool KeepsViewWhenParked() { return g_keep_view.load(std::memory_order_relaxed); }
+
 bool Take(Client client, float& dx, float& dy) {
   dx = 0.0f;
   dy = 0.0f;
@@ -226,6 +230,7 @@ bool Take(Client, float& dx, float& dy) {
   return false;
 }
 bool Engaged() { return false; }
+bool KeepsViewWhenParked() { return false; }
 bool MenuDragAxes(int16_t& rx, int16_t& ry) {
   rx = ry = 0;
   return false;
