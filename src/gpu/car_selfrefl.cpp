@@ -1,6 +1,8 @@
 // MCLA GPU renderer -- car self-reflections (G8b prototype). See car_selfrefl.h.
 
 #include "car_selfrefl.h"
+
+#include "car_frame_rules.h"
 #include "gfx_preset_apply.h"
 
 #include "cpu_timing.h"
@@ -794,7 +796,8 @@ const HostImage* CarSelfRefl::SharedColour(uint32_t render_width, uint32_t rende
 // ---------------------------------------------------------------------------
 
 void CarSelfRefl::FillConstants(const XenosState& state, bool upscaler_running, uint64_t ps_identity,
-                                car_selfrefl::CarSelfReflConstants* out) {
+                                car_selfrefl::CarSelfReflConstants* out,
+                                const uint8_t* main_view_vs_bank) {
   *out = car_selfrefl::OffConstants();
   upscaler_running_ = upscaler_running;  // the ray traced pass's pattern turns with the frame while an upscaler works (car_rt_refl.h)
   ++paint_draws_;
@@ -807,6 +810,11 @@ void CarSelfRefl::FillConstants(const XenosState& state, bool upscaler_running, 
   }
   if (mode_ == Mode::kOff || !ready_ || !history_valid_ || history_frame_ + 1 != frame_ || !one_view ||
       history_pause_ != pause_view_ || !history_.texture || history_.slot == kNoSlot) {
+    return;
+  }
+  // A cut: the history is the old shot's. The game's own paint for this frame; the anchor makes the new shot's history valid.
+  if (main_view_vs_bank && car_selfrefl::CutFromHistory(car_dump::BankMatrix(main_view_vs_bank, car_frame_rules::kViewInverseRegister), history_camera_)) {
+    history_valid_ = false;
     return;
   }
   // The vehicle this draw belongs to: the ID its stencil write names (4 ID + {0, 1}).
