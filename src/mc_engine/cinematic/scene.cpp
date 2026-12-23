@@ -1197,6 +1197,7 @@ constexpr std::string_view kRefusedCvars[] = {
     "mcla_native_gfx_ab_cvar",           // flips another setting by name, which would go round this list
     "rmr_server",                        // a server the game talks to
     "online_master_server",
+    "online_site",
     "server_browser_servers",
     "server_browser_pending",
     "mcla_state_log",                    // the state log's file or folder

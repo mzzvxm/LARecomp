@@ -1003,6 +1003,7 @@
 {"online_master_server", "MCLA/Multiplayer"},
 {"online_race_prop_guard", "MCLA/Multiplayer"},
 {"online_race_prop_watch", "MCLA/Multiplayer"},
+{"online_site", "MCLA/Multiplayer"},
 {"owned_cars_keep_all_generations", "MCLA/Patches"},
 {"owned_cars_limit", "MCLA/Patches"},
 {"garage_vehicle_sort", "MCLA/Patches"},
