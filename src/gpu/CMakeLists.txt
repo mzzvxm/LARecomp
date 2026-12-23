@@ -185,6 +185,7 @@ add_library(larecomp_gpu OBJECT
     ui_sharp.cpp
     upload.cpp
     upscaler_masks.cpp
+    upscaler_masks_framebuffer.cpp
     validation.cpp
     vehicle_motion.cpp
     viewport.cpp
@@ -1067,7 +1068,7 @@ set(_host_output_image_failure_sources
 # shared recorder remains covered here on Windows.
 if(NOT WIN32)
     list(APPEND _host_output_image_failure_sources
-        gbuffer.cpp upscaler_masks.cpp temporal_mv.cpp present.cpp hdr_scene.cpp post.cpp)
+        gbuffer.cpp upscaler_masks.cpp upscaler_masks_framebuffer.cpp temporal_mv.cpp present.cpp hdr_scene.cpp post.cpp)
 endif()
 add_executable(larecomp_host_output_image_failure_test EXCLUDE_FROM_ALL
     ${_host_output_image_failure_sources})
@@ -1146,7 +1147,7 @@ if(WIN32)
     target_link_libraries(larecomp_temporal_output_failure_test PRIVATE d3d12 dxgi)
 endif()
 add_executable(larecomp_edram_target_failure_test EXCLUDE_FROM_ALL
-    edram_target_failure_test.cpp edram.cpp edram_framebuffer.cpp output_failure.cpp format.cpp side_views.cpp)
+    edram_target_failure_test.cpp edram.cpp edram_framebuffer.cpp upscaler_masks_framebuffer.cpp output_failure.cpp format.cpp side_views.cpp)
 target_include_directories(larecomp_edram_target_failure_test PRIVATE "${CMAKE_SOURCE_DIR}/src")
 foreach(_backend IN LISTS LARECOMP_GPU_BACKENDS)
     target_compile_definitions(larecomp_edram_target_failure_test PRIVATE LARECOMP_GPU_HAS_${_backend}=1)

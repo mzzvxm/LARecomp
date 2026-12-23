@@ -162,6 +162,7 @@ class FrameRing {
   }
 
  private:
+  friend struct EdramTargetFailureTest;  // drains the retirements without a device
   struct RetiredObject {
     virtual ~RetiredObject() = default;
   };
