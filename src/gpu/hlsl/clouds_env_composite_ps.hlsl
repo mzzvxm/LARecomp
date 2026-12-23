@@ -71,13 +71,23 @@ float4 main(float4 position : SV_Position) : SV_Target {
     return float4(0.0f, 0.0f, 0.0f, 1.0f);
   }
 
-  // Sample 512x128 upper-hemisphere cloud panorama (matches clouds_pano_cs.hlsl)
+  // Sample 512x128 upper-hemisphere cloud panorama & 256x128 PBR sky delta LUT
   const float pano_u = frac(atan2(ray_yup.x, -ray_yup.z) * (1.0f / (2.0f * kPi)) + 0.5f);
   const float pano_v = saturate(1.0f - sqrt(saturate(ray_yup.y)));
-  const float4 pano = g_textures[BindlessTexture2DIndex(g_push.slots.y)].SampleLevel(
-      g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], float2(pano_u, pano_v), 0.0f);
+  float4 pano = float4(0.0f, 0.0f, 0.0f, 1.0f);
+  if (g_push.slots.y != 0xFFFFFFFFu) {
+    pano = g_textures[BindlessTexture2DIndex(g_push.slots.y)].SampleLevel(
+        g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], float2(pano_u, pano_v), 0.0f);
+  }
+  float3 sky_delta = float3(0.0f, 0.0f, 0.0f);
+  if (g_push.slots.w != 0xFFFFFFFFu) {
+    sky_delta = g_textures[BindlessTexture2DIndex(g_push.slots.w)].SampleLevel(
+        g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], float2(pano_u, pano_v), 0.0f).rgb;
+  }
 
   const float fade = smoothstep(0.002f, 0.03f, ray_yup.y) * sky_cov;
   const float exp_ratio = max(g_push.sizes.w, 1e-4f);
-  return float4(max(pano.rgb, 0.0f) * exp_ratio * fade, lerp(1.0f, saturate(pano.a), fade));
+  const float trans = saturate(pano.a);
+  const float3 out_rgb = (sky_delta * trans + max(pano.rgb, 0.0f)) * exp_ratio * fade;
+  return float4(out_rgb, lerp(1.0f, trans, fade));
 }

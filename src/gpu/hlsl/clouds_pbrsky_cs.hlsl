@@ -1,0 +1,103 @@
+// MCLA GPU renderer -- Physically Based Sky LUT compute pass (cs_6_0).
+//
+// Evaluates the Hillaire 2020 Rayleigh + Mie + Ozone atmosphere across a 256x128
+// upper-hemisphere panorama LUT (~32k threads, <0.05 ms), calibrated to MCLA's live
+// xSkyhat SkyColor / AzimuthColor / AzimuthColorEast anchors.
+//   u0 (sky_lut_)       : pre-exposure calibrated PBR sky (sampled by volumetric clouds)
+//   u1 (sky_delta_lut_) : (pbr_sky - stock_sky) * hdr_exp * target_exp_bias
+//                         (additive delta applied to main HDR sky & dual-paraboloid env map,
+//                          preserving MCLA's sun disc, moon, stars, and native 2D clouds!)
+
+#include "bindless_slots.hlsli"
+#include "clouds_pbrsky.hlsli"
+
+Texture2D<float4> g_textures[] : register(t0, space0);
+Texture3D<float4> g_textures_3d[] : register(t0, space1);
+SamplerState g_samplers[] : register(s0, space2);
+ByteAddressBuffer g_clouds : register(t0, space3);
+#ifdef __spirv__
+[[vk::image_format("rgba16f")]] RWTexture2D<float4> g_out0 : register(u0, space4);
+[[vk::image_format("rgba16f")]] RWTexture2D<float4> g_out1 : register(u1, space4);
+#else
+RWTexture2D<float4> g_out0 : register(u0, space4);
+RWTexture2D<float4> g_out1 : register(u1, space4);
+#endif
+
+struct CloudPush {
+  uint4 dim_slots;
+  uint4 extra;
+};
+
+#ifdef __spirv__
+[[vk::push_constant]] ConstantBuffer<CloudPush> g_push;
+#else
+ConstantBuffer<CloudPush> g_push : register(b0, space5);
+#endif
+
+float4 LoadC(uint offset) { return asfloat(g_clouds.Load4(offset)); }
+
+[numthreads(8, 8, 1)]
+void main(uint3 tid : SV_DispatchThreadID) {
+  const uint2 dim = g_push.dim_slots.xy;
+  if (tid.x >= dim.x || tid.y >= dim.y) return;
+
+  const float2 uv = (float2(tid.xy) + 0.5f) / float2(dim);
+  const float az = (uv.x - 0.5f) * (2.0f * RFX_SKY_PI);
+  const float elev_y = (1.0f - uv.y) * (1.0f - uv.y);
+  const float r_xz = sqrt(max(1.0f - elev_y * elev_y, 0.0f));
+  const float3 d = float3(sin(az) * r_xz, elev_y, -cos(az) * r_xz);
+
+  const float4 sun_d  = LoadC(128u);  // xyz=sun_dir, w=hdr_exposure
+  const float4 sky_z  = LoadC(192u);  // xyz=SkyColor, w=az_height
+  const float4 sky_aw = LoadC(208u);  // xyz=AzimuthColor, w=az_strength
+  const float4 sky_ae = LoadC(224u);  // xyz=AzimuthColorEast
+  const float4 fog_c  = LoadC(288u);  // w=target_exp_bias
+  const float4 cam_p  = LoadC(0u);    // y=cam height
+  const float4 pbr0   = LoadC(896u);  // x=enable, y=strength, z=palette, w=turbidity
+  const float4 pbr1   = LoadC(912u);  // x=rayleigh, y=ozone, z=multiscatter, w=sun_glow
+  const float4 pbr2   = LoadC(928u);  // x=hdr_limit, y=steps, z=debug_view, w=unused
+
+  const float3 skyCol = max(sky_z.xyz, 0.0f);
+  const float3 azCol  = max(sky_aw.xyz, 0.0f);
+  const float3 azEast = max(sky_ae.xyz, 0.0f);
+  const float azH     = max(sky_z.w, 0.05f);
+  const float azStr   = max(sky_aw.w, 0.0f);
+
+  const float3 stock = rfx_sky_pbr_gradient(d, skyCol, azCol, azEast, azH, azStr);
+
+  if (pbr0.x < 0.5f) {
+    g_out0[tid.xy] = float4(stock, 1.0f);
+    g_out1[tid.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    return;
+  }
+
+  const float3 sun = normalize(sun_d.xyz + float3(1e-6f, 0.0f, 0.0f));
+  const int dbg = int(pbr2.z + 0.5f);
+  if (dbg == 2 || (dbg == 0 && (pbr0.y <= 0.001f || sun.y <= -0.25f))) {
+    g_out0[tid.xy] = float4(stock, 1.0f);
+    g_out1[tid.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    return;
+  }
+
+  RfxSkyParams sp;
+  sp.rayleigh = max(pbr1.x, 0.0f);
+  sp.mie      = max(pbr0.w, 0.0f);
+  sp.ozone    = max(pbr1.y, 0.0f);
+  sp.ms       = max(pbr1.z, 0.0f);
+  sp.g        = clamp(pbr1.w, 0.0f, 0.95f);
+  sp.alt      = clamp(cam_p.y, 0.0f, 4000.0f) * 0.001f + 0.01f;
+  sp.steps    = int(clamp(pbr2.y, 4.0f, 48.0f) + 0.5f);
+
+  float3 zen, hor;
+  rfx_sky_anchors(sun, sp, zen, hor);
+  const float3 L = rfx_sky_radiance(d, sun, sp);
+  const float3 pbr = rfx_pbr_sky_calibrate(stock, d, sun, L, zen, hor,
+                                           skyCol, azCol, azEast, azH, azStr,
+                                           pbr0.y, pbr0.z, pbr2.x, dbg);
+
+  const float hdr_scale = max(sun_d.w, 0.001f) * max(fog_c.w, 0.001f);
+  const float3 delta = (pbr - stock) * hdr_scale;
+
+  g_out0[tid.xy] = float4(max(pbr, 0.0f), 1.0f);
+  g_out1[tid.xy] = float4(all(isfinite(delta)) ? delta : 0.0f.xxx, 1.0f);
+}

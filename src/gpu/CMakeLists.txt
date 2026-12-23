@@ -2169,6 +2169,9 @@ larecomp_gpu_host_shader(clouds_composite_ps ps_6_0 DEFINES CLOUDS_MS=0)
 larecomp_gpu_host_shader(clouds_composite_ms_ps ps_6_0 SOURCE clouds_composite_ps DEFINES CLOUDS_MS=1)
 larecomp_gpu_host_shader(clouds_env_composite_ps ps_6_0 DEFINES CLOUDS_ENV_MS=0)
 larecomp_gpu_host_shader(clouds_env_composite_ms_ps ps_6_0 SOURCE clouds_env_composite_ps DEFINES CLOUDS_ENV_MS=1)
+larecomp_gpu_host_shader(clouds_pbrsky_cs cs_6_0)
+larecomp_gpu_host_shader(clouds_pbrsky_ps ps_6_0 DEFINES PBRSKY_MS=0)
+larecomp_gpu_host_shader(clouds_pbrsky_ms_ps ps_6_0 SOURCE clouds_pbrsky_ps DEFINES PBRSKY_MS=1)
 larecomp_gpu_host_shader(shafts_blur_legacy_ps ps_6_0 SOURCE shafts_blur_ps DEFINES SHAFTS_LEGACY=1)
 # The car self-reflection history (car_selfrefl.h): the main view's colour and the car's depth into one image, read by the
 # next frame's car paint variant.
