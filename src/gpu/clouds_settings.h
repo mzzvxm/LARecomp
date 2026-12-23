@@ -56,7 +56,7 @@ struct SettingsSnapshot {
   float sun_occlusion = 1.00f;
 
   bool weather_auto = true;
-  int32_t weather_preset = 1;  // 0=Clear, 1=Fair, 2=Cloudy, 3=Rainy, 4=Stormy, 5=Overcast
+  int32_t weather_preset = 0;  // 0=Nice, 1=Cloudy, 2=Stormy, 3=Foggy (matches MCLA Weather_GetIndex)
 
   float coverage = 1.00f;
   float density = 1.00f;
@@ -87,8 +87,9 @@ struct SettingsSnapshot {
   int32_t pbr_sky_steps = 12;
   int32_t pbr_sky_debug = 0;  // 0=Off, 1=Physical colours, 2=Stock gradient, 3=Raw model
 
-  // Per-weather fine-tuning presets (0=Clear, 1=Fair, 2=Cloudy, 3=Rainy, 4=Stormy, 5=Overcast)
-  WeatherPresetSnapshot presets[6]{};
+  // Per-weather fine-tuning presets matching MCLA's 4 engine weathers:
+  // 0=Nice, 1=Cloudy, 2=Stormy, 3=Foggy
+  WeatherPresetSnapshot presets[4]{};
 };
 
 // Reads all live F4 volumetric cloud settings into a plain POD snapshot.
