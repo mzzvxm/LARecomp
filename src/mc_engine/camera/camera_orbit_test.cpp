@@ -503,6 +503,31 @@ void TestPlayerAdjust() {
   Check(target.y > eye.y, "cockpit: positive tilt looks up", __LINE__);
 }
 
+// The camera view decides, not the length of the arm: a chase view pulled close still orbits the car.
+void TestShortBoomRig() {
+  using namespace larecomp::camorbit;
+  Params p;
+  In in;
+  in.pivot = {0.0f, 0.645f, 0.0f};
+  in.pos = {0.0f, 1.6f, 1.5f};  // 1.5 m flat, inside inplace_dist
+  in.look = {0.0f, 1.0f, -3.0f};
+  for (int rig : {2, 3, 4}) {
+    in.rig = rig;
+    Check(Classify(in, p) == Mode::Orbit, "short chase boom orbits", __LINE__);
+    const Out o = Apply(in, 3.14159265f, 0.0f, p);
+    Check(std::fabs(o.pos.z + 1.5f) < 1e-3f && std::fabs(o.look.z - 3.0f) < 1e-3f, "short chase boom: in front, facing the car", __LINE__);
+    float raise = 0.0f, lower = 0.0f;
+    PitchRoom(in, p, 0.7f, raise, lower);
+    Check(raise == 0.7f && lower > 0.6f && lower < 0.7f, "short chase boom: room from the elevation", __LINE__);
+  }
+  for (int rig : {0, 1}) {
+    in.rig = rig;
+    Check(Classify(in, p) == Mode::InPlace, "bumper and cockpit turn in place", __LINE__);
+  }
+  in.rig = -1;
+  Check(Classify(in, p) == Mode::InPlace, "unknown view goes by the distance", __LINE__);
+}
+
 void TestFovScale() {
   using namespace larecomp::camorbit;
   Check(FovScaleForCamera(1, false, 1.2, 1.5) == 1.2, "fov: cockpit takes the cockpit scale", __LINE__);
@@ -610,6 +635,7 @@ int main(int argc, char** argv) {
   TestGarageFloorClamp();
   TestLegacyGate();
   TestPlayerAdjust();
+  TestShortBoomRig();
   TestFovScale();
   for (int i = 1; i < argc; ++i) {
     const int r = Replay(argv[i]);
