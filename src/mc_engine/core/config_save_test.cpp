@@ -62,6 +62,11 @@ void TestNoScene() {
   Expect(f, CvarSaveAction::kPutDefault, "a session-only cvar nobody changed is the same");
   f.is_command = true;
   Expect(f, CvarSaveAction::kSkip, "a command beats session-only");
+  f = {};
+  f.kept = true;
+  Expect(f, CvarSaveAction::kWriteLive, "a kept cvar is written although nothing changed it");
+  f.debug_only = true;
+  Expect(f, CvarSaveAction::kSkip, "but not a debug-only one");
 }
 
 // A scene holds the cvar (changed_this_session is then true: the scene's SetFlagByName made it "run time").

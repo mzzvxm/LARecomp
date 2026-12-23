@@ -143,6 +143,8 @@ bool KeyHasGameScancode(int key);
 bool KeyIsUiShortcut(int key);
 // Apply legacy camera settings at normal startup, before settings pages open.
 void PrepareCameraBindings();
+// The radio's default keys give way to a key the player already uses (key_bindings.h radio_default_changes).
+void StepBackRadioKeys();
 
 // What the settings say about a key that just went down, for the active-device rules (input_state.h KeyRole): ExtraButton for a host key of an
 // extra_button_* setting (the pad's paddles: the key is a pad button, the keyboard feed does not pass it on as a key), Bound for a key that a kb_ui_* / kb_drive_* binding

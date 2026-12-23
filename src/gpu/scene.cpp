@@ -1,6 +1,7 @@
 // MCLA GPU renderer -- the replay of the guest's frames. See scene.h.
 
 #include "scene.h"
+#include "depth_offset_rules.h"
 #include "denoiser_reference_request.h"
 #include "denoiser_setting.h"
 #include "car_body_decal_link.h"
@@ -2356,6 +2357,12 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
     memo.viewport = d.viewport;
     memo.shared = shared;
   }
+  // A large guest depth offset moves the near end of the draw's depth range (depth_offset_rules.h). After the memo: it is the draw's, not the viewport's.
+  // A shader that writes its depth never had the offset (a depth bias moves the interpolated depth alone), and the range would clamp what it writes.
+  d.world_min_depth = d.viewport.viewport.minDepth;
+  if (d.bias.range_shift != 0.0f && !ps_writes_depth) {
+    d.viewport.viewport.minDepth = depth_offset::ShiftedMinDepth(d.viewport.viewport.minDepth, d.viewport.viewport.maxDepth, d.bias.range_shift);
+  }
   if (issues & ~constants_issues_reported_) {
     const uint32_t fresh = issues & ~constants_issues_reported_;
     constants_issues_reported_ |= issues;
@@ -2867,6 +2874,7 @@ void Scene::NoteAmbientOcclusion(const ConstantBanks::Banks& banks, const Prepar
     frame.cache = geometry_;
     frame.shared = &last_shared_;  // the draw's texture slots (the environment map's, for the ray traced cars' light): Prepare uploaded them for this draw
     frame.viewport = &d.viewport;  // where the draw landed (the glass overlay repeats it: mirror_overlay.h)
+    frame.world_min_depth = d.world_min_depth;
     frame.depth_word = d.key.depth;
     frame.depth_bias = d.bias.constant;
     frame.depth_bias_slope = d.bias.slope;
@@ -3297,7 +3305,11 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
                     sp::chain::LayoutConstants(sp::chain::FeatureBit(sp::kFeatureCarChrome)).windows[0].bytes);
       car_selfrefl::CarSelfReflConstants block = car_selfrefl::OffConstants();
       if (car_refl_) {
-        car_refl_->FillConstants(d.state, UpscalerRunning(), d.ps ? d.ps->key : 0, &block);
+        // The mirror draws the cars into the main colour target with a camera that looks backwards: not the main view.
+        const bool main_view = d.key.color_count != 0 && temporal::MainColorSamples(ColorEdramKey(d.state, 0)) != 0 &&
+                               !(mirror_view_ && mirror_view_->redirecting()) &&
+                               !gbuffer::IsSubViewport(uint32_t(std::abs(d.state.viewport[0]) * 2.0f), d.state.surface_pitch);
+        car_refl_->FillConstants(d.state, UpscalerRunning(), d.ps ? d.ps->key : 0, &block, main_view ? banks.vs.data() : nullptr);
       }
       if (d.ps && d.ps->key == sp::kCarPaint.key && larecomp::settings::mcla_gpu_specular_occlusion.Get() &&
           d.key.color_count != 0 && temporal::MainColorSamples(ColorEdramKey(d.state, 0)) != 0) {

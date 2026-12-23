@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <map>
+#include <set>
 
 using mc::freed_textures::kCurrentTexture;
 using mc::freed_textures::Registry;
@@ -21,23 +22,30 @@ void Check(bool ok, const char* what) {
     }
 }
 
+constexpr uint32_t kReadWrite = 3, kCommitted = 2;
+
 struct Memory {
     std::map<uint32_t, uint32_t> words;  // what is mapped
-    int faults = 0;                      // accesses of unmapped words through Read and Write
+    std::set<uint32_t> decommitted;      // mapped, still reported read and write, but no longer committed
+    int faults = 0;                      // accesses of unmapped or decommitted words through Read and Write
     uint32_t Read(uint32_t address) {
-        if (words.count(address)) return words[address];
+        if (words.count(address) && !decommitted.count(address)) return words[address];
         ++faults;
         return 0;
     }
     void Write(uint32_t address, uint32_t value) { words[address] = value; }
-    bool Writable(uint32_t address) { return words.count(address) != 0; }
+    bool Writable(uint32_t address) {
+        const bool mapped = words.count(address) != 0;
+        return mc::freed_textures::PageUsable(mapped ? kReadWrite : 0, decommitted.count(address) ? 0 : kCommitted,
+                                              kReadWrite, kCommitted);
+    }
 };
 
 constexpr uint32_t kDying = 0x1000, kOther = 0x2000;
 
 // A bind as the hook sees it: recorded, then stored by the game.
 void Bind(Registry& registry, Memory& mem, uint32_t slot, uint32_t texture) {
-    registry.Bound(slot, texture);
+    registry.Bound(mem, slot, texture);
     mem.Write(slot, texture);
 }
 
@@ -115,6 +123,45 @@ int main() {
         Check(registry.Dying(mem, kDying) == 2 && !mem.Read(0x100) && !mem.Read(0x200), "what still holds it is emptied");
         Check(mem.Read(0x300) == kOther && registry.Slots() == 1, "the other texture's slot and entry stay");
         Check(registry.Dying(mem, kOther) == 1 && !mem.Read(0x300) && registry.Slots() == 0, "and go with it");
+    }
+    {
+        // A long drive: 2000 slots live at any time, each frees or reuses its memory without a bind.
+        Memory mem;
+        Registry registry;
+        constexpr uint32_t kLive = 2000, kSteps = 200000;
+        auto at = [](uint32_t i) { return 0x10000u + i * 4; };
+        size_t most = 0;
+        for (uint32_t i = 0; i < kSteps; ++i) {
+            if (i >= kLive) {
+                const uint32_t old = i - kLive;
+                if (old % 3) mem.words.erase(at(old));      // the block was freed
+                else mem.Write(at(old), 0x12345678u);        // or used for something else
+            }
+            Bind(registry, mem, at(i), 0x1000 + (i % 7) * 0x10);
+            if (registry.Slots() > most) most = registry.Slots();
+        }
+        Check(most < 3 * kLive, "the entries stay within a small multiple of the slots that still hold");
+        Check(!mem.faults, "looking at old entries touches no unmapped word");
+        int emptied = 0;
+        for (uint32_t t = 0; t < 7; ++t) emptied += registry.Dying(mem, 0x1000 + t * 0x10);
+        Check(emptied == static_cast<int>(kLive), "no slot that still held its texture was dropped");
+        bool all = true;
+        for (uint32_t i = kSteps - kLive; i < kSteps; ++i) all = all && mem.Read(at(i)) == 0;
+        Check(all && registry.Slots() == 0, "and each of them was emptied");
+        for (uint32_t i = 0; i < kSteps - kLive; i += 3)
+            all = all && mem.Read(at(i)) == 0x12345678u;
+        Check(all, "reused memory is not written");
+    }
+    {
+        // A decommitted page keeps its read and write protection: its slots are neither read nor written.
+        Memory mem;
+        Registry registry;
+        for (uint32_t i = 0; i < 64; ++i) Bind(registry, mem, 0x100 + i * 4, kDying);
+        for (uint32_t i = 0; i < 64; ++i) mem.decommitted.insert(0x100 + i * 4);
+        for (uint32_t i = 0; i < 64; ++i) Bind(registry, mem, 0x1000 + i * 4, kOther);  // looks at old entries
+        Check(!mem.faults, "looking at old entries reads no decommitted page");
+        Check(registry.Slots() < 128, "and drops them");
+        Check(registry.Dying(mem, kDying) == 0 && !mem.faults, "nor does destruction");
     }
     std::printf("freed textures: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

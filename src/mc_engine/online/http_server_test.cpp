@@ -1039,6 +1039,30 @@ static bool InterruptedPhotoSend(bool early_timeout, bool would_block) {
                             16384, 3s, 2s, wait, write) && received == "abc" && polls == 4;
 }
 
+// A send() that takes a whole offer at once and takes no more until a reader at `rate` bytes per second has had
+// it, as Windows does. A floor of 20,000 bytes per second is checked every second.
+static bool PacedSend(size_t rate) {
+  namespace http = larecomp::online::http;
+  using namespace std::chrono_literals;
+  const std::string body(90000, 'x');
+  auto free_at = http::Clock::now();
+  size_t taken = 0, largest = 0;
+  auto wait = [&](Socket, bool, http::Deadline until) {
+    std::this_thread::sleep_until((std::min)(free_at, until));
+    return http::Clock::now() >= free_at ? 1 : 0;
+  };
+  auto write = [&](Socket, const char*, int count, int) {
+    if (http::Clock::now() < free_at) return BlockedWrite();
+    free_at += std::chrono::microseconds(uint64_t(count) * 1000000ull / rate);
+    taken += size_t(count);
+    largest = (std::max)(largest, size_t(count));
+    return count;
+  };
+  const bool sent = http::SendProgress(kInvalid, body.data(), body.size(), http::Clock::now() + 10s, 10s, nullptr,
+                                       20000, 1000ms, 0ms, wait, write);
+  return sent && taken == body.size() && largest <= http::kSendChunkBytes;
+}
+
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
 #ifdef _WIN32
@@ -1053,6 +1077,8 @@ int main() {
   check(InterruptedPhotoSend(false, true), "a blocked nonblocking send preserves the unsent bytes");
   check(StalledPhotoSend(false), "repeated early poll timeouts do not spin the sender");
   check(StalledPhotoSend(true), "persistent would-block does not spin the sender");
+  check(PacedSend(30000), "a reader above the send rate floor gets all of it");
+  check(!PacedSend(12000), "a reader below the send rate floor is cut off");
   check(rmr::net::kServerReadTimeoutMs <= 10000 && rmr::net::kServerReadTimeoutMs >= 5000,
         "server header deadline is lowered to 5-10 seconds");
   check(rmr::net::kServerBodyIdleTimeoutMs >= rmr::net::kServerReadTimeoutMs &&

@@ -1065,6 +1065,10 @@ void TestFiles(const std::string& src) {
   Check(Has(host, "static_assert(uint32_t(plume::RenderComparisonFunction::LESS) == rules::kCmpLess"), "the rules' comparison values are checked against plume's enum at compile time");
   Check(Has(host, "HostPrecache::Key(HostPrecache::kMirrorOverlay, variant)") && Has(host, "precache.Add(PrecacheKey(variant)") && Has(host, "precache.AddLive(\"mirror overlay\"") && Has(host, "passes_->precache().Stop();"),
         "the overlay's pipelines are the host precache's: listed at the start, in the background otherwise, never made on the render thread");
+  Check(!Has(host, "to_list_") && Has(host, "passes_->precache().AddLive(\"mirror overlay\", {{key,"),
+        "a pipeline nobody listed is handed to the precache at the first ask, so a second draw of the same kind in that frame finds it being made");
+  const std::string shadow = ReadFile(src + "/gpu/car_shadow_map.cpp");
+  Check(!Has(shadow, "to_list_") && Has(shadow, "passes_->precache().AddLive(\"car shadow map\", {{PrecacheKey(variant),"), "... and the car shadow map does the same");
   Check(Has(precache, "kMirrorView = 41,") && Has(precache, "kMirrorOverlay = 42,"), "the precache has an owner for the view's two pipelines and for the overlay's");
 
   // the view's two pipelines are the precache's now

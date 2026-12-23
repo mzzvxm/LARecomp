@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace larecomp::bindings {
@@ -24,7 +25,7 @@ struct Action {
     int camera_view = -1;
 };
 
-inline constexpr std::array<Action, 41> kActions{{
+inline constexpr std::array<Action, 43> kActions{{
         {"drive.accelerate", "Accelerate", "kb_drive_gas", "W,Up", Group::Driving, Road, false},
         {"drive.brake", "Brake / Reverse", "kb_drive_brake", "S,Down", Group::Driving, Road, false},
         {"drive.steer_left", "Steer Left", "kb_drive_steer_left", "A,Left", Group::Driving, Road, false},
@@ -45,6 +46,8 @@ inline constexpr std::array<Action, 41> kActions{{
         {"drive.talk", "Talk", "kb_drive_talk", "T", Group::Driving, Road, false},
         {"drive.shift_up", "Shift Up", "kb_drive_shift_up", "E", Group::Driving, Road, false},
         {"drive.shift_down", "Shift Down", "kb_drive_shift_down", "Q", Group::Driving, Road, false},
+        {"drive.music_next", "Next Song", "kb_drive_music_next", "Period", Group::Driving, Road, false},
+        {"drive.music_pause", "Music On / Off", "kb_drive_music_pause", "P", Group::Driving, Road, false},
         {"drive.popup_select", "Pop-up Select", "kb_drive_popup_select", "", Group::Driving, Road, false},
         {"drive.popup_back", "Pop-up Back", "kb_drive_popup_back", "", Group::Driving, Road, false},
         {"drive.special", "Special Ability", "kb_drive_special", "F", Group::Driving, Road, false},
@@ -67,7 +70,7 @@ inline constexpr std::array<Action, 41> kActions{{
         {"extra.r4", "R4", "extra_button_r4", "", Group::Extra, Everywhere, false},
         {"extra.r5", "R5", "extra_button_r5", "", Group::Extra, Everywhere, false},
     }};
-inline constexpr const std::array<Action, 41>& actions() { return kActions; }
+inline constexpr const std::array<Action, 43>& actions() { return kActions; }
 
 using Values = std::vector<std::string>;
 using Resolver = int (*)(std::string_view);
@@ -143,7 +146,7 @@ inline size_t usable_action(const Values& values, size_t index, Resolver resolve
 // earlier in the mapper from silently removing the last usable navigation key.
 inline constexpr size_t kMenuMapperKeyCapacity = 34;
 inline constexpr std::array<size_t, 14> kMenuMapperOrder = {
-    27, 28, 29, 30, 31, 32, 33, 34, 23, 24, 25, 26, 35, 36};
+    29, 30, 31, 32, 33, 34, 35, 36, 25, 26, 27, 28, 37, 38};
 template <size_t N>
 constexpr bool menu_mapper_order_matches(const std::array<std::string_view, N>& settings) {
     if (N != kMenuMapperOrder.size()) return false;
@@ -175,6 +178,45 @@ struct Result {
     std::vector<size_t> conflicts;
     bool intercepted = false;
 };
+
+// The radio's keys arrived after players had already rebound others.
+inline bool is_radio(const Action& a) {
+    return a.setting == "kb_drive_music_next" || a.setting == "kb_drive_music_pause";
+}
+// Whether another road action or extra button holds the default key of this radio row.
+inline bool radio_default_taken(const Values& values, size_t index, Resolver resolve) {
+    const int id = key_id(actions()[index].defaults, resolve);
+    for (size_t j = 0; id && j < actions().size(); ++j) {
+        if (is_radio(actions()[j]) || !(actions()[j].contexts & Road)) continue;
+        for (const auto& part : split(values[j]))
+            if (key_id(part, resolve) == id) return true;
+    }
+    return false;
+}
+// A radio row nobody has set starts empty when its default key is taken, and has the default again once that key is free.
+// `never_set` says which rows still carry LARecomp's own value; returns the rows to change and their new text.
+inline std::vector<std::pair<size_t, std::string>> radio_default_changes(const Values& values,
+                                                                        const std::vector<bool>& never_set, Resolver resolve) {
+    std::vector<std::pair<size_t, std::string>> changes;
+    if (values.size() != actions().size() || never_set.size() != actions().size() || !resolve) return changes;
+    for (size_t i = 0; i < actions().size(); ++i) {
+        if (!is_radio(actions()[i]) || !never_set[i]) continue;
+        std::string want = radio_default_taken(values, i, resolve) ? std::string{} : std::string(actions()[i].defaults);
+        if (values[i] != want) changes.emplace_back(i, std::move(want));
+    }
+    return changes;
+}
+// The radio rows whose line a keyboard page save has to write: the ones the player edited, and the ones it leaves on a
+// default key that another row holds (the player chose Keep both; without a line the next start would empty the row).
+inline std::vector<size_t> radio_rows_to_keep(const Values& values, const std::vector<bool>& edited, Resolver resolve) {
+    std::vector<size_t> rows;
+    if (values.size() != actions().size() || edited.size() != actions().size() || !resolve) return rows;
+    for (size_t i = 0; i < actions().size(); ++i)
+        if (is_radio(actions()[i]) &&
+            (edited[i] || (values[i] == actions()[i].defaults && radio_default_taken(values, i, resolve))))
+            rows.push_back(i);
+    return rows;
+}
 
 // No changes are committed unless all required actions remain usable. Conflict
 // lists name actions, including extra-button host keys that intercept input.

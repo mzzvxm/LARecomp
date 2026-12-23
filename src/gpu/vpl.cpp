@@ -112,6 +112,7 @@ void VirtualBounce::Shutdown() {
   build_made_ = {};
   build_pieces_ = {};
   build_failed_ = 0;
+  later_ = 0;
   for (Programs& p : programs_) p = {};
   history_.reset();
   rt_layout_.reset();
@@ -131,6 +132,7 @@ void VirtualBounce::ReleaseImages() {
 
 void VirtualBounce::BeginFrame(uint64_t frame) {
   frame_ = frame;
+  if (later_ != 0) StartLater();
   recorded_ = false;
   hit_recorded_ = false;
   irradiance_recorded_ = false;
@@ -289,7 +291,7 @@ void VirtualBounce::StartBuild(Format format) {
   build_format_ = format;
   for (uint32_t index = 0; index < build_pieces_.size(); ++index) {
     if (build_pieces_[index] == 0) continue;
-    REXLOG_INFO("[gpu] vpl: {} pipeline(s) for {} sample(s) are made on a worker thread, no bounce light until they are",
+    REXLOG_INFO("[gpu] vpl: {} pipeline(s) for {} sample(s) are made on a worker thread, no bounce light at that sample count until they are",
                 std::popcount(build_pieces_[index]), 1u << index);
   }
   build_.Start([this, format] {
@@ -319,7 +321,25 @@ void VirtualBounce::Prewarm(const std::vector<uint32_t>& sample_counts, Format f
     if (samples == 0 || samples > 8 || !std::has_single_bit(samples)) continue;
     build_pieces_[std::countr_zero(samples)] = pieces;
   }
+  if (build_pieces_[0] == 0) later_ = pieces;
   StartBuild(format);
+}
+
+// Render thread. Waits for the job that runs, then makes what of later_ is still missing.
+void VirtualBounce::StartLater() {
+  if (build_.Collect()) {
+    AdoptBuild();
+    return;  // this frame asks for what it draws with first (the settings may have changed meanwhile)
+  }
+  if (build_.Busy()) return;
+  uint32_t pieces = later_ & ~build_failed_;
+  for (uint32_t piece = 0; piece < kPieces; ++piece) {
+    if (Piece(programs_[0], piece)) pieces &= ~(1u << piece);
+  }
+  later_ = 0;
+  if (pieces == 0) return;
+  build_pieces_[0] = pieces;
+  StartBuild(build_format_);
 }
 
 // The pipelines are made on a worker thread (background_build.h): their sample count changes with the
