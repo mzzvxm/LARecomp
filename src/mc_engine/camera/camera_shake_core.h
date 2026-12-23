@@ -36,6 +36,13 @@ inline bool ShakeTakesNewValue(ShakeClock& c, double dt, double real_dt) {
     return true;
 }
 
+// camera_shake_scale for the generator's movement of the camera's position (its turning is scaled beside it). offset is the vector as the
+// host holds it, lanes reversed: z, y and x are lanes 1 to 3, and lane 0 is not part of the position.
+inline void ScaleShakeOffset(float (&offset)[4], double scale) {
+    if (scale == 1.0) return;
+    for (int lane = 1; lane < 4; ++lane) offset[lane] = static_cast<float>(offset[lane] * scale);
+}
+
 // The game's own Camera Shake option is one flag of the player's camera, +89: the shake generator and what starts its shakes. (The byte
 // before it, +88, is the Idle Camera option: the event cameras and the crash knocks.) With camera_shake_scale at 0 the camera's updates see
 // the flag clear, as with the option off. It is put back afterwards, so the setting applies while driving and the game's option keeps what
