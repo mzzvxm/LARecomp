@@ -74,10 +74,10 @@ void main(uint3 tid : SV_DispatchThreadID) {
   }
   hist = clamp(hist, mean - sigma, mean + sigma);
 
-  // Velocity-adaptive RDR1 temporal convergence: 0.90 when stationary (matches RDR1 default),
-  // relaxing quickly to 0.60 during controller-stick camera pans to eliminate any temporal drag.
+  // Match RDR1's 0.90 temporal convergence (CLOUD_HISTORY = 0.90) so golden-ratio raymarch
+  // dithering averages ~10 frames cleanly and eliminates horizontal step-slice banding.
   const float motion_px = length((sample_uv - uv) * float2(dim));
-  const float history = lerp(0.90f, 0.60f, saturate(motion_px * 0.18f));
+  const float history = lerp(0.90f, 0.85f, saturate(motion_px * 0.15f));
   float4 o = lerp(cur, hist, history);
   o.rgb = max(o.rgb, 0.0f);
   o.a = saturate(o.a);
