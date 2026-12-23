@@ -1434,8 +1434,8 @@ static void BoomMouseLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister&
                     in.look.x, in.look.y, in.look.z, in.pivot.x, in.pivot.y, in.pivot.z);
         }
     }
-    // Look Back is the game's own view; the mouse's angle stays for when the key is let go.
-    if ((yaw == 0.0f && pitch == 0.0f) || larecomp::keyboard::LookBackKeyHeld()) return;
+    // Look Back is the game's own view, straight back; the mouse's angle is not added to it and is there again when the button is let go.
+    if ((yaw == 0.0f && pitch == 0.0f) || larecomp::keyboard::LookBackHeld()) return;
     const larecomp::camorbit::Out out = larecomp::camorbit::Apply(in, yaw, pitch, params);
     if (out.mode == larecomp::camorbit::Mode::Skipped) return;
     ToLanes(v127, FromOrbit(out.pos));

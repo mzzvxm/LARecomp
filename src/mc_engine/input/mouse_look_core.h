@@ -257,6 +257,9 @@ inline PadLookLimits MouseLookLimitsForRig(const PadLookTune& tune, int32_t rig)
   return out;
 }
 
+// Whether one of the game's button actions is down, from the two bytes of its output the game itself compares (sub_822A4BB8).
+inline bool ActionDown(uint8_t value, uint8_t rest) { return uint8_t(value ^ rest) > 127; }
+
 // Whether the car stands, from its position: below 4 km/h it does, above 6 km/h it does not. The speed is measured over at least a tenth
 // of a second, so it does not depend on the frame rate.
 constexpr float kParkBelow = 4.0f / 3.6f;
