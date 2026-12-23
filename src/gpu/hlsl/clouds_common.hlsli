@@ -629,10 +629,30 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
   const float3 sun_col_raw   = max(rfx_sky_g(24u).xyz, 0.0f);
   const float  inscatter     = max(rfx_sky_g(14u).z, 0.0f);
 
+  // When PBR Sky is active, let the calibrated PBR sky dome (which already carries the exact
+  // palette, blue_depth, turbidity, and multiscatter mix) inspire cloud shadow/ambient colours
+  // BEFORE cloud ambient saturation (sat_k) is applied so both systems work seamlessly in tandem.
+  const uint sky_lut_slot = CloudU4(kO_pbr_sky2).w;
+  const float pbr_active = (CloudF4(kO_pbr_sky0).x > 0.5f && sky_lut_slot != 0xFFFFFFFFu)
+                               ? saturate(CloudF4(kO_pbr_sky0).y)
+                               : 0.0f;
+  float3 cloud_col_tinted = cloud_col_raw;
+  float3 sky_amb_raw = max(sky_bg, 0.0f);
+  if (pbr_active > 0.001f) {
+    const float3 dome_a = g_textures[BindlessTexture2DIndex(sky_lut_slot)].SampleLevel(
+        g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], float2(0.25f, 0.30f), 0.0f).rgb;
+    const float3 dome_b = g_textures[BindlessTexture2DIndex(sky_lut_slot)].SampleLevel(
+        g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], float2(0.75f, 0.30f), 0.0f).rgb;
+    const float3 pbr_dome = max((dome_a + dome_b) * 0.5f, 0.0f);
+    const float dome_luma = max(dot(pbr_dome, luma_w), 1e-4f);
+    const float3 pbr_dome_hue = clamp(pbr_dome / dome_luma, 0.35f, 1.85f);
+    cloud_col_tinted = cloud_col_raw * lerp(float3(1.0f, 1.0f, 1.0f), pbr_dome_hue, 0.55f * pbr_active * twilight);
+    sky_amb_raw = lerp(sky_amb_raw, pbr_dome, 0.30f * pbr_active * twilight);
+  }
+
   const float sat_k = clamp(s_cloud_saturation, 0.0f, 3.0f);
-  const float cloud_luma = dot(cloud_col_raw, luma_w);
-  const float3 cloud_col = max(lerp(float3(cloud_luma, cloud_luma, cloud_luma), cloud_col_raw, sat_k), 0.0f);
-  const float3 sky_amb_raw = max(sky_bg, 0.0f);
+  const float cloud_luma = dot(cloud_col_tinted, luma_w);
+  const float3 cloud_col = max(lerp(float3(cloud_luma, cloud_luma, cloud_luma), cloud_col_tinted, sat_k), 0.0f);
   const float sky_luma = dot(sky_amb_raw, luma_w);
   const float3 sky_ambient = max(lerp(float3(sky_luma, sky_luma, sky_luma), sky_amb_raw, sat_k), 0.0f);
 
@@ -675,7 +695,7 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
   const float3 night_sky_floor = max(sky_ambient, float3(0.018f, 0.026f, 0.042f));
   const float3 sky_eff   = lerp(night_sky_floor, sky_ambient, twilight);
   const float3 sky_fill  = (sky_eff + sunset_col * (0.30f * grazing * sun_up)) * sky_inscatter_k * lerp(1.45f, 1.0f, twilight);
-  const float sky_mix    = lerp(0.68f, 0.35f, twilight);
+  const float sky_mix    = lerp(0.68f, lerp(0.35f, 0.48f, pbr_active), twilight);
   const float3 ambient_col = lerp(body_amb, sky_fill, sky_mix);
   const float shadow_att = min(shadow * lerp(0.55f, 0.38f, saturate(amb_scatter_k * 0.5f)), 0.72f);
 

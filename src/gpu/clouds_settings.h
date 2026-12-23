@@ -75,13 +75,13 @@ struct SettingsSnapshot {
   // Physically Based Sky (ported from RealityFX RDR1 rdr1_pbrsky.hlsli)
   bool pbr_sky_enable = false;
   float pbr_sky_strength = 0.65f;
-  float pbr_sky_exposure = 0.72f;
-  float pbr_sky_blue_depth = 0.45f;
-  float pbr_sky_palette = 0.20f;
-  float pbr_sky_turbidity = 1.00f;
+  float pbr_sky_exposure = 0.80f;
+  float pbr_sky_blue_depth = 0.95f;
+  float pbr_sky_palette = 0.50f;
+  float pbr_sky_turbidity = 10.00f;
   float pbr_sky_rayleigh = 1.25f;
   float pbr_sky_ozone = 2.00f;
-  float pbr_sky_multiscatter = 1.00f;
+  float pbr_sky_multiscatter = 2.00f;
   float pbr_sky_sun_glow = 0.85f;
   int32_t pbr_sky_steps = 12;
   int32_t pbr_sky_debug = 0;  // 0=Off, 1=Physical colours, 2=Stock gradient, 3=Raw model
