@@ -18,6 +18,8 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include "../server_alias_lookup.h"
+
 using SocketHandle = SOCKET;
 constexpr SocketHandle kNoSocket = INVALID_SOCKET;
 static void CloseSocket(SocketHandle s) { closesocket(s); }
@@ -55,7 +57,7 @@ SocketHandle Open(const std::string& host, uint16_t port) {
     hints.ai_socktype = SOCK_DGRAM;
     addrinfo* res = nullptr;
     const std::string service = std::to_string(port);
-    if (getaddrinfo(host.c_str(), service.c_str(), &hints, &res) != 0 || !res) return kNoSocket;
+    if (getaddrinfo(larecomp::server_alias::ConnectHost(host).c_str(), service.c_str(), &hints, &res) != 0 || !res) return kNoSocket;
     SocketHandle s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s != kNoSocket) larecomp::online::NoSigpipe(s);
     if (s != kNoSocket && connect(s, res->ai_addr, int(res->ai_addrlen)) != 0) {

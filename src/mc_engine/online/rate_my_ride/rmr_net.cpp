@@ -38,6 +38,8 @@
 #include "../socket_safety.h"
 #include "../socket_activation.h"
 
+#include "../server_alias_lookup.h"
+
 namespace rmr::net {
 
 namespace {
@@ -259,7 +261,7 @@ PostResult Post(const std::string& host, uint16_t port, const std::string& path,
   hints.ai_protocol = IPPROTO_TCP;
   addrinfo* ai = nullptr;
   const std::string port_str = std::to_string(port);
-  if (getaddrinfo(host.c_str(), port_str.c_str(), &hints, &ai) != 0 || !ai) {
+  if (getaddrinfo(larecomp::server_alias::ConnectHost(host).c_str(), port_str.c_str(), &hints, &ai) != 0 || !ai) {
     res.error = "cannot resolve '" + host + "'";
     return res;
   }

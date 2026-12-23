@@ -49,6 +49,8 @@
 #include "online_tool_recorded.h"
 #include "../protocol/identity_protocol.h"
 #include "../relay_info.h"
+#include "../rate_my_ride/rmr_net.h"
+#include "../server_alias.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -1395,6 +1397,31 @@ void CheckLoopbackFlows() {
 }
 
 // A golden document: the layout the launcher reads, byte for byte.
+// The official name does not resolve: the server list, a relay's details and an HTTP request (what Rate My Ride
+// and the leaderboards send) still arrive through the built-in number.
+void CheckByNumber() {
+    FakeRelay relay;
+    SetText(relay.details.name, "By Number");
+    relay.Start();
+    FakeMaster master;
+    const std::string port = ":" + std::to_string(relay.port);
+    master.body = "nope.invalid" + port + "\n";
+    master.Start();
+    larecomp::server_alias::SetPairForTests("nope.invalid", "127.0.0.1");
+    br::Sources src;
+    src.master = "nope.invalid:" + std::to_string(master.port);
+    src.current = "127.0.0.1" + port;
+    const br::Collected got = br::Collect(src, QuickOptions(), {});
+    CheckInt(got.servers.size(), 1, "by number: one row");
+    if (got.servers.size() == 1) {
+        CheckEq(got.servers[0].address, "nope.invalid" + port, "by number: shown by name");
+        Check(got.servers[0].answered && got.servers[0].current && got.servers[0].listed, "by number: it answers, marks kept");
+    }
+    const auto post = rmr::net::Post("nope.invalid", master.port, "/rmr/v1", {}, 2000, 2000);
+    Check(post.transport_ok && post.status == 200, "by number: an HTTP query arrives");
+    larecomp::server_alias::SetPairForTests(larecomp::server_alias::kName, larecomp::server_alias::kBuiltInAddress);
+}
+
 void CheckGoldenDocument() {
     ot::ServersReport rep;
     rep.master_address = "master.example:31003";
@@ -1541,6 +1568,7 @@ int main() {
     CheckGoldenDocument();
     CheckVersionRange();
     CheckLoopbackFlows();
+    CheckByNumber();
     std::printf("online_tool_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }
