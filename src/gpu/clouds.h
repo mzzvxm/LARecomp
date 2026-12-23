@@ -17,6 +17,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 #include <plume_render_interface.h>
 
@@ -32,6 +33,7 @@
 #include "resolve.h"
 #include "temporal_camera.h"
 #include "temporal_identities.h"
+#include "volumetrics_camera.h"
 
 namespace mcla::gpu {
 
@@ -208,11 +210,16 @@ class VolumetricClouds {
   float fog_col_[4] = {0.5f, 0.55f, 0.65f, 0.0f};
   bool fog_seen_ = false;
 
-  // Camera state (from anchor + live per-frame VS c12-c15 view_inverse)
+  // Camera state (from anchor + live per-frame VS c0-c15 DrawCamera for exact pose & FOV)
   temporal::Camera cam_cur_{};
   temporal::Camera cam_prev_{};
   temporal::Mat4 prev_vp_{};
   bool have_prev_vp_ = false;
+  std::optional<volumetrics::DrawCamera> draw_camera_;
+  uint32_t draw_camera_reads_ = 0;
+  uint64_t draw_camera_bank_ = 0;
+  uint8_t draw_camera_samples_ = 0;
+  bool draw_camera_confirmed_ = false;
   uint32_t vs_view_inverse_[16] = {};
   uint32_t vs_view_inverse_draws_ = 0;
   int32_t exp_bias_ = 4;
