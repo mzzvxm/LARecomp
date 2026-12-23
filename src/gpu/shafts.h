@@ -93,6 +93,7 @@
 
 #include <plume_render_interface.h>
 
+#include "ao_light_rules.h"
 #include "atmosphere.h"
 #include "constants.h"
 #include "edram.h"
@@ -144,7 +145,8 @@ class SunShafts {
   // A prepared draw of the main view (play or pause/map, temporal_identities.h MatchMainView), with
   // the draw's own banks and its shaders' identities (the sky's draws tell where the sun is).
   void OnMainDraw(const temporal::MainMatch& match, const ConstantBanks::Banks& banks,
-                  uint64_t vs_identity, uint64_t ps_identity);
+                  uint64_t vs_identity, uint64_t ps_identity,
+                  uint32_t stencil_ids);
   // The game's motion blur draw: this frame's camera, which the next frame's shafts use.
   void OnAnchor(const ConstantBanks::Banks& banks);
   // A resolve, BEFORE ResolveCache::Execute makes its copy, with `list` the frame's open list
@@ -210,14 +212,12 @@ class SunShafts {
   static uint32_t AddVariant(bool debug, uint32_t host_samples);
   static std::string VariantName(uint32_t variant);
 
-  // The light constants of a draw, as the raw dwords of the registers: VS c16.xyz (the direction the
-  // sunlight travels), PS c39.xyz (the sun colour) and VS c43.x (gReflectionParams.x, the wetness).
-  // Compared as bytes; the commonest over the draws before the first point is the frame's.
-  struct Seen {
-    uint32_t dwords[7] = {};
-    uint32_t draws = 0;
-  };
-  static constexpr size_t kSeenSlots = 8;
+  // The light constants of a main view draw, as the raw dwords of the registers: VS c16.xyz (the direction the
+  // sunlight travels), PS c39.xyz (the sun colour) and VS c43.x (gReflectionParams.x, the wetness). The frame's is
+  // picked from the draws before the first point by ao_light_rules.h: a car's draws have no say outside the garage.
+  using LightRaw = std::array<uint32_t, 7>;
+  static bool GarageLit();
+  uint64_t LightScene() const;  // the held light's (ao_light_rules.h)
 
   // What the first point worked out for the second.
   struct Pending {
@@ -340,10 +340,8 @@ class SunShafts {
   bool pause_view_ = false;          // ... at the pause/map samples (4x)
   bool first_point_seen_ = false;    // the first point's resolve came (whatever became of it)
   uint32_t main_draws_ = 0;          // play view colour draws counted before the first point
-  std::array<Seen, kSeenSlots> seen_{};
-  uint32_t seen_count_ = 0;
-  uint32_t seen_overflow_ = 0;
-  Seen last_seen_;
+  ao_light::Votes<LightRaw> light_votes_;  // this frame's colour draws' light constants
+  ao_light::Held<LightRaw> light_held_;    // the last world light, for a frame of cars' draws alone
   // VS c12-c15 of the last colour draw before the first point, as the registers' dwords (decoded when
   // used: this is kept for every draw).
   uint32_t vs_view_inverse_[16] = {};

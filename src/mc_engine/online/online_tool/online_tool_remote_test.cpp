@@ -60,11 +60,13 @@
 #include "online_tool.h"
 #include "online_tool_remote.h"
 #include "online_tool_remote_recorded.h"
+#include "rmr_choice_file.h"
 #include "../leaderboards/lb_protocol.h"
 #include "../identity/identity_core.h"
 #include "../leaderboards/lb_store.h"
 #include "../online_tables_core.h"
 #include "../rate_my_ride/rmr_protocol.h"
+#include "../server_alias.h"
 #include "../rate_my_ride/rmr_store.h"
 #include "../socket_safety.h"
 #include "../tournament_schedule.h"
@@ -235,11 +237,11 @@ void StartSockets() {
 #endif
 }
 
-sockaddr_in Loopback(uint16_t port) {
+sockaddr_in Loopback(uint16_t port, const char* ip = "127.0.0.1") {
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_port = htons(port);
-    inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
+    inet_pton(AF_INET, ip, &a.sin_addr);
     return a;
 }
 
@@ -289,9 +291,9 @@ struct HttpServer {
     std::function<void(const HttpRequest&, HttpReply&)> handler;
     std::atomic<int> hits{0};
 
-    HttpServer() {
+    explicit HttpServer(const char* ip = "127.0.0.1") {
         sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-        sockaddr_in a = Loopback(0);
+        sockaddr_in a = Loopback(0, ip);
         bind(sock, reinterpret_cast<sockaddr*>(&a), sizeof(a));
         listen(sock, 16);
         port = BoundPort(sock);
@@ -1223,7 +1225,7 @@ void CheckHostile() {
             Check(!d.S("server.message").empty(), what + ": says why");
         }
         Doc relay = Run({"rmr", "table", "--relay", "127.0.0.1:31000", "--connect-timeout-ms", "300", "--port", "1"});
-        CheckEq(relay.S("server.address"), "127.0.0.1:1", "relay: the relay's host with the server's port");
+        CheckEq(relay.S("server.address"), "official.invalid:31002", "relay: a host without Rate My Ride means the official server");
         Doc both = Run({"rmr", "table", "--server", "127.0.0.1:2", "--relay", "127.0.0.1:31000", "--connect-timeout-ms", "300"});
         CheckEq(both.S("server.address"), "127.0.0.1:2", "relay: the server given wins");
         Doc view = Run({"lb", "views"});
@@ -1657,6 +1659,106 @@ void CheckHostile() {
 }
 
 // ---- the clock and the token on the wire ----------------------------------------------------------------------------
+
+// A --relay host without Rate My Ride: the official server, here a stand-in on 127.0.0.9, and what the tool
+// keeps of the answer.
+void CheckFallback() {
+    std::atomic<int> their_writes{0}, official_writes{0};
+    auto answers = [](std::atomic<int>& writes) {
+        return [&writes](const HttpRequest& req, HttpReply& reply) {
+            rmr::Request asked;
+            if (rmr::DecodeRequest(req.body, asked) && asked.op == rmr::Op::kRate) ++writes;
+            reply.body = rmr::EncodeResponse(rmr::Response{});
+        };
+    };
+    HttpServer official("127.0.0.9");
+    official.handler = answers(official_writes);
+    official.Start();
+    const fs::path file = fs::temp_directory_path() / "larecomp_online_tool_fallback_test.txt";
+    fs::remove(file);
+    const std::string token(32, 'a');
+    auto run = [&](uint16_t port, bool write) {
+        std::vector<std::string> argv = {"rmr", write ? "rate" : "table", "--relay", "127.0.0.1", "--port",
+                                         std::to_string(port), "--connect-timeout-ms", "300"};
+        if (write) argv.insert(argv.end(), {"--record", "52000001", "--rating", "5", "--confirm", "--token-stdin"});
+        ot::ParseResult p = ot::ParseArgs(argv);
+        p.args.remote.choice_file = file;
+        p.args.remote.official_port = official.port;
+        Doc d;
+        d.raw = ot::RunRemote(p.args.remote, &d.exit_code, write ? &token : nullptr);
+        std::string err;
+        d.parsed = json::Reader::Parse(d.raw, d.v, err);
+        g_all_docs.push_back(d.raw);
+        return d;
+    };
+    const std::string stand_in = "official.invalid:" + std::to_string(official.port);
+    uint16_t their_port = 0;
+    {
+        HttpServer theirs;
+        theirs.handler = answers(their_writes);
+        theirs.Start();
+        their_port = theirs.port;
+        const std::string at = theirs.Address();
+        Doc first = run(theirs.port, true);
+        CheckEq(first.S("server.address"), at, "fallback: a host with Rate My Ride is used");
+        CheckInt(their_writes, 1, "fallback: the rating went to it, asked first");
+        CheckInt(theirs.hits, 2, "fallback: one question and one rating");
+        run(theirs.port, false);
+        CheckInt(theirs.hits, 3, "fallback: not asked again by the next call");
+    }
+    Doc down = run(their_port, true);
+    CheckEq(down.S("server.address"), "127.0.0.1:" + std::to_string(their_port), "fallback: theirs is kept when it is down");
+    Check(down.S("server.state") == "unreachable" || down.S("server.state") == "timed_out", "fallback: and the rating says so (" + down.S("server.state") + ")");
+    CheckInt(official.hits, 0, "fallback: nothing went to the official server");
+
+    const uint16_t closed = ClosedTcpPort();
+    Doc away = run(closed, true);
+    CheckEq(away.S("server.address"), stand_in, "fallback: a host without it: the official server is named");
+    CheckInt(official_writes, 1, "fallback: the rating went there");
+    Doc kept = run(closed, false);
+    CheckEq(kept.S("server.address"), stand_in, "fallback: kept for the next call");
+    Doc given = Run({"rmr", "table", "--server", "127.0.0.1:" + std::to_string(closed), "--connect-timeout-ms", "300"});
+    CheckEq(given.S("server.address"), "127.0.0.1:" + std::to_string(closed), "fallback: --server is that server only");
+    CheckInt(official.hits, 2, "fallback: two requests reached the official server");
+
+    // A rating follows the last list, however old the note, and is no reason to ask again.
+    auto note = [&](const std::string& lines) { std::ofstream(file, std::ios::trunc) << lines; };
+    {
+        HttpServer theirs;
+        theirs.handler = answers(their_writes);
+        theirs.Start();
+        const std::string key = theirs.Address();
+        // Listed from the official server; the friend's has since come up.
+        note(key + " listed-official 1\n" + key + " theirs " + std::to_string(std::time(nullptr)) + "\n");
+        Doc old = run(theirs.port, true);
+        CheckEq(old.S("server.address"), stand_in, "fallback: the rating goes where the list came from");
+        CheckInt(official_writes, 2, "fallback: and not to the friend's");
+        CheckInt(theirs.hits, 0, "fallback: who was not asked");
+        // Listing from theirs moves the note.
+        note(key + " listed-official 1\n");
+        auto list = [&] {
+            ot::ParseResult p = ot::ParseArgs({"rmr", "mine", "--relay", "127.0.0.1", "--port", std::to_string(theirs.port),
+                                               "--owner", "1122334455667788"});
+            p.args.remote.choice_file = file;
+            p.args.remote.official_port = official.port;
+            int code = 0;
+            ot::RunRemote(p.args.remote, &code, nullptr);
+        };
+        list();
+        CheckEq(ot::ListedFrom(file, key) == std::optional<bool>(true) ? "theirs" : "other", "theirs", "fallback: a list is noted");
+        CheckInt(their_writes, 1, "fallback: no rating before this one");
+        run(theirs.port, true);
+        CheckInt(their_writes, 2, "fallback: then the rating goes to theirs");
+    }
+    const uint16_t gone = ClosedTcpPort();
+    note("127.0.0.1:" + std::to_string(gone) + " listed-theirs 1\n");
+    const int before = official.hits;
+    Doc lost = run(gone, true);
+    Check(lost.S("server.state") == "unreachable" || lost.S("server.state") == "timed_out",
+          "fallback: the listing server is gone: unreachable (" + lost.S("server.state") + ")");
+    CheckInt(official.hits, before, "fallback: and nothing goes to the official one");
+    fs::remove(file);
+}
 
 void CheckDeadlineAndToken() {
     // A server that answers, slowly: a call stops starting requests once its deadline has passed.
@@ -2621,6 +2723,8 @@ void CheckLive() {
 
 int main() {
     StartSockets();
+    // The official server of this test is a name that does not exist and a loopback number with nothing on it.
+    larecomp::server_alias::SetPairForTests("official.invalid", "127.0.0.9");
     std::srand(unsigned(std::time(nullptr)));
     CheckArguments();
     CheckHelpers();
@@ -2628,6 +2732,7 @@ int main() {
     CheckRecordedAnswers();
     CheckHostile();
     CheckDeadlineAndToken();
+    CheckFallback();
     CheckProfileToken();
     CheckTables();
     CheckGameTablesFile();

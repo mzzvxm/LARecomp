@@ -191,6 +191,9 @@ inline constexpr uint32_t kFeatureGlowNeutral = 15;
 inline constexpr uint32_t kFeatureToneCurve = 17;
 // Private duplicate draws that capture the tone curve's input or output.
 inline constexpr uint32_t kFeatureToneCapture = 18;
+// The VERTEX stage of the far city's reflection shaders (shaderpack/variants/reflect_marker.h): a vertex whose colour holds no reflection height gets no position, instead of a tall dark
+// block in the water. No constants; it has the spec variant 1 twin (the vertex shader's R11G11B10_NORMAL).
+inline constexpr uint32_t kFeatureReflectMarker = 19;
 
 // Entry flags of the variant pack (the entry's `flags`).
 inline constexpr uint32_t kVariantEntryVertex = 1u << 0;  // the key is a vertex shader's

@@ -90,13 +90,14 @@ inline Context ContextFor(bool game_entered, bool menu_open) { return (game_ente
 
 // "A menu is open" is not one fact in this game. The first P4 run (2026-11-15) showed it: the pause menu is an mcForm on mcMainForm's open-form stack, but the garage's menu, its EXIT
 // question and the full map are not on that stack at all, and the keyboard's prompts there were the driving keys (CAPS for B, S / W for the zoom) while the screens answer to the menu's
-// keys. Three independent facts are read from the game (keyboard_native.cpp UiSignalsOf), and any one of them makes the context the menu's:
+// keys. Independent facts are read from the game (keyboard_native.cpp UiSignalsOf), and any one of them makes the context the menu's:
 //
 //   form    the open-form stack of mcMainForm is not empty (the pause menu and every list screen made from mcPerspectiveForm: OPTIONS, CONTROLLER ...)
 //   movie   FlashNavigator's current movie is set. The UI statechart's `movie` command (the log's `[flash-cmd] type=3 'NAME'`) selects the movie a screen draws into and stores it at
 //           navigator + 263952 (sub_8221EEC0: the name "NULL" clears it, any other name is looked up in the movie map): PAUSEMOVIE, GARAGEMOVIE, NAVSYSMOVIE (the full map) ... and
 //           `NULL` again on ENTERNORMAL, the road. The garage, the EXIT question inside it (the same movie), the map and every other statechart screen are covered by this one, with no
 //           list of names to keep up to date. A name that starts with HUD or SIDEKICK is the road's own (kRoadMoviePrefixes) and does not count.
+//   view    the garage's free car view (the statechart state GarageSpinMode) owns the whole screen and selects no movie. Without this fact it is taken for the road, and its BACK prompt shows the driving key of B (Ctrl) where only the menu's (Esc) leaves it
 //   layer   FlashNavigator's FIFO of modal message boxes is not empty (navigator + 263992: a pop-up that takes the input before anything else)
 //
 // Not on the list on purpose: the Sidekick phone. Its message comes over the road and does not stop the driving; its one button is answered through the menu's mapper (the Back /
@@ -105,8 +106,9 @@ struct UiSignals {
   bool form = false;
   bool movie = false;
   bool layer = false;
-  bool any() const { return form || movie || layer; }
-  bool operator==(const UiSignals& o) const { return form == o.form && movie == o.movie && layer == o.layer; }
+  bool view = false;
+  bool any() const { return form || movie || layer || view; }
+  bool operator==(const UiSignals& o) const { return form == o.form && movie == o.movie && layer == o.layer && view == o.view; }
 };
 
 // The pause movie over a paused game is a menu for the keys even with no form open. A net page entered by a join is one: a key bound
@@ -122,7 +124,7 @@ inline Context ContextForScreen(bool game_entered, const UiSignals& ui, std::str
   if (!game_entered) return Context::Menu;
   if (ui.layer) return Context::Menu;
   if (ui.movie && movie_name == "NAVSYSMOVIE") return Context::Map;
-  return (ui.form || ui.movie) ? Context::Menu : Context::Drive;
+  return ui.any() ? Context::Menu : Context::Drive;
 }
 
 // Does the key caps' context have to be painted again? Only the keyboard family has context-dependent art.
@@ -149,6 +151,7 @@ inline std::string DescribeUi(const UiSignals& ui, std::string_view movie_name) 
   if (ui.form) add("form");
   if (ui.movie) add(movie_name.empty() ? std::string("movie") : "movie " + std::string(movie_name));
   if (ui.layer) add("layer");
+  if (ui.view) add("view");
   return out.empty() ? std::string("none") : out;
 }
 

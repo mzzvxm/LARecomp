@@ -102,6 +102,7 @@ struct In {
   V3 look;          // the look-at target
   V3 pivot;         // the game's pivot: the car's position (*(car+368)+32)
   bool mounted_flag = false;  // cs+668: the game's own "this boom is mounted" (its pivot is then the camera itself)
+  int rig = -1;               // the camera view: 0 bumper and 1 cockpit turn in place, 2 to 4 chase and orbit; -1 goes by the distance
 };
 
 enum class Mode : int { Orbit = 0, InPlace = 1, OrbitLookAt = 2, Skipped = 3 };
@@ -116,8 +117,10 @@ struct Out {
 
 inline Mode Classify(const In& in, const Params& p) {
   if (!Finite(in.pos) || !Finite(in.look)) return Mode::Skipped;
-  if (in.mounted_flag) return Mode::InPlace;
+  if (in.mounted_flag || in.rig == 0 || in.rig == 1) return Mode::InPlace;
   if (!Finite(in.pivot) || Len(Sub(in.pos, in.pivot)) > p.max_pivot_dist) return Mode::OrbitLookAt;
+  // A chase view orbits however short its arm is (CHASE CAMERA distance, a motorcycle).
+  if (in.rig >= 2 && in.rig <= 4) return Mode::Orbit;
   if (HorizLen(Sub(in.pos, in.pivot)) < p.inplace_dist) return Mode::InPlace;
   return Mode::Orbit;
 }
@@ -154,6 +157,16 @@ inline void TurnInPlace(const V3& pos, V3& look, float yaw, float pitch, const P
     if (pitch_used != 0.0f) v = RotAxis(v, axis, -pitch_used);
   }
   look = Add(pos, v);
+}
+
+// How far the mouse may raise and lower an orbiting camera from where the game has it, inside the elevation limits, so that the
+// accumulated angle never runs past what is shown.
+inline void PitchRoom(const In& in, const Params& p, float limit, float& raise, float& lower) {
+  raise = lower = limit;
+  if (Classify(in, p) != Mode::Orbit) return;
+  const float e0 = Elevation(Sub(in.pos, in.pivot));
+  raise = std::clamp(p.max_elev - e0, 0.0f, limit);
+  lower = std::clamp(e0 - p.min_elev, 0.0f, limit);
 }
 
 inline Out Apply(const In& in, float yaw, float pitch, const Params& p) {
@@ -232,45 +245,78 @@ inline const char* ModeName(Mode m) {
   return "?";
 }
 
+// The game's own car-view camera as a tick hands it over: where it is, and its third row (from the target back to the camera).
+struct GarageRaw {
+  V3 pos;
+  V3 back;
+};
+
 struct GarageOrbit {
   bool ready = false;
   V3 pivot;
   float floor_y = 0.0f, radius = 0.0f, base_angle = 0.0f, base_elevation = 0.0f, yaw = 0.0f, elevation = 0.0f;
-  // The game's own framing/presentation state: its last accepted raw camera angle/elevation at the car,
-  // and the previous raw framing radius / idle settle time used by the radius tracker and re-latch.
-  float game_angle = 0.0f, game_elevation = 0.0f;
-  float prev_raw_radius = 0.0f;
+  // The lowest angle a latch of this view has seated at. A later re-latch keeps it, so the range never shrinks.
+  float seated_elevation = 0.0f;
+  bool seated_valid = false;
+  // The game's own framing: the view line (a point on it and its direction) its camera was last accepted on, and the previous
+  // pose and idle settle time used by the radius tracker and re-latch.
+  V3 game_pos, game_back;
+  V3 prev_raw_pos, prev_raw_back;
+  bool prev_raw_valid = false;
   float idle_sync_time = 0.0f;
   bool raw_active = false;
   bool skip_idle_delta = false;
+  bool zoom_before = false;
+  float min_radius = 0.0f;
   bool game_valid = false;
 };
 inline constexpr float kGarageSettleSeconds = 0.15f;
+// No zoom takes our arm below this (or below where it latched, if that is nearer): inside it the camera is in the car.
+inline constexpr float kGarageMinRadius = 3.0f;
+// How far the game's camera may leave its view line, or turn from it, before it counts as a new framing. A zoom does neither.
+inline constexpr float kGarageReframeOffset = 0.1f;
+inline constexpr float kGarageReframeAngle = 0.02f;
 inline float GarageAxis(uint8_t byte) {
   float v = (float(byte) - 127.5f) / 127.0f;
   v = std::clamp(v, -1.0f, 1.0f);
   return std::fabs(v) < 0.04f ? 0.0f : v;
 }
-inline bool LatchGarageOrbit(GarageOrbit& g, const V3& pivot, float floor_y, const V3& cam_pos) {
-  if (!Finite(pivot) || !Finite(cam_pos)) return false;
-  const V3 arm = Sub(cam_pos, pivot);
+inline void GarageSyncRaw(GarageOrbit& g, const GarageRaw& raw) {
+  const float len = Len(raw.back);
+  if (!Finite(raw.pos) || !Finite(raw.back) || !(len > 0.5f)) return;
+  g.game_pos = raw.pos;
+  g.game_back = Scale(raw.back, 1.0f / len);
+  g.game_valid = true;
+}
+
+inline bool LatchGarageOrbit(GarageOrbit& g, const V3& pivot, float floor_y, const GarageRaw& raw) {
+  if (!Finite(pivot) || !Finite(raw.pos)) return false;
+  const V3 arm = Sub(raw.pos, pivot);
   const float radius = Len(arm);  // full 3D arm; AimedOrbit takes a 3D radius
   if (!(radius > 0.5f) || !std::isfinite(radius)) return false;
+  const float elevation = Elevation(arm);
+  const float seated = g.seated_valid ? std::min(g.seated_elevation, elevation) : elevation;
   g = GarageOrbit{}; g.ready = true; g.pivot = pivot; g.floor_y = floor_y; g.radius = radius;
-  g.base_angle = std::atan2(arm.x, arm.z); g.base_elevation = Elevation(arm);
-  g.elevation = g.base_elevation;
-  g.game_angle = g.base_angle; g.game_elevation = g.base_elevation; g.game_valid = true;
-  g.prev_raw_radius = radius; g.idle_sync_time = kGarageSettleSeconds;
+  g.base_angle = std::atan2(arm.x, arm.z); g.base_elevation = seated; g.elevation = elevation;
+  g.seated_elevation = seated; g.seated_valid = true;
+  g.idle_sync_time = kGarageSettleSeconds;
+  g.min_radius = std::min(radius, kGarageMinRadius);
+  GarageSyncRaw(g, raw);
   return true;
 }
-inline void StepGarageOrbit(GarageOrbit& g, uint8_t rx, uint8_t ry, float dt,
-                            float max_elevation = 0.773f, float floor_margin = 0.15f) {
+// Turns the orbit by angles (the mouse's drag, by as far as it moved), within the same height limits as the stick.
+inline void TurnGarageOrbit(GarageOrbit& g, float yaw, float elevation, float max_elevation = 0.773f, float floor_margin = 0.15f) {
   if (!g.ready) return;
-  dt = std::clamp(dt, 0.0f, 0.1f);
-  g.yaw += GarageAxis(rx) * 3.66f * dt; g.elevation -= GarageAxis(ry) * 3.66f * dt;
+  g.yaw += yaw;
+  g.elevation += elevation;
   const float floor_elev = FloorElevation(g.pivot, g.radius, g.floor_y, floor_margin);
   const float min_elev = std::max(g.base_elevation, floor_elev);
   g.elevation = std::clamp(g.elevation, min_elev, std::max(max_elevation, min_elev));
+}
+inline void StepGarageOrbit(GarageOrbit& g, uint8_t rx, uint8_t ry, float dt,
+                            float max_elevation = 0.773f, float floor_margin = 0.15f) {
+  dt = std::clamp(dt, 0.0f, 0.1f);
+  TurnGarageOrbit(g, GarageAxis(rx) * 3.66f * dt, -GarageAxis(ry) * 3.66f * dt, max_elevation, floor_margin);
 }
 inline AimedPose GaragePose(const GarageOrbit& g) {
   return AimedOrbit(g.pivot, g.radius, g.base_angle + g.yaw, g.elevation);
@@ -283,40 +329,29 @@ inline float WrapAngle(float a) {
 }
 
 // The game's own car-view framing changed (paint or part preview, another car) while the car anchor stayed the same.
-// game_angle/game_elevation are the anchored reference: synced while the stick moves and for kGarageSettleSeconds
-// (about 0.15 s of clamped frame time) after, then held, so a slow game re-frame accumulates past the thresholds.
+// A zoom slides the game's camera along its own view line without turning it, so only a turned camera or one off that line is a new
+// framing. The line is synced while the stick moves and for kGarageSettleSeconds (about 0.15 s of clamped frame time) after, then
+// held, so a slow game re-frame accumulates past the thresholds.
 inline bool GarageNeedsRelatch(const GarageOrbit& g, uint32_t old_entity, const V3& old_origin, const V3& old_up,
-                               uint32_t entity, const V3& origin, const V3& up, const V3* raw_pos) {
+                               uint32_t entity, const V3& origin, const V3& up, const GarageRaw* raw) {
   if (!g.ready) return true;
   if (entity != old_entity) return true;
   if (Len(Sub(origin, old_origin)) > 0.05f) return true;
   if (Dot(up, old_up) < 0.999f) return true;
-  if (raw_pos && g.game_valid) {
-    const V3 arm = Sub(*raw_pos, g.pivot);
-    if (Finite(arm) && Len(arm) > 0.5f) {
-      const float angle = std::atan2(arm.x, arm.z);
-      const float elev = Elevation(arm);
-      if (std::fabs(WrapAngle(angle - g.game_angle)) > 0.08f ||
-          std::fabs(elev - g.game_elevation) > 0.05f)
-        return true;
-    }
+  if (raw && g.game_valid && Finite(raw->pos) && Finite(raw->back) && Len(raw->back) > 0.5f) {
+    const V3 back = Scale(raw->back, 1.0f / Len(raw->back));
+    if (Len(Sub(back, g.game_back)) > kGarageReframeAngle) return true;
+    const V3 moved = Sub(raw->pos, g.game_pos);
+    if (Len(Sub(moved, Scale(g.game_back, Dot(moved, g.game_back)))) > kGarageReframeOffset) return true;
   }
   return false;
 }
 
-inline const V3* GarageRawForRelatch(const GarageOrbit& g, bool idle, const V3& raw) {
+inline const GarageRaw* GarageRawForRelatch(const GarageOrbit& g, bool idle, const GarageRaw& raw) {
   return idle && g.idle_sync_time >= kGarageSettleSeconds ? &raw : nullptr;
 }
 
-inline void GarageSyncRaw(GarageOrbit& g, const V3& raw) {
-  const V3 arm = Sub(raw, g.pivot);
-  if (!Finite(arm) || !(Len(arm) > 0.5f)) return;
-  g.game_angle = std::atan2(arm.x, arm.z);
-  g.game_elevation = Elevation(arm);
-  g.game_valid = true;
-}
-
-inline void GarageObserveRaw(GarageOrbit& g, const V3& raw, bool stick_active, float dt) {
+inline void GarageObserveRaw(GarageOrbit& g, const GarageRaw& raw, bool stick_active, float dt) {
   const float step = std::clamp(dt, 0.0f, 0.1f);
   if (stick_active) {
     g.idle_sync_time = 0.0f;
@@ -333,15 +368,29 @@ inline void GarageObserveRaw(GarageOrbit& g, const V3& raw, bool stick_active, f
   }
 }
 
-// No zoom flag: keep the previous raw radius, add its idle-frame change to our radius, and always update it.
-// A drag changes the raw pose but not our radius (a wheel tick during a held drag is not followed); the first
-// idle frame is skipped because the game's pose lags the stick by one frame, but prev is still updated.
-// Every zoom route (wheel, triggers, keyboard) is covered because it changes the framing distance on idle frames.
-inline bool GarageTrackRadius(float raw_radius, bool stick_active, bool first_idle, float& radius, float& prev_raw_radius) {
-  if (!std::isfinite(raw_radius) || !(raw_radius > 0.5f)) return false;
-  if (!std::isfinite(prev_raw_radius) || !(prev_raw_radius > 0.5f)) prev_raw_radius = raw_radius;
-  else if (!stick_active && !first_idle) radius = std::max(0.5f, radius + (raw_radius - prev_raw_radius));
-  prev_raw_radius = raw_radius;
+// Our radius moves by as much as the game's camera zoomed. A camera that stays aimed at its target changes its distance D to it by
+// exactly Dot(pos1 - pos0, back0 + back1) / (1 + Dot(back0, back1)) between two ticks, which is its movement along the view line
+// while nothing turns. So zooming in and out returns to the same radius at any angle.
+// While the stick turns the camera (and for the one tick its pose lags the stick) that is followed only with a zoom input held: the
+// game's target shifts a little with the angle, and turning alone must not move our camera.
+inline bool GarageTrackRadius(GarageOrbit& g, const GarageRaw& raw, bool stick_active, bool zoom_input = false) {
+  const float len = Len(raw.back);
+  if (!Finite(raw.pos) || !Finite(raw.back) || !(len > 0.5f)) return false;
+  const V3 back = Scale(raw.back, 1.0f / len);
+  const bool turning = stick_active || g.skip_idle_delta;
+  const bool zooming = zoom_input || g.zoom_before;
+  if (g.prev_raw_valid && (!turning || zooming)) {
+    const V3 prev_back = g.prev_raw_back;
+    const float cos_turn = Dot(prev_back, back);
+    if (cos_turn > 0.0f) {
+      const float delta = Dot(Sub(raw.pos, g.prev_raw_pos), Add(prev_back, back)) / (1.0f + cos_turn);
+      g.radius = std::max(g.min_radius, g.radius + delta);
+    }
+  }
+  g.prev_raw_pos = raw.pos;
+  g.prev_raw_back = back;
+  g.prev_raw_valid = true;
+  g.zoom_before = zoom_input;
   return true;
 }
 
@@ -356,13 +405,22 @@ inline bool GaragePivotLocalValid(const V3& local) {
 // Y up, metres. All neutral values leave both points bit for bit as the game made them.
 // ---------------------------------------------------------------------------------------------------------------------------------------
 // The field of view scale for the camera that is about to be drawn. The game numbers its cameras: 0 the bumper view, 1 the cockpit,
-// 2 to 4 the chase views, 5 cutscenes, 6 menus and photo mode. Only the cockpit and chase views take the player's settings. The
-// pause screen's shot of the car keeps the number of the view it was opened from, so the screen is asked about on its own.
-inline double FovScaleForCamera(int camera, bool pause_screen, double cockpit, double chase) {
-  if (pause_screen) return 1.0;
+// 2 to 4 the chase views, 5 cutscenes, 6 menus and photo mode. Only the cockpit and chase views take the player's settings.
+inline double FovScaleForCamera(int camera, double cockpit, double chase) {
   if (camera == 1) return cockpit;
   if (camera >= 2 && camera <= 4) return chase;
   return 1.0;
+}
+
+// The field of view to draw. The pause screen's shot of the car keeps the number of the view it was opened from, and the game moves
+// into and out of it by blending: fov = driving + (shot_fov - driving) * shot_weight. The player's scale belongs to the driving end of
+// that blend only, so the result is scale * driving + (shot_fov - scale * driving) * shot_weight: the set angle at weight 0, the
+// game's own shot at weight 1, and no step of its own in between. `fov` is the game's blended value.
+inline double FovForView(double fov, double scale, double shot_weight, double shot_fov) {
+  if (scale == 1.0) return fov;
+  if (!(shot_weight > 0.0)) return fov * scale;
+  if (shot_weight >= 1.0) return fov;
+  return fov * scale - (scale - 1.0) * shot_fov * shot_weight;
 }
 
 struct ChaseAdjust {
@@ -383,6 +441,9 @@ inline bool ApplyChaseAdjust(V3& pos, V3& look, const V3& pivot, const ChaseAdju
   return true;
 }
 
+// The lowest eye the cockpit takes: the game's own. Any lower and the view shows the cut ends of the driver's arms.
+inline constexpr float kCockpitLowestHeight = 0.0f;
+
 struct CockpitAdjust {
   float height = 0.0f;   // the eye, up
   float forward = 0.0f;  // the eye, along the view
@@ -397,7 +458,7 @@ inline bool ApplyCockpitAdjust(V3& pos, V3& look, const CockpitAdjust& a) {
   const V3 ahead = Normalize({view.x, 0.0f, view.z}, {0.0f, 0.0f, 1.0f});
   const V3 right = Cross(ahead, {0.0f, 1.0f, 0.0f});
   V3 move = Add(Scale(ahead, a.forward), Scale(right, a.side));
-  move.y += a.height;
+  move.y += std::max(a.height, kCockpitLowestHeight);
   V3 axis;
   if (a.tilt != 0.0f && RaiseAxis(view, axis)) view = RotAxis(view, axis, a.tilt);
   pos = Add(pos, move);

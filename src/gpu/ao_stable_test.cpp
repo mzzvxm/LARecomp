@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "ao_light_rules.h"
 #include "ao_stable.h"
 
 using namespace mcla::gpu::ao_stable;
@@ -341,6 +342,77 @@ void CheckShaders(const std::string& gpu_dir) {
   Check(has(cpp, "push->slots2[1] = uint32_t(scene_noise::NoiseIndex(frame_) & 1023) | (use_blue_noise ? ao_stable::kBlueNoiseFlag : 0u);"), "ao.cpp: the other passes keep the frame number in slots2.y (the contact shadows' noise), with the blue noise's flag");
 }
 
+// Which light constants are the frame's (ao_light_rules.h): the cars' draws do not outvote the world's.
+constexpr int kWorld = 1, kCar = 2, kNight = 3;
+
+using LightVotes = mcla::gpu::ao_light::Votes<int>;
+using LightHeld = mcla::gpu::ao_light::Held<int>;
+
+int PickLight(const LightVotes& votes, const LightHeld& held, uint64_t scene, bool garage) {
+  int out = 0;
+  uint32_t draws = 0;
+  return mcla::gpu::ao_light::Pick(votes, held, scene, garage, &out, &draws) ? out : 0;
+}
+
+// A world's c16 is a unit direction; a car's is a vector hundreds of units long.
+constexpr float kDirection[3] = {0.6088f, -0.7642f, -0.2131f};
+constexpr float kNotDirection[3] = {-674.3f, 94.26f, -623.1f};
+
+void Draws(LightVotes& votes, int count, int value, uint32_t ids, const float (&c16)[3]) {
+  for (int i = 0; i < count; ++i) votes.Note(value, ids, c16);
+}
+
+void CheckFrameLight() {
+  namespace al = mcla::gpu::ao_light;
+  const float nan3[3] = {std::nanf(""), 0.0f, 0.0f}, zero[3] = {0.0f, 0.0f, 0.0f}, rounded[3] = {0.0f, -0.867f, -0.498f};
+  Check(al::WorldsDraw(0, kDirection) && al::WorldsDraw(1, rounded), "a draw with no vehicle ID and a direction is the world's");
+  Check(!al::WorldsDraw(2, kDirection) && !al::WorldsDraw(1u << 23, kDirection), "a vehicle's stencil ID is a car's draw");
+  Check(!al::WorldsDraw(0, kNotDirection) && !al::WorldsDraw(0, nan3) && !al::WorldsDraw(0, zero), "a c16 that is no direction is not the world's");
+
+  // A car with an ID, then a parked car with none: each outnumbers the road.
+  LightVotes low, high, parked, id_only, cars;
+  Draws(low, 900, kWorld, 0, kDirection);
+  Draws(low, 300, kCar, 2, kNotDirection);
+  Draws(high, 40, kWorld, 0, kDirection);
+  Draws(high, 600, kCar, 2, kNotDirection);
+  Draws(parked, 40, kWorld, 0, kDirection);
+  Draws(parked, 600, kCar, 0, kNotDirection);
+  Draws(id_only, 40, kWorld, 0, kDirection);
+  Draws(id_only, 600, kCar, 2, kDirection);
+  Draws(cars, 600, kCar, 0, kNotDirection);
+  const LightHeld none;
+  Check(PickLight(low, none, 0, false) == kWorld, "a low view takes the world's light");
+  Check(PickLight(high, none, 0, false) == kWorld, "moving cars outnumbering the world do not take the sun");
+  Check(PickLight(parked, none, 0, false) == kWorld, "parked cars outnumbering the world do not take the sun");
+  Check(PickLight(id_only, none, 0, false) == kWorld, "a vehicle ID alone takes the vote away");
+  Check(PickLight(high, none, 0, true) == kCar, "the garage votes over all draws, as before");
+  Check(PickLight(LightVotes{}, none, 0, false) == 0, "no draw, no light");
+  Check(high.kinds[0] == 0 && high.kinds[1] == 40 && high.kinds[2] == 600 && parked.kinds[0] == 600, "the census counts the voters by kind");
+
+  LightHeld held;
+  held.Keep(low, 7, false);
+  Check(PickLight(cars, held, 7, false) == kWorld, "a frame of cars alone keeps the last world light");
+  Check(PickLight(cars, held, 8, false) == kCar, "another scene (view or hour jump) does not get the held light");
+  Check(PickLight(cars, held, 7, true) == kCar, "the garage never gets the outdoor sun");
+  LightVotes night;
+  Draws(night, 1, kNight, 0, kDirection);
+  Draws(night, 2, kCar, 2, kNotDirection);
+  Check(PickLight(night, held, 7, false) == kNight, "a world draw beats the held light: night stays night");
+  LightHeld kept = held;
+  kept.Keep(cars, 7, false);
+  Check(kept.valid && kept.raw == kWorld, "a frame of cars alone does not replace the held light");
+  LightHeld garage_hold;
+  garage_hold.Keep(low, 7, true);
+  Check(!garage_hold.valid, "the garage's light is not held");
+
+  // Cars' values take none of the world's room, and the table of all draws keeps the first eight as before.
+  LightVotes full;
+  for (int i = 0; i < 8; ++i) Draws(full, 2, 100 + i, 2, kDirection);
+  Draws(full, 3, kWorld, 0, kDirection);
+  Check(PickLight(full, none, 0, false) == kWorld, "a full table of car lights does not shut the world out");
+  Check(PickLight(full, none, 0, true) == 107 && full.all.draws == 19 && full.all.overflow == 3, "the garage's vote is the old one: nothing is pushed out of its table");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -356,6 +428,7 @@ int main(int argc, char** argv) {
   CheckSigma();
   CheckNoise();
   CheckHistory();
+  CheckFrameLight();
   if (!gpu_dir.empty()) {
     CheckShaders(gpu_dir);
   }

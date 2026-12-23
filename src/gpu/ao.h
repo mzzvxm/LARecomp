@@ -378,6 +378,7 @@
 #include <plume_render_interface.h>
 
 #include "ao_gbuffer.h"
+#include "ao_light_rules.h"
 #include "ao_push.h"
 #include "ao_rate_rules.h"
 #include "car_body_shadow.h"
@@ -786,11 +787,6 @@ class AmbientOcclusion {
     uint32_t dwords[9] = {};
     bool operator==(const LightRaw& o) const;
   };
-  struct LightSeen {
-    LightRaw raw;
-    uint32_t draws = 0;
-  };
-  static constexpr size_t kLightSlots = 8;
 
   // One resolve of the main view's depth, for the census.
   struct DepthResolveNote {
@@ -821,8 +817,9 @@ class AmbientOcclusion {
   static void PictureSize(const ResolveCache::Summary& summary, uint32_t* width, uint32_t* height);
   // True when `summary` is another tile of the picture the trigger of this frame covered.
   bool IsLaterTile(const ResolveCache::Summary& summary) const;
-  // The light constants most main view draws carried before the trigger (the last one's when none
-  // repeats); false when no draw has been seen.
+  static bool GarageLit();
+  uint64_t LightScene() const;
+  // The frame's light constants by ao_light_rules.h; false when no colour draw has been seen.
   bool PickLight(LightRaw* out, uint32_t* draws_with_it) const;
   static void DecodeLight(const LightRaw& raw, float ambient[3], float sun[3], float dir[3]);
   void Census();
@@ -1242,10 +1239,8 @@ class AmbientOcclusion {
   uint32_t depth_writes_after_ = 0;   // ... of them, drawing into the main depth with depth writes
   uint32_t draws_at_anchor_ = 0;      // ... after the anchor (the UI's depth-only draw, 1x)
   uint32_t view4x_draws_ = 0;         // main view draws at the pause/map samples, whenever
-  std::array<LightSeen, kLightSlots> lights_{};
-  uint32_t light_count_ = 0;
-  uint32_t light_overflow_ = 0;       // draws with a value past the table's room
-  uint32_t light_draws_ = 0;
+  ao_light::Votes<LightRaw> light_votes_;  // this frame's colour draws' light constants
+  ao_light::Held<LightRaw> light_held_;    // the last world light, for a frame of cars' draws alone
   LightRaw first_light_;
   LightRaw last_light_;
   float depth_clear_z_ = -1.0f;
@@ -1316,6 +1311,8 @@ class AmbientOcclusion {
   static constexpr uint32_t kWetBins = 41;
   std::array<uint16_t, kWetBins> wet_bins_{};
   uint32_t wet_draws_ = 0;
+  std::array<uint16_t, kWetBins> wet_world_bins_{};  // ... of the draws that are not a vehicle's
+  uint32_t wet_world_draws_ = 0;
   // The game's sun shadow mask: the texture key of the last resolve into its page and the frame it
   // came in (a frame without such a resolve has no mask: the page then holds the last frame's depth
   // copy, which must never be read as one).

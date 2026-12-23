@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 
+#include "server_alias.h"
 #include "settings/larecomp_settings.h"
 
 namespace larecomp::relay_info {
@@ -16,6 +17,7 @@ void ConfiguredServer(std::string& host, uint16_t& port) {
         host.resize(colon);
     }
     if (host.empty()) host = "127.0.0.1";
+    host = larecomp::server_alias::ShownHost(host);
 }
 
 }  // namespace larecomp::relay_info

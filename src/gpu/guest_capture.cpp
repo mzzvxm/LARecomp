@@ -768,6 +768,7 @@ void GuestCapture::WriteDraw(const uint8_t* base, uint32_t device, const DrawCap
   r->viz_query_id = *DeviceBytes(base, device, guest::kDevVizQueryTable + r->viz_query_index);
   r->sun_cascade = cascade_schedule::time_draws ? cascade_schedule::capture_cascade : 0;
   if (cascade_schedule::time_guest && r->sun_cascade) ++cascade_schedule::captured_draws;
+  r->traffic_cascade = cascade_schedule::capture_traffic;
   r->device_flags = DeviceU32(base, device, guest::kDevFlags);
   // One translation of the table's address serves its words (GuestPtr compares and adds the
   // 0xE0 heap's offset at every call; the table lies inside the device object).

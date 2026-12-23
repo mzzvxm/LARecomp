@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../server_alias.h"
 #include "rmr_net.h"
 #include "rmr_protocol.h"
 
@@ -23,6 +24,7 @@ inline Target ResolveTargetRule(const std::string& server, int configured_port, 
     uint16_t relay_port = 0;
     net::SplitHostPort(relay, target.host, relay_port);
   }
+  target.host = larecomp::server_alias::ShownHost(target.host);
   target.remote = !target.host.empty();
   target.port = port;
   return target;

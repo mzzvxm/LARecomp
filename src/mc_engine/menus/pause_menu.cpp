@@ -1,3 +1,6 @@
+#include "mc_engine/online/server_alias.h"
+#include "mc_engine/online/server_alias_game.h"
+
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "mc_engine/core/restart.h"
 #include "settings/immortal.h"
@@ -30,6 +33,9 @@
 #include "settings/ui_expr_rules.h"
 #include "ui_expr_data.h"
 #include "upscaling_menu.h"
+#if defined(LARECOMP_HAS_GPU)
+#include "gpu/upscaler_load_policy.h"
+#endif
 #include "xess_menu_facts.h"
 #include "mc_engine/ui/settings_visibility.h"
 #include "metalfx_menu_facts.h"
@@ -1561,7 +1567,7 @@ constexpr double kFovValues[] = {0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4,
 constexpr double kChaseDistVals[]     = {0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6};
 constexpr double kChaseHeightVals[]   = {-0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0};
 constexpr double kChaseAimVals[]      = {-0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0};
-constexpr double kCockpitHeightVals[] = {-0.2, -0.15, -0.1, -0.05, 0.0, 0.05, 0.1, 0.15, 0.2};
+constexpr double kCockpitHeightVals[] = {0.0, 0.05, 0.1, 0.15, 0.2};
 constexpr double kCockpitMoveVals[]   = {-0.2, -0.15, -0.1, -0.05, 0.0, 0.05, 0.1, 0.15, 0.2};
 constexpr double kCockpitTiltVals[]   = {-10.0, -8.0, -6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0, 8.0, 10.0};
 // World detail distances and densities are displayed in their own units.
@@ -2074,7 +2080,7 @@ const ItemDef kCamChaseItems[] = {
 
 const ItemDef kCamCockpitItems[] = {
     Dbl ("PM_RxFov1P",          "fov_1p_scale", "FOV: ", kFovValues, 13, "%.1fX"),
-    Dbl ("PM_RxCockpitHeight",  "cam_cockpit_height", "SEAT HEIGHT: ", kCockpitHeightVals, 9, "%+.2f M"),
+    Dbl ("PM_RxCockpitHeight",  "cam_cockpit_height", "SEAT HEIGHT: ", kCockpitHeightVals, 5, "%+.2f M"),
     Dbl ("PM_RxCockpitForward", "cam_cockpit_forward", "SEAT FORWARD: ", kCockpitMoveVals, 9, "%+.2f M"),
     Dbl ("PM_RxCockpitSide",    "cam_cockpit_side", "SEAT SIDE: ", kCockpitMoveVals, 9, "%+.2f M"),
     Dbl ("PM_RxCockpitTilt",    "cam_cockpit_tilt", "TILT: ", kCockpitTiltVals, 11, "%+.0f DEG"),
@@ -3285,10 +3291,6 @@ std::string ItemRowLabel(const ItemDef& it) {
     const PauseRuleEnv env;
     std::string label = it.prefix;
     std::string suffix = it.suffix;
-#if defined(LARECOMP_HAS_GPU)
-    if (std::string_view(it.key) == "PM_RxGpuUpsc")
-        mcla::gpu::NoteUpscalerInterest("the UPSCALING row is on screen");
-#endif
     if (const auto* rules = ItemRules(it)) {
         const expr::RuleView row(*rules, env, &PauseRules());
         if (const auto text = row.Field("label").value<std::string_view>()) label = *text;
@@ -5572,7 +5574,31 @@ void HdrOutputWatchTick() {
 #endif
 }
 
+// Lets the DLSS warm-up begin once the player shows interest in UPSCALING or FRAME GENERATION on
+// the DISPLAY page (upscaler_load_policy.h RowInterest). Guest thread.
+void UpscalerInterestTick() {
+#if defined(LARECOMP_HAS_GPU)
+    static mcla::gpu::upscaler_load::RowInterest interest;
+    if (mcla::gpu::UpscalerInterestNoted()) return;
+    const int m = MenuByKey("RxVideoMenu");
+    const uint32_t form = m < 0 ? 0 : g_menu_form[m].load(std::memory_order_relaxed);
+    if (!form || larecomp::ui::TopForm() != form) {
+        interest.Closed();
+        return;
+    }
+    const int row = larecomp::ui::FormSelectedRow(form);
+    const char* cvar = row >= 0 && row < MenuItemCount(kMenus[m]) ? MenuItemAt(kMenus[m], row).cvar : nullptr;
+    const std::string_view name = cvar ? cvar : "";
+    const uint64_t now = uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                      std::chrono::steady_clock::now().time_since_epoch()).count());
+    if (interest.Update(name == "mcla_gpu_upscaler" || name == "mcla_gpu_frame_generation",
+                        CvarGet("mcla_gpu_upscaler") + "|" + CvarGet("mcla_gpu_frame_generation"), now))
+        mcla::gpu::NoteUpscalerInterest("the player is at UPSCALING or FRAME GENERATION");
+#endif
+}
+
 void PauseMenuFormsTick() {
+    UpscalerInterestTick();
     KeyboardPageTick();
     HdrTestPatternTick();
     HdrOutputWatchTick();
