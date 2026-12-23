@@ -24,7 +24,7 @@ static int resolve(std::string_view name) {
         {"1", 21}, {"2", 22}, {"3", 23}, {"4", 24}, {"5", 25},
         {"R", 26}, {"RMB", 27}, {"Tab", 28}, {"T", 29}, {"M", 30},
         {"Y", 31}, {"V", 32}, {"G", 33}, {"H", 34}, {"PageUp", 35}, {"PageDown", 36},
-        {"F", 37}
+        {"F", 37}, {"P", 38}, {"Period", 39}
     };
     const auto it = keys.find(std::string(name));
     return it == keys.end() ? 0 : it->second;
@@ -204,5 +204,36 @@ int main() {
     check(capture("Escape", false) == Capture::Cancel && capture("Backspace", false) == Capture::Clear, "capture controls");
     check(capture("Escape", true) == Capture::Bind && capture("Backspace", true) == Capture::Bind, "explicit special-key choice");
     check(capture("F1", false) == Capture::Bind, "ordinary key captured");
+    {
+        // A radio row nobody has set gives way to a key the player already uses.
+        const size_t next = action("drive.music_next"), pause = action("drive.music_pause");
+        const size_t horn = action("drive.horn"), r4 = action("extra.r4");
+        std::vector<bool> never_set(actions().size(), false);
+        never_set[next] = never_set[pause] = true;
+        auto apply = [&](Values& v) {
+            const auto changes = radio_default_changes(v, never_set, resolve);
+            for (const auto& [i, value] : changes) v[i] = value;
+            return changes.size();
+        };
+        Values v = defaults();
+        check(apply(v) == 0, "free radio keys keep their defaults");
+        v[horn] = "G,P";
+        check(apply(v) == 1 && v[pause].empty() && v[next] == "Period" && v[horn] == "G,P", "another driving row holds the key");
+        check(apply(v) == 0, "stepping back settles");
+        v[horn] = "G";
+        check(apply(v) == 1 && v[pause] == "P", "the default comes back once the other row is cleared");
+        v[r4] = "Period";
+        check(apply(v) == 1 && v[next].empty() && v[pause] == "P" && v[r4] == "Period", "an extra button holds the key");
+        v = defaults();
+        v[action("menu.accept")] = "Return,P";
+        check(apply(v) == 0, "a menu key does not take a road key");
+        v = defaults();
+        v[horn] = "P";
+        never_set[pause] = false;
+        check(apply(v) == 0 && v[pause] == "P", "a saved radio row stays as it is");
+        v[pause].clear();
+        v[horn] = "G";
+        check(apply(v) == 0 && v[pause].empty(), "a radio row the player cleared stays empty");
+    }
     std::cout << checks << " checks passed\n";
 }

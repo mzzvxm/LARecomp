@@ -2520,6 +2520,28 @@ bool KeyHasGameScancode(int key) {
     return base && key > 0 && key < 256 && ScancodeOf(base, static_cast<uint8_t>(key)) != 0;
 }
 void PrepareCameraBindings() { MigrateCameraSettingsOnce(); }
+void StepBackRadioKeys() {
+    namespace bindings = larecomp::bindings;
+    bindings::Values values;
+    std::vector<bool> never_set;
+    for (const auto& action : bindings::actions()) {
+        const std::string name(action.setting);
+        const std::string value = larecomp::cvar::GetFlagByName(name);
+        values.push_back(value);
+        never_set.push_back(larecomp::cvar::GetFlagSource(name) == larecomp::cvar::Source::kDefault ||
+                            larecomp::IsAtStartupValue(name));
+    }
+    const auto changes = bindings::radio_default_changes(values, never_set, +[](std::string_view token) {
+        const auto keys = ParseKeyList(std::string(token));
+        return keys.empty() ? 0 : int(keys.front().vk);
+    });
+    for (const auto& [index, value] : changes) {
+        const std::string name(bindings::actions()[index].setting);
+        if (!larecomp::cvar::SetFlagByName(name, value)) continue;
+        larecomp::NoteStartupCvar(name);  // not the player's choice: a save leaves it out, so the default comes back
+        MC_INFO("[kbnative] {} {}", name, value.empty() ? "left empty: another key row holds its default" : "has its default again");
+    }
+}
 
 void CurrentMovieName(char* out, size_t capacity) {
     if (!out || capacity == 0) return;
@@ -2731,6 +2753,7 @@ void PressCameraMouseBinding(int) {}
 void ReleaseKeysForCapture() {}
 bool KeyHasGameScancode(int) { return false; }
 void PrepareCameraBindings() {}
+void StepBackRadioKeys() {}
 void CurrentMovieName(char* out, size_t capacity) {
     if (out && capacity) out[0] = 0;
 }
