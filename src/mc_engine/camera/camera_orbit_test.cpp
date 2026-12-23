@@ -253,6 +253,14 @@ void TestGarageStep() {
   CHECK(LatchGarageOrbit(h, {5.0f, 1.2f, -3.0f}, -1.0f, {{9.0f, 2.5f, 1.0f}, {0.7f, 0.1f, 0.7f}}));
   CHECK(h.yaw == 0.0f && Near(h.elevation, h.base_elevation, 1e-6f) &&
         Near(h.radius, Len(Sub({9.0f, 2.5f, 1.0f}, {5.0f, 1.2f, -3.0f})), 1e-5f));
+  // The mouse's drag turns by the angle given, with the stick's height limits.
+  CHECK(LatchGarageOrbit(g, pivot, 0.0f, seat));
+  TurnGarageOrbit(g, 0.25f, 0.1f);
+  CHECK(Near(g.yaw, 0.25f, 1e-6f) && Near(g.elevation, g.base_elevation + 0.1f, 1e-6f));
+  TurnGarageOrbit(g, 0.0f, 9.0f);
+  CHECK(Near(g.elevation, 0.773f, 1e-5f));
+  TurnGarageOrbit(g, -9.0f, -9.0f);
+  CHECK(Near(g.yaw, -8.75f, 1e-5f) && Near(g.elevation, g.base_elevation, 1e-5f));
   GarageOrbit low;
   CHECK(LatchGarageOrbit(low, pivot, 0.0f, {{0.0f, 0.05f, -6.4f}, {0.0f, 0.0f, -1.0f}}));
   for (int i = 0; i < 240; ++i) StepGarageOrbit(low, 127, 255, 1.0f / 60.0f);
