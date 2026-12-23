@@ -1549,19 +1549,20 @@ void AmbientOcclusion::OnMainDraw(const MainDraw& draw, const ConstantBanks::Ban
     return;
   }
   ++color_draws_before_;
-  const bool vehicle = (draw.stencil_ids & ~1u) != 0;  // a car's draws carry a light of their own (ao_light_rules.h)
   // The registers the banks of this draw hold (a draw whose shaders do not use them leaves what an
   // earlier one set: the value most colour draws carry is the frame's).
   LightRaw light;
   const uint8_t* ps = banks.ps.data();
   const uint8_t* vs = banks.vs.data();
+  // A car's draws have no say in the frame's light and wetness (ao_light_rules.h).
+  const float c16[3] = {BankFloat(vs, kVsSunDirection, 0), BankFloat(vs, kVsSunDirection, 1), BankFloat(vs, kVsSunDirection, 2)};
   // The wetness, for the contact shadows' gate and the ray tracing world frame's: counted in bins of 0.1 (PickWet).
   if (contact_mode_ != Mode::kOff || world_light_wanted_) {
     const float wet = BankFloat(vs, kVsReflectionParams, 0);
     if (std::isfinite(wet) && wet >= 0.0f && wet <= 4.0f) {
       ++wet_bins_[uint32_t(wet * 10.0f + 0.5f)];
       ++wet_draws_;
-      if (!vehicle) {
+      if (ao_light::WorldsDraw(draw.stencil_ids, c16)) {
         ++wet_world_bins_[uint32_t(wet * 10.0f + 0.5f)];
         ++wet_world_draws_;
       }
@@ -1590,11 +1591,11 @@ void AmbientOcclusion::OnMainDraw(const MainDraw& draw, const ConstantBanks::Ban
     std::copy_n(vs_view_inverse_, 16, bank + 48);
     trigger_cameras_.Observe(frame_, draw.match.samples, bank);
   }
-  if (light_votes_.draws == 0) {
+  if (light_votes_.all.draws == 0) {
     first_light_ = light;
   }
   last_light_ = light;
-  light_votes_.Note(light, vehicle);
+  light_votes_.Note(light, draw.stencil_ids, c16);
 }
 
 bool AmbientOcclusion::SunDirection(double to_sun[3]) const {
@@ -1623,7 +1624,7 @@ bool AmbientOcclusion::GarageLit() {
 uint64_t AmbientOcclusion::LightScene() const { return (uint64_t(world_clock::HourJumps()) << 1) | (pause_view_ ? 1u : 0u); }
 
 bool AmbientOcclusion::PickLight(LightRaw* out, uint32_t* draws_with_it) const {
-  return ao_light::Pick(light_votes_, light_held_, frame_, LightScene(), GarageLit(), out, draws_with_it);
+  return ao_light::Pick(light_votes_, light_held_, LightScene(), GarageLit(), out, draws_with_it);
 }
 
 void AmbientOcclusion::OnDepthClear(const EdramKey& key, float z) {
@@ -5967,7 +5968,7 @@ void AmbientOcclusion::OnPresent() {
   } else {
     off_frames_ = 0;
   }
-  light_held_.Keep(light_votes_, frame_, LightScene(), GarageLit());  // before the frame's flags are forgotten
+  light_held_.Keep(light_votes_, LightScene(), GarageLit());  // before the frame's flags are forgotten
   anchor_seen_ = false;
   composite_seen_ = false;
   play_view_ = false;
@@ -6156,9 +6157,14 @@ void AmbientOcclusion::Census() {
                 "({} draws past the table); the commonest ({} draws): PS c26 ambient {}, PS c39 sun "
                 "colour {}, VS c16 the direction the light travels {} (length {:.4f}); first draw: "
                 "{} {} {}; last draw: {} {} {}",
-                kPrefix, light_votes_.count + (light_votes_.overflow ? 1 : 0), light_votes_.draws, light_votes_.overflow,
+                kPrefix, light_votes_.all.count + (light_votes_.all.overflow ? 1 : 0), light_votes_.all.draws, light_votes_.all.overflow,
                 with_it, Vec3(ambient), Vec3(sun), Vec3(dir), Length3(dir), Vec3(first_a),
                 Vec3(first_s), Vec3(first_d), Vec3(last_a), Vec3(last_s), Vec3(last_d));
+    const auto* world = light_votes_.world.Commonest();
+    REXLOG_INFO("{}   light voters: c16 a direction / not, draws with no vehicle ID {} / {}, with one {} / {}; the world's "
+                "commonest is carried by {} of {} world draws",
+                kPrefix, light_votes_.kinds[1], light_votes_.kinds[0], light_votes_.kinds[3], light_votes_.kinds[2],
+                world ? world->draws : 0, light_votes_.world.draws);
     if (have_camera_) {
       // The direction to the sun, -c16, through this frame's view (row vectors, v' = v M, the
       // game's view space looks along -z): at noon the sun is overhead, so it is up in the world
