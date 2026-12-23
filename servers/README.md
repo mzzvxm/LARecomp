@@ -92,8 +92,16 @@ requests; a larger request is refused with HTTP 413.
 The master allows up to 50 new nicks per caller address per day
 (`--registrations-per-ip-per-day <n>`) and has no global daily cap by default
 (`--registrations-per-day <n>` sets one, 0 disables it). An owner claiming a
-nick it already holds does not rewrite the nick database while the stored
+nick it already holds does not write to the nick database while the stored
 last-seen time is under six hours old.
+The nicks are in `identity.sqlite3` in the master's data directory. A master from
+before it kept them in `identity_db.txt`: the first start imports that file and
+leaves it unchanged. If the text file later differs from what was imported, the
+master refuses to start, because an older master ran on it and may have
+registered nicks the database does not have. Move `identity.sqlite3` (with its
+`-wal` and `-shm` files) aside to import the text file again, which drops the
+nicks registered since the first import, or move `identity_db.txt` aside to keep
+the database.
 Rate My Ride stores at most 10,000 rides or 2 GiB of current ride files by
 default (`--max-rides`, `--max-ride-bytes`). A new ride or write is refused over
 a per-address and a per-owner limit per UTC day. A carrier-grade NAT puts many
@@ -167,6 +175,6 @@ write class); `--rate-<class>-per-sec 0` disables that class's limiter.
 The master and Rate My Ride answer `GET /status` only to loopback clients, handle `SIGTERM` by
 finishing in-flight work, saving and exiting 0, and use systemd socket
 activation when `LISTEN_PID` names the process and `LISTEN_FDS` is at least 1.
-On a clean stop they rewrite their data files from memory and rotate the
-`.bak` copy, so stop the server before editing its files by hand.
+On a clean stop they fold SQLite's write-ahead log into the databases. Copy a
+database only with the server stopped, or through SQLite's online backup.
 See each program's header comment for its full option list.
