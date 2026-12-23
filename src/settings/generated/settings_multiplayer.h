@@ -48,6 +48,8 @@ class MultiplayerSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, online_race_prop_watch, "", "Diagnostic: guest address (hex) of a prop inst. Its owner's inst word "
                       "is polled every frame and every change is logged. Empty = off.", rex::kDebugOnly);
 
+  REX_SETTING(std::string, online_site, "https://larecomp.com", "The website that registers your name: https://name, or http://localhost:port for a site on this PC.", rex::kDebugOnly);
+
   REX_SETTING(bool, rmr_diag, false, "Log every Rate My Ride request and record in detail.", rex::kDebugOnly);
 
   REX_SETTING(bool, rmr_enabled, true, "Rate My Ride: serve the mode from our own backend instead of Rockstar's "
@@ -82,6 +84,7 @@ constinit inline auto& online_ignore_content_check = g_multiplayer.online_ignore
 constinit inline auto& online_master_server = g_multiplayer.online_master_server;
 constinit inline auto& online_race_prop_guard = g_multiplayer.online_race_prop_guard;
 constinit inline auto& online_race_prop_watch = g_multiplayer.online_race_prop_watch;
+constinit inline auto& online_site = g_multiplayer.online_site;
 constinit inline auto& rmr_diag = g_multiplayer.rmr_diag;
 constinit inline auto& rmr_enabled = g_multiplayer.rmr_enabled;
 constinit inline auto& rmr_server = g_multiplayer.rmr_server;
