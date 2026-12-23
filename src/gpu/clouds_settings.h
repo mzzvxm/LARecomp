@@ -83,7 +83,6 @@ struct SettingsSnapshot {
   float pbr_sky_ozone = 2.00f;
   float pbr_sky_multiscatter = 1.00f;
   float pbr_sky_sun_glow = 0.85f;
-  float pbr_sky_hdr_limit = 1.00f;
   int32_t pbr_sky_steps = 12;
   int32_t pbr_sky_debug = 0;  // 0=Off, 1=Physical colours, 2=Stock gradient, 3=Raw model
 

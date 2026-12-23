@@ -6,7 +6,7 @@
 namespace larecomp::settings {
 
 // Flat aliases kept so saved files and command lines can ignore settings removed from the registry.
-inline constexpr std::array<std::string_view, 17> kRemovedNames = {
+inline constexpr std::array<std::string_view, 18> kRemovedNames = {
     "present_effect",
     "present_fsr_quality_mode",
     "present_cas_additional_sharpness",
@@ -24,6 +24,7 @@ inline constexpr std::array<std::string_view, 17> kRemovedNames = {
     "mcla_gpu_contact_shadows_vehicles",
     "mcla_gpu_clouds_base_height",
     "mcla_gpu_clouds_thickness",
+    "mcla_gpu_pbr_sky_hdr_limit",
 };
 
 }  // namespace larecomp::settings

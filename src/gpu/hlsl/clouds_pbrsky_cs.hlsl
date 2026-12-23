@@ -94,16 +94,28 @@ void main(uint3 tid : SV_DispatchThreadID) {
   const float3 L = rfx_sky_radiance(d, sun, sp);
   const float3 pbr = rfx_pbr_sky_calibrate(stock, d, sun, L, zen, hor,
                                            skyCol, azCol, azEast, azH, azStr,
-                                           pbr0.y, pbr0.z, pbr2.x, dbg);
+                                           pbr0.y, pbr0.z, 2.0f, dbg);
 
-  // Multiplicative ratio (pbr / stock) luminance-normalized against MCLA's stock sky so PBR Sky
-  // adds Rayleigh/Mie/Ozone depth without blowing out MCLA's HDR exposure.
+  // Multiplicative ratio (pbr / stock) with wide physical colour range so Rayleigh, Ozone,
+  // Mie turbidity, multiscatter, and sun glow visibly shape the sky without clipping deep blues
+  // or flattening the sun aureole, while a soft-knee luminance shoulder keeps MCLA's HDR sane.
   const float stock_lum = max(rfx_sky_lum(stock), 0.025f);
-  const float3 safe_stock = max(stock, float3(stock_lum * 0.45f, stock_lum * 0.45f, stock_lum * 0.45f));
+  const float3 safe_stock = max(stock, float3(stock_lum * 0.35f, stock_lum * 0.35f, stock_lum * 0.35f));
   const float3 raw_ratio = pbr / safe_stock;
-  const float ratio_lum = max(rfx_sky_lum(raw_ratio), 1e-4f);
-  const float target_lum = clamp(ratio_lum, 0.78f, 1.08f);
-  float3 ratio = clamp(raw_ratio * (target_lum / ratio_lum), 0.55f, 1.25f);
+  float3 ratio;
+  if (dbg != 0) {
+    // Debug views (1=Physical colours, 3=Raw model) bypass tight clamping so they display accurately.
+    ratio = clamp(raw_ratio, 0.02f, 4.0f);
+  } else {
+    const float ratio_lum = max(rfx_sky_lum(raw_ratio), 1e-4f);
+    float target_lum = max(ratio_lum, 0.50f);
+    if (target_lum > 1.15f) {
+      // Smooth soft-knee shoulder: allows bright Mie sun aureole up to ~1.85x without HDR blowout.
+      const float over = target_lum - 1.15f;
+      target_lum = 1.15f + (over * 0.70f) / (over + 0.70f);
+    }
+    ratio = clamp(raw_ratio * (target_lum / ratio_lum), 0.25f, 2.00f);
+  }
 
   // Cyan-to-deep-blue shift: attenuates cyan green/red cast in blue-dominant daytime sky while
   // leaving warm golden-hour / sunset oranges and reds completely untouched.
@@ -116,11 +128,12 @@ void main(uint3 tid : SV_DispatchThreadID) {
   const float3 deep_mul = float3(1.0f - 0.38f * blue_shift,
                                  1.0f - 0.26f * blue_shift,
                                  1.0f + 0.16f * blue_shift);
-  ratio *= deep_mul;
-
-  // Live HDR brightness / dimming control (blended by PBR strength so strength=0 stays neutral).
-  const float exp_mul = lerp(1.0f, clamp(pbr3.x, 0.10f, 2.0f), pbr_w);
-  ratio = clamp(ratio * exp_mul, 0.08f, 2.20f);
+  if (dbg == 0) {
+    ratio *= deep_mul;
+    // Live HDR brightness / dimming control (blended by PBR strength so strength=0 stays neutral).
+    const float exp_mul = lerp(1.0f, clamp(pbr3.x, 0.10f, 2.0f), pbr_w);
+    ratio = clamp(ratio * exp_mul, 0.05f, 2.40f);
+  }
   const float3 final_ratio = all(isfinite(ratio)) ? ratio : 1.0f.xxx;
 
   // Store the exact on-screen PBR sky (stock * final_ratio) in sky_lut_ so volumetric clouds'
