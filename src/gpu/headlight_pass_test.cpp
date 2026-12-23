@@ -85,10 +85,10 @@ size_t At(const std::string& text, const std::string& what) { return text.find(w
 void RouteChecks() {
   using R = hp::Route;
   Check(hp::RouteForRtLights(R::kForward, false) == R::kForward &&
-            hp::RouteForRtLights(R::kForward, true) == R::kPass &&
+            hp::RouteForRtLights(R::kForward, true) == R::kForward &&
             hp::RouteForRtLights(R::kPass, true) == R::kPass &&
             hp::RouteForRtLights(R::kBoth, true) == R::kBoth,
-        "explicit RT lights route forward headlights through the deferred pass");
+        "RT lights leave the headlight route as it is set: the forward stage does not light a surface behind a tree through it");
   Check(hp::ParseRoute("forward") == R::kForward && hp::ParseRoute("pass") == R::kPass && hp::ParseRoute("both") == R::kBoth, "the three words");
   Check(hp::ParseRoute("") == R::kForward && hp::ParseRoute("Pass") == R::kForward && hp::ParseRoute("deferred") == R::kForward && hp::ParseRoute("passes") == R::kForward,
         "a word that is no value is the forward stage (the game as it is)");
