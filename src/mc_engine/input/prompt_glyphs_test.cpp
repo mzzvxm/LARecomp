@@ -357,6 +357,13 @@ void TestUiSignals() {
     CHECK(ContextForScreen(true, Ui(false, false, false), "NAVSYSMOVIE") == Context::Drive);
     CHECK(ContextForScreen(false, Ui(false, true, false), "NAVSYSMOVIE") == Context::Menu);
     CHECK(ContextForScreen(true, Ui(false, false, false), "HUDMOVIE") == Context::Drive);
+    // The garage's car view selects no movie: it is a screen all the same, and B is the menu's back key there, not the driving key.
+    UiSignals view;
+    view.view = true;
+    CHECK(view.any() && !(view == UiSignals{}));
+    CHECK(ContextForScreen(true, view, "") == Context::Menu);
+    CHECK((KeyCvars(Slot::B, ContextForScreen(true, view, ""))[0] == "kb_ui_back"));
+    CHECK(DescribeUi(view, "") == "view");
     CHECK(ContextNeedsRepaint(Family::Keyboard, Context::Map, Context::Menu));
     CHECK(ContextNeedsRepaint(Family::Keyboard, Context::Menu, Context::Map));
     CHECK(ContextNeedsRepaint(Family::Keyboard, Context::Menu, Context::Drive));

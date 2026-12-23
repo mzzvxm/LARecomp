@@ -1803,6 +1803,7 @@ larecomp::prompts::UiSignals UiSignalsOf(const uint8_t* b) {
         g_movie_name_copy = g_ui_movie_name;
     }
     s.movie = entry != 0 && !larecomp::prompts::IsRoadMovieName(g_ui_movie_name);
+    s.view = GarageSpinInFront(b);
     return s;
 }
 
@@ -1899,7 +1900,10 @@ void PollPrompts(uint8_t* b) {
     const GuestMenuView menu = ReadGuestMenuView(b);
     g_pause_page = larecomp::prompts::PausePageUp(menu.paused, g_ui_movie_name);
     g_menu_state.store(mcla::gpu::gbuffer::MenuStateOf(g_ui_movie_name, menu.paused, menu.photo), std::memory_order_relaxed);
-    g_screen_menu.store(larecomp::prompts::ContextForScreen(g_game_entered, ui, g_ui_movie_name) != larecomp::prompts::Context::Drive, std::memory_order_relaxed);
+    // The mouse has its own test for the car view: MenuScreenUp stays about movies, forms and boxes.
+    larecomp::prompts::UiSignals pointer_ui = ui;
+    pointer_ui.view = false;
+    g_screen_menu.store(larecomp::prompts::ContextForScreen(g_game_entered, pointer_ui, g_ui_movie_name) != larecomp::prompts::Context::Drive, std::memory_order_relaxed);
     g_screen_phone.store(g_ui_movie_name.compare(0, 8, "SIDEKICK") == 0, std::memory_order_relaxed);
     g_entered_flag.store(g_game_entered, std::memory_order_relaxed);
     if (g_glyph_tex.empty()) return;  // no dictionary yet: stays dirty
