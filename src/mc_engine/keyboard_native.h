@@ -106,6 +106,8 @@ bool PhoneScreenUp();
 // Any of kb_ui_up/down/left/right is held (the map's change-target keys): the map
 // mouse gives the selection back to the pad/keys while it is true. Any thread.
 bool MapNavigationKeyHeld();
+// W, A, S or D is panning the full map. Any thread.
+bool MapKeyPanHeld();
 // The player looks back: a Look Back key is held, or the game's look back action is down (the controller's button).
 bool LookBackHeld();
 // Called after everything else has written the local player's pad state: notes whether a trigger is held (the garage view's zoom).

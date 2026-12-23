@@ -40,10 +40,12 @@ class CameraMouseBindingsTest(unittest.TestCase):
         bound = function(source, 'bool MouseMenuBound(int id)')
         press = function(source, 'void PressCameraMouseBinding(int id)')
         publish = function(source, 'void PublishPhotoKeys(')
+        map_letters = function(source, 'std::array<bool, 4> MapPanKeysNow()')
         map_nav = function(source, 'void PublishMapNavKeys(')
         map_nav_held = function(source, 'bool MapNavigationKeyHeld()')
         program = r'''
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cstdint>
@@ -86,10 +88,12 @@ struct UiSetting {
 UiSetting kb_ui_up{"kb_ui_up"}, kb_ui_down{"kb_ui_down"}, kb_ui_left{"kb_ui_left"},
     kb_ui_right{"kb_ui_right"}, kb_ui_lt{"kb_ui_lt"}, kb_ui_rt{"kb_ui_rt"},
     kb_ui_accept{"kb_ui_accept"}, kb_ui_back{"kb_ui_back"};
+UiSetting kb_ui_x{"kb_ui_x"}, kb_ui_y{"kb_ui_y"}, kb_ui_lb{"kb_ui_lb"}, kb_ui_rb{"kb_ui_rb"}, kb_ui_select{"kb_ui_select"},
+    kb_ui_start{"kb_ui_start"}, kb_drive_map{"kb_drive_map"};
 }
 #define KB_SETTING(name) []() -> std::string { return values[#name]; }
 ''' + enum + '\n' + function(source, 'std::string Trim(std::string s)') + '\n' + parse + '\n' + bindings + r'''
-struct NavKey { uint32_t idx; uint8_t sc; bool start; uint32_t value; uint8_t photo_action; bool photo_latch; };
+struct NavKey { uint32_t idx; uint8_t sc; bool start; uint32_t value; uint8_t photo_action; bool photo_latch; bool map_pan; };
 std::vector<NavKey> g_nav_keys;
 std::vector<uint8_t> g_disarmed;
 uint32_t g_nav_mapper = 100;
@@ -102,13 +106,16 @@ uint32_t BindingsGen() { return bindings_gen; }
 std::atomic<int16_t> g_photo_pan_x{0}, g_photo_pan_y{0};
 std::atomic<int> g_photo_key_zoom{0};
 std::atomic<bool> g_map_nav_held{false};
+std::atomic<int16_t> g_map_pan_x{0}, g_map_pan_y{0};
+bool map_listens = false;
+bool MapScreenTakesInput() { return map_listens; }
 bool MenuOpen(const uint8_t*) { return menu_open; }
 bool KeyDown(const uint8_t*, uint8_t) { return key_down; }
 bool PhotoSnapShotInFront(const uint8_t*) { return photo_front; }
 uint32_t last_value = 0;
 void WriteGuestU32(uint8_t*, uint32_t, uint32_t value) { last_value = value; }
 #define MC_INFO(...) ((void)0)
-''' + nav + '\n' + bound + r'''
+''' + map_letters + '\n' + nav + '\n' + bound + r'''
 std::atomic<uint64_t> g_camera_clicks{0};
 ''' + press + '\n' + publish + '\n' + map_nav + '\n' + map_nav_held + r'''
 int main() {
@@ -204,6 +211,28 @@ int main() {
     if (MapNavigationKeyHeld()) return 23;
     up(); down(0x27); PublishMapNavKeys(photo_keys, true);
     if (!MapNavigationKeyHeld()) return 24;
+    // With the full map listening, W pans and no longer changes the target; the arrows still do.
+    photo_front = false; map_listens = true; up(); PublishMapNavKeys(photo_keys, true);
+    down(0x57); down(0x44); PublishMapNavKeys(photo_keys, true);
+    if (MapNavigationKeyHeld() || g_map_pan_x.load() != 23170 || g_map_pan_y.load() != 23170) return 25;
+    up(); down(0x27); PublishMapNavKeys(photo_keys, true);
+    if (!MapNavigationKeyHeld() || g_map_pan_x.load() != 0 || g_map_pan_y.load() != 0) return 26;
+    // The letter's menu entry is off while the map listens, and until released after it closes.
+    g_nav_keys.assign({{0, 0x11, false, 0x11, 1, false, true}});
+    key_down = true; last_value = 0;
+    UpdateNavEntries(&dummy, 0);
+    if (last_value != 0xFF000000u) return 27;
+    map_listens = false; last_value = 0;
+    UpdateNavEntries(&dummy, 0);
+    if (last_value == (0xFF000000u | 0x11)) return 28;
+    key_down = false;
+    UpdateNavEntries(&dummy, 0);
+    if (last_value != (0xFF000000u | 0x11)) return 29;
+    // A letter the player gave another job does not pan.
+    values["kb_ui_y"] = "W"; bindings_gen = 7; map_listens = true;
+    up(); PublishMapNavKeys(photo_keys, true);
+    down(0x57); PublishMapNavKeys(photo_keys, true);
+    if (g_map_pan_y.load() != 0 || !MapNavigationKeyHeld()) return 30;
     return 0;
 }
 '''
