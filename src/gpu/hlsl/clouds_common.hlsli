@@ -752,7 +752,7 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
                                             * (0.35f + 0.65f * sun_vis) * (1.0f - 0.25f * opacity));
   const float3 solar_light = direct_sun + rim_col * (lining * twilight);
   const float3 lunar_rim = rim_col * (lining * night);
-  const float rim_limit = lerp(1.25f, 0.50f, grazing) / sky_exposure;
+  const float rim_limit = lerp(0.68f, 0.40f, grazing) / sky_exposure;
   body += rfx_sky_shoulder(solar_light, rim_limit) + lunar_rim;
 
   const float3 moon_color = max(rfx_sky_g(30u).xyz, 0.0f);
@@ -774,8 +774,8 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
   const float top_shape = lerp(smoothstep(0.10f, 1.0f, top), 1.0f, look_down);
   const float top_vis = lerp(key_sqrt_vis, smoothstep(0.35f, 1.0f, key_vis), look_down);
   const float top_luma = dot(top_col_raw, luma_w);
-  const float day_top_lift = lerp(1.0f, 1.15f, smoothstep(0.08f, 0.45f, sun_height));
-  float3 top_col = max(lerp(float3(top_luma, top_luma, top_luma), top_col_raw, sat_k), 0.0f) * lerp(1.0f, 1.15f, look_down) * day_top_lift;
+  float3 top_col = max(lerp(float3(top_luma, top_luma, top_luma), top_col_raw, sat_k), 0.0f) *
+                   lerp(1.0f, 1.12f, look_down) * (0.85f + 0.15f * sun_vis);
   top_col = lerp(top_col, top_col * sun_key_tint, has_sun_col * grazing * 0.55f);
   const float top_effective_w = lerp(top_w, max(top_w, 0.72f), grazing * sun_vis);
   const float top_blend = top_shape * top_vis * lerp(0.35f, top_effective_w, twilight);
@@ -845,9 +845,11 @@ float4 MarchVolumetricClouds(float3 ray_yup, float2 pixel_pos, uint frame, int m
   const float exp_scale = rfx_rdr_hdr_exposure();
   float3 out_rgb = c.rgb * exp_scale;
   const float lum = dot(out_rgb, float3(0.2126f, 0.7152f, 0.0722f));
-  if (lum > 0.95f) {
-    const float over = lum - 0.95f;
-    const float knee = 0.95f + (over * 0.35f) / (over + 0.35f);
+  // Soft MCLA HDR highlight shoulder (starts at 0.48, approaches 0.82) so sunlit cloud tops
+  // preserve 3D billow shading instead of clipping MCLA's tonemapper into solid white blobs.
+  if (lum > 0.48f) {
+    const float over = lum - 0.48f;
+    const float knee = 0.48f + (over * 0.34f) / (over + 0.34f);
     out_rgb *= knee / lum;
   }
 
