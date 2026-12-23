@@ -1,14 +1,16 @@
-// Host test of the master's nick registry start-up safety: a missing,
-// truncated, wrong-header or unparseable database never becomes a partial
-// registry, falls back to a complete backup, and refuses to start when no
-// complete copy exists.
+// Host test of the master's nick registry start-up safety. The import of the
+// text file of an older server: a missing, truncated, wrong-header or
+// unparseable file never becomes a partial registry, falls back to a complete
+// backup, and refuses to start when no complete copy exists. The database: a
+// damaged or newer one, or a text file that changed after the import, refuses to
+// start, and what was answered survives a stop that was not clean.
 //
 //   cmake --build <build dir> --target larecomp_identity_registry_startup_test
 //   <build dir>/larecomp_identity_registry_startup_test
 //
 
 #include "identity_registry.h"
-#include "../test_log_capture.h"
+#include "../sqlite_store.h"
 
 #include <chrono>
 #include <cstdio>
@@ -82,22 +84,17 @@ bool Claim(id::Registry& registry, const id::KeyPair& key, const std::string& ni
            std::string::npos;
 }
 
-int CountDamaged(const fs::path& dir) {
-    int count = 0;
-    std::error_code ec;
-    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-        if (it->path().filename().string().rfind("identity_db.txt.damaged-", 0) == 0) ++count;
-    }
-    return count;
-}
-
-std::string DamagedContents(const fs::path& dir) {
-    std::error_code ec;
-    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-        if (it->path().filename().string().rfind("identity_db.txt.damaged-", 0) == 0)
-            return ReadAll(it->path());
-    }
-    return {};
+// The normalized nicks in a folder's database, in order, each followed by a space.
+std::string Nicks(const fs::path& dir) {
+    larecomp::online::SqliteDb db;
+    larecomp::online::SqliteStatement s;
+    std::string all;
+    bool row = false;
+    if (!fs::exists(dir / "identity.sqlite3") || !db.Open(dir / "identity.sqlite3", true) ||
+        !db.Prepare(s, "SELECT norm FROM nicks ORDER BY norm;"))
+        return "cannot read";
+    while (s.Step(&row) && row) all += s.ColumnText(0) + " ";
+    return all;
 }
 
 }  // namespace
@@ -131,9 +128,8 @@ int main() {
         Check(registry.Open(ConfigFor(dir), &error) && registry.size() == 0,
               "a fresh data folder starts with an empty registry");
         Check(Claim(registry, owner, "Player"), "a claim on a fresh registry succeeds");
-        const std::string saved = ReadAll(dir / "identity_db.txt");
-        Check(saved.rfind(header, 0) == 0 && saved.find("player\tPlayer\t") != std::string::npos,
-              "the saved registry starts with the header and holds the record");
+        Check(Nicks(dir) == "player " && !fs::exists(dir / "identity_db.txt"),
+              "the claim is in the database, and no text file is made");
         id::Registry reopened;
         Check(reopened.Open(ConfigFor(dir), &error) && reopened.size() == 1,
               "a complete registry reloads");
@@ -203,13 +199,12 @@ int main() {
         std::string error;
         Check(registry.Open(ConfigFor(dir), &error) && registry.size() == 1,
               "a missing primary falls back to a complete backup");
-        Check(ReadAll(dir / "identity_db.txt") == backup_text,
-              "the backup restores the missing primary");
-        Check(Claim(registry, newer, "newer"), "a claim after the fallback succeeds");
-        const std::string saved = ReadAll(dir / "identity_db.txt");
-        Check(saved.find("player\tPlayer\t") != std::string::npos &&
-                  saved.find("newer\tnewer\t") != std::string::npos,
-              "saving after the fallback keeps every backup record");
+        Check(ReadAll(dir / "identity_db.txt.bak") == backup_text && !fs::exists(dir / "identity_db.txt"),
+              "importing the backup changes no text file");
+        Check(Claim(registry, newer, "newer") && Nicks(dir) == "newer player ",
+              "a claim after the fallback keeps every backup record");
+        id::Registry reopened;
+        Check(reopened.Open(ConfigFor(dir), &error) && reopened.size() == 2, "...and starts again from the database");
     }
 
     {
@@ -221,17 +216,14 @@ int main() {
         std::string error;
         Check(registry.Open(ConfigFor(dir), &error) && registry.size() == 1,
               "a damaged primary falls back to the backup");
-        Check(ReadAll(dir / "identity_db.txt") == backup_text,
-              "fallback restores the primary from the backup without rotating the damage");
-        Check(CountDamaged(dir) == 1 &&
-                  DamagedContents(dir) == header + other_line + "broken line\n",
-              "a damaged primary is moved aside as a damaged-<time> copy before restoring");
-        Check(Claim(registry, newer, "newer"), "a claim after restoring the backup succeeds");
-        const std::string saved = ReadAll(dir / "identity_db.txt");
-        Check(saved.find("player\tPlayer\t") != std::string::npos &&
-                  saved.find("other\tOther\t") == std::string::npos &&
-                  saved.find("newer\tnewer\t") != std::string::npos,
-              "the backup records survive the next save and damaged records are not invented");
+        Check(ReadAll(dir / "identity_db.txt") == header + other_line + "broken line\n" &&
+                  ReadAll(dir / "identity_db.txt.bak") == backup_text,
+              "importing past a damaged primary changes neither text file");
+        Check(Claim(registry, newer, "newer") && Nicks(dir) == "newer player ",
+              "the backup records are kept and damaged records are not invented");
+        id::Registry reopened;
+        Check(reopened.Open(ConfigFor(dir), &error) && reopened.size() == 2,
+              "the damaged text file it was imported beside does not stop the next start");
     }
 
     {
@@ -243,16 +235,8 @@ int main() {
         std::string error;
         Check(registry.Open(ConfigFor(dir), &error) && registry.size() == 1,
               "a partial primary falls back to the complete backup");
-        Check(ReadAll(dir / "identity_db.txt") == backup_text,
-              "fallback from a partial primary restores the complete backup");
-        Check(CountDamaged(dir) == 1 &&
-                  DamagedContents(dir) == header + other_line + "bad\tline\n",
-              "a partial primary is kept aside before restoring the backup");
-        Check(Claim(registry, newer, "newer"), "saving after partial-primary fallback succeeds");
-        const std::string saved = ReadAll(dir / "identity_db.txt");
-        Check(saved.find("player\tPlayer\t") != std::string::npos &&
-                  saved.find("other\tOther\t") == std::string::npos,
-              "a partial primary is never saved over the good backup records");
+        Check(Claim(registry, newer, "newer") && Nicks(dir) == "newer player ",
+              "a partial primary is never mixed with the backup records");
     }
 
     {
@@ -269,6 +253,7 @@ int main() {
         Check(ReadAll(dir / "identity_db.txt") == bad_primary &&
                   ReadAll(dir / "identity_db.txt.bak") == bad_backup,
               "refusing two damaged copies changes neither file");
+        Check(!fs::exists(dir / "identity.sqlite3"), "...and makes no database");
     }
 
     {
@@ -301,8 +286,7 @@ int main() {
                  header + "\n# a manual note\n" + player_line + "\n# another\n\n");
         id::Registry registry;
         std::string error;
-        Check(registry.Open(ConfigFor(dir), &error) && registry.size() == 1 &&
-                  CountDamaged(dir) == 0,
+        Check(registry.Open(ConfigFor(dir), &error) && registry.size() == 1,
               "blank lines and comment lines after the header are tolerated");
     }
 
@@ -326,7 +310,7 @@ int main() {
         Check(!registry.Open(ConfigFor(dir), &error) &&
                   error.find("cannot read") != std::string::npos,
               "an unreadable primary refuses to start instead of using the older backup");
-        Check(fs::is_directory(dir / "identity_db.txt") && CountDamaged(dir) == 0 &&
+        Check(fs::is_directory(dir / "identity_db.txt") && !fs::exists(dir / "identity.sqlite3") &&
                   ReadAll(dir / "identity_db.txt.bak") == backup_text,
               "an unreadable primary and the backup are left untouched");
     }
@@ -344,7 +328,7 @@ int main() {
                   error.find("cannot read") != std::string::npos,
               "a permission-denied primary refuses to start");
         Check(chmod((dir / "identity_db.txt").c_str(), 0600) == 0 &&
-                  ReadAll(dir / "identity_db.txt") == primary_text && CountDamaged(dir) == 0,
+                  ReadAll(dir / "identity_db.txt") == primary_text && !fs::exists(dir / "identity.sqlite3"),
               "a permission-denied primary is not overwritten or moved");
     }
 #endif
@@ -375,15 +359,13 @@ int main() {
         std::string error;
         Check(registry.Open(ConfigFor(dir), &error), "a fresh registry opens for the # nick check");
         Check(Claim(registry, owner, "#racer"), "a nick starting with # can be claimed");
-        Check(ReadAll(dir / "identity_db.txt").find("#racer\t") != std::string::npos,
-              "a nick starting with # is saved as a record line");
+        Check(Nicks(dir) == "#racer ", "a nick starting with # is saved");
         id::Registry reopened;
         Check(reopened.Open(ConfigFor(dir), &error) && reopened.size() == 1,
               "a saved nick starting with # reloads instead of being dropped as a comment");
         Check(Claim(reopened, owner, "#racer") && Claim(reopened, newer, "Another"),
               "the # nick can claim and save again after reload");
-        Check(ReadAll(dir / "identity_db.txt").find("#racer\t") != std::string::npos,
-              "a later save keeps the nick starting with #");
+        Check(Nicks(dir) == "#racer another ", "a later save keeps the nick starting with #");
     }
 
     {
@@ -396,7 +378,7 @@ int main() {
                   error.find("cannot read") != std::string::npos,
               "an oversized primary refuses to start as a read error");
         Check(fs::file_size(dir / "identity_db.txt") == 64ull * 1024 * 1024 + 1 &&
-                  CountDamaged(dir) == 0,
+                  !fs::exists(dir / "identity.sqlite3"),
               "an oversized primary is left untouched");
     }
 
@@ -408,17 +390,15 @@ int main() {
         WriteAll(dir / "identity_db.txt", damaged);
         id::Registry registry;
         std::string error;
-        Check(registry.Open(ConfigFor(dir), &error) && registry.size() == 1 && CountDamaged(dir) == 1 &&
-                  DamagedContents(dir) == damaged,
+        Check(registry.Open(ConfigFor(dir), &error) && registry.size() == 1 &&
+                  ReadAll(dir / "identity_db.txt") == damaged,
               "a damaged # record falls back to the backup and keeps the nick");
-        Check(ReadAll(dir / "identity_db.txt") == backup_text,
-              "the backup restores the # nick record after a damaged record");
         Check(Claim(registry, owner, "#racer"),
               "the restored # nick remains owned after the damaged-file fallback");
     }
 
     {
-        const fs::path dir = make_case("save-size-limit");
+        const fs::path dir = make_case("largest-text-file");
         const uint64_t limit = 64ull * 1024 * 1024;
         const std::string max_time = "9223372036854775807";
         auto make_nick = [](uint64_t value) {
@@ -457,20 +437,114 @@ int main() {
         std::string error;
         Check(registry.Open(ConfigFor(dir), &error) && registry.size() == index,
               "a registry just under the file limit opens");
-        std::string claimed;
+        Check(Claim(registry, owner, "zzzzzzzzzzzzzzz") && registry.size() == index + 1,
+              "a nick the text file had no room for is registered in the database");
+        Check(ReadAll(dir / "identity_db.txt") == text, "the text file is left as it was");
+    }
+
+    {
+        const fs::path dir = make_case("older-server-after-import");
+        WriteAll(dir / "identity_db.txt", header + player_line);
+        std::string error;
         {
-            TestLogCapture capture(root / "save-size-limit.log");
-            Check(capture.good(), "capture the save size limit log");
-            claimed = registry.Handle(ClaimRequest(owner, "zzzzzzzzzzzzzzz"), "127.0.0.1");
-            const std::string log = capture.Finish();
-            Check(log.find("database would exceed") != std::string::npos,
-                  "Save refuses an oversized database with a log line");
+            id::Registry registry;
+            Check(registry.Open(ConfigFor(dir), &error) && Claim(registry, newer, "newer"), "import, then a new nick");
         }
-        Check(claimed.find("status=storage_error\n") != std::string::npos,
-              "a claim that would push the database over the limit is refused");
-        Check(fs::file_size(dir / "identity_db.txt") == text.size() &&
-                  ReadAll(dir / "identity_db.txt") == text,
-              "a refused oversized save leaves the database untouched");
+        WriteAll(dir / "identity_db.txt", header + player_line + other_line);
+        id::Registry registry;
+        Check(!registry.Open(ConfigFor(dir), &error) && error.find("identity_db.txt") != std::string::npos &&
+                  error.find("identity.sqlite3") != std::string::npos,
+              "a text file that changed after the import refuses to start and names both files");
+        Check(!Claim(registry, owner, "Player") && registry.size() == 0, "a registry that did not open answers no claim");
+        fs::rename(dir / "identity_db.txt", dir / "aside.txt");
+        Check(registry.Open(ConfigFor(dir), &error) && Nicks(dir) == "newer player ",
+              "without the text file the database is kept");
+        WriteAll(dir / "identity_db.txt", header + other_line);
+        id::Registry after;
+        Check(!after.Open(ConfigFor(dir), &error), "a text file that comes back different refuses to start");
+    }
+
+    {
+        const fs::path dir = make_case("text-file-after-a-fresh-start");
+        std::string error;
+        {
+            id::Registry registry;
+            Check(registry.Open(ConfigFor(dir), &error), "a fresh start");
+        }
+        WriteAll(dir / "identity_db.txt", header + player_line);
+        id::Registry registry;
+        Check(!registry.Open(ConfigFor(dir), &error), "a text file that appears beside the database refuses to start");
+    }
+
+    {
+        const fs::path dir = make_case("import-cut-short");
+        WriteAll(dir / "identity_db.txt", header + player_line);
+        WriteAll(dir / "identity.sqlite3.tmp", "half an import");
+        WriteAll(dir / "identity.sqlite3.tmp-journal", "its journal");
+        larecomp::online::SqliteTestFailNextWrite();
+        id::Registry registry;
+        std::string error;
+        Check(!registry.Open(ConfigFor(dir), &error) && !fs::exists(dir / "identity.sqlite3") &&
+                  !fs::exists(dir / "identity.sqlite3.tmp"),
+              "an import that cannot be written refuses to start and leaves nothing behind");
+        WriteAll(dir / "identity.sqlite3.tmp", "half an import");
+        Check(registry.Open(ConfigFor(dir), &error) && Nicks(dir) == "player ", "the next start imports from the beginning");
+    }
+
+    {
+        const fs::path dir = make_case("damaged-database");
+        WriteAll(dir / "identity_db.txt", header + player_line);
+        std::string error;
+        {
+            id::Registry registry;
+            Check(registry.Open(ConfigFor(dir), &error), "import before the damage");
+        }
+        const std::string whole = ReadAll(dir / "identity.sqlite3");
+        for (size_t page = 4096; page < whole.size(); page += 4096) {
+            std::string one = whole;
+            one.replace(page, 4096, std::string(4096, 'x'));
+            WriteAll(dir / "identity.sqlite3", one);
+            id::Registry registry;
+            Check(!registry.Open(ConfigFor(dir), &error), "one damaged page refuses to start");
+        }
+        std::string bytes = whole;
+        for (size_t at = 4096; at < bytes.size(); ++at) bytes[at] = 'x';
+        WriteAll(dir / "identity.sqlite3", bytes);
+        id::Registry registry;
+        Check(!registry.Open(ConfigFor(dir), &error) && error.find("identity.sqlite3") != std::string::npos,
+              "a damaged database refuses to start");
+        Check(ReadAll(dir / "identity.sqlite3") == bytes, "...and is left as it was, not replaced by the old text file");
+    }
+
+    {
+        const fs::path dir = make_case("newer-database");
+        std::string error;
+        {
+            id::Registry registry;
+            Check(registry.Open(ConfigFor(dir), &error), "a database to make newer");
+        }
+        {
+            larecomp::online::SqliteDb db;
+            Check(db.Open(dir / "identity.sqlite3", true) && db.Exec("UPDATE meta SET value = '2' WHERE key = 'schema_version';"),
+                  "mark the database as a later version");
+        }
+        id::Registry registry;
+        Check(!registry.Open(ConfigFor(dir), &error) && error.find("version") != std::string::npos,
+              "a database of a later version refuses to start");
+    }
+
+    {
+        // Stopped without a clean stop: every answered claim is already on disk.
+        const fs::path dir = make_case("no-clean-stop"), copy = make_case("no-clean-stop-copy");
+        id::Registry registry;
+        std::string error;
+        Check(registry.Open(ConfigFor(dir), &error) && Claim(registry, owner, "Player") && Claim(registry, other, "Other"),
+              "two claims, and no clean stop");
+        for (const char* name : {"identity.sqlite3", "identity.sqlite3-wal"})
+            fs::copy_file(dir / name, copy / name, fs::copy_options::overwrite_existing);
+        Check(Nicks(copy) == "other player ", "the files as a crash leaves them hold both nicks");
+        Check(registry.SaveNow() && fs::file_size(dir / "identity.sqlite3-wal") == 0,
+              "a clean stop folds the write-ahead log into the database");
     }
 
     fs::remove_all(root);

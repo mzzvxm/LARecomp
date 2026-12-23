@@ -8,12 +8,18 @@
 // the current owner can cancel from the game) or by sitting unused past the
 // expiry. Everything lives in two files next to the exe:
 //   identity_master.key  the master's signing seed (hex); made on first run
-//   identity_db.txt      one nick per line, rewritten on every change
+//   identity.sqlite3     the nicks, one row each
+// A server from before the database kept them in identity_db.txt, one nick per
+// line. The first start without identity.sqlite3 imports that file (or its .bak
+// when it is damaged) and leaves it as it was. It is never read as data again: a
+// later start only checks that it did not change, since a change means an older
+// server registered nicks the database does not have.
 //
 
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -50,6 +56,9 @@ struct RegistryConfig {
 
 class Registry {
 public:
+    Registry();
+    ~Registry();
+
     // Loads (or creates) the master key and the database. False = cannot run.
     bool Open(const RegistryConfig& config, std::string* error);
 
@@ -98,6 +107,8 @@ public:
 
  private:
     enum class DbRead { kOk, kInvalid, kReadError };
+    enum class Found { kYes, kNo, kError };
+    struct Store;  // the open database and its statements
 
     struct Record {
         std::string display;  // as last claimed
@@ -116,6 +127,7 @@ public:
     std::string Cancel(const std::map<std::string, std::string>& f, int64_t now);
     std::string HandleRequest(const std::string& body, const std::string& peer_ip);
 
+    // The text file of a server from before the database.
     static bool ParseDbText(const std::string& text, std::map<std::string, Record>* records,
                             std::string* why);
     static DbRead ReadDbFile(const std::filesystem::path& path, std::string* bytes,
@@ -129,12 +141,24 @@ public:
 
     std::string IssueTicket(const Record& r, int64_t now) const;
     bool Expired(const Record& r, int64_t now) const;
-    bool Save() const;
+
+    bool OpenStore(std::string* error);
+    // What a first start puts in the database: the old text file's records, and
+    // the size and hash that tell later whether that file changed.
+    bool ReadLegacy(std::map<std::string, Record>* records, std::map<std::string, std::string>* meta,
+                    std::string* error) const;
+    bool LegacyUnchanged(std::string* error) const;
+    static bool CreateStoreFile(const std::filesystem::path& path, const std::map<std::string, Record>& records,
+                                const std::map<std::string, std::string>& meta, std::string* error);
+    Found Find(const std::string& norm, Record* out) const;
+    // Writes one nick and returns when it is on disk. False = nothing changed.
+    bool Put(const std::string& norm, const Record& r, bool is_new);
 
     mutable std::mutex mtx_;
     RegistryConfig config_;
     KeyPair keys_{};
-    std::map<std::string, Record> db_;  // key = NormalizeNick
+    std::unique_ptr<Store> store_;
+    size_t nick_count_ = 0;
     std::unordered_map<std::string, int64_t> seen_sigs_;  // replay guard: sig hex -> time
     std::unordered_map<std::string, std::pair<int64_t, int>> ip_rate_;
     std::unordered_map<std::string, std::pair<int64_t, int>> recover_ip_rate_;

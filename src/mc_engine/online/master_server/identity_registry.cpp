@@ -4,6 +4,7 @@
 #include "../log_address.h"
 #include "../durable_file.h"
 #include "../log_writer.h"
+#include "../sqlite_store.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -11,7 +12,7 @@
 #include <charconv>
 #include <filesystem>
 #include <fstream>
-#include <sstream>
+#include <iterator>
 #include <vector>
 
 namespace larecomp::identity {
@@ -19,7 +20,9 @@ namespace larecomp::identity {
 namespace {
 
 constexpr const char* kKeyFile = "identity_master.key";
-constexpr const char* kDbFile = "identity_db.txt";
+constexpr const char* kDbFile = "identity.sqlite3";
+// The text file of a server from before the database, its header and the size it could reach.
+constexpr const char* kLegacyFile = "identity_db.txt";
 constexpr const char* kDbHeader = "# larecomp nick registry v1";
 constexpr uint64_t kMaxDbFileBytes = 64ull * 1024 * 1024;
 // Addresses followed at once by the daily limit: a day of launch, some 100 MB at most.
@@ -97,6 +100,93 @@ void CountRate(RateTable& table, const std::string& key, int64_t window_sec, int
     auto& slot = table[key];
     if (slot.second == 0 || now < slot.first || now - slot.first >= window_sec) slot = {now, 0};
     ++slot.second;
+}
+
+}  // namespace
+
+// The columns of a nick, in the order Read and Write take them.
+#define NICK_COLUMNS "display, pub, created, last_seen, recovery_hash, pending_pub, pending_until"
+
+struct Registry::Store {
+    online::SqliteDb db;  // first, so it closes after its statements
+    online::SqliteStatement find, put;
+
+    bool Prepare(std::string* why) {
+        return db.Prepare(find, "SELECT " NICK_COLUMNS " FROM nicks WHERE norm = ?;", why) &&
+               db.Prepare(put, "INSERT INTO nicks(norm, " NICK_COLUMNS ") VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+                               " ON CONFLICT(norm) DO UPDATE SET display = excluded.display, pub = excluded.pub,"
+                               " created = excluded.created, last_seen = excluded.last_seen,"
+                               " recovery_hash = excluded.recovery_hash, pending_pub = excluded.pending_pub,"
+                               " pending_until = excluded.pending_until;", why);
+    }
+
+    bool Write(const std::string& norm, const Record& r, std::string* why) {
+        put.Reset();
+        const bool ok = put.BindText(1, norm) && put.BindText(2, r.display) && put.BindBlob(3, r.pub, 32) &&
+                        put.BindInt(4, r.created) && put.BindInt(5, r.last_seen) && put.BindText(6, r.recovery_hash) &&
+                        put.BindBlob(7, r.pending_pub, Zero(r.pending_pub) ? 0 : 32) &&
+                        put.BindInt(8, r.pending_until) && put.StepDone(why);
+        put.Reset();
+        return ok;
+    }
+
+    static bool Read(const online::SqliteStatement& s, int first, Record* out) {
+        const std::vector<uint8_t> pub = s.ColumnBlob(first + 1), pending = s.ColumnBlob(first + 5);
+        if (pub.size() != 32 || (!pending.empty() && pending.size() != 32)) return false;
+        Record r;
+        r.display = s.ColumnText(first);
+        std::memcpy(r.pub, pub.data(), 32);
+        r.created = s.ColumnInt(first + 2);
+        r.last_seen = s.ColumnInt(first + 3);
+        r.recovery_hash = s.ColumnText(first + 4);
+        if (!pending.empty()) std::memcpy(r.pending_pub, pending.data(), 32);
+        r.pending_until = s.ColumnInt(first + 6);
+        *out = std::move(r);
+        return true;
+    }
+
+    // One number; `at` is the statement's only parameter, when it has one.
+    bool Count(const char* sql, const int64_t* at, int64_t* out, std::string* why) {
+        online::SqliteStatement s;
+        bool row = false;
+        if (!db.Prepare(s, sql, why) || (at && !s.BindInt(1, *at)) || !s.Step(&row, why) || !row) return false;
+        *out = s.ColumnInt(0);
+        return true;
+    }
+};
+
+namespace {
+
+constexpr const char* kSchema =
+    "CREATE TABLE meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) WITHOUT ROWID;"
+    "INSERT INTO meta(key, value) VALUES ('schema_version', '1');"
+    "CREATE TABLE nicks (norm TEXT PRIMARY KEY NOT NULL, display TEXT NOT NULL, pub BLOB NOT NULL,"
+    " created INTEGER NOT NULL, last_seen INTEGER NOT NULL, recovery_hash TEXT NOT NULL,"
+    " pending_pub BLOB NOT NULL, pending_until INTEGER NOT NULL) WITHOUT ROWID;"
+    "CREATE INDEX nicks_created ON nicks(created);"
+    "CREATE INDEX nicks_pending ON nicks(pending_until) WHERE pending_until > 0;";
+
+// False = the database could not be read. A key it does not have gives "".
+bool GetMeta(online::SqliteDb& db, const char* key, std::string* out, std::string* why) {
+    online::SqliteStatement s;
+    bool row = false;
+    out->clear();
+    if (!db.Prepare(s, "SELECT value FROM meta WHERE key = ?;", why) || !s.BindText(1, key) || !s.Step(&row, why))
+        return false;
+    if (row) *out = s.ColumnText(0);
+    return true;
+}
+
+void RemoveSidecars(const std::filesystem::path& path) {
+    std::error_code ec;
+    for (const char* suffix : {"-journal", "-wal", "-shm"}) std::filesystem::remove(path.string() + suffix, ec);
+}
+
+template <typename R>
+bool Same(const R& a, const R& b) {
+    return a.display == b.display && std::memcmp(a.pub, b.pub, 32) == 0 && a.created == b.created &&
+           a.last_seen == b.last_seen && a.recovery_hash == b.recovery_hash &&
+           std::memcmp(a.pending_pub, b.pending_pub, 32) == 0 && a.pending_until == b.pending_until;
 }
 
 }  // namespace
@@ -301,130 +391,232 @@ bool Registry::Open(const RegistryConfig& config, std::string* error) {
     keys_ = KeyPairFromSeed(seed);
     crypto_wipe(seed, sizeof(seed));
 
-    db_.clear();
     global_cap_logged_window_ = 0;
-    const std::filesystem::path path = config_.dir + kDbFile;
+    if (OpenStore(error)) return true;
+    store_.reset();
+    nick_count_ = 0;
+    return false;
+}
+
+Registry::Registry() = default;
+Registry::~Registry() = default;
+
+bool Registry::ReadLegacy(std::map<std::string, Record>* records, std::map<std::string, std::string>* meta,
+                          std::string* error) const {
+    const std::filesystem::path path = config_.dir + kLegacyFile;
     const std::filesystem::path backup = path.string() + ".bak";
     std::error_code ec;
     const bool primary_exists = std::filesystem::exists(path, ec);
     if (ec) {
-        if (error) *error = "cannot inspect " + path.string();
+        *error = "cannot inspect " + path.string();
         return false;
     }
     const bool backup_exists = std::filesystem::exists(backup, ec);
     if (ec) {
-        if (error) *error = "cannot inspect " + backup.string();
+        *error = "cannot inspect " + backup.string();
         return false;
     }
     // A fresh installation has neither file; it starts with an empty registry.
     if (!primary_exists && !backup_exists) return true;
 
-    auto refuse = [&](const std::string& why) {
-        db_.clear();
-        if (error) *error = why;
-        return false;
-    };
-    auto restore = [&](const std::string& bytes, std::map<std::string, Record>&& records) {
-        // Restore the good copy without rotating the damaged primary over the backup.
-        if (!larecomp::online::DurableWrite(path, bytes, false, false)) {
-            return refuse("cannot restore " + path.string() + " from " + backup.string());
-        }
-        online::WriteLogf("identity: restored %s from %s\n", path.string().c_str(), backup.string().c_str());
-        db_ = std::move(records);
-        return true;
-    };
-    auto move_damaged_aside = [&]() {
-        std::filesystem::path damaged = path;
-        damaged += ".damaged-" + std::to_string(NowUnix());
-        std::error_code exists_ec;
-        if (std::filesystem::exists(damaged, exists_ec)) {
-            for (int i = 1; i < 1000; ++i) {
-                std::filesystem::path candidate = damaged;
-                candidate += "-" + std::to_string(i);
-                std::error_code candidate_ec;
-                if (!std::filesystem::exists(candidate, candidate_ec) && !candidate_ec) {
-                    damaged = candidate;
-                    break;
-                }
-            }
-        }
-        std::error_code rename_ec;
-        std::filesystem::rename(path, damaged, rename_ec);
-        if (rename_ec) {
-            if (error) {
-                *error = "cannot move damaged " + path.string() + " to " + damaged.string() + ": " +
-                         rename_ec.message();
-            }
+    std::string bytes, why = path.string() + " is missing";
+    if (primary_exists) {
+        std::string primary_why;
+        const DbRead state = ReadDbFile(path, &bytes, records, &primary_why);
+        if (state == DbRead::kReadError) {
+            *error = "cannot read " + path.string() + " (" + primary_why + "); refusing to start";
             return false;
         }
-        online::WriteLogf("identity: moved damaged %s to %s\n", path.string().c_str(), damaged.string().c_str());
-        return true;
-    };
-
-    if (primary_exists) {
-        std::string primary_bytes, primary_why;
-        std::map<std::string, Record> records;
-        const DbRead primary_state = ReadDbFile(path, &primary_bytes, &records, &primary_why);
-        if (primary_state == DbRead::kOk) {
-            db_ = std::move(records);
+        (*meta)["legacy_size"] = std::to_string(bytes.size());
+        (*meta)["legacy_sha256"] = online::Sha256Hex(bytes.data(), bytes.size());
+        if (state == DbRead::kOk) {
+            online::WriteLogf("identity: importing %zu nick(s) from %s\n", records->size(), path.string().c_str());
             return true;
         }
-        if (primary_state == DbRead::kReadError) {
-            return refuse("cannot read " + path.string() + " (" + primary_why + "); refusing to start");
-        }
+        why = path.string() + " is damaged (" + primary_why + ")";
         if (!backup_exists) {
-            return refuse(path.string() + " is damaged (" + primary_why + ") and " + backup.string() +
-                          " does not exist; refusing to start");
+            *error = why + " and " + backup.string() + " does not exist; refusing to start";
+            return false;
         }
-        std::string backup_bytes, backup_why;
-        std::map<std::string, Record> backup_records;
-        if (ReadDbFile(backup, &backup_bytes, &backup_records, &backup_why) != DbRead::kOk) {
-            return refuse(path.string() + " is damaged (" + primary_why + ") and " + backup.string() +
-                          " cannot be used (" + backup_why + "); refusing to start");
-        }
-        if (!move_damaged_aside()) return false;
-        return restore(backup_bytes, std::move(backup_records));
     }
+    // Damaged or missing with a backup beside it: the complete copy, rather than part of the
+    // nicks or none.
+    std::string backup_why;
+    if (ReadDbFile(backup, &bytes, records, &backup_why) != DbRead::kOk) {
+        *error = why + " and " + backup.string() + " cannot be used (" + backup_why + "); refusing to start";
+        return false;
+    }
+    online::WriteLogf("identity: importing %zu nick(s) from %s (%s)\n", records->size(), backup.string().c_str(),
+                      why.c_str());
+    return true;
+}
 
-    // Primary is missing but a backup exists: restore from it rather than start empty.
-    std::string backup_bytes, backup_why;
-    std::map<std::string, Record> backup_records;
-    if (ReadDbFile(backup, &backup_bytes, &backup_records, &backup_why) != DbRead::kOk) {
-        return refuse(path.string() + " is missing and " + backup.string() + " cannot be used (" +
-                      backup_why + "); refusing to start");
+bool Registry::LegacyUnchanged(std::string* error) const {
+    const std::filesystem::path path = config_.dir + kLegacyFile;
+    std::error_code ec;
+    const bool exists = std::filesystem::exists(path, ec);
+    if (ec) {
+        *error = "cannot inspect " + path.string();
+        return false;
     }
-    return restore(backup_bytes, std::move(backup_records));
+    if (!exists) return true;
+    std::string size, hash, detail;
+    if (!GetMeta(store_->db, "legacy_size", &size, &detail) || !GetMeta(store_->db, "legacy_sha256", &hash, &detail)) {
+        *error = "cannot read " + config_.dir + kDbFile + ": " + detail;
+        return false;
+    }
+    const uint64_t actual = std::filesystem::file_size(path, ec);
+    if (!ec && std::to_string(actual) == size) {
+        std::ifstream in(path, std::ios::binary);
+        const std::string bytes{std::istreambuf_iterator<char>(in), {}};
+        if (in && online::Sha256Hex(bytes.data(), bytes.size()) == hash) return true;
+    }
+    *error = path.string() + " is not the file " + kDbFile + " was made from, so an older server may have registered "
+             "nicks in it. Move " + kDbFile + " (with its -wal and -shm files) aside to import the text file again, "
+             "or move " + kLegacyFile + " aside to keep the database; refusing to start";
+    return false;
+}
+
+bool Registry::CreateStoreFile(const std::filesystem::path& path, const std::map<std::string, Record>& records,
+                               const std::map<std::string, std::string>& meta, std::string* error) {
+    // Built beside its place and moved there whole: a start cut short leaves no half import.
+    const std::filesystem::path temp = path.string() + ".tmp";
+    std::error_code ec;
+    std::filesystem::remove(temp, ec);
+    RemoveSidecars(temp);
+    std::string detail;
+    const bool ok = [&] {
+        Store s;
+        if (!s.db.Open(temp, false, &detail) || !s.db.Exec(kSchema, &detail) || !s.Prepare(&detail) ||
+            !s.db.Begin(&detail))
+            return false;
+        for (const auto& [key, value] : meta) {
+            online::SqliteStatement put;
+            if (!s.db.Prepare(put, "INSERT INTO meta(key, value) VALUES (?, ?);", &detail) || !put.BindText(1, key) ||
+                !put.BindText(2, value) || !put.StepDone(&detail))
+                return false;
+        }
+        for (const auto& [norm, r] : records)
+            if (!s.Write(norm, r, &detail)) return false;
+        if (!s.db.Commit(&detail)) return false;
+        // Read back and compared before anything depends on it.
+        online::SqliteStatement all;
+        if (!s.db.Prepare(all, "SELECT norm, " NICK_COLUMNS " FROM nicks ORDER BY norm;", &detail)) return false;
+        auto want = records.begin();
+        for (bool row = false;; ++want) {
+            if (!all.Step(&row, &detail)) return false;
+            if (!row) break;
+            Record got;
+            if (want == records.end() || all.ColumnText(0) != want->first || !Store::Read(all, 1, &got) ||
+                !Same(got, want->second)) {
+                detail = "a nick did not read back as it was written";
+                return false;
+            }
+        }
+        if (want != records.end()) detail = "nicks are missing after the import";
+        return want == records.end();
+    }();
+    if (ok) {
+        RemoveSidecars(temp);
+        RemoveSidecars(path);
+        if (online::durable_detail::Replace(temp, path)) {
+            if (online::durable_detail::SyncDirectory(path)) return true;
+            std::filesystem::remove(path, ec);
+        }
+        detail = "cannot move it into place";
+    }
+    RemoveSidecars(temp);
+    std::filesystem::remove(temp, ec);
+    *error = "cannot create " + path.string() + ": " + detail;
+    return false;
+}
+
+bool Registry::OpenStore(std::string* error) {
+    std::string detail;
+    if (!error) error = &detail;
+    store_.reset();
+    nick_count_ = 0;
+    const std::filesystem::path path = config_.dir + kDbFile;
+    std::error_code ec;
+    const bool exists = std::filesystem::exists(path, ec);
+    if (ec) {
+        *error = "cannot inspect " + path.string();
+        return false;
+    }
+    if (!exists) {
+        std::map<std::string, Record> records;
+        std::map<std::string, std::string> meta;
+        if (!ReadLegacy(&records, &meta, error) || !CreateStoreFile(path, records, meta, error)) return false;
+    }
+    store_ = std::make_unique<Store>();
+    std::string why, version;
+    // The quick check: a nick is its table row, and the indexes only serve the panel's counts.
+    if (!store_->db.Open(path, true, &why, true) || !GetMeta(store_->db, "schema_version", &version, &why)) {
+        *error = "cannot open " + path.string() + ": " + why + "; refusing to start";
+        return false;
+    }
+    if (version != "1") {
+        *error = path.string() + " has version \"" + version + "\", which this server does not know; refusing to start";
+        return false;
+    }
+    int64_t count = 0;
+    if (!store_->Prepare(&why) || !store_->Count("SELECT COUNT(*) FROM nicks;", nullptr, &count, &why)) {
+        *error = "cannot read " + path.string() + ": " + why + "; refusing to start";
+        return false;
+    }
+    if (!LegacyUnchanged(error)) return false;
+    nick_count_ = static_cast<size_t>(count);
+    return true;
+}
+
+Registry::Found Registry::Find(const std::string& norm, Record* out) const {
+    if (!store_) return Found::kError;
+    online::SqliteStatement& s = store_->find;
+    std::string why;
+    bool row = false;
+    s.Reset();
+    if (!s.BindText(1, norm) || !s.Step(&row, &why)) {
+        s.Reset();
+        online::WriteLogf("identity: cannot read %s: %s\n", kDbFile, why.c_str());
+        return Found::kError;
+    }
+    const bool good = !row || Store::Read(s, 0, out);
+    s.Reset();  // an open read would keep the write-ahead log from being folded in
+    if (!good) {
+        online::WriteLogf("identity: the row of a nick in %s is damaged\n", kDbFile);
+        return Found::kError;
+    }
+    return row ? Found::kYes : Found::kNo;
+}
+
+bool Registry::Put(const std::string& norm, const Record& r, bool is_new) {
+    std::string why = "it is not open";
+    if (store_ && store_->db.Begin(&why)) {
+        if (!store_->Write(norm, r, &why)) {
+            store_->db.Rollback();
+        } else if (store_->db.Commit(&why)) {
+            if (is_new) ++nick_count_;
+            return true;
+        }
+    }
+    online::WriteLogf("identity: cannot save to %s: %s\n", kDbFile, why.c_str());
+    return false;
 }
 
 size_t Registry::size() const {
     std::lock_guard<std::mutex> lk(mtx_);
-    return db_.size();
+    return nick_count_;
 }
 
 bool Registry::SaveNow() const {
     std::lock_guard<std::mutex> lk(mtx_);
-    return Save();
-}
-
-bool Registry::Save() const {
-    const std::string path = config_.dir + kDbFile;
-    std::ostringstream out;
-    out << kDbHeader << "\n";
-    for (const auto& [norm, r] : db_) {
-        out << norm << '\t' << r.display << '\t' << ToHex(r.pub, 32) << '\t' << r.created << '\t'
-            << r.last_seen << '\t' << r.recovery_hash << '\t'
-            << (Zero(r.pending_pub) ? std::string() : ToHex(r.pending_pub, 32)) << '\t'
-            << r.pending_until << "\n";
-    }
-    const std::string text = out.str();
-    if (static_cast<uint64_t>(text.size()) > kMaxDbFileBytes) {
-        online::WriteLogf("identity: cannot save %s (database would exceed %llu bytes)\n", path.c_str(),
-                    static_cast<unsigned long long>(kMaxDbFileBytes));
+    std::string why = "it is not open", warning;
+    if (!store_ || !store_->db.Flush(&why, &warning)) {
+        online::WriteLogf("identity: cannot save to %s: %s\n", kDbFile, why.c_str());
         return false;
     }
-    if (larecomp::online::DurableWrite(path, text)) return true;
-    online::WriteLogf("identity: cannot save %s\n", path.c_str());
-    return false;
+    if (!warning.empty()) online::WriteLogf("identity: %s: %s\n", kDbFile, warning.c_str());
+    return true;
 }
 
 bool Registry::RateLimited(std::unordered_map<std::string, std::pair<int64_t, int>>& table,
@@ -509,9 +701,11 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
     uint8_t pub[32];
     if (std::string err = Authenticate(f, "claim", "", now, nick, pub); !err.empty()) return err;
     const std::string norm = NormalizeNick(nick);
-    auto it = db_.find(norm);
+    Record r;
+    const Found found = Find(norm, &r);
+    if (found == Found::kError) return Reply({{"status", "storage_error"}});
 
-    if (it == db_.end() || (Expired(it->second, now) && std::memcmp(it->second.pub, pub, 32) != 0)) {
+    if (found == Found::kNo || (Expired(r, now) && std::memcmp(r.pub, pub, 32) != 0)) {
         // Squatting guard: few new nicks per caller IP per day.
         if (RateLimitReached(register_ip_rate_, peer_ip, 86400, config_.registrations_per_ip_per_day, now))
             return Reply({{"status", "rate_limited"}});
@@ -522,48 +716,39 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
             if (global_cap_logged_window_ != window) {
                 global_cap_logged_window_ = window;
                 online::WriteLogf("identity: global new-nick cap (%d per day) reached; refusing new nicks until the window resets\n",
-                            config_.registrations_per_day);
+                                  config_.registrations_per_day);
             }
             return Reply({{"status", "rate_limited"}});
         }
-        if (it != db_.end())
+        if (found == Found::kYes)
             online::WriteLogf("identity: \"%s\" expired (unused %lld days), now \"%s\"\n",
-                        it->second.display.c_str(),
-                        static_cast<long long>((now - it->second.last_seen) / 86400), nick.c_str());
-        Record r;
+                              r.display.c_str(),
+                              static_cast<long long>((now - r.last_seen) / 86400), nick.c_str());
+        r = Record{};
         r.display = nick;
         std::memcpy(r.pub, pub, 32);
         r.created = now;
         r.last_seen = now;
         const std::string code = NewRecoveryCode();
         r.recovery_hash = RecoveryHash(norm, code);
-        const bool had_record = it != db_.end();
-        const Record old = had_record ? it->second : Record{};
-        db_[norm] = r;
-        if (!Save()) {
-            if (had_record) db_[norm] = old;
-            else db_.erase(norm);
-            return Reply({{"status", "storage_error"}});
-        }
+        if (!Put(norm, r, found == Found::kNo)) return Reply({{"status", "storage_error"}});
         CountRate(register_ip_rate_, peer_ip, 86400, now);
         CountRate(register_day_rate_, "all", 86400, now);
         online::WriteLogf("identity: registered \"%s\" key %s\n", nick.c_str(), Fingerprint(pub).c_str());
         return Reply({{"status", "ok"}, {"ticket", IssueTicket(r, now)}, {"recovery", code}});
     }
 
-    Record& r = it->second;
     if (std::memcmp(r.pub, pub, 32) == 0) {
         // Nothing but last_seen would change, and the stored one is recent: the
-        // claim is answered without rewriting the database.
+        // claim is answered without writing to the database.
         if (r.display == nick && now - r.last_seen < config_.last_seen_save_gap_sec) {
             std::string reply = Reply({{"status", "ok"}, {"ticket", IssueTicket(r, now)}});
             if (r.pending_until) reply += Reply({{"transfer_pending_until", std::to_string(r.pending_until)}});
             return reply;
         }
-        const Record old = r;
         r.last_seen = now;
         r.display = nick;  // the owner may change case or spacing
-        if (!Save()) { r = old; return Reply({{"status", "storage_error"}}); }
+        if (!Put(norm, r, false)) return Reply({{"status", "storage_error"}});
         std::string reply = Reply({{"status", "ok"}, {"ticket", IssueTicket(r, now)}});
         if (r.pending_until) reply += Reply({{"transfer_pending_until", std::to_string(r.pending_until)}});
         return reply;
@@ -574,8 +759,7 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
             return Reply({{"status", "pending"}, {"until", std::to_string(r.pending_until)}});
         // The hold ran out and the owner never cancelled: the nick moves.
         online::WriteLogf("identity: \"%s\" moved to key %s (recovery code, hold over)\n", nick.c_str(),
-                    Fingerprint(pub).c_str());
-        const Record old = r;
+                          Fingerprint(pub).c_str());
         std::memcpy(r.pub, pub, 32);
         std::memset(r.pending_pub, 0, 32);
         r.pending_until = 0;
@@ -583,7 +767,7 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
         r.last_seen = now;
         const std::string code = NewRecoveryCode();
         r.recovery_hash = RecoveryHash(norm, code);
-        if (!Save()) { r = old; return Reply({{"status", "storage_error"}}); }
+        if (!Put(norm, r, false)) return Reply({{"status", "storage_error"}});
         return Reply({{"status", "ok"}, {"ticket", IssueTicket(r, now)}, {"recovery", code},
                       {"transferred", "1"}});
     }
@@ -602,21 +786,21 @@ std::string Registry::Recover(const std::map<std::string, std::string>& f, int64
     if (RateLimited(recover_ip_rate_, peer_ip, 3600, config_.recover_per_ip_per_hour, now) ||
         RateLimited(recover_nick_rate_, norm, 3600, config_.recover_per_nick_per_hour, now))
         return Reply({{"status", "rate_limited"}});
-    auto it = db_.find(norm);
-    if (it == db_.end()) return Reply({{"status", "unknown_nick"}});
-    Record& r = it->second;
+    Record r;
+    const Found found = Find(norm, &r);
+    if (found == Found::kError) return Reply({{"status", "storage_error"}});
+    if (found == Found::kNo) return Reply({{"status", "unknown_nick"}});
     if (std::memcmp(r.pub, pub, 32) == 0) return Reply({{"status", "already_yours"}});
     if (r.recovery_hash != RecoveryHash(norm, code)) {
         online::WriteLogf("identity: wrong recovery code for \"%s\" from %s\n", r.display.c_str(),
-                    larecomp::online::LogAddress(peer_ip, config_.log_full_addresses).c_str());
+                          larecomp::online::LogAddress(peer_ip, config_.log_full_addresses).c_str());
         return Reply({{"status", "bad_code"}});
     }
-    const Record old = r;
     std::memcpy(r.pending_pub, pub, 32);
     r.pending_until = now + config_.transfer_hold_sec;
-    if (!Save()) { r = old; return Reply({{"status", "storage_error"}}); }
+    if (!Put(norm, r, false)) return Reply({{"status", "storage_error"}});
     online::WriteLogf("identity: transfer of \"%s\" to key %s pending until %lld\n", r.display.c_str(),
-                Fingerprint(pub).c_str(), static_cast<long long>(r.pending_until));
+                      Fingerprint(pub).c_str(), static_cast<long long>(r.pending_until));
     return Reply({{"status", "pending"}, {"until", std::to_string(r.pending_until)}});
 }
 
@@ -624,19 +808,19 @@ std::string Registry::Cancel(const std::map<std::string, std::string>& f, int64_
     std::string nick;
     uint8_t pub[32];
     if (std::string err = Authenticate(f, "cancel", "", now, nick, pub); !err.empty()) return err;
-    auto it = db_.find(NormalizeNick(nick));
-    if (it == db_.end() || std::memcmp(it->second.pub, pub, 32) != 0)
-        return Reply({{"status", "not_owner"}});
-    Record& r = it->second;
+    const std::string norm = NormalizeNick(nick);
+    Record r;
+    const Found found = Find(norm, &r);
+    if (found == Found::kError) return Reply({{"status", "storage_error"}});
+    if (found == Found::kNo || std::memcmp(r.pub, pub, 32) != 0) return Reply({{"status", "not_owner"}});
     if (!r.pending_until) return Reply({{"status", "nothing_pending"}});
     // Whoever asked had the code, so it is no secret any more: a new one.
-    const Record old = r;
     std::memset(r.pending_pub, 0, 32);
     r.pending_until = 0;
     r.last_seen = now;
     const std::string code = NewRecoveryCode();
-    r.recovery_hash = RecoveryHash(it->first, code);
-    if (!Save()) { r = old; return Reply({{"status", "storage_error"}}); }
+    r.recovery_hash = RecoveryHash(norm, code);
+    if (!Put(norm, r, false)) return Reply({{"status", "storage_error"}});
     online::WriteLogf("identity: owner of \"%s\" cancelled a transfer\n", r.display.c_str());
     return Reply({{"status", "ok"}, {"recovery", code}});
 }
@@ -645,7 +829,7 @@ Registry::Stats Registry::GetStats() const {
     std::lock_guard<std::mutex> lk(mtx_);
     const int64_t now = NowUnix();
     Stats s;
-    s.nicks = db_.size();
+    s.nicks = nick_count_;
     s.day_cap = config_.registrations_per_day;
     s.ip_cap = config_.registrations_per_ip_per_day;
     s.tracked_ips = register_ip_rate_.size();
@@ -662,12 +846,19 @@ Registry::Stats Registry::GetStats() const {
         const int64_t today = now - now % 86400;
         per_day_.assign(14, {0, 0});
         for (int i = 0; i < 14; ++i) per_day_[i].first = today - int64_t(13 - i) * 86400;
-        for (const auto& kv : db_) {
-            const int64_t c = kv.second.created;
-            if (c >= per_day_[0].first && c < today + 86400) ++per_day_[size_t((c - per_day_[0].first) / 86400)].second;
-        }
         pending_cache_ = 0;
-        for (const auto& kv : db_) pending_cache_ += kv.second.pending_until > now ? 1 : 0;
+        if (store_) {
+            online::SqliteStatement days;
+            bool row = false;
+            if (store_->db.Prepare(days, "SELECT (created - ?1) / 86400, COUNT(*) FROM nicks"
+                                         " WHERE created >= ?1 AND created < ?1 + 14 * 86400 GROUP BY 1;") &&
+                days.BindInt(1, per_day_[0].first))
+                while (days.Step(&row) && row) per_day_[size_t(days.ColumnInt(0))].second = int(days.ColumnInt(1));
+            int64_t pending = 0;
+            if (store_->Count("SELECT COUNT(*) FROM nicks WHERE pending_until > 0 AND pending_until > ?;", &now,
+                              &pending, nullptr))
+                pending_cache_ = size_t(pending);
+        }
     }
     s.created_per_day = per_day_;
     s.pending_transfers = pending_cache_;
@@ -678,9 +869,8 @@ Registry::NickInfo Registry::Lookup(const std::string& nick) const {
     NickInfo out;
     if (!ValidNick(nick)) return out;
     std::lock_guard<std::mutex> lk(mtx_);
-    const auto it = db_.find(NormalizeNick(nick));
-    if (it == db_.end()) return out;
-    const Record& r = it->second;
+    Record r;
+    if (Find(NormalizeNick(nick), &r) != Found::kYes) return out;
     out.found = true;
     out.display = r.display;
     out.fingerprint = Fingerprint(r.pub);

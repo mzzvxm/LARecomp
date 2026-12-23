@@ -674,14 +674,8 @@ int main() {
   const Reply claim = HttpCall(port, "POST", id::kMasterPath, ClaimRequest(player, "Driver"));
   Check(claim.status == 200 && claim.body.find("status=ok\n") != std::string::npos,
         "master accepts a claim through its loopback listener");
-  const fs::path db_path = data_dir / "identity_db.txt";
-  Check(fs::exists(db_path), "identity_db.txt is written under --data-dir");
-  {
-    std::ifstream in(db_path, std::ios::binary);
-    std::string contents((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    Check(contents.rfind("# larecomp nick registry v1\n", 0) == 0,
-          "the registry database starts with its version header");
-  }
+  Check(fs::exists(data_dir / "identity.sqlite3") && !fs::exists(data_dir / "identity_db.txt"),
+        "identity.sqlite3 is written under --data-dir, and no text file beside it");
   const Reply status_after_claim = HttpCall(port, "GET", "/status");
   Check(status_after_claim.body.find("\"nicks\":1") != std::string::npos,
         "/status reports the registered nick count");
@@ -742,8 +736,6 @@ int main() {
   } else {
     SkipSecondLoopback("--registrations-per-day=0 allows more than one new nick across addresses");
   }
-  fs::remove(db_path);
-  fs::remove(db_path.string() + ".bak");
 
   socket_t trickle = OpenTcp(port);
   Check(trickle != kBad &&
@@ -765,7 +757,8 @@ int main() {
   // /status refuses a non-loopback peer.
   const fs::path fake_dir = root / "fake-registry";
   fs::create_directories(fake_dir);
-  id::Registry fake_registry;
+  auto fake_one = std::make_unique<id::Registry>();
+  id::Registry& fake_registry = *fake_one;
   id::RegistryConfig fake_config;
   fake_config.dir = fake_dir.string() + "/";
   std::string error;
@@ -829,15 +822,15 @@ int main() {
         "master stops and saves within 5 s while an upload trickles");
   Check(trickle_closed, "the stop closes the partial upload socket");
   Check(!HttpCall(port, "GET", "/status").ok, "master stops listening after SIGTERM");
-  Check(fs::exists(db_path) && ReadAll(db_path).find("Driver\t") != std::string::npos,
-        "SIGTERM writes the registry back to disk");
+  Check(fs::exists(data_dir / "identity.sqlite3") && !fs::exists(data_dir / "identity.sqlite3-wal"),
+        "SIGTERM leaves the registry whole in one file");
   {
     id::Registry reopened;
     id::RegistryConfig reopen_config;
     reopen_config.dir = data_dir.string() + "/";
     const size_t expected_nicks = loopback2 ? 2 : 1;
     Check(reopened.Open(reopen_config, &error) && reopened.size() == expected_nicks &&
-              (!loopback2 || ReadAll(db_path).find("Third\t") != std::string::npos),
+              reopened.Lookup("Driver").found && (!loopback2 || reopened.Lookup("Third").found),
           "claim survives a master restart");
   }
 
@@ -1369,6 +1362,7 @@ int main() {
           "a bad announce allowlist address exits 2");
   }
 
+  fake_one.reset();  // Windows does not delete an open database
   fs::remove_all(root);
   state->finished = true;
   std::printf("master server: %d check(s), %d failure(s)\n", g_checks, g_failures);
