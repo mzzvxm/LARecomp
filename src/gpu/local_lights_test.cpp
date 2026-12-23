@@ -185,9 +185,9 @@ void LayoutChecks(const std::string& hlsli) {
   Check(lp::kHeaderBytes == 128 && lp::kLightsOffset == 128 && lp::kMaxPassLights == 32 && lp::kMaxPassLights == kMaxSurfaceLights, "the buffer: a 128 byte header, up to 32 lights");
   Check(lp::kShadowOffset == 128 + 64 * 32 && lp::kShadowBytes == 32 + 96 * 8 && lp::kLampOffset == lp::kShadowOffset + lp::kShadowBytes && lp::kLampBytes == 32 + 96 * 20 &&
             lp::kRtOffset == lp::kLampOffset + lp::kLampBytes && lp::kRtBytes == 64 && lp::kNeonBodyOffset == 4992 && lp::kNeonStencilOffset == 5248 &&
-            lp::kBufferBytes == lp::kNeonStencilOffset + sizeof(uint32_t) &&
+            lp::kLampGridOffset == 5264 && lp::kBufferBytes == lp::kLampGridOffset + sizeof(lp::GpuLampGrid) &&
             lp::kBufferAlloc == 5376 && lp::kBufferAlloc % 256 == 0,
-        "the upload buffer holds the light and shadow tables, four neon bodies and the stencil slot");
+        "the upload buffer holds the light and shadow tables, four neon bodies, the stencil slot and the lamp grid");
   const std::map<std::string, long long> d = Defines(hlsli);
   const auto want = [&](const char* name, long long value) {
     const auto it = d.find(name);
@@ -222,6 +222,7 @@ void LayoutChecks(const std::string& hlsli) {
   // Street lamp shadows: the street lamps' table after the headlights' (the shader's seams read these offsets), the flag and the debug word
   want("LP_OFF_DEBUG", offsetof(lp::PassHeader, debug));
   want("LP_NEON_STENCIL_OFFSET", lp::kNeonStencilOffset);
+  want("LP_GRID_OFFSET", lp::kLampGridOffset);
   want("LP_FLAG_LAMP_SHADOW", lp::kFlagLampShadow);
   want("LP_DEBUG_NONE", lp::kDebugNone);
   want("LP_DEBUG_VISIBILITY", lp::kDebugVisibility);
@@ -2336,7 +2337,7 @@ void SourceChecks(const std::string& src) {
   const size_t shafts = At(scene, "shafts_->OnResolve(record, summary, list, UpscalerRunning());");
   Check(ao != std::string::npos && pass != std::string::npos && shafts != std::string::npos && ao < pass && pass < shafts, "the pass runs after the AO's apply and before the sun shafts");
   Check(Has(scene, "gbuffer_published = gbuffer_->OnResolve(record, summary, list, scene_marker_seen_);"), "the Scene hands the pass the G-buffer's own answer for the resolve");
-  Check(Has(scene, "local_lights_->OnMainDraw(banks, draw.match.color);") && Has(scene, "local_lights_->OnPresent();"), "the draws' constants and the present reach the pass");
+  Check(Has(scene, "local_lights_->OnMainDraw(banks, draw.match.color,") && Has(scene, "local_lights_->OnPresent();"), "the draws' constants and the present reach the pass");
   Check(Has(scene_h, "void SetLocalLights(LocalLights* local_lights)") && Has(renderer, "scene_.SetLocalLights(&local_lights_);") && Has(renderer, "local_lights_.Initialize(device_, frames_, heap_, passes_, edram_, pass_timing_);") &&
             Count(renderer, "local_lights_.Shutdown();") == 2,
         "the renderer makes, hands over and shuts down the pass (both shutdown paths)");
@@ -2367,8 +2368,8 @@ void SourceChecks(const std::string& src) {
         "the quad's pixels are read at the guest's sample, as the pixel's own depth is (one reader: LpStoredDepth, which the contact term uses too)");
   const size_t one_light_at = At(ps, "float4 LpOneLight(");
   const size_t lit_at = At(ps, "float3 add = NgFinite3(LpLightAt(l, g, world, normal, albedo, lit, mat));");
-  const size_t shadow_at = At(ps, "return LpShadowed(l, g, flags, p, world, normal, add);");
-  Check(one_light_at != std::string::npos && lit_at != std::string::npos && shadow_at != std::string::npos && one_light_at < lit_at && lit_at < shadow_at && Has(ps, "float4 LpShadowed(LlLight l, LpGlobals g, uint flags, int2 p, float3 world, float3 normal, float3 add) {") &&
+  const size_t shadow_at = At(ps, "return LpShadowed(l, g, flags, p, world, normal, add, albedo * saturate(lit));");
+  Check(one_light_at != std::string::npos && lit_at != std::string::npos && shadow_at != std::string::npos && one_light_at < lit_at && lit_at < shadow_at && Has(ps, "float4 LpShadowed(LlLight l, LpGlobals g, uint flags, int2 p, float3 world, float3 normal, float3 add, float3 lit_albedo) {") &&
             Has(ps, "add *= LslLightLit("),
         "the lookup (LpShadowed) runs after the term is known (a pixel the light does not reach takes no tap)");
   Check(Has(cpp, "in.shadow = &frame.shadow;") && Has(cpp, "ll::ShadowTableNeeded(selection, in.shadow)"), "the pass hands the frame's shadow to the buffer");
@@ -2670,7 +2671,7 @@ void ContactChecks(const std::string& src) {
   const size_t one_at = At(ps, "float4 LpOneLight(uint index, LpGlobals g, uint flags, int2 p, bool contact, float3 world, float3 normal, float3 albedo, float lit, LpMaterial mat) {");
   const size_t lit_at = At(ps, "float3 add = NgFinite3(LpLightAt(l, g, world, normal, albedo, lit, mat));");
   const size_t contact_at = At(ps, "if (LpTakesContact(l, contact)) {");
-  const size_t shadow_at = At(ps, "return LpShadowed(l, g, flags, p, world, normal, add);");
+  const size_t shadow_at = At(ps, "return LpShadowed(l, g, flags, p, world, normal, add, albedo * saturate(lit));");
   const size_t capped_at = At(ps, "float4 LpCappedLights(");
   Check(Has(ps, "add *= LpContactVisibility(g, world, normal, l.pos);") && one_at < lit_at && lit_at < contact_at && contact_at < shadow_at && shadow_at < capped_at,
         "the contact term runs inside the light's turn, after the law's term is known (a pixel the light does not light takes no read) and before the shadow's lookup");
@@ -2684,7 +2685,7 @@ void ContactChecks(const std::string& src) {
     const size_t donors = At(ps, "const uint donors = LpContactDonors(strength[0], strength[1], strength[2], strength[3], count);");
     const size_t march = At(ps, "visibility[m] = LpContactVisibility(g, world, normal, l[m].pos);");
     const size_t copy = At(ps, "visibility[k] = visibility[(donors >> (4u * k)) & 3u];");
-    const size_t shadow_in_tube = At(ps, "const float4 shadowed = LpShadowed(l[j], g, flags, p, world, normal, one);");
+    const size_t shadow_in_tube = At(ps, "const float4 shadowed = LpShadowed(l[j], g, flags, p, world, normal, one, albedo * saturate(lit));");
     Check(capped_at != std::string::npos && terms != std::string::npos && donors != std::string::npos && march != std::string::npos && copy != std::string::npos && shadow_in_tube != std::string::npos &&
               capped_at < terms && terms < donors && donors < march && march < copy && copy < shadow_in_tube && Has(ps, "if (((donors >> (4u * m)) & 7u) == (m | 4u)) {") && Has(ps, "LpTakesContact(l[i], true)"),
           "LpCappedLights: every term first, then the donors, the marches of the lights that are their own donor, the copies, and the shadow after the visibility");
