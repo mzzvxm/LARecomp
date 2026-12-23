@@ -22,6 +22,8 @@ constexpr const char* kKeyFile = "identity_master.key";
 constexpr const char* kDbFile = "identity_db.txt";
 constexpr const char* kDbHeader = "# larecomp nick registry v1";
 constexpr uint64_t kMaxDbFileBytes = 64ull * 1024 * 1024;
+// Addresses followed at once by the daily limit: a day of launch, some 100 MB at most.
+constexpr size_t kMaxDailyAddresses = 1'000'000;
 
 std::string Field(const std::map<std::string, std::string>& f, const char* k) {
     auto it = f.find(k);
@@ -78,7 +80,12 @@ using RateTable = std::unordered_map<std::string, std::pair<int64_t, int>>;
 
 bool RateLimitReached(RateTable& table, const std::string& key, int64_t window_sec, int max,
                       int64_t now) {
-    if (table.size() > 65536) table.clear();
+    if (table.size() > kMaxDailyAddresses) {
+        std::erase_if(table, [&](const auto& kv) {
+            return now < kv.second.first || now - kv.second.first >= window_sec;
+        });
+        if (table.size() > kMaxDailyAddresses) table.clear();
+    }
     const auto it = table.find(key);
     if (it == table.end() || it->second.second == 0 || now < it->second.first ||
         now - it->second.first >= window_sec)
