@@ -57,6 +57,8 @@
 
 #include <plume_render_interface.h>
 
+#include "background_build.h"
+
 #include "edram.h"
 #include "frame.h"
 #include "gi_apply_rules.h"
@@ -199,6 +201,9 @@ class GiApply {
   std::unique_ptr<plume::RenderPipelineLayout> layout_;
   std::array<std::unique_ptr<plume::RenderShader>, 6> shaders_;
   std::vector<PipelineEntry> pipelines_;
+  // The one pipeline being made on the worker: what was asked for, and what the worker made.
+  BackgroundBuild build_;
+  PipelineEntry building_;
   bool layout_failed_ = false;
   bool pipelines_failed_ = false;
   std::array<Slot, kFramesInFlight> slots_;
