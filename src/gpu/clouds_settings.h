@@ -74,6 +74,19 @@ struct SettingsSnapshot {
 
   DebugView debug_view = DebugView::kOff;
 
+  // Physically Based Sky (ported from RealityFX RDR1 rdr1_pbrsky.hlsli)
+  bool pbr_sky_enable = true;
+  float pbr_sky_strength = 0.80f;
+  float pbr_sky_palette = 0.45f;
+  float pbr_sky_turbidity = 1.00f;
+  float pbr_sky_rayleigh = 1.25f;
+  float pbr_sky_ozone = 2.00f;
+  float pbr_sky_multiscatter = 1.00f;
+  float pbr_sky_sun_glow = 0.85f;
+  float pbr_sky_hdr_limit = 1.00f;
+  int32_t pbr_sky_steps = 12;
+  int32_t pbr_sky_debug = 0;  // 0=Off, 1=Physical colours, 2=Stock gradient, 3=Raw model
+
   // Per-weather fine-tuning presets (0=Clear, 1=Fair, 2=Cloudy, 3=Rainy, 4=Stormy, 5=Overcast)
   WeatherPresetSnapshot presets[6]{};
 };

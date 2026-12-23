@@ -102,6 +102,30 @@ class CloudSettingsOwner final : public rex::SettingOwner {
   REX_SETTING(std::string, mcla_gpu_clouds_debug_view, "off",
               "Diagnostic view for volumetric clouds: off, march, hist, transmittance, pano. Live.");
 
+  // Physically Based Sky (ported from RealityFX RDR1 rdr1_pbrsky.hlsli)
+  REX_SETTING(bool, mcla_gpu_pbr_sky, true,
+              "Physically Based Sky: replaces MCLA's flat sky gradient with Hillaire 2020 Rayleigh, aerosol (Mie) and ozone scattering calibrated to MCLA's timecycle. Live.");
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_strength, 0.80,
+              "PBR Sky blend strength between stock gradient (0.0) and physical sky (1.0). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_palette, 0.45,
+              "PBR Sky timecycle colour match (1.0 = exact MCLA zenith/horizon tint, 0.0 = pure physical colours at MCLA brightness). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_turbidity, 1.00,
+              "PBR Sky aerosol/haze density (0.0 to 10.0). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_rayleigh, 1.25,
+              "PBR Sky air density / Rayleigh scattering (0.0 to 4.0). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_ozone, 2.00,
+              "PBR Sky ozone absorption for deep twilight blues (0.0 to 4.0). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_multiscatter, 1.00,
+              "PBR Sky multiple scattering horizon lift (0.0 to 4.0). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_sun_glow, 0.85,
+              "PBR Sky aerosol Mie forward-scattering tightness (0.0 to 0.95). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_hdr_limit, 1.00,
+              "PBR Sky pre-exposure HDR shoulder limit (1.0 to 16.0). Live.");
+  REX_SETTING(rex::i32, mcla_gpu_pbr_sky_steps, 12,
+              "PBR Sky atmospheric integration steps (4 to 48). Live.");
+  REX_SETTING(rex::i32, mcla_gpu_pbr_sky_debug, 0,
+              "PBR Sky debug view: 0=Off, 1=Physical colours, 2=Stock gradient, 3=Raw model. Live.");
+
   // Per-weather presets initialized to exact RealityFX RDR1 defaults
   DEFINE_WEATHER_SETTINGS(clear,    "Clear",    0.0,   0.0,  950.0,  750.0,  8.6, 0.30,  0.15,  500.0, 1200.0, 10.0, 85.0, 0.55, 1.15, 3.0)
   DEFINE_WEATHER_SETTINGS(fair,     "Fair",     0.30,  0.25, 650.0,  700.0, 10.0, 0.0,   0.0,  1800.0, 1300.0,  3.0, 85.0, 0.55, 1.00, 3.0)
@@ -152,6 +176,18 @@ SettingsSnapshot ReadSettings() {
   s.march_steps = (raw_steps <= 0) ? 0 : std::clamp(raw_steps, 16, 96);
 
   s.debug_view = ParseDebugView(o.mcla_gpu_clouds_debug_view.Get());
+
+  s.pbr_sky_enable = o.mcla_gpu_pbr_sky.Get();
+  s.pbr_sky_strength = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_strength.Get()), 0.0f, 1.0f);
+  s.pbr_sky_palette = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_palette.Get()), 0.0f, 1.0f);
+  s.pbr_sky_turbidity = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_turbidity.Get()), 0.0f, 10.0f);
+  s.pbr_sky_rayleigh = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_rayleigh.Get()), 0.0f, 4.0f);
+  s.pbr_sky_ozone = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_ozone.Get()), 0.0f, 4.0f);
+  s.pbr_sky_multiscatter = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_multiscatter.Get()), 0.0f, 4.0f);
+  s.pbr_sky_sun_glow = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_sun_glow.Get()), 0.0f, 0.95f);
+  s.pbr_sky_hdr_limit = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_hdr_limit.Get()), 1.0f, 16.0f);
+  s.pbr_sky_steps = std::clamp(static_cast<int32_t>(o.mcla_gpu_pbr_sky_steps.Get()), 4, 48);
+  s.pbr_sky_debug = std::clamp(static_cast<int32_t>(o.mcla_gpu_pbr_sky_debug.Get()), 0, 3);
 
 #define READ_WEATHER_SETTINGS(idx, tag) \
   do { \
