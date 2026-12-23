@@ -1741,6 +1741,10 @@ class GPUSettings final : public rex::SettingOwner {
     "and the sun gives shafts): 1 the sky image the rays march over, 2 the blurred image, 3 the "
     "added light alone. 0: off. Live.", rex::kDebugOnly, rex::Range{0, 3});
 
+  REX_SETTING(std::string, mcla_gpu_clouds, "off", "Volumetric clouds: 3D clouds over the game's sky that follow its weather and light. low marches them at a quarter of the render size and leaves them out of the car reflections, balanced at half, high at full. Costs GPU time, more at each step. Live.", rex::Allowed("off", "low", "balanced", "high"));
+
+  REX_SETTING(bool, mcla_gpu_pbr_sky, false, "Physically based sky: tints the game's sky gradient by how air and haze scatter sunlight, kept close to the game's own colors for the hour. Costs some GPU time. Live.");
+
   REX_SETTING(std::string, mcla_gpu_volumetrics, "auto", "Volumetric light: beams of light under the street lamps and the cars' headlights, a haze that light shows in, and the sun's "
     "shafts between trees and buildings (through the game's own shadow cascades). It is a camera aligned volume lit by compute passes "
     "and added to the scene once, so it costs the same whatever is on screen: medium, high or ultra grow the volume and the number of "
@@ -2595,6 +2599,8 @@ constinit inline auto& mcla_gpu_sun_shafts_steps = g_gpu.mcla_gpu_sun_shafts_ste
 constinit inline auto& mcla_gpu_sun_shafts_threshold = g_gpu.mcla_gpu_sun_shafts_threshold;
 constinit inline auto& mcla_gpu_sun_shafts_view = g_gpu.mcla_gpu_sun_shafts_view;
 constinit inline auto& mcla_gpu_sync_builds = g_gpu.mcla_gpu_sync_builds;
+constinit inline auto& mcla_gpu_clouds = g_gpu.mcla_gpu_clouds;
+constinit inline auto& mcla_gpu_pbr_sky = g_gpu.mcla_gpu_pbr_sky;
 constinit inline auto& mcla_gpu_volumetrics = g_gpu.mcla_gpu_volumetrics;
 constinit inline auto& mcla_gpu_vol_census = g_gpu.mcla_gpu_vol_census;
 constinit inline auto& mcla_gpu_vol_keep_cones = g_gpu.mcla_gpu_vol_keep_cones;

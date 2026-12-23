@@ -4415,6 +4415,26 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_clouds": {
+  "type": "std::string",
+  "default": "\"off\"",
+  "category": "MCLA/GPU/Clouds",
+  "help": "\"Volumetric clouds: 3D clouds over the game's sky that follow its weather and light. low marches them at a quarter of the render size and leaves them out of the car reflections, balanced at half, high at full. Costs GPU time, more at each step. Live.\"",
+  "traits": [
+   "rex::Allowed(\"off\", \"low\", \"balanced\", \"high\")"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_pbr_sky": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU/Clouds/PBR Sky",
+  "help": "\"Physically based sky: tints the game's sky gradient by how air and haze scatter sunlight, kept close to the game's own colors for the hour. Costs some GPU time. Live.\"",
+  "traits": [],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_volumetrics": {
   "type": "std::string",
   "default": "\"auto\"",
