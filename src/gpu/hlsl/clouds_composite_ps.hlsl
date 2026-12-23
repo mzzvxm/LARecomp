@@ -42,11 +42,9 @@ static const float kCloudSkyEps  = 1.0e-5f;
 float3 ApplyCloudExposure(float3 pre_exp_rgb) {
   float3 out_rgb = max(pre_exp_rgb, 0.0f) * max(g_push.lens.z, 0.001f);
   const float lum = dot(out_rgb, float3(0.2126f, 0.7152f, 0.0722f));
-  // Soft MCLA HDR highlight shoulder (starts at 0.48, approaches 0.82) so sunlit cloud tops
-  // preserve 3D billow shading instead of clipping MCLA's tonemapper into solid white blobs.
-  if (lum > 0.48f) {
-    const float over = lum - 0.48f;
-    const float knee = 0.48f + (over * 0.34f) / (over + 0.34f);
+  if (lum > 0.95f) {
+    const float over = lum - 0.95f;
+    const float knee = 0.95f + (over * 0.35f) / (over + 0.35f);
     out_rgb *= knee / lum;
   }
   return out_rgb * max(g_push.lens.w, 0.001f);
