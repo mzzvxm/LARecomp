@@ -7,6 +7,7 @@
 #include <rex/hid/input_system.h>
 #include <rex/kernel/title_runtime.h>
 #include <cmath>
+#include <chrono>
 #include <cstdint>
 #include <string>
 #if defined(_WIN32)
@@ -23,8 +24,11 @@
 #include "hooks.h"
 #include "hooks_internal.h"
 #include "mc_engine/camera/camera_orbit_core.h"
+#include "mc_engine/camera/final_camera.h"
 #include "mc_engine/camera/menu_camera.h"
 #include "mc_engine/input/mouse_look.h"
+#include "mc_engine/input/mouse_look_core.h"
+#include "mc_engine/core/logging.h"
 #include "larecomp_guest.h"
 #include "../sdk_access.h"
 
@@ -452,6 +456,75 @@ void MCLACameraTransitionComplete(PPCRegister& r3) {
     s_cam_trans_last_t = 0.0f;
     s_unwrapped_delta = 0.0f;
     s_prev_raw_delta = 0.0f;
+}
+// Photo mode's camera turns with the mouse's drag. sub_822B0660 is the player camera's update; in photo mode it reads the sticks one axis at a
+// time through sub_822A4BB8 (right stick: inputs 67 minus 66 across, 64 minus 65 up and down), takes the dead zone off and adds value x rate x
+// frame time to the camera's angles, then applies its limits and what it found the camera touching. For the frame's share of a held button's
+// drag it is handed the value that makes the dragged angle (mouselook::PhotoStickValue), so all of that stays the game's. A held button gives
+// no stick meanwhile (mouselook::TakeDragTurn), and a frame without drag reads the pad as before. A big turn runs the update more than once, a
+// step each (mouselook::SplitPhotoTurn); the steps after the first turn only, so the zoom, the pan and the pad's sticks count once a frame.
+REX_EXTERN(__imp__rex_sub_822B0660);
+REX_EXTERN(__imp__rex_sub_822A4BB8);
+namespace {
+struct PhotoDrag {
+    bool on = false;
+    bool turn_only = false;    // a step after the frame's first
+    float x = 0.0f, y = 0.0f;  // the values for this frame's axes, 0: the pad's own
+};
+thread_local PhotoDrag g_photo_drag;
+}  // namespace
+
+extern "C" REX_FUNC(rex_sub_822B0660) {
+    constexpr uint32_t kFrameTime = 0x827D7558;   // the dt sub_822B0660 multiplies by
+    constexpr float kYawRate = 2.0f, kPitchRate = 1.25f;  // its own, radians a second at full stick
+    constexpr float kPhotoFov = 25.0f;            // the photo camera's vertical field of view before any zoom, degrees
+    const PhotoDrag outer = g_photo_drag;
+    g_photo_drag = {};
+    larecomp::mouselook::PhotoSteps steps;
+    float dt = 0.0f;
+    if (PhotoSnapShotInFront(base)) {
+        using Clock = std::chrono::steady_clock;
+        static Clock::time_point last{};  // the camera tick's thread
+        const Clock::time_point now = Clock::now();
+        const float host_dt = std::chrono::duration<float>(now - last).count();
+        last = now;
+        float dx = 0.0f, dy = 0.0f;
+        larecomp::mouselook::TakeDragTurn(host_dt, dx, dy);
+        dt = ReadGuestF32(base, kFrameTime);
+        mc::final_camera::Pose pose;
+        double age = 0.0;
+        const float fov = mc::final_camera::Latest(&pose, &age) ? pose.fov_degrees : kPhotoFov;
+        const float per_count = float(larecomp::settings::cam_freelook_sens.Get()) * larecomp::mouselook::DragZoomScale(fov, kPhotoFov);
+        g_photo_drag.on = true;
+        steps = larecomp::mouselook::SplitPhotoTurn(dx * per_count, -dy * per_count);  // the mouse pushed away raises the camera
+        g_photo_drag.x = larecomp::mouselook::PhotoStickValue(steps.yaw, kYawRate, dt);
+        g_photo_drag.y = larecomp::mouselook::PhotoStickValue(steps.pitch, kPitchRate, dt);
+        if ((dx != 0.0f || dy != 0.0f) && larecomp::settings::mouse_look_log.Get())
+            MC_INFO("[photo-drag] counts=({:.2f}, {:.2f}) per_count={:.6f} fov={:.2f} dt={:.4f} steps={} values=({:.3f}, {:.3f})", dx, dy,
+                    per_count, fov, dt, steps.count, g_photo_drag.x, g_photo_drag.y);
+    }
+    const uint64_t camera = ctx.r3.u64;
+    for (int step = 0; step < steps.count; ++step) {
+        g_photo_drag.turn_only = step != 0;
+        ctx.r3.u64 = camera;
+        __imp__rex_sub_822B0660(ctx, base);
+    }
+    g_photo_drag = outer;
+}
+
+extern "C" REX_FUNC(rex_sub_822A4BB8) {
+    const uint32_t input = ctx.r4.u32;
+    __imp__rex_sub_822A4BB8(ctx, base);
+    if (!g_photo_drag.on) return;
+    const bool turns = input >= 64 && input <= 67;
+    const float drag = !turns ? 0.0f : input >= 66 ? g_photo_drag.x : g_photo_drag.y;
+    if (g_photo_drag.turn_only && drag == 0.0f && input >= 64 && input <= 73) ctx.f1.f64 = 0.0;
+    if (!turns) return;
+    const bool across = input >= 66;
+    const float value = across ? g_photo_drag.x : g_photo_drag.y;
+    if (value == 0.0f) return;
+    const bool positive = input == 67 || input == 64;
+    ctx.f1.f64 = (value > 0.0f) == positive ? std::fabs(value) : 0.0f;
 }
 #else // REXGLUE_HAS_XEO3_TARGET
 // XEO3 stubs: empty implementations so the linker resolves codegen calls.
