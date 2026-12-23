@@ -10697,6 +10697,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "online_site": {
+  "type": "std::string",
+  "default": "\"https://larecomp.com\"",
+  "category": "MCLA/Multiplayer",
+  "help": "\"The website that registers your name: https://name, or http://localhost:port for a site on this PC.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "rmr_diag": {
   "type": "bool",
   "default": "false",

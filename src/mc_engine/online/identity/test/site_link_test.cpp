@@ -1,0 +1,155 @@
+// The request for a website code (site_link_core.h, site_link.cpp), with a made-up player and master. No game, no SDK.
+//   larecomp_site_link_test              the checks that need no website (exit 0 = passed)
+//   larecomp_site_link_test pubkey       the made-up master's public key, for SITE_MASTER_PUBKEY of a test website
+//   larecomp_site_link_test <address>    asks that website for a code, as the game does (exit 0 = got one)
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <string>
+#include <thread>
+
+#include "settings/larecomp_settings.h"
+
+#include "mc_engine/online/identity/identity_client.h"
+#include "mc_engine/online/identity/identity_store.h"
+#include "mc_engine/online/identity/site_link.h"
+#include "mc_engine/online/identity/site_link_core.h"
+
+namespace {
+
+namespace id = larecomp::identity;
+
+int g_failures = 0;
+bool g_verified = true;
+
+void Check(bool ok, const std::string& what) {
+    if (ok) return;
+    ++g_failures;
+    std::printf("FAIL: %s\n", what.c_str());
+}
+
+id::KeyPair MadeUpKeys(uint8_t fill) {
+    uint8_t seed[32];
+    std::memset(seed, fill, sizeof(seed));
+    id::KeyPair k;
+    crypto_eddsa_key_pair(k.secret, k.pub, seed);
+    return k;
+}
+const id::KeyPair& Player() {
+    static const id::KeyPair k = MadeUpKeys(0x11);
+    return k;
+}
+const id::KeyPair& Master() {
+    static const id::KeyPair k = MadeUpKeys(0x22);
+    return k;
+}
+
+id::Ticket MadeUpTicket() {
+    const std::string nick = "Test Racer";
+    id::Ticket t{};
+    t.body.version = id::kTicketVersion;
+    t.body.nick_len = uint8_t(nick.size());
+    std::memcpy(t.body.nick, nick.data(), nick.size());
+    std::memcpy(t.body.pubkey, Player().pub, 32);
+    t.body.expires = uint64_t(id::NowUnix() + 3600);
+    id::Sign(t.sig, Master(), id::TicketMessage(t.body));
+    return t;
+}
+
+id::SiteLink Wait() {
+    for (int i = 0; i < 300 && id::GetSiteLink().working; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    return id::GetSiteLink();
+}
+
+void TestAddress() {
+    id::SiteAddress a;
+    Check(id::ParseSite("https://larecomp.com", a) && a.secure && a.host == "larecomp.com" && a.port == 443 &&
+              a.authority == "larecomp.com", "the website");
+    Check(id::ParseSite("http://localhost:8090", a) && !a.secure && a.host == "localhost" && a.port == 8090 &&
+              a.authority == "localhost:8090", "a website on this PC");
+    for (const char* bad : {"", "larecomp.com", "http://larecomp.com", "http://larecomp.com:80", "https://", "https://a/b", "https://a:1",
+                            "https://user@a", "http://localhost", "http://localhost:0", "http://localhost:99999", "http://localhost:80/x",
+                            "http://localhost.evil.com:80", "file://x", "https://a b"})
+        Check(!id::ParseSite(bad, a), std::string("refused: ") + bad);
+}
+
+void TestBody() {
+    id::SiteAddress site;
+    id::ParseSite("https://larecomp.com", site);
+    std::map<std::string, std::string> f;
+    id::ParseFields(id::SiteLinkBody(site, Player(), MadeUpTicket(), 1234567890, "0123456789abcdef"), f);
+    Check(f["op"] == "link" && f["nick"] == "Test Racer" && f["time"] == "1234567890" && f["salt"] == "0123456789abcdef", "the fields");
+    Check(f["ticket"].size() == 244 && f["sig"].size() == 128 && f["pubkey"].size() == 64, "the sizes of the hex fields");
+    uint8_t sig[64];
+    for (size_t i = 0; i < 64; ++i) sig[i] = uint8_t(std::stoi(f["sig"].substr(i * 2, 2), nullptr, 16));
+    const std::string tail = "|link|Test Racer|" + f["pubkey"] + "|1234567890|0123456789abcdef|" + f["ticket"];
+    Check(id::CheckSignature(sig, Player().pub, "LRID-site-v1|larecomp.com" + tail), "the signature is over the documented text");
+    Check(!id::CheckSignature(sig, Player().pub, "LRID-site-v1|other.com" + tail), "and is worth nothing on another site");
+}
+
+void TestAnswer() {
+    const auto read = [](long http, const char* body) { return id::ReadSiteLinkAnswer(http, body); };
+    const auto good = read(200, "status=ok\nserver_time=1\ncode=AB12-CD34\nexpires_in=600\n");
+    Check(good.code == "AB12-CD34" && good.seconds == 600 && good.problem.empty(), "a good answer");
+    for (const char* body : {"", "status=ok\n", "status=ok\ncode=AB12CD34\nexpires_in=600\n", "status=ok\ncode=ab12-cd34\nexpires_in=600\n",
+                             "status=ok\ncode=AB12-CD34\n", "status=ok\ncode=AB12-CD34\nexpires_in=999999\n", "status=bad_signature\n",
+                             "<html>hello</html>"}) {
+        const auto a = read(200, body);
+        Check(a.code.empty() && !a.problem.empty(), std::string("no code, and a reason, for: ") + body);
+    }
+    for (long http : {0L, 302L, 400L, 404L, 429L, 500L}) {
+        const auto a = read(http, "status=ok\ncode=AB12-CD34\nexpires_in=600\n");
+        Check(a.code.empty() && !a.problem.empty(), "no code with HTTP " + std::to_string(http));
+    }
+}
+
+void TestRequests() {
+    larecomp::cvar::SetFlagByName("online_site", "http://localhost:1");
+    id::RequestSiteCode();
+    id::SiteLink link = Wait();
+    Check(link.code.empty() && link.problem.find("did not answer") != std::string::npos, "nobody there: " + link.problem);
+    g_verified = false;
+    id::RequestSiteCode();
+    link = Wait();
+    Check(link.code.empty() && link.problem.find("not verified") != std::string::npos, "a name not verified: " + link.problem);
+    g_verified = true;
+    larecomp::cvar::SetFlagByName("online_site", "ftp://x");
+    id::RequestSiteCode();
+    link = Wait();
+    Check(link.code.empty() && link.problem.find("not valid") != std::string::npos, "an address that is not one: " + link.problem);
+    Check(id::SiteName().empty() && id::SiteCodePage().empty(), "and it has no name to show");
+}
+
+}  // namespace
+
+// The player's identity, as site_link.cpp asks for it.
+namespace larecomp::identity {
+bool KeyStored() { return true; }
+bool RestartNeeded() { return false; }
+KeyPair Keys() { return Player(); }
+bool VerifiedTicket(Ticket& out) {
+    out = MadeUpTicket();
+    return g_verified;
+}
+}  // namespace larecomp::identity
+
+int main(int argc, char** argv) {
+    if (argc == 2 && std::strcmp(argv[1], "pubkey") == 0) {
+        std::printf("%s\n", id::ToHex(Master().pub, 32).c_str());
+        return 0;
+    }
+    if (argc == 2) {
+        larecomp::cvar::SetFlagByName("online_site", argv[1]);
+        id::RequestSiteCode();
+        const id::SiteLink link = Wait();
+        std::printf("code=%s seconds=%d problem=%s\n", link.code.c_str(), link.seconds_left, link.problem.c_str());
+        return link.code.empty() ? 1 : 0;
+    }
+    TestAddress();
+    TestBody();
+    TestAnswer();
+    TestRequests();
+    if (g_failures == 0) std::printf("site_link_test: all checks passed\n");
+    return g_failures == 0 ? 0 : 1;
+}

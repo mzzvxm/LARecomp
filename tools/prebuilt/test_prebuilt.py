@@ -617,7 +617,9 @@ class Fixture(unittest.TestCase):
                        b'@.manifest_path = private unnamed_addr constant [15 x i8] c"/mods/manifest\\00"\n'
                        b'@.file_prefix = private unnamed_addr constant [12 x i8] c"/mods/file/\\00"\n'
                        b'@.rmr_path = private unnamed_addr constant [8 x i8] c"/rmr/v1\\00"\n'
-                       b'@.lb_path = private unnamed_addr constant [7 x i8] c"/lb/v1\\00"\n',
+                       b'@.lb_path = private unnamed_addr constant [7 x i8] c"/lb/v1\\00"\n'
+                       b'@.code_path = private unnamed_addr constant [18 x i8] c"/api/game/v1/code\\00"\n'
+                       b'@.names_path = private unnamed_addr constant [15 x i8] c"/account/names\\00"\n',
                 stderr=b'')
 
         with patch('checks.subprocess.run', side_effect=fake_run):
