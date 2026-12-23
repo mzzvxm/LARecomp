@@ -632,7 +632,7 @@
   "type": "std::string",
   "default": "\"off\"",
   "category": "MCLA/GPU",
-  "help": "\"Ray traces shadows from nearby headlights, neon and street lamps in the deferred light pass. Live.\"",
+  "help": "\"Ray traces shadows from nearby neon and street lamps in the deferred light pass. Live.\"",
   "traits": [
    "rex::Allowed(\"auto\", \"off\", \"on\")"
   ],
