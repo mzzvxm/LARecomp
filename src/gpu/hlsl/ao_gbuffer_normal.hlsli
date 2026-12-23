@@ -39,6 +39,21 @@ bool AoGbAgrees(float3 gb_normal, float3 depth_normal, float agree_cos) {
   return dot(gb_normal, depth_normal) >= agree_cos;
 }
 
+// A CHARACTER (the G-buffer's skin class) has a smooth shading normal over a coarse mesh: at a bent joint the depth's normal, which is the mesh's facet, parts from it by more than
+// the angle above over a small area, and the hard cut leaves that area with the facet's outline and its own light. There the two are blended instead: the plane's weight rises from 0 at
+// `agree_cos - kAoGbSkinBelow` to 1 over the next kAoGbSkinBlend of the cosine.
+static const float kAoGbSkinBelow = 0.35f;
+static const float kAoGbSkinBlend = 0.2f;
+
+// The plane's share of the normal for the cosine between the two (0: the depth's alone, 1: the plane's alone). Only a character has a share in between. A NaN gives 0.
+float AoGbPlaneWeight(float cosine, float agree_cos, bool skin) {
+  if (!skin) {
+    return cosine >= agree_cos ? 1.0f : 0.0f;
+  }
+  const float share = (cosine - (agree_cos - kAoGbSkinBelow)) * (1.0f / kAoGbSkinBlend);
+  return share > 0.0f ? saturate(share) : 0.0f;
+}
+
 // The view-space normal a pixel takes from the G-buffer: xyz the unit normal facing the camera, w 1; w 0 (and xyz 0) where the pixel takes the depth's: the texel holds no data, or
 // holds a normal that faces away (kAoGbRejectFacing). `rt1` is what a load of RT1 returns, `pc` the pixel's view position (the camera is at the origin). AoGbChooseNormal then keeps it
 // only where AoGbAgrees says it is the depth's surface.
@@ -67,17 +82,25 @@ bool AoGbOnBorder(int x, int y, int width, int height) {
 
 // THE NORMAL OF ONE PIXEL: the whole of the normal pass's choice (ao_normal_ps.hlsl calls this and nothing else; ao_gbuffer.h ChooseViewNormal is its twin). `sky`: the sky and what
 // the linearisation could not place, which nothing reads a normal of: (0, 0, -1). Else the plane's normal (AoGbViewNormal of `rt1`) where the texel holds one that faces the camera
-// and, except on the image's edge (`border`), is the depth's surface's (AoGbAgrees with `agree_cos`), and `depth_normal` everywhere else.
-float3 AoGbChooseNormal(bool sky, bool border, float2 rt1, float3 pc, float3 row_x, float3 row_y, float3 row_z, float3 depth_normal, float agree_cos) {
+// and, except on the image's edge (`border`), is the depth's surface's (AoGbAgrees with `agree_cos`), and `depth_normal` everywhere else; on a character (`skin`) a blend of the two
+// where they part (AoGbPlaneWeight).
+float3 AoGbChooseNormal(bool sky, bool border, float2 rt1, float3 pc, float3 row_x, float3 row_y, float3 row_z, float3 depth_normal, float agree_cos, bool skin) {
   if (sky) {
     return float3(0.0f, 0.0f, -1.0f);
   }
   const float4 picked = AoGbViewNormal(rt1, pc, row_x, row_y, row_z);
   const float3 plane_normal = float3(picked.x, picked.y, picked.z);
-  if (picked.w > 0.5f && (border || AoGbAgrees(plane_normal, depth_normal, agree_cos))) {
+  if (picked.w <= 0.5f) {
+    return depth_normal;
+  }
+  const float share = border ? 1.0f : AoGbPlaneWeight(dot(plane_normal, depth_normal), agree_cos, skin);
+  if (share >= 1.0f) {
     return plane_normal;
   }
-  return depth_normal;
+  if (!(share > 0.0f)) {
+    return depth_normal;
+  }
+  return normalize(depth_normal + (plane_normal - depth_normal) * share);
 }
 
 // THE DEPTH'S LOW BITS. The depth pass (ao_depth_ps) keeps the vehicle mark in the lowest bit of each level 0 depth (ao_common.hlsli AoIsVehicle). At half size (AoLow) a pixel

@@ -50,6 +50,19 @@ float2 LoadRt1(int2 p) {
 #endif
 }
 
+// Whether the pixel is a character's, from the material plane (slots.w: its slot + 1, or 0 where the frame has none).
+bool LoadSkin(int2 p) {
+  if (g_push.slots.w == 0u) {
+    return false;
+  }
+#if AO_NORMAL_MS
+  const float2 material = g_textures_ms[BindlessTextureMSIndex(g_push.slots.w - 1u)].Load(p, g_push.slots.y).xy;
+#else
+  const float2 material = g_textures[BindlessTexture2DIndex(g_push.slots.w - 1u)].Load(int3(p, 0)).xy;
+#endif
+  return GbRt3Class(material) == GB_CLASS_SKIN;
+}
+
 float4 main(float4 position : SV_Position) : SV_Target {
   const int2 pixel = int2(position.xy);
   const float2 size = g_push.sizes.xy;
@@ -61,6 +74,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   float3 pc = float3(0.0f, 0.0f, 1.0f);
   float2 rt1 = float2(0.0f, 0.0f);
   float3 depth_normal = float3(0.0f, 0.0f, -1.0f);
+  bool skin = false;
   if (!sky) {
     pc = AoViewPos(float2(pixel) + 0.5f, size, tc);
     // The texel of RT1 that belongs to this pixel: its own, or at half size the block's sample the depth is of.
@@ -73,9 +87,10 @@ float4 main(float4 position : SV_Position) : SV_Target {
     }
     source = min(source, int2(g_push.sizes.zw) - 1);
     rt1 = LoadRt1(source);
+    skin = LoadSkin(source);
     depth_normal = AoNormalFromImage(depth_slot, pixel, isize, tc, pc);
   }
   // The choice itself is ao_gbuffer_normal.hlsli's (the host test runs the same text): lens.z is the agreement cosine.
-  const float3 normal = AoGbChooseNormal(sky, AoGbOnBorder(pixel.x, pixel.y, isize.x, isize.y), rt1, pc, g_push.lin.xyz, g_push.shape.xyz, g_push.light.xyz, depth_normal, g_push.lens.z);
+  const float3 normal = AoGbChooseNormal(sky, AoGbOnBorder(pixel.x, pixel.y, isize.x, isize.y), rt1, pc, g_push.lin.xyz, g_push.shape.xyz, g_push.light.xyz, depth_normal, g_push.lens.z, skin);
   return float4(GbOctEncode(normal), 0.0f, 0.0f);
 }

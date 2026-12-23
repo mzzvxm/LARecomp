@@ -623,9 +623,9 @@ hlsl_shim::float3 H3(gb::Vec3 v) { return hlsl_shim::float3(v.x, v.y, v.z); }
 gb::Vec3 G3(hlsl_shim::float3 v) { return {v.x, v.y, v.z}; }
 
 // What the shader text gives a pixel: the .hlsli's function itself, compiled as C++.
-gb::Vec3 ShaderChoice(bool sky, bool border, gb::Vec2 rt1, gb::Vec3 pc, const ag::Rows& rows, gb::Vec3 depth_normal, float cosine) {
+gb::Vec3 ShaderChoice(bool sky, bool border, gb::Vec2 rt1, gb::Vec3 pc, const ag::Rows& rows, gb::Vec3 depth_normal, float cosine, bool skin = false) {
   return G3(hlsl_shim::AoGbChooseNormal(sky, border, hlsl_shim::float2(rt1.x, rt1.y), H3(pc), hlsl_shim::float3(rows.x[0], rows.x[1], rows.x[2]),
-                                        hlsl_shim::float3(rows.y[0], rows.y[1], rows.y[2]), hlsl_shim::float3(rows.z[0], rows.z[1], rows.z[2]), H3(depth_normal), cosine));
+                                        hlsl_shim::float3(rows.y[0], rows.y[1], rows.y[2]), hlsl_shim::float3(rows.z[0], rows.z[1], rows.z[2]), H3(depth_normal), cosine, skin));
 }
 
 void ChooseChecks() {
@@ -669,6 +669,31 @@ void ChooseChecks() {
             !hlsl_shim::AoGbOnBorder(1, 1, 100, 50) && !hlsl_shim::AoGbOnBorder(98, 48, 100, 50),
         "ao_gbuffer_normal.hlsli AoGbOnBorder: the outer ring of the image only");
 
+  // a character: the plane's share rises over the cosine in place of the cut (AoGbPlaneWeight)
+  Check(hlsl_shim::kAoGbSkinBelow == ag::kSkinBelow && hlsl_shim::kAoGbSkinBlend == ag::kSkinBlend, "the .hlsli's skin band is the header's");
+  const auto from_depth_angle = [&](float share_cosine) {
+    // a plane normal at the given cosine from the depth's normal `up`
+    const float s = std::sqrt(std::max(0.0f, 1.0f - share_cosine * share_cosine));
+    return gb::Rt1Load(gb::Rt1Pack({s, 0.0f, -share_cosine}));
+  };
+  const gb::Vec3 pc_axis{0.0f, 0.0f, 6.0f};
+  const float low = cosine - ag::kSkinBelow, high = low + ag::kSkinBlend;
+  const auto skin_at = [&](float c) { return ShaderChoice(false, false, from_depth_angle(c), pc_axis, rows, up, cosine, true); };
+  const auto other_at = [&](float c) { return ShaderChoice(false, false, from_depth_angle(c), pc_axis, rows, up, cosine, false); };
+  const auto cos_up = [&](gb::Vec3 n) { return gb::Dot(n, up); };
+  Check(std::fabs(cos_up(skin_at(high + 0.02f)) - (high + 0.02f)) < 0.001f, "skin above the band takes the plane's normal");
+  Check(std::fabs(cos_up(skin_at(low - 0.02f)) - 1.0f) < 0.001f, "skin below the band takes the depth's");
+  const float middle = cos_up(skin_at(low + 0.5f * ag::kSkinBlend));
+  Check(middle > low + 0.5f * ag::kSkinBlend + 0.02f && middle < 0.999f, Num("skin inside the band is between the two (cosine to the depth's %.3f)", middle));
+  Check(std::fabs(cos_up(other_at(high)) - 1.0f) < 0.001f, "the same pixel that is not skin keeps the depth's, as before");
+  float last = 1.0f, biggest = 0.0f;
+  for (float c = high + 0.01f; c > low - 0.01f; c -= 0.001f) {
+    const float now = cos_up(skin_at(c));
+    biggest = std::max(biggest, std::fabs(now - last) * (c < high ? 1.0f : 0.0f));
+    last = now;
+  }
+  Check(biggest < 0.02f, Num("skin: no step anywhere in the band (largest change of the cosine a 0.001 step: %.4f)", biggest));
+
   // random: the shader's text against the twin, with and without sky and edge, at random cosines and with texels of every kind
   Lcg rng;
   int compared = 0, different = 0, sky_wrong = 0, kept = 0, refused = 0;
@@ -684,11 +709,11 @@ void ChooseChecks() {
     if (rng.Next() < 0.5f) {
       from_depth = gb::Normalize(ag::ToView(w, random_rows) + rng.Direction() * rng.Range(0.0f, 0.8f));
     }
-    const bool sky = rng.Next() < 0.1f, border = rng.Next() < 0.1f;
+    const bool sky = rng.Next() < 0.1f, border = rng.Next() < 0.1f, skin = rng.Next() < 0.3f;
     const float c = i % 3 == 0 ? ag::kAgreeCos : rng.Range(-1.0f, 1.0f);
     bool from_plane = false;
-    const gb::Vec3 twin = ag::ChooseViewNormal(load, position, random_rows, from_depth, &from_plane, sky, border, c);
-    const gb::Vec3 shader = ShaderChoice(sky, border, load, position, random_rows, from_depth, c);
+    const gb::Vec3 twin = ag::ChooseViewNormal(load, position, random_rows, from_depth, &from_plane, sky, border, c, skin);
+    const gb::Vec3 shader = ShaderChoice(sky, border, load, position, random_rows, from_depth, c, skin);
     ++compared;
     if (AngleDegrees(shader, twin) > 0.001) ++different;
     if (sky && AngleDegrees(shader, up) > 0.001) ++sky_wrong;
@@ -989,12 +1014,13 @@ void SourceChecks(const std::string& gpu) {
   // the whole of the choice is the .hlsli's function, which the host test runs; the pass calls it with the sky flag, the edge, the texel, the pixel's position, the camera's rows, the depth's normal and the push block's cosine,
   // and makes no part of the choice itself
   Check(Has(normal, "const bool sky = tc >= kAoSky * 0.5f;") &&
-            Has(normal, "AoGbChooseNormal(sky, AoGbOnBorder(pixel.x, pixel.y, isize.x, isize.y), rt1, pc, g_push.lin.xyz, g_push.shape.xyz, g_push.light.xyz, depth_normal, g_push.lens.z)") &&
+            Has(normal, "AoGbChooseNormal(sky, AoGbOnBorder(pixel.x, pixel.y, isize.x, isize.y), rt1, pc, g_push.lin.xyz, g_push.shape.xyz, g_push.light.xyz, depth_normal, g_push.lens.z, skin)") &&
             Has(normal, "rt1 = LoadRt1(source);") && Has(normal, "depth_normal = AoNormalFromImage(depth_slot, pixel, isize, tc, pc);"),
         "ao_normal_ps.hlsl: gives the choice to AoGbChooseNormal (the function the host test runs) with its sky flag, its edge, its texel, its depth normal and the push block's cosine");
   Check(Count(normal, "AoGbAgrees(") == 0 && Count(normal, "AoGbViewNormal(") == 0 && Count(normal, "return float4(GbOctEncode(float3(") == 0 && Count(normal, "normal = picked") == 0,
         "ao_normal_ps.hlsl: no part of the choice (the agreement, the plane's pick, the sky's normal) is made in the pass itself");
-  Check(Has(gb_normal_hlsli, "if (picked.w > 0.5f && (border || AoGbAgrees(plane_normal, depth_normal, agree_cos)))"), "ao_gbuffer_normal.hlsli: AoGbChooseNormal asks the agreement of every plane normal inside the image");
+  Check(Has(gb_normal_hlsli, "const float share = border ? 1.0f : AoGbPlaneWeight(dot(plane_normal, depth_normal), agree_cos, skin);"),
+        "ao_gbuffer_normal.hlsli: AoGbChooseNormal asks the agreement of every plane normal inside the image");
   Check(Has(screen_extract_h, "push.lens[2] = n.agree_cos;") && Has(cpp, "push.lens[2] = normals.agree_cos;") && Has(cpp, "out->agree_cos = float(std::clamp(larecomp::settings::mcla_gpu_ao_gbuffer_agree.Get(), -1.0, 1.0));"),
         "the cosine reaches the pass in lens.z from both recorders, from the diagnostic setting");
   Check(Has(cmake, "larecomp_gpu_host_shader(ao_normal_ps ps_6_0 DEFINES AO_NORMAL_MS=0)") && Has(cmake, "larecomp_gpu_host_shader(ao_normal_ms_ps ps_6_0 SOURCE ao_normal_ps DEFINES AO_NORMAL_MS=1)"),

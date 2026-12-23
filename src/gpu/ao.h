@@ -1110,6 +1110,7 @@ class AmbientOcclusion {
     bool occlusion = false;        // the occlusion's and the bounce light's passes read it (ao_gbuffer.h OcclusionNormals)
     bool pause_fx = false;         // a pause menu, photo mode or garage view
     uint32_t plane_slot = 0;       // RT1's bindless slot
+    uint32_t material_code = 0;    // the material plane's (RT3) bindless slot + 1, for a character's blend (AoGbPlaneWeight); 0: the frame has none
     uint32_t plane_samples = 1;    // its host sample count (above 1: Texture2DMS)
     uint32_t plane_sample0 = 0;    // the host sample that is the guest's sample 0
     uint32_t plane_size[2] = {};   // RT1's size (the depth target's, the picture's size or larger: the picture is its top left part)
