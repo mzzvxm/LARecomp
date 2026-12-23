@@ -56,6 +56,7 @@
 #include "../../../game_marker_core.h"
 #if defined(__APPLE__)
 #include "../../../game_marker_macos.h"
+#include "../server_alias.h"
 #endif
 
 #ifdef _WIN32
@@ -1197,6 +1198,28 @@ void TestRateWindows() {
     }
 }
 
+// The official server's name does not resolve: the nick proof still reaches its relay through the built-in number,
+// and signs the name.
+void TestByNumber(const fs::path& tmp) {
+    const fs::path root = tmp / "bynumber";
+    idtest::FakeMaster master;
+    Check(master.Start(root / "master", 3, 10), "by number: the nick master starts");
+    idtest::FakeRelay relay;
+    relay.Configure(master.public_key(), master.port(), true);
+    relay.SetName("nope.invalid");
+    relay.Start();
+    master.SetPeer("10.0.1.1");
+    larecomp::server_alias::SetPairForTests("nope.invalid", "127.0.0.1");
+    const std::string address = relay.Address();
+    const TestProfile p = MakeProfile(root / "pc", "Quill", 90);
+    std::vector<std::string> a = {"check", "--server", "nope.invalid" + address.substr(address.rfind(':')), "--claim"};
+    for (const auto& x : p.Closed()) a.push_back(x);
+    const Run r = Id(a);
+    CheckEq(r.doc.Str("status.state"), "verified", "by number: the proof reaches the relay and names the server");
+    CheckEq(r.doc.Str("server.relay"), relay.CanonicalName(), "by number: the name is signed, not the number");
+    larecomp::server_alias::SetPairForTests(larecomp::server_alias::kName, larecomp::server_alias::kBuiltInAddress);
+}
+
 void TestNetwork(const fs::path& tmp) {
     const fs::path root = tmp / "net";
     idtest::FakeMaster master;
@@ -1568,6 +1591,7 @@ int main(int argc, char** argv) {
     TestRename(tmp);
     TestRateWindows();
     TestNetwork(tmp);
+    TestByNumber(tmp);
 
     // Nothing printed holds a secret.
     for (const Doc& d : g_docs) {

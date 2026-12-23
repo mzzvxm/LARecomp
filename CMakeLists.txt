@@ -2855,7 +2855,8 @@ else()
     add_executable(larecomp_pause_tab_rows_test EXCLUDE_FROM_ALL src/mc_engine/menus/pause_tab_rows_test.cpp)
     add_executable(larecomp_system_link_rows_test EXCLUDE_FROM_ALL src/mc_engine/menus/system_link_rows_test.cpp)
     # The official server's name and number are one server, and its look-up makes nobody wait (server_alias.h).
-    add_executable(larecomp_server_alias_test EXCLUDE_FROM_ALL src/mc_engine/online/server_alias_test.cpp)
+    add_executable(larecomp_server_alias_test EXCLUDE_FROM_ALL src/mc_engine/online/server_alias_test.cpp
+        src/mc_engine/online/rate_my_ride/rmr_net.cpp)
     if(WIN32)
         target_link_libraries(larecomp_server_alias_test PRIVATE ws2_32)
     endif()
