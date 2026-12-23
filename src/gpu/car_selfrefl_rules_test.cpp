@@ -690,6 +690,29 @@ int main() {
           "a lone catch far along the ray is a faint hit (under 0.15; version 3 took over 0.3: the stray blob), the same part near the shaded point is not");
   }
 
+  // a cut of the camera drops the history for the frame; ordinary motion does not
+  {
+    tp::Camera history;
+    history.position[0] = 100.0;
+    history.position[1] = 5.0;
+    history.right[0] = 1.0;
+    history.up[1] = 1.0;
+    history.forward[2] = -1.0;
+    history.fov_y = 0.87;
+    tp::Mat4 now = Translation(100.0, 5.0, 0.0);
+    Check(!cr::CutFromHistory(now, history), "a still camera is no cut");
+    now.m[3][2] = -3.5;
+    Check(!cr::CutFromHistory(now, history), "a fast car's step is no cut");
+    now.m[3][2] = -40.0;
+    Check(cr::CutFromHistory(now, history), "a jump across the street is a cut");
+    tp::Mat4 back = Translation(100.0, 5.0, 0.0);
+    back.m[0][0] = -1.0;
+    back.m[2][2] = -1.0;
+    Check(cr::CutFromHistory(back, history), "looking back is a cut");
+    tp::Mat4 none;
+    Check(!cr::CutFromHistory(none, history), "constants that are no camera are no cut");
+  }
+
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
 }
