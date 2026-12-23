@@ -47,7 +47,6 @@
 #include "hooks/hooks_internal.h"
 #include "mc_engine/input/input_state.h"
 #include "mc_engine/input/camera_prompt_core.h"
-#include "mc_engine/input/camera_prompt_art.h"
 #include "mc_engine/input/input_state_core.h"
 #include "mc_engine/input/kbm_input.h"
 #include "mc_engine/input/key_bindings.h"
@@ -1593,9 +1592,6 @@ bool HaveBitmap(const uint8_t* b, const std::string& name) {
 // originals kept at the scan (never the live pixels). Empty when it cannot be made.
 larecomp::prompts::Bitmap SourceBitmap(const larecomp::prompts::Art& art, uint32_t width, uint32_t height) {
     using larecomp::prompts::ArtKind;
-    if (art.kind == ArtKind::File && art.id == "mouse_drag") return larecomp::prompts::CameraMouseArt(false);
-    if (art.kind == ArtKind::File && art.id == "mouse_wheel") return larecomp::prompts::CameraMouseArt(true);
-    if (art.kind == ArtKind::File && art.id == "camera_keys") return larecomp::prompts::CameraKeyClusterArt();
     if (art.kind == ArtKind::File && art.id.rfind("arrow_keys:", 0) == 0) {
         larecomp::prompts::Bitmap cluster = larecomp::prompts::MakeBitmap(width, height);
         std::vector<std::string> names;
@@ -2382,7 +2378,7 @@ uint32_t PhotoCameraIcon(uint8_t* b, bool photo) {
     auto paint = [&](bool orbit) {
         const larecomp::prompts::Art drag_art{larecomp::prompts::ArtKind::File, "mouse_drag"};
         const larecomp::prompts::Art wheel_art{larecomp::prompts::ArtKind::File, "mouse_wheel"};
-        const larecomp::prompts::Art pan_art{larecomp::prompts::ArtKind::File, "camera_keys"};
+        const larecomp::prompts::Art pan_art{larecomp::prompts::ArtKind::File, "arrow_keys:w,a,s,d"};
         for (const char* texture : wheel) PaintGlyph(b, texture, wheel_art);
         for (const char* texture : pan) PaintGlyph(b, texture, pan_art);
         if (orbit) for (const char* texture : drag) PaintGlyph(b, texture, drag_art);
