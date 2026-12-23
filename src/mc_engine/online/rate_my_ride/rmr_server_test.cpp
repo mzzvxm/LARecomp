@@ -1774,7 +1774,7 @@ int main() {
           sock_t patient = OpenTcp(response_port, 0x7f00000a, 4096);
           const bool sent = patient != kBad && SendAll(patient, download_request());
           if (sent) std::this_thread::sleep_for(std::chrono::milliseconds(2900));
-          const std::string raw = sent ? ReadPaced(patient, 512, 25, 15) : std::string();
+          const std::string raw = sent ? ReadPaced(patient, 512, 20, 15) : std::string();
           Check(sent && CompletePhoto(raw, photo.size()),
                 "a reader at about 25 KB/s receives a full photo");
           if (patient != kBad) CloseSock(patient);
