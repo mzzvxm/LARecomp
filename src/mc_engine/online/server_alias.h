@@ -11,6 +11,7 @@
 #include <cctype>
 #include <functional>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <utility>
@@ -87,16 +88,33 @@ inline std::string DialAddress(const std::string& address) {
     return IsOfficial(host) ? DialHost(host) + port : address;
 }
 
+// False for "a.b.c.d" text that no public server can have: this host, a private or link-local network, or
+// multicast. Ad blockers and guest networks answer such addresses for names they block.
+inline bool IsPublicAddress(const std::string& address) {
+    int a = -1, b = -1;
+    char dot = 0;
+    std::istringstream in(address);
+    if (!(in >> a >> dot >> b) || dot != '.') return false;
+    if (a <= 0 || a == 10 || a == 127 || a >= 224) return false;
+    if ((a == 100 && b >= 64 && b <= 127) || (a == 169 && b == 254)) return false;
+    return !((a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168));
+}
+
 // What the name answered. An empty answer (the look-up failed) changes nothing, and so does one that still
-// holds the address in use. True when the address in use changed.
+// holds the address in use or only addresses that cannot be the server's. True when the address in use changed.
 inline bool Adopt(const std::vector<std::string>& answers) {
-    if (answers.empty()) return false;
     detail::State& s = detail::Get();
     std::lock_guard<std::mutex> lock(s.mutex);
     for (const std::string& a : answers)
         if (a == s.current) return false;
-    s.current = answers.front();
-    return true;
+    // A test pair lives on this machine, so its answers do too.
+    const bool test_pair = !IsPublicAddress(s.built_in);
+    for (const std::string& a : answers) {
+        if (!test_pair && !IsPublicAddress(a)) continue;
+        s.current = a;
+        return true;
+    }
+    return false;
 }
 
 using Resolver = std::function<std::vector<std::string>(const std::string& name)>;
