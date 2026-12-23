@@ -1010,8 +1010,8 @@ void TemporalSystem::PrewarmDlss() {
     return;
   }
   // Lazy loading (upscaler_load_policy.h, mcla_gpu_upscaler_lazy_load): nothing of Streamline starts
-  // until something says that a live switch to DLSS may come (the pause menu showed the UPSCALING row,
-  // or DLSS frame generation is chosen: NoteUpscalerInterest). Until then a frame costs one atomic
+  // until something says that a live switch to DLSS may come (the player is at the UPSCALING or FRAME
+  // GENERATION row, or DLSS frame generation is chosen: NoteUpscalerInterest). Until then a frame costs one atomic
   // read; only the boot protection's clock runs, so that interest noted during the start (frame
   // generation saved) still waits kPrewarmDelay after the first frames, as the warm-up always did,
   // and interest noted later in the session (the menu) starts it at once.

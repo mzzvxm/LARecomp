@@ -2012,8 +2012,8 @@ class GPUSettings final : public rex::SettingOwner {
     "AMD's FidelityFX runtime (amd_fidelityfx_upscaler_*.dll, 35 to 55 MiB) is opened when an FSR "
     "is first used, not at every start (an AMD graphics card still asks it at the start, because "
     "only the runtime can say whether FSR 4 is offered), and NVIDIA's Streamline and DLSS (D3D12 on "
-    "an RTX card) start their background warm-up only once the pause menu's UPSCALING row has been "
-    "shown or DLSS frame generation is chosen, not five seconds after every start; DLSS and FSR "
+    "an RTX card) start their background warm-up only once the player is at the UPSCALING or FRAME "
+    "GENERATION row or DLSS frame generation is chosen, not five seconds after every start; DLSS and FSR "
     "chosen at the start load at the start as always. Off: the old behaviour, FidelityFX opened by "
     "every start and the DLSS warm-up five seconds after the game first draws. Read at the start.", rex::kDebugOnly, rex::kRequiresRestart);
 
