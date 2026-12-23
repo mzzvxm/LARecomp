@@ -846,14 +846,22 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   }
   for (int i = 0; i < 6; ++i) w[i] = smooth_weather_w_[i];
 
-  // Integrate continuous cloud wind drift and evolution phase (matches rdr1_cloud_snapshot)
+  // Integrate continuous cloud wind drift and evolution phase (matches rdr1_cloud_snapshot + rdr1_cloud_weather)
+  float weighted_wind = 0.0f;
+  float weighted_evo = 0.0f;
+  for (int i = 0; i < 6; ++i) {
+    weighted_wind += w[i] * settings_.presets[i].wind_speed;
+    weighted_evo += w[i] * settings_.presets[i].wind_evo;
+  }
+  const float ctrl_x = std::clamp(weighted_wind, 0.0f, 500.0f) * std::max(settings_.wind_speed, 0.0f) * 0.001f;
+  const float ctrl_y = std::max(weighted_evo * settings_.evolution, 0.0f);
   const float wlen = std::sqrt(engine_wind_[0] * engine_wind_[0] + engine_wind_[1] * engine_wind_[1]);
   const float wx = (wlen > 1e-4f) ? (engine_wind_[0] / wlen) : 0.819232f;
   const float wz = (wlen > 1e-4f) ? (engine_wind_[1] / wlen) : 0.573462f;
-  const float speed_step = motion_dt * 0.025f * std::max(settings_.wind_speed, 0.0f);
-  cloud_motion_[0] += wx * speed_step;
-  cloud_motion_[1] += wz * speed_step;
-  cloud_motion_[2] += motion_dt * 0.04f * std::max(settings_.evolution, 0.0f);
+  // 1.220656 = length(1.0, 0.7) prevailing upper-altitude drift scale from rdr1_cloud_snapshot
+  cloud_motion_[0] += motion_dt * ctrl_x * (wx * 1.220656f);
+  cloud_motion_[1] += motion_dt * ctrl_x * (wz * 1.220656f);
+  cloud_motion_[2] += motion_dt * ctrl_x * ctrl_y;
 
   const float exp_factor = std::ldexp(1.0f, std::clamp(exp_bias_, -8, 12));
   const float tan_x = float(1.0 / std::max(std::fabs(live_proj.m[0][0]), 1e-6));
@@ -1151,8 +1159,8 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
     comp_push.lin[3] = float(live_proj.m[3][3]);
     comp_push.lens[0] = tan_x;
     comp_push.lens[1] = tan_y;
-    comp_push.lens[2] = exp_factor;
-    comp_push.lens[3] = 1e-5f;
+    comp_push.lens[2] = sky_.hdr_exposure;
+    comp_push.lens[3] = exp_factor;
 
     list->setPipeline(composite_pipelines_[bucket].get());
     list->setGraphicsPushConstants(0, &comp_push, 0, sizeof(comp_push));
