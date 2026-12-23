@@ -699,11 +699,12 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
     }
   }
 
-  float w[6];
-  ComputeWeatherWeights(w);
+  float target_w[6];
+  ComputeWeatherWeights(target_w);
 
   // Sync cloud motion & evolution with MCLA's own game clock (world_clock::Hour(), ~120 real sec / game hour
-  // at stock midday rate, identical to RDR1). Freezes automatically when paused or on TOD jumps!
+  // at stock midday rate, identical to RDR1). Freezes automatically when paused or on TOD jumps,
+  // and scales naturally with slow-motion (Zone) and time_of_day_speed!
   // If time_of_day_hold is active during live play (dt_h == 0 while DetailOffset still drifts), fall back to last_dt_s_.
   float motion_dt = 0.0f;
   const float cur_hour = world_clock::Hour();
@@ -721,6 +722,26 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
     motion_dt = last_dt_s_;
   }
   cloud_time_s_ += motion_dt;
+
+  // Smoothly blend weather preset weights (~2.0 s time constant) so both natural engine
+  // weather transitions and manual F4 weather changes morph clouds smoothly without popping.
+  float w[6];
+  if (!have_smooth_weather_ || tod_jumped) {
+    for (int i = 0; i < 6; ++i) smooth_weather_w_[i] = target_w[i];
+    have_smooth_weather_ = true;
+  } else {
+    const float blend_dt = (motion_dt > 0.0f) ? motion_dt : last_dt_s_;
+    const float alpha = 1.0f - std::exp(-blend_dt * 0.5f);
+    float sum = 0.0f;
+    for (int i = 0; i < 6; ++i) {
+      smooth_weather_w_[i] += (target_w[i] - smooth_weather_w_[i]) * alpha;
+      sum += smooth_weather_w_[i];
+    }
+    if (sum > 1e-5f) {
+      for (int i = 0; i < 6; ++i) smooth_weather_w_[i] /= sum;
+    }
+  }
+  for (int i = 0; i < 6; ++i) w[i] = smooth_weather_w_[i];
 
   // Integrate continuous cloud wind drift and evolution phase (matches rdr1_cloud_snapshot)
   const float wlen = std::sqrt(engine_wind_[0] * engine_wind_[0] + engine_wind_[1] * engine_wind_[1]);

@@ -196,6 +196,8 @@ class VolumetricClouds {
   uint32_t last_hour_jumps_ = 0;
   bool detail_offset_moved_ = false;
   menu_world::World last_world_ = menu_world::World::kNone;
+  float smooth_weather_w_[6] = {};
+  bool have_smooth_weather_ = false;
 
   // Captured game sky, fog, wetness, and wind
   SkyCapture sky_{};
