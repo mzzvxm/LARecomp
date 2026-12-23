@@ -35,8 +35,8 @@ mods_dir = "mods"
 mods_required = ""
 
 # The TCP port players reach the mod downloads on (HTTP), when a tunnel maps
-# it elsewhere. 0 = the relay port + 1.
-public_http_port = 0
+# it elsewhere. Default: the relay port + 1.
+# public_http_port = 31001
 
 # Virtual addresses this relay hands out, as first and last address. Default:
 # 10.0.0.2 to 10.255.255.254. Relays sharing an environment use disjoint

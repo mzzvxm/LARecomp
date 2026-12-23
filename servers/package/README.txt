@@ -30,7 +30,8 @@ To offer your own Rate My Ride, leaderboards and tournament, run
 larecomp_rmr_server as well and open TCP 31002. Start it before your friends
 join: a game that finds nothing there uses the official ones. A player who wants
 the official ones although you run your own adds this line at the top of
-larecomp.toml, beside the game, and removes it to use yours:
+larecomp.toml, beside the game, and removes it to use yours. If the file has an
+rmr_server line already, change that line instead of adding a second one:
 
   rmr_server = "play.larecomp.com"
 
@@ -62,7 +63,8 @@ No router change wanted, or it does not work? Use a tunnel such as playit.gg:
 a UDP tunnel to port 31000, and put the address it gives you in
 public_address (see below). Friends then see the tunnel's address, not yours.
 For mods, add a TCP tunnel to port 31001 on the same host name and put its port
-in public_http_port.
+in public_http_port. Your own Rate My Ride does not work through a tunnel that
+gives it another port than 31002: players then get the official one.
 
 3. Join
 -------
