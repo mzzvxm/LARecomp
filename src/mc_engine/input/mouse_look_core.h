@@ -180,6 +180,7 @@ struct LookParams {
   float return_delay = 1.5f;  // seconds the car moves with the mouse still before the view swings back
   float return_rate = 4.0f;   // the swing's speed: 4 is the calm one, higher is faster, 0 never returns
   bool parked = false;        // the car stands: the view stays where it was left
+  bool keep = false;          // not engaged (a menu, the map, lost focus), yet a parked view stays; not for a controller or a cutscene
   // How far the view may turn; cam_freelook_yaw_limit / cam_freelook_pitch_limit only ever tighten these.
   float yaw_limit_left = float(kPiD);
   float yaw_limit_right = float(kPiD);
@@ -261,21 +262,30 @@ constexpr float kMoveAbove = 6.0f / 3.6f;
 struct CarMotion {
   bool have = false;
   bool parked = true;
+  // A car that is somewhere else at once was put there (a race start, a respawn, another car): the view goes straight.
+  static constexpr float kJumpSpeed = 150.0f;  // m/s
+  static constexpr float kJumpAfterGap = 10.0f;  // m moved while the camera was not running
   double t = 0.0;
   float x = 0.0f, y = 0.0f, z = 0.0f;
-  void Sample(double now, float px, float py, float pz) {
-    if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pz)) return;
+  // True when the car has jumped.
+  bool Sample(double now, float px, float py, float pz) {
+    if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pz)) return false;
     if (!have || now < t || now - t > 0.5) {
+      const float gx = px - x, gy = py - y, gz = pz - z;
+      const bool jumped = have && std::sqrt(gx * gx + gy * gy + gz * gz) > kJumpAfterGap;
       have = true;
+      if (jumped) parked = true;
       t = now; x = px; y = py; z = pz;
-      return;
+      return jumped;
     }
-    if (now - t < 0.1) return;
+    if (now - t < 0.1) return false;
     const float dx = px - x, dy = py - y, dz = pz - z;
     const float speed = float(std::sqrt(dx * dx + dy * dy + dz * dz) / (now - t));
-    if (speed < kParkBelow) parked = true;
+    const bool jumped = speed > kJumpSpeed;
+    if (speed < kParkBelow || jumped) parked = true;
     else if (speed > kMoveAbove) parked = false;
     t = now; x = px; y = py; z = pz;
+    return jumped;
   }
 };
 
@@ -320,6 +330,7 @@ inline void StepLook(LookState& s, bool engaged, float dx, float dy, float dt, c
   if (p.invert_x) dx = -dx;
   if (p.invert_y) dy = -dy;
   const bool moving = engaged && (std::fabs(dx) + std::fabs(dy)) >= kMoveCounts;
+  if (s.yaw == 0.0f && s.pitch == 0.0f) s.swinging = false;  // the view was put straight from outside
   if (moving) {
     s.idle = 0.0f;
     s.swinging = false;
@@ -327,10 +338,10 @@ inline void StepLook(LookState& s, bool engaged, float dx, float dy, float dt, c
     s.yaw += float(RadiansFor(dx, p.sens));
     s.pitch += float(RadiansFor(dy, p.sens));
   } else {
-    // Whatever took the mouse away (a controller, an overlay, lost focus, the setting) starts the swing at once; the mouse itself waits
-    // for the car to move and then for the delay.
-    const bool stands = engaged && p.parked;
-    const bool start_now = !engaged;
+    // Whatever takes the view from the mouse (a controller, the setting, a cutscene, or a menu while driving) starts the swing at once; the
+    // mouse itself waits for the car to move and then for the delay. While parked, a menu, the map or lost focus change nothing.
+    const bool stands = p.parked && (engaged || p.keep);
+    const bool start_now = !engaged && !stands;
     float before = s.idle;
     if (!engaged) s.idle = 0.0f;
     else if (!stands) s.idle += dt;

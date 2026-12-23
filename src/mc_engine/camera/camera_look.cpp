@@ -624,7 +624,6 @@ void UpdateLookAngles() {
         // A positive pitch raises a chase camera.
         params.pitch_limit_down = std::min(params.pitch_limit_down, g_raise_room.load(std::memory_order_relaxed));
         params.pitch_limit_up = std::min(params.pitch_limit_up, g_lower_room.load(std::memory_order_relaxed));
-        params.parked = g_car_parked.load(std::memory_order_relaxed);
     } else {
         const float yaw_limit = float(larecomp::settings::cam_freelook_yaw_limit.Get());
         const float pitch_limit = float(larecomp::settings::cam_freelook_pitch_limit.Get());
@@ -632,6 +631,8 @@ void UpdateLookAngles() {
         params.pitch_limit_up = params.pitch_limit_down = pitch_limit;
     }
     TightenMouseLookCaps(params);
+    params.parked = g_car_parked.load(std::memory_order_relaxed);
+    params.keep = larecomp::settings::cam_freelook.Get() && larecomp::mouselook::KeepsViewWhenParked();
     state.yaw = g_yaw;
     state.pitch = g_pitch;
     larecomp::mouselook::StepLook(state, active, larecomp::mouselook::LookCountsX(dx), larecomp::mouselook::LookCountsY(dy), dt, params);
@@ -1396,6 +1397,7 @@ static void BoomMouseLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister&
     uint8_t mounted = 0;
     SafeReadGuest(cs + kBoomMounted, 1, &mounted);
     in.mounted_flag = mounted != 0;
+    in.rig = CurrentCameraRig();
     in.pivot = {NAN, NAN, NAN};
     const uint32_t follow = ReadGuestU32(cs + kBoomFollow);
     const uint32_t car = follow ? ReadGuestU32(follow + 8) : 0;
@@ -1405,7 +1407,7 @@ static void BoomMouseLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister&
     // The car's speed, from where its frame is in the world.
     static larecomp::mouselook::CarMotion motion;
     const Vec3 world = ReadVec3(cs + kBoomFrame + kRowPos);
-    motion.Sample(double(now_ns) * 1.0e-9, world.x, world.y, world.z);
+    if (motion.Sample(double(now_ns) * 1.0e-9, world.x, world.y, world.z)) g_yaw = g_pitch = 0.0f;
     g_car_parked.store(motion.parked, std::memory_order_relaxed);
 
     larecomp::camorbit::Params params;

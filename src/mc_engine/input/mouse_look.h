@@ -38,6 +38,10 @@ void Want(Client client);
 // Once per game frame. Decides, from the wants and the facts, whether relative mouse mode should be on, and posts the change to the UI thread. Logs every change.
 void Tick();
 
+// The view the mouse left may stay (while the car is parked): the keyboard and mouse were used last and no cutscene is placing the camera.
+// A menu, the map, the phone, an overlay or lost focus do not change that. Any thread.
+bool KeepsViewWhenParked();
+
 // The raw counts since the client's last Take, and whether relative mode is on for it. False (and zeros) when it is not, or when the other client owns the mouse.
 bool Take(Client client, float& dx, float& dy);
 
