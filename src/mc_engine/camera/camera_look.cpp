@@ -1533,7 +1533,7 @@ constexpr mcla_menu::ItemDef kCameraLookRows[] = {
     mcla_menu::Dbl ("PM_RxFlDelay",    "cam_freelook_return_delay", "RECENTER DELAY: ",
                     kLookDelayVals,
                     int(sizeof(kLookDelayVals) / sizeof(kLookDelayVals[0])),
-                    "%gS", "", "OFF"),
+                    "%gS", "", "INSTANT"),
     mcla_menu::Dbl ("PM_RxFlRate",     "cam_freelook_return_rate",  "RECENTER SPEED: ",
                     kLookRateVals,
                     int(sizeof(kLookRateVals) / sizeof(kLookRateVals[0])), "%gX"),
