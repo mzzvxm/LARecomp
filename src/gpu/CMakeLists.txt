@@ -193,6 +193,7 @@ add_library(larecomp_gpu OBJECT
     clouds_settings.cpp
     clouds_textures.cpp
     clouds_textures_data.cpp
+    clouds.cpp
     vram_budget.cpp
     vulkan_pipeline_cache.cpp
     watch.cpp
@@ -2159,6 +2160,13 @@ larecomp_gpu_host_shader(volumetrics_apply_ps ps_6_0 DEFINES APPLY_MS=0)
 larecomp_gpu_host_shader(volumetrics_apply_ms_ps ps_6_0 SOURCE volumetrics_apply_ps DEFINES APPLY_MS=1)
 larecomp_gpu_host_shader(atmosphere_apply_ps ps_6_0 SOURCE volumetrics_apply_ps DEFINES APPLY_MS=0 ATM_SHAFTS=1)
 larecomp_gpu_host_shader(atmosphere_apply_ms_ps ps_6_0 SOURCE volumetrics_apply_ps DEFINES APPLY_MS=1 ATM_SHAFTS=1)
+# Volumetric clouds (clouds.h): raymarch, temporal resolve, 512x128 panorama (compute, cs_6_0),
+# and MSAA-aware sky composite (ps_6_0).
+larecomp_gpu_host_shader(clouds_march_cs cs_6_0)
+larecomp_gpu_host_shader(clouds_resolve_cs cs_6_0)
+larecomp_gpu_host_shader(clouds_pano_cs cs_6_0)
+larecomp_gpu_host_shader(clouds_composite_ps ps_6_0 DEFINES CLOUDS_MS=0)
+larecomp_gpu_host_shader(clouds_composite_ms_ps ps_6_0 SOURCE clouds_composite_ps DEFINES CLOUDS_MS=1)
 larecomp_gpu_host_shader(shafts_blur_legacy_ps ps_6_0 SOURCE shafts_blur_ps DEFINES SHAFTS_LEGACY=1)
 # The car self-reflection history (car_selfrefl.h): the main view's colour and the car's depth into one image, read by the
 # next frame's car paint variant.

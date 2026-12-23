@@ -73,6 +73,7 @@
 #include "cascade_schedule.h"
 #include "post.h"
 #include "resolve.h"
+#include "clouds.h"
 #include "resolve_memory.h"
 #include "samplers.h"
 #include "scene_noise.h"
@@ -967,6 +968,9 @@ void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
   if (shafts_) {
     shafts_->BeginFrame(atmosphere_view, (visual_mask_ & vis::Bit(vis::kShafts)) != 0);
   }
+  if (clouds_) {
+    clouds_->BeginFrame();
+  }
   if (vol_) {
     vol_->BeginFrame(atmosphere_view, (visual_mask_ & vis::Bit(vis::kVol)) != 0);
   }
@@ -1636,6 +1640,9 @@ void Scene::OnDraw(const uint8_t* payload, plume::RenderCommandList* list, bool 
     }
     if (shafts_ && shafts_->wants_draws()) {
       shafts_->OnAnchor(banks);  // ... and the next frame's sun shafts place the sun by it
+    }
+    if (clouds_ && clouds_->wants_draws()) {
+      clouds_->OnAnchor(banks);
     }
     if (vol_ && vol_->wants_draws()) {
       vol_->OnAnchor(banks);  // ... and the next frame's volumetric light has its lens and its pose by it
@@ -2805,6 +2812,9 @@ void Scene::NoteAmbientOcclusion(const ConstantBanks::Banks& banks, const Prepar
   }
   if (shafts_ && shafts_->wants_draws()) {
     shafts_->OnMainDraw(draw.match, banks, vs_identity, ps_identity);
+  }
+  if (clouds_ && clouds_->wants_draws()) {
+    clouds_->OnMainDraw(draw.match, banks, vs_identity, ps_identity);
   }
   if (vol_ && vol_->wants_draws()) {
     vol_->OnMainDraw(draw.match, banks, vs_identity, ps_identity);
@@ -5190,6 +5200,11 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
   }
   bool shafts_ran = false;
   bool vol_ran = false;
+  if (clouds_ && clouds_->wants_draws() && upload_) {
+    // Volumetric clouds composite onto the main colour target BEFORE SunShafts::RecordSky()
+    // so dense clouds naturally occlude sun shafts and cloud breaks cast crepuscular rays.
+    clouds_->OnResolve(record, summary, list, slot_, *upload_);
+  }
   if (shafts_ && shafts_->wants_draws()) {
     // At the same mid-scene depth copy the sun shafts take the sky's brightness (their own passes and
     // targets: the reset below forgets them too).
@@ -5580,6 +5595,9 @@ void Scene::OnPresent() {
   }
   if (shafts_) {
     shafts_->OnPresent();
+  }
+  if (clouds_) {
+    clouds_->OnPresent();
   }
   if (vol_) {
     vol_->OnPresent();

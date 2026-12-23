@@ -299,6 +299,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     // The ambient occlusion lists its pipelines too (ao.h); it never fails the renderer.
     ao_.Initialize(device_, frames_, heap_, passes_, edram_, pass_timing_, resolve_, upload_);
     shafts_.Initialize(passes_, edram_, pass_timing_);  // the sun shafts too (shafts.h)
+    clouds_.Initialize(device_, frames_, heap_, passes_, edram_, pass_timing_);  // volumetric clouds (clouds.h)
     volumetrics_.Initialize(device_, frames_, heap_, passes_, edram_, pass_timing_);  // and the volumetric light (volumetrics.h)
     volumetrics_.SetInputSource(&vol_inputs_);  // its street lamps and headlights are the producer's (volumetrics_inputs.h)
 #if __has_include("local_shadow.h")
@@ -482,6 +483,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     ao_.SetScreenShared(&screen_);  // ... and hand their depth chain to the shared screen products (ao.h, screen_shared.h)
     car_refl_.SetScreenShared(&screen_);  // ... and the car self-reflection reads the frames' cameras and the colour capture from them (car_selfrefl.h)
     scene_.SetSunShafts(&shafts_);
+    scene_.SetClouds(&clouds_);
     scene_.SetVolumetrics(&volumetrics_);
     scene_.SetGBuffer(&gbuffer_);
     scene_.SetScreenShared(&screen_);
@@ -569,7 +571,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     vram_.AddHolder("per-pixel bounce light", [this] { return gi_pixel_.HeldBytes(); }, VramSetting::kRtBounce);
     vram_.AddHolder("screen targets", [this] {
       return gbuffer_.HeldBytes() + screen_.HeldBytes() + ao_.HeldBytes() + shafts_.HeldBytes() +
-             volumetrics_.HeldBytes() + ssr_.HeldBytes() + gi_apply_.HeldBytes() + vpl_.HeldBytes();
+             clouds_.HeldBytes() + volumetrics_.HeldBytes() + ssr_.HeldBytes() + gi_apply_.HeldBytes() + vpl_.HeldBytes();
     });
     vram_.AddHolder("vehicle targets", [this] {
       return car_refl_.HeldBytes() + car_shadow_.HeldBytes() + mirror_view_.HeldBytes();
@@ -641,6 +643,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     ao_.Shutdown();
     screen_.Shutdown();  // the AO holds a pointer to it: after the AO
     shafts_.Shutdown();
+    clouds_.Shutdown();
     volumetrics_.Shutdown();  // before the headlight shadow maps it reads (volumetrics_inputs.h)
     light_manager_.Shutdown();  // after the volume, whose inputs it looks at
     lamp_shadows_.Reset();  // leaves the shadow atlas and the game's lamp list's hook before the replay (its owner) and the atlas go
