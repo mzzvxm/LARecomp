@@ -108,6 +108,9 @@ class Metadata(unittest.TestCase):
                         self.assertEqual(json.loads(values['entry'])['url'], url)
 
 
+PUBLISHING = "github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')"
+
+
 class Workflow(unittest.TestCase):
     def setUp(self):
         root = Path(__file__).resolve().parents[2] / '.github/workflows'
@@ -126,7 +129,7 @@ class Workflow(unittest.TestCase):
         for name, command in commands.items():
             with self.subTest(job=name):
                 job = self.jobs[name]
-                self.assertIn("if: github.ref == 'refs/heads/main'", job)
+                self.assertRegex(job, rf"(?m)^    if: \(?{re.escape(PUBLISHING)}(\) && .*)?$")
                 self.assertIn('runs-on: ubuntu-24.04', job)
                 self.assertIn('uses: actions/checkout@', job)
                 self.assertNotIn('tools/prebuilt/build.py', job)
@@ -135,6 +138,16 @@ class Workflow(unittest.TestCase):
         for workflow in (self.header, self.builder, *self.jobs.values()):
             self.assertNotIn('github.token', workflow)
             self.assertNotIn('contents: write', workflow)
+
+    def test_only_main_and_release_branches_publish(self):
+        self.assertIn("branches: [main, 'release/**', 'ci-test/**']", self.header)
+        self.assertIn("group: prebuilt-${{ github.sha }}", self.header)
+        self.assertIn("if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release/')\n",
+                      self.jobs['test-build'])
+        for name, job in self.jobs.items():
+            if name != 'test-build':
+                self.assertIn(PUBLISHING, job, name)
+        self.assertIn(f'if: inputs.transfer-package && ({PUBLISHING})', self.builder)
 
     def test_all_release_builds_transfer_packages_before_the_index(self):
         builds = ('release-linux-baseline', 'release-linux-v3', 'release-linux-v4',
