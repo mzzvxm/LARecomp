@@ -120,7 +120,7 @@ class CameraSettings final : public rex::SettingOwner {
   // LookaroundDecayRate. Not reproducing that was the difference between a free
   // look and a view that silently accumulates every stray twitch of the mouse
   // until the car is sitting crooked and there is no way to put it back.
-  REX_SETTING(f64, cam_freelook_return_delay, 1.5, "How long the view waits after your last turn before it swings back behind the car. "
+  REX_SETTING(f64, cam_freelook_return_delay, 1.5, "Mouse look: how long the view waits after your last turn before it swings back behind the car. "
     "INSTANT (0 seconds) starts the swing right away. With the mouse, the view stays where you leave it while the car is parked.", rex::Range{0.0, 30.0});
 
   REX_SETTING(f64, cam_freelook_return_rate, 4.0, "How fast the view swings back behind the car once the delay is up. 4 is "

@@ -5828,7 +5828,7 @@
   "type": "f64",
   "default": "1.5",
   "category": "MCLA/Camera",
-  "help": "\"How long the view waits after your last turn before it swings back behind the car. \"\n    \"INSTANT (0 seconds) starts the swing right away. With the mouse, the view stays where you leave it while the car is parked.\"",
+  "help": "\"Mouse look: how long the view waits after your last turn before it swings back behind the car. \"\n    \"INSTANT (0 seconds) starts the swing right away. With the mouse, the view stays where you leave it while the car is parked.\"",
   "traits": [
    "rex::Range{0.0, 30.0}"
   ],
