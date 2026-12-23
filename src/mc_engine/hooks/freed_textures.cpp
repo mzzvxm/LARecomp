@@ -33,9 +33,10 @@ struct GuestMemory {
         if (address < 0x10000u || (address & 3u) != 0) return false;
         auto* memory = larecomp::guest::AddressSpace();
         auto* heap = memory ? memory->LookupHeap(address) : nullptr;
-        uint32_t protect = 0;
+        uint32_t protect = 0, state = 0;
         constexpr uint32_t kBoth = rex::kernel::kMemoryProtectRead | rex::kernel::kMemoryProtectWrite;
-        return heap && heap->QueryProtect(address, &protect) && (protect & kBoth) == kBoth;
+        return heap && heap->QueryProtect(address, &protect, &state) &&
+               mc::freed_textures::PageUsable(protect, state, kBoth, rex::kernel::kMemoryAllocationCommit);
     }
 };
 
