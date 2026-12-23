@@ -83,6 +83,7 @@
 #endif
 #include "mc_engine/core/draw_stats.h"
 #include "mc_engine/hooks/car_damage_texture_hooks.h"
+#include "mc_engine/hooks/freed_textures_hooks.h"
 #include "mc_engine/hooks/guest_timing.h"
 #include "../mc_engine/hooks/display_gamma.h"
 #include "mc_engine/hooks/vinyl_trace.h"
@@ -258,6 +259,8 @@ extern "C" REX_FUNC(grcTextureXenon_dtor) {
   mcla::native_gfx::ReleaseOwnedTexture(base, ctx.r3.u32);
   // Clears the car damage objects that point here, after any draw of them ends.
   mc::car_damage::TextureDestroying(base, ctx.r3.u32);
+  // Empties the effect slots that still hold it, so none releases it afterwards.
+  mc::freed_textures::TextureDestroying(base, ctx.r3.u32);
   __imp__grcTextureXenon_dtor(ctx, base);
 }
 

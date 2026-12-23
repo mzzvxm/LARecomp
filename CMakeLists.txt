@@ -215,6 +215,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/vehicle.cpp
     src/mc_engine/hooks/vehicle_records.cpp
     src/mc_engine/hooks/car_damage_texture.cpp
+    src/mc_engine/hooks/freed_textures.cpp
     src/mc_engine/hooks/showroom.cpp
     src/mc_engine/hooks/part_menu.cpp
     src/mc_engine/hooks/rim_index.cpp
@@ -610,6 +611,11 @@ add_executable(larecomp_car_damage_texture_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/car_damage_texture_test.cpp)
 target_include_directories(larecomp_car_damage_texture_test PRIVATE src/mc_engine/hooks)
 target_compile_features(larecomp_car_damage_texture_test PRIVATE cxx_std_20)
+# Emptying the effect slots that hold a destroyed texture (src/mc_engine/hooks/freed_textures.h): no game, no SDK.
+add_executable(larecomp_freed_textures_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/freed_textures_test.cpp)
+target_include_directories(larecomp_freed_textures_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_freed_textures_test PRIVATE cxx_std_20)
 add_executable(larecomp_vinyl_finalize_guard_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/vinyl_finalize_guard_test.cpp)
 target_include_directories(larecomp_vinyl_finalize_guard_test PRIVATE src/mc_engine/hooks)
