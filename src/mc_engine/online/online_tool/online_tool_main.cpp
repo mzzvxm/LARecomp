@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "../server_alias.h"
 #include "identity_commands.h"
 #include "online_tool.h"
 
@@ -77,6 +78,7 @@ int main(int argc, char** argv) {
     _setmode(_fileno(stdout), _O_BINARY);  // the document is UTF-8 bytes with plain newlines
 #endif
     using namespace larecomp::online_tool;
+    larecomp::server_alias::UseTestPairFromEnvironment();  // local runs only; see server_alias.h
     const std::vector<std::string> words = Arguments(argc, argv);
     if (!words.empty() && words[0] == "identity") {
         if (words.size() == 2 && (words[1] == "--help" || words[1] == "-h")) {
