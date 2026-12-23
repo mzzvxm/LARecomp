@@ -334,7 +334,7 @@ int main(int argc, char** argv) {
     }
     // The agreement planted out of the shader: the pane must show the floor's normal, which the test must see.
     std::string planted = source;
-    const std::string from = "depth_normal, g_push.lens.z);", to = "depth_normal, -1.0f);";
+    const std::string from = "depth_normal, g_push.lens.z, skin);", to = "depth_normal, -1.0f, skin);";
     const size_t at = planted.find(from);
     w::Require(at != std::string::npos, "cannot plant the defect");
     planted.replace(at, from.size(), to);
