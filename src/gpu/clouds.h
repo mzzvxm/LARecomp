@@ -258,6 +258,7 @@ class VolumetricClouds {
   uint32_t pre_copy_fog_draws_ = 0;
   uint32_t post_copy_fog_draws_ = 0;
   bool resolve_seen_this_frame_ = false;
+  uint64_t recorded_frame_ = 0;  // the frame the clouds were recorded in last
   uint64_t probe_last_frame_ = 0;
   uint64_t probe_last_sky_ps_ = 0;
 };
