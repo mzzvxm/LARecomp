@@ -113,7 +113,7 @@ void rfx_sky_integrals(float3 d, float3 sun, RfxSkyParams p, out float3 IR, out 
   IR = float3(0.0f, 0.0f, 0.0f);
   IM = float3(0.0f, 0.0f, 0.0f);
   IMS = float3(0.0f, 0.0f, 0.0f);
-  d = normalize(float3(d.x, max(d.y, 0.002f), d.z));
+  d = normalize(float3(d.x, max(d.y, 0.022f), d.z));
   const float3 o = float3(0.0f, RFX_SKY_R_GROUND + max(p.alt, 0.001f), 0.0f);
 
   float tMax = rfx_sky_sphere_far(o, d, RFX_SKY_R_TOP);
@@ -213,7 +213,7 @@ float3 rfx_pbr_sky_calibrate(
   const float3 gz = rdrZen / max(zen, 0.10f * zenLum);
   const float3 gh = rdrHor / max(hor, 0.10f * horLum);
 
-  const float hw = smoothstep(0.01f, 0.32f, saturate(d.y));
+  const float hw = smoothstep(0.00f, 0.11f, saturate(d.y));
   const float3 gRGB = lerp(gh, gz, hw);
   const float gLum = lerp(ghL, gzL, hw);
   float3 pbr = L * lerp(gLum, gRGB, saturate(palette));
@@ -221,7 +221,7 @@ float3 rfx_pbr_sky_calibrate(
   if (debug_view == 1) pbr = L * gLum;
   if (debug_view == 3) pbr = L * (1.0f / max(rfx_sky_lum(zen), 1e-8f)) * 0.25f;
 
-  const float zenithDepth = lerp(1.0f, 0.82f, smoothstep(0.15f, 0.70f, saturate(d.y)));
+  const float zenithDepth = lerp(1.0f, 0.78f, smoothstep(0.10f, 0.55f, saturate(d.y)));
   pbr = max(pbr, 0.0f) * zenithDepth;
   pbr = rfx_sky_pbr_shoulder(pbr, max(hdr_limit, 1.0f));
 
