@@ -661,6 +661,10 @@ void TestShadowOnTheGround() {
 // Who casts the player's car's shadow on the world: the map takes it after kOwnAfterFrames frames of a map at full contact strength,
 // gives it up at once, and a sun that wanders round 12 degrees does not flip it.
 void TestOwner() {
+  Check(cs::SkipOwnCarRays(true, true, true), "a dented car whose map owns its shadow: its own pixels skip its traced parts");
+  Check(!cs::SkipOwnCarRays(true, true, false), "an undamaged car traces as before");
+  Check(!cs::SkipOwnCarRays(true, false, true), "a map that does not own the shadow (low sun, rain): the rays stay");
+  Check(!cs::SkipOwnCarRays(false, true, true), "no map this frame: the rays stay");
   cs::Owner o;
   for (uint32_t i = 1; i < cs::kOwnAfterFrames; ++i) {
     o = cs::NextOwner(o, true, 1.0f, true);
