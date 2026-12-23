@@ -9,6 +9,10 @@
 #include "../test_log_capture.h"
 #include "../test_host_env.h"
 
+#ifdef _WIN32
+#include <fcntl.h>
+#endif
+
 static socket_t TestConnect(uint16_t port, uint32_t source = 0) {
   socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (source) {
@@ -352,6 +356,67 @@ int main() {
       ++failures;
     }
     if (stalled != INVALID_SOCKET) LARECOMP_CLOSESOCK(stalled);
+  }
+  {
+    // The output nobody reads: a full pipe holds a write the way a paused console does.
+    int ends[2] = {-1, -1};
+#ifdef _WIN32
+    check(_pipe(ends, 4096, _O_BINARY) == 0, "pipe for the stuck log");
+    const int saved = _dup(_fileno(stdout));
+    _dup2(ends[1], _fileno(stdout));
+    _close(ends[1]);
+    auto read_some = [&](char* to, unsigned size) { return static_cast<int>(_read(ends[0], to, size)); };
+    auto close_reader = [&] { _close(ends[0]); };
+#else
+    std::signal(SIGPIPE, SIG_IGN);
+    check(pipe(ends) == 0, "pipe for the stuck log");
+    const int saved = dup(STDOUT_FILENO);
+    dup2(ends[1], STDOUT_FILENO);
+    close(ends[1]);
+    auto read_some = [&](char* to, unsigned size) { return static_cast<int>(read(ends[0], to, size)); };
+    auto close_reader = [&] { close(ends[0]); };
+#endif
+    const std::string line(1000, 'x');
+    std::string got;
+    auto seconds_since = [](std::chrono::steady_clock::time_point t) {
+      return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
+    };
+    double queued_in = 0;
+    bool stuck = false, drained = false;
+    std::chrono::steady_clock::time_point leaving;
+    {
+      larecomp::online::LogWriter writer;
+      writer.Write("first line\n");
+      auto t = std::chrono::steady_clock::now();
+      for (int i = 0; i < 3000; ++i) writer.Write(line + "\n");  // some 3 MB
+      queued_in = seconds_since(t);
+      stuck = !writer.Flush(std::chrono::milliseconds(100));
+      std::thread reader([&] {
+        char buf[4096];
+        for (int n; (n = read_some(buf, sizeof(buf))) > 0;) {
+          got.append(buf, static_cast<size_t>(n));
+          if (got.find("dropped") != std::string::npos) return;
+        }
+      });
+      reader.join();
+      drained = writer.Flush(std::chrono::seconds(2));
+      for (int i = 0; i < 500; ++i) writer.Write(line + "\n");  // stuck again, for the end
+      leaving = std::chrono::steady_clock::now();
+    }
+    const double left_in = seconds_since(leaving);
+    close_reader();  // lets the thread left behind go, before stdout is put back
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+#ifdef _WIN32
+    _dup2(saved, _fileno(stdout));
+    _close(saved);
+#else
+    dup2(saved, STDOUT_FILENO);
+    close(saved);
+#endif
+    check(queued_in < 0.5 && stuck, "a log nobody reads does not hold the server");
+    check(drained && got.rfind("first line\n", 0) == 0 && got.find("log line(s) dropped") != std::string::npos,
+          "the log goes on once it is read again, and says how much is missing");
+    check(left_in < 3.0, "a stuck log does not hold the server's exit");
   }
   fs::remove_all(dir);
   std::printf("relay HTTP limits: %d failure(s)\n", failures);
