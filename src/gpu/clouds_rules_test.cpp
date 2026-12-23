@@ -55,6 +55,16 @@ void Pipelines(const std::string& s) {
   Check(stop.find("precache().Stop()") < stop.find("compute_layout_.reset()"), "the builder stops before the layout goes");
 }
 
+void Panorama() {
+  using mcla::gpu::clouds::WantPanorama;
+  Check(WantPanorama(true, true, 0.0f, -1.0f, false), "the reflections read it, day and night");
+  Check(WantPanorama(true, false, 1.0f, 0.5f, false), "the sun's glare and shafts read it with the sun up");
+  Check(!WantPanorama(true, false, 1.0f, -0.2f, false), "without reflections, nothing reads it at night");
+  Check(!WantPanorama(true, false, 0.0f, 0.5f, false), "nor with the clouds not dimming the sun");
+  Check(WantPanorama(true, false, 0.0f, -1.0f, true), "its debug view shows it");
+  Check(!WantPanorama(false, true, 1.0f, 0.5f, true), "no clouds, no panorama");
+}
+
 void Floor() {
   using mcla::gpu::clouds::NearestCloudDistance;
   mcla::gpu::clouds::WeatherPresetSnapshot presets[2];
@@ -89,6 +99,7 @@ int main(int argc, char** argv) {
   Check(!clouds.empty(), "clouds.cpp read");
   Pipelines(clouds);
   Floor();
+  Panorama();
   Teardown(Read(dir + "/renderer.cpp"));
   std::printf("clouds rules: %d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
