@@ -14,7 +14,7 @@
 
 #include <cstdint>
 #include <unordered_map>
-#include <unordered_set>
+#include <vector>
 
 namespace mc::freed_textures {
 
@@ -27,21 +27,40 @@ template <typename Memory> uint32_t Slot(Memory& mem, uint32_t block, uint32_t i
     return index ? mem.Read(block) + (index - 1) * 4 : 0;
 }
 
-// Not thread safe by itself.
+// Not thread safe by itself. It holds what the slots hold now, one entry a slot:
+// a slot bound again gives up its old texture, so a long drive adds only slots
+// it has not seen.
 class Registry {
 public:
+    // `slot` is about to be given `texture`, or emptied when it is 0.
     void Bound(uint32_t slot, uint32_t texture) {
-        if (texture) slots_[texture].insert(slot);
+        auto it = slots_.find(slot);
+        if (it != slots_.end()) {
+            if (it->second.texture == texture) return;
+            Forget(it->second);
+        }
+        if (!texture) {
+            if (it != slots_.end()) slots_.erase(it);
+            return;
+        }
+        if (it == slots_.end()) it = slots_.try_emplace(slot).first;
+        std::vector<uint32_t>& holders = textures_[texture];
+        it->second = {texture, static_cast<uint32_t>(holders.size())};
+        holders.push_back(slot);
     }
+
+    size_t Slots() const { return slots_.size(); }
 
     // The texture is about to be destroyed. Returns how many places were emptied.
     template <typename Memory> int Dying(Memory& mem, uint32_t texture) {
         int emptied = Empty(mem, kCurrentTexture, texture);
-        const auto it = slots_.find(texture);
-        if (it != slots_.end()) {
-            for (const uint32_t slot : it->second)
+        const auto it = textures_.find(texture);
+        if (it != textures_.end()) {
+            for (const uint32_t slot : it->second) {
                 emptied += Empty(mem, slot, texture);
-            slots_.erase(it);
+                slots_.erase(slot);
+            }
+            textures_.erase(it);
         }
         return emptied;
     }
@@ -55,7 +74,22 @@ private:
         return 1;
     }
 
-    std::unordered_map<uint32_t, std::unordered_set<uint32_t>> slots_;  // texture -> slots given it
+    struct Held {
+        uint32_t texture;
+        uint32_t at;  // the slot's place in textures_[texture]
+    };
+
+    // Takes the slot out of its old texture's list; the last one moves into its place.
+    void Forget(const Held& held) {
+        std::vector<uint32_t>& holders = textures_.find(held.texture)->second;
+        const uint32_t moved = holders.back();
+        holders[held.at] = moved;
+        holders.pop_back();
+        if (held.at < holders.size()) slots_.find(moved)->second.at = held.at;
+    }
+
+    std::unordered_map<uint32_t, Held> slots_;                      // slot -> what it was last given
+    std::unordered_map<uint32_t, std::vector<uint32_t>> textures_;  // texture -> the slots given it
 };
 
 }  // namespace mc::freed_textures
