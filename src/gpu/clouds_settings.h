@@ -47,7 +47,7 @@ struct SettingsSnapshot {
   float ambient_intensity = 1.00f;
   float silver_lining = 1.00f;
   float fog_blend = 1.00f;
-  int32_t march_steps = 48;
+  int32_t march_steps = 0;  // 0 = RDR1 adaptive auto, 16..96 = manual override
 
   DebugView debug_view = DebugView::kOff;
 };

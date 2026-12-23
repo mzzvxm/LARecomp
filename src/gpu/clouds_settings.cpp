@@ -74,8 +74,8 @@ class CloudSettingsOwner final : public rex::SettingOwner {
               "Volumetric cloud forward-scattering silver lining intensity (0.0 to 3.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_clouds_fog_blend, 1.00,
               "Volumetric cloud horizon aerial perspective blend (0.0 to 2.0). Live.");
-  REX_SETTING(rex::i32, mcla_gpu_clouds_march_steps, 48,
-              "Volumetric cloud raymarch step count (16 to 96). Live.");
+  REX_SETTING(rex::i32, mcla_gpu_clouds_march_steps, 0,
+              "Volumetric cloud raymarch step count (0 = RDR1 adaptive auto, or 16 to 96 manual override). Live.");
 
   REX_SETTING(std::string, mcla_gpu_clouds_debug_view, "off",
               "Diagnostic view for volumetric clouds: off, march, hist, transmittance, pano. Live.");
@@ -116,7 +116,8 @@ SettingsSnapshot ReadSettings() {
   s.ambient_intensity = std::clamp(static_cast<float>(o.mcla_gpu_clouds_ambient_intensity.Get()), 0.0f, 3.0f);
   s.silver_lining = std::clamp(static_cast<float>(o.mcla_gpu_clouds_silver_lining.Get()), 0.0f, 3.0f);
   s.fog_blend = std::clamp(static_cast<float>(o.mcla_gpu_clouds_fog_blend.Get()), 0.0f, 2.0f);
-  s.march_steps = std::clamp(static_cast<int32_t>(o.mcla_gpu_clouds_march_steps.Get()), 16, 96);
+  const int32_t raw_steps = static_cast<int32_t>(o.mcla_gpu_clouds_march_steps.Get());
+  s.march_steps = (raw_steps <= 0) ? 0 : std::clamp(raw_steps, 16, 96);
 
   s.debug_view = ParseDebugView(o.mcla_gpu_clouds_debug_view.Get());
   return s;
