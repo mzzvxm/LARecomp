@@ -338,8 +338,19 @@ struct GarageRun {
     }
     if (!orbit.ready) LatchGarageOrbit(orbit, pivot, 0.0f, raw);
     GarageObserveRaw(orbit, raw, !idle, dt);
-    GarageTrackRadius(orbit, raw, !idle);
+    GarageTrackRadius(orbit, raw, !idle, zoom_held);
     StepGarageOrbit(orbit, rx, ry, dt);
+  }
+  bool zoom_held = false;
+  // A trigger or the wheel zooming while the stick is where the caller has it.
+  void ZoomHeld(float to, float per_frame, uint8_t rx, uint8_t ry) {
+    zoom_held = true;
+    while (dist != to) {
+      dist = to < dist ? std::max(to, dist - per_frame) : std::min(to, dist + per_frame);
+      Tick(rx, ry);
+    }
+    zoom_held = false;
+    Tick(rx, ry);
   }
   void Hold(uint8_t rx, uint8_t ry, float seconds) {
     for (int i = 0; i < int(seconds / dt); ++i) Tick(rx, ry);
@@ -384,6 +395,58 @@ void TestGarageZoom() {
       }
       CHECK(run.relatches == 0);
     }
+  }
+}
+
+// Zooming while the stick turns is followed, and turning alone leaves the distance where it is.
+void TestGarageZoomWhileTurning() {
+  for (const float fps : {30.0f, 60.0f, 144.0f}) {
+    GarageRun run;
+    run.dt = 1.0f / fps;
+    run.Hold(127, 127, 0.5f);
+    const float far_radius = run.orbit.radius, per_frame = 4.0f / fps;
+    for (const uint8_t rx : {uint8_t(255), uint8_t(0)}) run.Hold(rx, 0, 1.0f);
+    run.Hold(127, 127, 0.5f);
+    CHECK(Near(run.orbit.radius, far_radius, 0.01f));  // turning alone
+    for (const uint8_t rx : {uint8_t(255), uint8_t(0)}) {
+      run.ZoomHeld(3.2f, per_frame, rx, 127);
+      run.Hold(127, 127, 0.5f);
+      CHECK(Near(run.orbit.radius, far_radius - 3.2f, 0.1f));
+      run.ZoomHeld(6.4f, per_frame, rx, 127);
+      run.Hold(127, 127, 0.5f);
+      CHECK(Near(run.orbit.radius, far_radius, 0.1f));
+      // The reported review sequence: in at rest, out while turning, in again at rest.
+      for (int round = 0; round < 3; ++round) {
+        run.Zoom(3.2f, per_frame);
+        CHECK(Near(run.orbit.radius, far_radius - 3.2f, 0.1f));
+        run.ZoomHeld(6.4f, per_frame, rx, 0);
+        run.Hold(127, 127, 0.5f);
+        CHECK(Near(run.orbit.radius, far_radius, 0.1f));
+      }
+    }
+    // Any mix, a few thousand ticks.
+    uint32_t seed = 12345 + uint32_t(fps);
+    const auto next = [&seed] { return seed = seed * 1103515245u + 12345u; };
+    for (int step = 0; step < 4000;) {
+      const uint8_t rx = uint8_t((next() >> 16) % 3 == 0 ? 127 : (next() >> 16) % 2 ? 255 : 0);
+      const uint8_t ry = uint8_t((next() >> 16) % 3 == 0 ? 0 : (next() >> 16) % 2 ? 255 : 127);
+      const int ticks = 1 + int((next() >> 16) % 30);
+      run.zoom_held = (next() >> 16) % 2;
+      const float toward = (next() >> 16) % 2 ? 3.2f : 6.4f;
+      for (int i = 0; i < ticks; ++i, ++step) {
+        if (run.zoom_held)
+          run.dist = toward < run.dist ? std::max(toward, run.dist - per_frame) : std::min(toward, run.dist + per_frame);
+        run.Tick(rx, ry);
+        CHECK(run.orbit.radius >= kGarageMinRadius);
+      }
+    }
+    run.zoom_held = false;
+    run.Hold(127, 127, 0.5f);
+    run.Zoom(3.2f, per_frame);
+    CHECK(Near(run.orbit.radius, far_radius - 3.2f, 0.35f));
+    run.Zoom(6.4f, per_frame);
+    CHECK(Near(run.orbit.radius, far_radius, 0.35f));
+    CHECK(run.relatches == 0);
   }
 }
 
@@ -542,6 +605,7 @@ int main(int argc, char** argv) {
   TestGarageStep();
   TestGarageRelatch();
   TestGarageZoom();
+  TestGarageZoomWhileTurning();
   TestGaragePivotBounds();
   TestGarageFloorClamp();
   TestLegacyGate();
