@@ -207,6 +207,10 @@ add_executable(larecomp_ao_paint_test EXCLUDE_FROM_ALL ao_paint_test.cpp)
 # the src/gpu folder it also checks that the shaders' and ao.cpp's constants are the header's) likewise:
 #   cmake --build <dir> --target larecomp_ao_stable_test, then run src/gpu/larecomp_ao_stable_test <src/gpu dir> (exit 0 = passed).
 add_executable(larecomp_ao_stable_test EXCLUDE_FROM_ALL ao_stable_test.cpp)
+# The lamps the contact shadows know about (contact_lamps.h, hlsl/contact_lamps.hlsli: the sun's share with lamps, which lamps, the rows; given the
+# src/gpu folder also the apply's wiring) likewise:
+#   cmake --build <dir> --target larecomp_contact_lamps_test, then run src/gpu/larecomp_contact_lamps_test <src/gpu dir> (exit 0 = passed).
+add_executable(larecomp_contact_lamps_test EXCLUDE_FROM_ALL contact_lamps_test.cpp)
 add_executable(larecomp_ao_bitmask_test EXCLUDE_FROM_ALL ao_bitmask_test.cpp)
 # The bounce light's clip box and a-trous passes (ssgi_stable.h; given the src/gpu folder it also checks that the shaders' and ao.cpp's
 # constants are the header's) likewise:
