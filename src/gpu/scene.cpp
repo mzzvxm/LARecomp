@@ -2814,7 +2814,7 @@ void Scene::NoteAmbientOcclusion(const ConstantBanks::Banks& banks, const Prepar
     shafts_->OnMainDraw(draw.match, banks, vs_identity, ps_identity);
   }
   if (clouds_ && clouds_->wants_draws()) {
-    clouds_->OnMainDraw(draw.match, banks, vs_identity, ps_identity);
+    clouds_->OnMainDraw(draw.match, banks, vs_identity, ps_identity, d.state.color[0].exp_bias);
   }
   if (vol_ && vol_->wants_draws()) {
     vol_->OnMainDraw(draw.match, banks, vs_identity, ps_identity);
