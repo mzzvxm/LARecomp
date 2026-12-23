@@ -37,7 +37,7 @@ class MultiplayerSettings final : public rex::SettingOwner {
                     "wrongly demands DLC (South Central) even when nobody owns any. Turn off to "
                     "restore the stock behaviour.", rex::kDebugOnly);
 
-  REX_SETTING(std::string, online_master_server, "62.83.162.74:31003", "Server list for the server browser: host or host:port of a "
+  REX_SETTING(std::string, online_master_server, "play.larecomp.com:31003", "Server list for the server browser: host or host:port of a "
                       "larecomp_master_server (port 31003 if omitted). Blank (empty or only spaces) "
                       "= no list: only server_browser_servers and the current server. Deleting "
                       "the setting brings the default back.");
