@@ -75,7 +75,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const float pano_u = frac(atan2(ray_yup.x, -ray_yup.z) * (1.0f / (2.0f * kPi)) + 0.5f);
   const float pano_v = saturate(1.0f - sqrt(saturate(ray_yup.y)));
   const float4 pano = g_textures[BindlessTexture2DIndex(g_push.slots.y)].SampleLevel(
-      g_samplers[kSamplerLinearClamp], float2(pano_u, pano_v), 0.0f);
+      g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], float2(pano_u, pano_v), 0.0f);
 
   const float fade = smoothstep(0.002f, 0.03f, ray_yup.y) * sky_cov;
   return float4(max(pano.rgb, 0.0f) * fade, lerp(1.0f, saturate(pano.a), fade));
