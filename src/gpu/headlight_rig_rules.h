@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "headlight_color.h"
 #include "headlight_points.h"
 #include "light_influence.h"
 #include "light_laws.h"
@@ -83,7 +84,8 @@ inline constexpr float kInnerDegrees = 12.0f;     // half angle inside which it 
 inline constexpr float kDipDegrees = 2.0f;        // the axis points this far below the car's forward (a low beam)
 inline constexpr float kRange = 70.0f;            // m: the reach; the term falls to 0 at it
 inline constexpr float kNudge = 0.12f;             // m: the lamp is put this far in front of the lens
-inline constexpr float kColor[3] = {1.0f, 0.93f, 0.78f};  // a warm white, before the strength and the fade
+// The beam of a lamp in the game's stock colour: a warm white, before the strength and the fade (headlight_color.h turns it for the other colours).
+inline constexpr const float (&kColor)[3] = headlight_color::kBeam;
 
 constexpr double kPi = 3.14159265358979323846;
 
@@ -547,6 +549,8 @@ struct CarLamp {
   uint32_t total = 0;  // lenses of the car seen
   double spread = 0.0; // the extent of the lenses along the forward axis (a car has lenses at both ends)
   double half_span = 0.0;  // m: half the distance between the car's two headlamps (across the car); 0: not known (LampOffset then takes kDefaultHalfSpan)
+  float color[3] = {};     // the lamps' colour as the game has it (GuestPoint::color), when `has_color`
+  bool has_color = false;
 };
 
 // The headlamps of a car are a pair: the light the rig makes is the middle of the pair, and the shadow maps are made from each lamp (local_shadow.h). Half the distance
@@ -678,6 +682,8 @@ struct PointMatch {
   bool player = false;
   uint32_t vehicle = 0;
   double span = 0.0;         // the greatest distance between two of the points (a car's two Headlight points are its two lamps, 1.2 m apart on the player's)
+  float color[3] = {};       // the colour of the first point that has one
+  bool has_color = false;
 };
 
 // Gives every Headlight point to the nearest of the `count` lamps (positions in `lamps`, world) within kPointRadius; `taken` (size of points) says which point
@@ -711,6 +717,10 @@ inline std::vector<PointMatch> AssignPoints(const std::vector<GuestPoint>& point
     }
     if (points[p].has_dir) {
       m.has_dir = true;
+    }
+    if (points[p].has_color && !m.has_color) {
+      std::copy(points[p].color, points[p].color + 3, m.color);
+      m.has_color = true;
     }
     m.intensity = std::max(m.intensity, points[p].intensity);
     m.player = m.player || points[p].player;
@@ -768,6 +778,10 @@ inline void ApplyPoints(const PointMatch& match, CarLamp* lamp, double* on, bool
   if (match.count >= 2) {
     lamp->half_span = 0.5 * match.span;  // the two Headlight points are the two lamps: their distance is the pair's (the lens lamp's own guess is dropped)
   }
+  if (match.has_color) {
+    std::copy(match.color, match.color + 3, lamp->color);
+    lamp->has_color = true;
+  }
   *on = OnOf(match.intensity);
 }
 
@@ -804,6 +818,10 @@ inline std::vector<PointLamp> LampsFromPoints(const std::vector<GuestPoint>& poi
       places.emplace_back();
     }
     places[at].push_back({double(point.pos[0]), double(point.pos[1]), double(point.pos[2])});
+    if (point.has_color && !out[at].lamp.has_color) {
+      std::copy(point.color, point.color + 3, out[at].lamp.color);
+      out[at].lamp.has_color = true;
+    }
     for (int c = 0; c < 3; ++c) {
       sums[at][size_t(c)] += double(point.pos[c]);
       backs[at][size_t(c)] += double(point.dir[c]);
@@ -870,6 +888,8 @@ struct Tracked {
   double on = 1.0;
   double half_span = 0.0;   // CarLamp::half_span of the track (smoothed; 0: not known)
   bool coasting = false;    // the game no longer draws the car (it left the frame) and its light goes on, moved on by its velocity, while its beam is in the view
+  float color[3] = {};      // the lamps' colour (CarLamp::color), when `has_color`
+  bool has_color = false;
   double reach = 1.0;       // how much of its beam is in the view (light_influence.h BeamReach); 1 when the tracker had no view
 };
 
@@ -1174,6 +1194,8 @@ class Tracker {
       light.guest = track.guest;
       light.on = track.on;
       light.half_span = track.half_span;
+      std::copy(track.color, track.color + 3, light.color);
+      light.has_color = track.has_color;
       light.coasting = track.coasting;
       light.reach = track.reach;
       coasting_ += track.coasting ? 1u : 0u;
@@ -1249,6 +1271,8 @@ class Tracker {
       light.guest = track.guest;
       light.on = track.on;
       light.half_span = track.half_span;
+      std::copy(track.color, track.color + 3, light.color);
+      light.has_color = track.has_color;
       light.coasting = track.coasting;
       light.reach = track.reach;
       coasting_ += track.coasting ? 1u : 0u;
@@ -1272,6 +1296,8 @@ class Tracker {
     bool guest = false;
     double on = 1.0;
     double half_span = 0.0;   // the pair's half distance, smoothed over the sightings that knew it
+    float color[3] = {};      // the colour of the last sighting that had one
+    bool has_color = false;
     uint64_t last_seen = 0;
     double last_seen_s = 0.0;  // the scene clock's time of the last sighting (the unified mode's ages)
     float fade = 0.0f;
@@ -1323,6 +1349,10 @@ class Tracker {
     t->distance = car.camera_distance;
     t->on_screen = car.on_screen;
     t->guest = car.guest;
+    if (car.lamp.has_color) {
+      std::copy(car.lamp.color, car.lamp.color + 3, t->color);
+      t->has_color = true;
+    }
     t->on = car.on;
     // The lens boxes jitter a little from frame to frame: the pair's span is smoothed over the sightings that had one; a sighting with none keeps the last.
     if (car.lamp.half_span > 0.0) {

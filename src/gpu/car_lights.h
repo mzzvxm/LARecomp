@@ -85,6 +85,8 @@ struct Lamp {
   float local[3] = {};     // car space (Axes): x right, y up, z back; the offset from the lamps' centre in world axes when there is no frame
   float emit[3] = {};      // the unit vector the lamp shines along (minus its stored direction; without one: away from the car's middle along its axis); zero without a frame
   float intensity = 0.0f;  // the guest's reading (the peak of the last few ms)
+  float color[3] = {};     // the game's colour for the lamp's kind (light_points.h Point::color), when `has_color`
+  bool has_color = false;
   float level = 0.0f;      // 0..1 (light_points.h Level)
   bool on = false;
 };
@@ -369,6 +371,8 @@ inline void Build(const std::vector<lp::Point>& points, const std::vector<FrameI
       lamp.kind = p->kind;
       lamp.family = lp::FamilyOf(p->kind);
       lamp.index = p->index;
+      for (int i = 0; i < 3; ++i) lamp.color[i] = p->color[i];
+      lamp.has_color = p->has_color;
       lamp.intensity = std::max(p->peak, p->intensity);
       lamp.level = lp::Level(lamp.family, lamp.intensity);
       lamp.on = lamp.intensity > lp::kOffIntensity;

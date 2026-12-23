@@ -48,6 +48,7 @@
 
 #include "car_lamp_body.h"
 #include "car_lights.h"
+#include "headlight_color.h"
 #include "light_budget.h"
 #include "light_convert.h"
 #include "light_frame.h"
@@ -156,7 +157,6 @@ inline constexpr float kHeadConeOuterDeg = 38.0f;  // headlight_rig_rules.h kOut
 inline constexpr float kHeadConeInnerDeg = 12.0f;  // kInnerDegrees
 inline constexpr float kHeadDipDeg = 2.0f;         // kDipDegrees
 inline constexpr float kHeadNudge = 0.12f;         // kNudge: the light is this far in front of the lens
-inline constexpr float kHeadColor[3] = {1.0f, 0.93f, 0.78f};
 inline constexpr float kHeadStrength = 0.5f;
 inline constexpr float HeadReach(Tier t) { return t == Tier::kUltra ? 42.0f : (t == Tier::kHigh ? 32.0f : 22.0f); }
 // A car whose headlights the frame already has (a frame light of the headlight law this near to the middle of its lit head lamps) is covered by the forward stage.
@@ -242,7 +242,13 @@ struct Group {
   float aim[3] = {0.0f, 0.0f, 0.0f};
   float level = 0.0f;
   uint32_t n = 0;
+  float color[3] = {};      // the first lamp's that has one
+  bool has_color = false;
   void Add(const cars::Lamp& lamp) {
+    if (lamp.has_color && !has_color) {
+      for (int i = 0; i < 3; ++i) color[i] = lamp.color[i];
+      has_color = true;
+    }
     for (int i = 0; i < 3; ++i) {
       sum[i] += lamp.world[i];
       aim[i] += lamp.emit[i];
@@ -421,7 +427,7 @@ inline void MakeRearLights(const cars::Car& car, Tier tier, float gain, std::vec
 }
 
 // The middle of a car's lit head lamps and the way they shine (the mean of the lamps' own directions): false when none is lit or no direction is known (a car whose frame is not known).
-inline bool HeadLampAim(const cars::Car& car, float centre[3], float dir[3], float* level) {
+inline bool HeadLampAim(const cars::Car& car, float centre[3], float dir[3], float* level, float color[3]) {
   detail::Group g;
   for (uint32_t i = 0; i < car.lamp_count; ++i) {
     const cars::Lamp& lamp = car.lamps[i];
@@ -438,6 +444,7 @@ inline bool HeadLampAim(const cars::Car& car, float centre[3], float dir[3], flo
   for (int k = 0; k < 3; ++k) {
     dir[k] = g.aim[k] / len;
   }
+  mcla::gpu::headlight_color::BeamColor(g.color, g.has_color, color);
   *level = g.level;
   return true;
 }
@@ -460,8 +467,8 @@ inline bool HeadlightCovered(const LightFrame& frame, const float centre[3]) {
 // The head lamp light of one car the frame does not cover: the rig's beam (a spot of the headlight law: 38 / 12 degrees, 2 degrees down, the nudge in front of the lens) at the tier's reach and
 // half the strength. Nothing for a car with no lit head lamp, no known direction or a headlight in the frame.
 inline void MakeHeadLight(const cars::Car& car, const LightFrame& frame, Tier tier, float gain, std::vector<Light>* out) {
-  float centre[3], dir[3], level = 0.0f;
-  if (!HeadLampAim(car, centre, dir, &level) || HeadlightCovered(frame, centre)) {
+  float centre[3], dir[3], color[3], level = 0.0f;
+  if (!HeadLampAim(car, centre, dir, &level, color) || HeadlightCovered(frame, centre)) {
     return;
   }
   dir[1] -= std::tan(kHeadDipDeg * detail::kDegToRad);
@@ -470,7 +477,7 @@ inline void MakeHeadLight(const cars::Car& car, const LightFrame& frame, Tier ti
   for (int i = 0; i < 3; ++i) {
     l.dir[i] = dir[i] / len;
     l.pos[i] = centre[i] + l.dir[i] * kHeadNudge;
-    l.color[i] = kHeadColor[i] * level * kHeadStrength * gain;
+    l.color[i] = color[i] * level * kHeadStrength * gain;
   }
   l.range = HeadReach(tier);
   l.cos_outer = std::cos(kHeadConeOuterDeg * detail::kDegToRad);
