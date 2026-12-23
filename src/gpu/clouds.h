@@ -245,6 +245,17 @@ class VolumetricClouds {
   bool have_prev_cam_ = false;
   uint64_t cam_frame_ = 0;
   bool first_logged_ = false;
+
+  // Diagnostic probe state (logs camera, sky/moon/fog registers, and pre-copy sky/transparent draws)
+  uint64_t sky_ps_id_ = 0;
+  uint64_t sky_vs_id_ = 0;
+  float raw_sky_moon_regs_[5][4] = {};  // PS c79..c83 from the active sky draw
+  uint32_t pre_copy_color_only_draws_ = 0;
+  uint32_t pre_copy_fog_draws_ = 0;
+  uint32_t post_copy_fog_draws_ = 0;
+  bool resolve_seen_this_frame_ = false;
+  uint64_t probe_last_frame_ = 0;
+  uint64_t probe_last_sky_ps_ = 0;
 };
 
 }  // namespace mcla::gpu
