@@ -377,6 +377,59 @@ void TestSwing() {
     }
 }
 
+// A controller's Look Back after the mouse turned the view: the controller becomes the device in use, and the release must still show the
+// view where the mouse left it.
+void TestLookBackKeep() {
+    const float dt = 1.0f / 60.0f;
+    LookParams p;
+    p.sens = 0.0034f;
+    p.yaw_limit_left = p.yaw_limit_right = 3.14f;
+    p.pitch_limit_up = p.pitch_limit_down = 1.0f;
+    p.parked = true;
+    LookState s;
+    LookBackKeep k;
+    // One camera tick as camera_look.cpp runs it.
+    auto tick = [&](bool held, bool engaged, bool stick, float dx) {
+        const LookBackStep step = StepLookBackKeep(k, held, engaged, s.yaw != 0.0f || s.pitch != 0.0f, stick);
+        if (step == LookBackStep::kFrozen) s.swinging = false;
+        if (step != LookBackStep::kFrozen) StepLook(s, engaged || step == LookBackStep::kAsMouse, dx, 0.0f, dt, p);
+    };
+    tick(false, true, false, 400.0f);
+    const float left = s.yaw;
+    CHECK(left > 1.0f);
+    // The press switches the device: not engaged, nothing keeps the view.
+    for (int i = 0; i < 120; ++i) tick(true, false, false, 0.0f);
+    CHECK(s.yaw == left);
+    for (int i = 0; i < 600; ++i) tick(false, false, false, 0.0f);
+    CHECK(s.yaw == left);
+    // The car drives off: the view waits the delay, as after the mouse, then comes back behind.
+    p.parked = false;
+    for (int i = 0; i < 60; ++i) tick(false, false, false, 0.0f);
+    CHECK(s.yaw == left);
+    for (int i = 0; i < 600; ++i) tick(false, false, false, 0.0f);
+    CHECK(s.yaw == 0.0f);
+    // The pad's right stick takes the view: the mouse's angle swings away at once, parked or not.
+    p.parked = true;
+    tick(false, true, false, 400.0f);
+    tick(true, false, false, 0.0f);
+    tick(false, false, false, 0.0f);
+    CHECK(s.yaw == left);
+    tick(false, false, true, 0.0f);
+    for (int i = 0; i < 600; ++i) tick(false, false, false, 0.0f);
+    CHECK(s.yaw == 0.0f);
+    // Without a Look Back a controller taking over is as before, and a press with the view behind the car keeps nothing.
+    tick(true, false, false, 0.0f);
+    CHECK(!k.kept);
+    tick(false, true, false, 400.0f);
+    for (int i = 0; i < 600; ++i) tick(false, false, false, 0.0f);
+    CHECK(s.yaw == 0.0f);
+    // The key, with the mouse in use: the step is the usual one, and nothing is left over.
+    tick(false, true, false, 400.0f);
+    CHECK(StepLookBackKeep(k, true, true, true, false) == LookBackStep::kNormal);
+    CHECK(StepLookBackKeep(k, false, true, true, false) == LookBackStep::kNormal);
+    CHECK(!k.kept);
+}
+
 void TestTakeOverAndDevice() {
     LookParams p = Chase();
     LookState s;
@@ -1065,6 +1118,7 @@ int main() {
     TestDecide();
     TestMenuDrag();
     TestDragTurn();
+    TestLookBackKeep();
     TestGate();
     TestSteerRamp();
     TestSteerAxis();
