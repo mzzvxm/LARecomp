@@ -105,9 +105,9 @@ class CloudSettingsOwner final : public rex::SettingOwner {
   // Physically Based Sky (ported from RealityFX RDR1 rdr1_pbrsky.hlsli; off by default to preserve MCLA's native sky)
   REX_SETTING(bool, mcla_gpu_pbr_sky, false,
               "Physically Based Sky: tints MCLA's sky gradient with Hillaire 2020 Rayleigh, aerosol (Mie) and ozone scattering calibrated to MCLA's timecycle. Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_strength, 0.80,
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_strength, 0.65,
               "PBR Sky blend strength between stock gradient (0.0) and physical sky (1.0). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_palette, 0.45,
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_palette, 0.20,
               "PBR Sky timecycle colour match (1.0 = exact MCLA zenith/horizon tint, 0.0 = pure physical colours at MCLA brightness). Live.");
   REX_SETTING(rex::f64, mcla_gpu_pbr_sky_turbidity, 1.00,
               "PBR Sky aerosol/haze density (0.0 to 10.0). Live.");
