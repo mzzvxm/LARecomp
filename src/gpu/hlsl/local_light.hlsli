@@ -89,6 +89,7 @@
 
 #define LP_NEON_BODY_OFFSET 4992
 #define LP_NEON_BODY_BYTES 64
+#define LP_GRID_OFFSET 5264          // the game's street lamp grid (lamp_grid.hlsli LgGrid)
 #define LP_NEON_STENCIL_OFFSET 5248
 #define LP_PUSH_NEON_BODY_SHIFT 24
 #define LP_PUSH_NEON_BODY_MASK (7u << LP_PUSH_NEON_BODY_SHIFT)

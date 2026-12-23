@@ -2834,7 +2834,9 @@ void Scene::NoteAmbientOcclusion(const ConstantBanks::Banks& banks, const Prepar
     ao_->OnMainDraw(draw, banks);
   }
   if (local_lights_ && local_lights_->wants_draws()) {
-    local_lights_->OnMainDraw(banks, draw.match.color);  // the units' vote (the night light intensity and the height factor of the lit shaders)
+    // The units' vote (the night light intensity and the height factor of the lit shaders) and, from a shader that reads it, the street lamp grid.
+    const bool reads_grid = d.ps && (d.ps->features & ShaderStore::FeatureBit(larecomp::shaderpack::kFeatureHeadlight)) != 0;
+    local_lights_->OnMainDraw(banks, draw.match.color, d.shared_constants ? reinterpret_cast<const SharedConstants*>(d.shared_constants.cpu) : nullptr, reads_grid);
   }
   if (ssr_ && ssr_->wants_draws()) {
     ssr_->OnMainDraw(draw.match, banks);  // the road's wetness (VS c43.x) before the trigger
