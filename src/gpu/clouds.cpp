@@ -832,7 +832,8 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
     return false;
   }
   if (after_gap) {
-    // What was last read toward the sun, or is still to be read, is from before the gap.
+    // The history, and what was last read toward the sun or is still to be read, are from before the gap.
+    hist_valid_ = false;
     sun_transmittance_ = 1.0f;
     sun_readback_frame_.fill(0);
   }
