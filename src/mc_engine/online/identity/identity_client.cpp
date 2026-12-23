@@ -245,6 +245,16 @@ Status GetStatus() {
     return g_status;
 }
 
+bool VerifiedTicket(Ticket& out) {
+    uint8_t master_key[32];
+    {
+        std::lock_guard<std::mutex> lk(g_mtx);
+        if (g_status.check != Check::kVerified) return false;
+        std::memcpy(master_key, g_master_key, sizeof(master_key));
+    }
+    return CachedTicket(master_key, out);
+}
+
 void CheckNow() {
     std::lock_guard<std::mutex> lk(g_mtx);
     g_kick = true;

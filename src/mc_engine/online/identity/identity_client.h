@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <string>
 
+#include "../protocol/identity_protocol.h"
 #include "identity_net.h"  // Check and Status
 
 namespace larecomp::identity {
@@ -23,6 +24,10 @@ namespace larecomp::identity {
 void StartClient();
 
 Status GetStatus();
+
+// The ticket that proves our nick, from the master of the server we are on. False
+// while the nick is not verified there.
+bool VerifiedTicket(Ticket& out);
 
 // Ask again now (server changed, or the player pressed the button).
 void CheckNow();
