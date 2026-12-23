@@ -1620,8 +1620,7 @@ bool AmbientOcclusion::GarageLit() {
   return view_context::UseStampedMenu() ? view_context::Current().garage : menu_world::GarageLighting();
 }
 
-// The held light's scene: the kind of view and the hour's jumps.
-uint64_t AmbientOcclusion::LightScene() const { return (uint64_t(world_clock::HourJumps()) << 1) | (pause_view_ ? 1u : 0u); }
+uint64_t AmbientOcclusion::LightScene() const { return ao_light::SceneOf(world_clock::HourJumps(), pause_view_); }
 
 bool AmbientOcclusion::PickLight(LightRaw* out, uint32_t* draws_with_it) const {
   return ao_light::Pick(light_votes_, light_held_, LightScene(), GarageLit(), out, draws_with_it);

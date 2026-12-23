@@ -11,6 +11,8 @@
 // parked cars, which write no ID).
 //
 // In the garage the room and the car are lit together and the vote stays over all draws.
+//
+// The sun shafts and the volumetric light take their sun by the same rule, each from its own draws.
 // ===========================================================================
 
 #include <array>
@@ -85,6 +87,9 @@ struct Votes {
     if (WorldsDraw(stencil_ids, c16)) world.Note(raw);
   }
 };
+
+// The held light's scene: the kind of view and the hour's jumps.
+inline uint64_t SceneOf(uint64_t hour_jumps, bool pause_view) { return (hour_jumps << 1) | (pause_view ? 1u : 0u); }
 
 // The last world light, kept for the frames that have none. `scene` changes when the view's kind or the hour jumps.
 template <class Raw>

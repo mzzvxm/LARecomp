@@ -31,6 +31,7 @@
 #include "vol_lamp_list.h"
 #include "volumetrics_amortize.h"
 #include "volumetrics_stable.h"
+#include "world_clock.h"
 
 namespace mcla::gpu {
 
@@ -663,7 +664,8 @@ void Volumetrics::OnPreparedDraw(const ConstantBanks::Banks& banks, uint32_t ps_
   collector_.valid = true;
 }
 
-void Volumetrics::OnMainDraw(const temporal::MainMatch& match, const ConstantBanks::Banks& banks, uint64_t vs_identity, uint64_t ps_identity) {
+void Volumetrics::OnMainDraw(const temporal::MainMatch& match, const ConstantBanks::Banks& banks, uint64_t vs_identity, uint64_t ps_identity,
+    uint32_t stencil_ids) {
   (void)vs_identity;
   if (!match) {
     return;
@@ -688,30 +690,22 @@ void Volumetrics::OnMainDraw(const temporal::MainMatch& match, const ConstantBan
   // The light of the frame is the one most colour draws before the first point carry (a draw whose shaders do not use a register leaves what an earlier
   // one set).
   ++main_draws_;
-  Seen now;
+  LightRaw now;
   const uint8_t* ps = banks.ps.data();
   const uint8_t* vs = banks.vs.data();
   for (uint32_t i = 0; i < 3; ++i) {
-    now.dwords[i] = LoadBe32(vs + kVsSunDirection * 16 + i * 4);
-    now.dwords[3 + i] = LoadBe32(ps + kPsSunColor * 16 + i * 4);
+    now[i] = LoadBe32(vs + kVsSunDirection * 16 + i * 4);
+    now[3 + i] = LoadBe32(ps + kPsSunColor * 16 + i * 4);
   }
-  now.dwords[6] = LoadBe32(vs + kVsReflection * 16);
+  now[6] = LoadBe32(vs + kVsReflection * 16);
   for (uint32_t i = 0; i < 16; ++i) {
     vs_view_inverse_[i] = LoadBe32(vs + 12 * 16 + i * 4);
   }
   ++vs_view_inverse_draws_;
-  last_seen_ = now;
-  for (uint32_t i = 0; i < seen_count_; ++i) {
-    if (std::memcmp(seen_[i].dwords, now.dwords, sizeof(now.dwords)) == 0) {
-      ++seen_[i].draws;
-      return;
-    }
-  }
-  if (seen_count_ < kSeenSlots) {
-    seen_[seen_count_] = now;
-    seen_[seen_count_].draws = 1;
-    ++seen_count_;
-  }
+  // A car's draws have no say in the frame's light (ao_light_rules.h).
+  const float c16[3] = {BankFloat(banks.vs.data(), kVsSunDirection, 0), BankFloat(banks.vs.data(), kVsSunDirection, 1),
+                        BankFloat(banks.vs.data(), kVsSunDirection, 2)};
+  light_votes_.Note(now, stencil_ids, c16);
 }
 
 bool Volumetrics::HasPreviousCamera(bool pause) const {
@@ -848,28 +842,26 @@ bool Volumetrics::PoseFromVertexConstants(vol::VolCamera* out) const {
 // the frame's inputs
 // ---------------------------------------------------------------------------
 
+bool Volumetrics::GarageLit() {
+  return view_context::UseStampedMenu() ? view_context::Current().garage : menu_world::GarageLighting();
+}
+
+uint64_t Volumetrics::LightScene() const { return ao_light::SceneOf(world_clock::HourJumps(), pause_view_); }
+
 bool Volumetrics::ComputeLight(Light* out) const {
   *out = Light{};
-  if (main_draws_ == 0) {
+  LightRaw pick;
+  uint32_t with_it = 0;
+  if (!ao_light::Pick(light_votes_, light_held_, LightScene(), GarageLit(), &pick, &with_it)) {
     return false;
-  }
-  Seen pick = last_seen_;
-  if (seen_count_ != 0) {
-    uint32_t best = 0;
-    for (uint32_t i = 1; i < seen_count_; ++i) {
-      if (seen_[i].draws >= seen_[best].draws) {
-        best = i;
-      }
-    }
-    pick = seen_[best];
   }
   float dir[3];
   float colour[3];
   for (int i = 0; i < 3; ++i) {
-    dir[i] = std::bit_cast<float>(pick.dwords[i]);
-    colour[i] = Usable(std::bit_cast<float>(pick.dwords[3 + i]));
+    dir[i] = std::bit_cast<float>(pick[i]);
+    colour[i] = Usable(std::bit_cast<float>(pick[3 + i]));
   }
-  const float wet = std::bit_cast<float>(pick.dwords[6]);
+  const float wet = std::bit_cast<float>(pick[6]);
   if (!std::isfinite(dir[0]) || !std::isfinite(dir[1]) || !std::isfinite(dir[2])) {
     return false;
   }
@@ -1661,13 +1653,14 @@ void Volumetrics::OnPresent() {
       ReleaseResources();
     }
   }
+  light_held_.Keep(light_votes_, LightScene(), GarageLit());  // before the frame's flags are forgotten
+  light_votes_.Clear();
   anchor_seen_ = false;
   composite_seen_ = false;
   play_view_ = false;
   pause_view_ = false;
   first_point_seen_ = false;
   main_draws_ = 0;
-  seen_count_ = 0;
   vs_view_inverse_draws_ = 0;
   draw_camera_.reset();
   draw_camera_reads_ = 0;
