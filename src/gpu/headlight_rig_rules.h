@@ -893,6 +893,14 @@ struct Tracked {
   double reach = 1.0;       // how much of its beam is in the view (light_influence.h BeamReach); 1 when the tracker had no view
 };
 
+// The colour a tracked car's light goes into the set with: its lamps' colour as a beam (headlight_color.h), times the strength and the fade.
+inline void LightColor(const Tracked& t, float scale, float out[3]) {
+  headlight_color::BeamColor(t.color, t.has_color, out);
+  for (int c = 0; c < 3; ++c) {
+    out[c] *= scale;
+  }
+}
+
 struct TrackerTuning {
   double match_radius = 6.0;        // m: a car is the same car when its lamp is this near where the track's was (moved by its velocity)
   double max_step = 5.0;            // m a frame: a faster velocity is not believed (a teleport)
