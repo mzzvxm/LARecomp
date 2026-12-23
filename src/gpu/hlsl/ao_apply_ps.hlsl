@@ -517,8 +517,17 @@ float4 main(float4 position : SV_Position) : SV_Target {
 #else
       const float2 rt1 = g_textures[BindlessTexture2DIndex(uint(info.y))].Load(int3(pixel, 0)).xy;
 #endif
+      bool skin = false;
+      if (info.x > 0.0f) {  // the material plane's slot + 1
+#if AO_DEPTH_MS
+        const float2 material = g_textures_ms[BindlessTextureMSIndex(uint(info.x) - 1u)].Load(pixel, g_push.slots.y & 0xFFu).xy;
+#else
+        const float2 material = g_textures[BindlessTexture2DIndex(uint(info.x) - 1u)].Load(int3(pixel, 0)).xy;
+#endif
+        skin = GbRt3Class(material) == GB_CLASS_SKIN;
+      }
       normal = AoGbChooseNormal(false, AoGbOnBorder(pixel.x, pixel.y, last.x + 1, last.y + 1), rt1, pc,
-                                float3(x.x, y.x, z.x), float3(x.y, y.y, z.y), float3(x.z, y.z, z.z), normal, info.z);
+                                float3(x.x, y.x, z.x), float3(x.y, y.y, z.y), float3(x.z, y.z, z.z), normal, info.z, skin);
     }
   }
 

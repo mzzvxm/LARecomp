@@ -2880,6 +2880,10 @@ ao_gbuffer::Why AmbientOcclusion::PlanNormals(const ResolveCache::Summary& summa
   out->occlusion = occlusion_normals;
   out->pause_fx = facts.pause_fx;
   out->plane_slot = frame->slot[gbuffer::kPlaneNormal];
+  // The material plane is used where something else asked for it (reflections, bounce light); it is not asked for here.
+  if (frame->Has(gbuffer::kPlaneMaterial) && frame->slot[gbuffer::kPlaneMaterial] < kBindlessTextureCount) {
+    out->material_code = frame->slot[gbuffer::kPlaneMaterial] + 1u;
+  }
   out->plane_samples = frame->host_samples;
   out->plane_sample0 = frame->sample0;
   out->plane_size[0] = frame->width;
@@ -2940,6 +2944,7 @@ void AmbientOcclusion::RecordNormals(plume::RenderCommandList* list, const Plan&
   push.slots[0] = normals.plane_slot;
   push.slots[1] = normals.plane_sample0;
   push.slots[2] = Depth(0).slot;
+  push.slots[3] = normals.material_code;
   push.sizes[0] = float(plan.ao[0]);
   push.sizes[1] = float(plan.ao[1]);
   push.sizes[2] = float(normals.plane_size[0]);
@@ -3874,7 +3879,8 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     lamps = GatherContactLamps();
   }
   if (direct || car_sun_slot != kNoSlot || lamps.count != 0) {
-    lookup_columns[8] = float(material_code);
+    // The bounce light reads this only under kApplyMaterialFlag; the direct normal read takes it for a character's blend.
+    lookup_columns[8] = float(material_code != 0u || !direct ? material_code : normals_.material_code);
     if (direct) {
       // The car sun lookup already carries the camera's world X and Z axes in view space.
       // Without the sun image, supply them from the normal pass instead.
@@ -5536,6 +5542,7 @@ bool AmbientOcclusion::Extracting() const {
 screen::extract::NormalRecipe AmbientOcclusion::NormalRecipeFor(const NormalPlan& normals) const {
   screen::extract::NormalRecipe recipe;
   recipe.plane_slot = normals.plane_slot;
+  recipe.material_code = normals.material_code;
   recipe.plane_samples = normals.plane_samples;
   recipe.plane_sample0 = normals.plane_sample0;
   recipe.plane_size[0] = normals.plane_size[0];
