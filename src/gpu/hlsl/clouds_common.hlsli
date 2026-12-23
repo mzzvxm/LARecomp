@@ -1,6 +1,6 @@
-// MCLA GPU renderer -- volumetric clouds (clouds.h), RDR1 RealityFX engine adapter.
+// MCLA GPU renderer -- volumetric clouds (clouds.h): the adapter to the RealityFX cloud engine (rfx_clouds.hlsli).
 //
-// Binding model (identical across D3D12, Vulkan, Metal, Android):
+// Binding model (identical across D3D12, Vulkan and Metal):
 //   set 0  t0, space0   Texture2D<float4>[]   BindlessHeap: 2D noise + history/current/sky LUT targets
 //   set 1  t0, space1   Texture3D<float4>[]   BindlessHeap: 3x 64x64x64 native 3D Worley noise volumes
 //   set 2  s0, space2   SamplerState[]        BindlessHeap fixed samplers (0=LinearClamp, 1=LinearWrap, 2=PointClamp)
@@ -103,12 +103,9 @@ float3 CloudRayFromUV(float2 uv) {
 }
 
 // ============================================================================
-// RealityFX RDR1 Volumetric Cloud Engine Adapter
+// RealityFX Volumetric Cloud Engine Adapter
 // ============================================================================
-#define RFX_RDR1_ENGINE 1
 #define RFX_CLOUD_PASS 1
-#define RFX_CLOUD_TEXTURES_DECLARED 1
-#define RFX_CLOUD_TRANSMITTANCE_ONLY 1
 
 #include "clouds_rdr1_presets.hlsli"
 
@@ -432,7 +429,6 @@ float3 CloudRayFromUV(float2 uv) {
 
 static const uint RDR1_CLOUD_MOTION_SLOT = 82u;
 
-float rfx_terrain_height(float2 xy) { return -1.0e6f; }
 uint  rfx_cloud_frame() { return g_push.extra.w; }
 
 float4 rfx_state_f4(uint slot) {
@@ -475,8 +471,7 @@ void rfx_rdr1_cloud_weights(float threshold, float bias, out float weights[6]) {
   weights[5] = w1.y;
 }
 
-float3 rdr1_to_gta_zup(float3 v) { return float3(v.x, -v.z, v.y); }
-float3 gta_zup_to_rdr1(float3 v) { return float3(v.x, v.z, -v.y); }
+float3 rfx_to_zup(float3 v) { return float3(v.x, -v.z, v.y); }
 
 float rfx_sky_peak(float3 c) { return max(c.r, max(c.g, c.b)); }
 
@@ -513,14 +508,14 @@ float3 rfx_rdr1_sky_color(float3 cloud_dir_yup) {
   return rfx_sky_rdr_gradient(vd, skyCol, azCol, azEast, az_h, az_str);
 }
 
-float3 rfx_rdr_sun_dir_gta() {
+float3 rfx_sun_dir_zup() {
   const float3 s = rfx_sky_g(20u).xyz;
-  return (dot(s, s) > 1e-6f) ? normalize(rdr1_to_gta_zup(s)) : float3(0.0f, 0.0f, 1.0f);
+  return (dot(s, s) > 1e-6f) ? normalize(rfx_to_zup(s)) : float3(0.0f, 0.0f, 1.0f);
 }
 
-float3 rfx_rdr_moon_dir_gta() {
+float3 rfx_moon_dir_zup() {
   const float3 mp = rfx_sky_g(27u).xyz;
-  return (dot(mp, mp) > 1e-4f) ? normalize(rdr1_to_gta_zup(mp)) : float3(0.0f, 0.0f, 1.0f);
+  return (dot(mp, mp) > 1e-4f) ? normalize(rfx_to_zup(mp)) : float3(0.0f, 0.0f, 1.0f);
 }
 
 float3 rfx_rdr_sun_hdr() {
@@ -578,11 +573,11 @@ float rfx_rdr_hdr_exposure() {
 }
 
 #define GAME_SKY_TELEMETRY_AVAILABLE 1.0f
-#define GAME_SKY_SUN_DIRECTION       rfx_rdr_sun_dir_gta()
+#define GAME_SKY_SUN_DIRECTION       rfx_sun_dir_zup()
 #define GAME_SKY_SUN_POSITION        float3(0.0f, 0.0f, 0.0f)
 #define GAME_SKY_SUN_COLOR_HDR       rfx_rdr_sun_hdr()
 #define GAME_SKY_SUN_COLOR_SDR       max(rfx_sky_g(24u).xyz, 0.0f)
-#define GAME_SKY_MOON_DIRECTION      rfx_rdr_moon_dir_gta()
+#define GAME_SKY_MOON_DIRECTION      rfx_moon_dir_zup()
 #define GAME_SKY_MOON_POSITION       float3(0.0f, 0.0f, 0.0f)
 #define GAME_SKY_MOON_COLOR          rfx_rdr_moon_col()
 #define GAME_SKY_MOON_INTENSITY      saturate(rfx_sky_g(19u).y)
@@ -813,21 +808,21 @@ float4 MarchVolumetricClouds(float3 ray_yup, float2 pixel_pos, uint frame, int m
     return float4(0.0f, 0.0f, 0.0f, 1.0f);
   }
   const float3 ray_rdr = normalize(ray_yup);
-  const float3 ray_gta = rdr1_to_gta_zup(ray_rdr);
-  const float3 cam_gta = rdr1_to_gta_zup(CloudF4(kO_cam_pos).xyz);
+  const float3 ray_zup = rfx_to_zup(ray_rdr);
+  const float3 cam_zup = rfx_to_zup(CloudF4(kO_cam_pos).xyz);
 
   // Pass 0 when max_steps <= 0 so rfx_clouds.hlsli uses RDR1's full adaptive step budget per layer.
   const int step_override = high_detail
                                 ? (max_steps <= 0 ? 0 : clamp(max_steps, 16, 96))
                                 : 0;
   const float4 march_res = RenderSkyVolumetricClouds(
-      pixel_pos, cam_gta, ray_gta, RFX_RDR1_CLOUD_TIME, 0.0f.xxx, step_override, -1.0f);
+      pixel_pos, cam_zup, ray_zup, RFX_RDR1_CLOUD_TIME, 0.0f.xxx, step_override, -1.0f);
 
   if (march_res.a >= 1.0f - 1e-4f) {
     return float4(0.0f, 0.0f, 0.0f, 1.0f);
   }
 
-  const float3 sky_bg = rfx_rdr1_sky_color(float3(ray_gta.x, ray_gta.z, ray_gta.y));
+  const float3 sky_bg = rfx_rdr1_sky_color(float3(ray_zup.x, ray_zup.z, ray_zup.y));
   float4 c = rfx_rdr1_shade_clouds(ray_rdr, sky_bg, march_res);
   c.rgb = max(c.rgb, 0.0f);
   c.a = saturate(c.a);
@@ -841,8 +836,8 @@ float4 MarchVolumetricClouds(float3 ray_yup, float2 pixel_pos, uint frame, int m
   // cleanly behind MCLA's height fog and street-lamp cones instead of punching dark silhouettes).
   float air = rfx_aerial_transmittance(
       out_dist,
-      float3(cam_gta.x, cam_gta.z, cam_gta.y),
-      float3(ray_gta.x, ray_gta.z, ray_gta.y),
+      float3(cam_zup.x, cam_zup.z, cam_zup.y),
+      float3(ray_zup.x, ray_zup.z, ray_zup.y),
       s_cloud_aerial_perspective * max(CLOUD_AERIAL_PERSPECTIVE, 0.0f));
   const float horizon_w = 1.0f - smoothstep(0.02f, 0.25f, ray_rdr.y);
   const float fog_op = saturate(asfloat(CloudU4(kO_noise_slots1).w));

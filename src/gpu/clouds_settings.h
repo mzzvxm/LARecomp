@@ -68,11 +68,11 @@ struct SettingsSnapshot {
   float ambient_intensity = 1.20f;
   float silver_lining = 1.00f;
   float fog_blend = 1.00f;
-  int32_t march_steps = 0;  // 0 = RDR1 adaptive auto, 16..96 = manual override
+  int32_t march_steps = 0;  // 0 = adaptive, 16..96 = manual override
 
   DebugView debug_view = DebugView::kOff;
 
-  // Physically Based Sky (ported from RealityFX RDR1 rdr1_pbrsky.hlsli)
+  // Physically Based Sky (from BadassBaboon's RealityFX project)
   bool pbr_sky_enable = false;
   float pbr_sky_strength = 0.65f;
   float pbr_sky_exposure = 0.80f;

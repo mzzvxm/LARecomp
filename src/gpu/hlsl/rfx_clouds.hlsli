@@ -2,122 +2,16 @@
 #define RFX_CLOUDS_HLSL
 
 // ============================================================================
-// RealityFX Volumetric Clouds Engine - GTA V Legacy (DirectX 11)
-// Marched by the add-on's own cloud passes (shaders/rfx_cloud_*.hlsl); the
-// water reflection hosts only read the panorama those passes build.
+// RealityFX Volumetric Clouds Engine
+// Marched by the clouds' own passes (clouds_march_cs.hlsl, clouds_pano_cs.hlsl).
 // ============================================================================
 
-// (shader_injection.h provided by clouds_common.hlsli)
+// The game's sky, sun and weather are handed in by clouds_common.hlsli.
 
 // ----------------------------------------------------------------------------
-// Native Sky System Telemetry Override
-// When compiled into ps_sky_* shaders, map directly to b12 constant registers
+// Sampler
 // ----------------------------------------------------------------------------
-#if defined(RFX_RDR1_ENGINE)
-        // Telemetry macros are provided directly by clouds_common.hlsli.
-#elif defined(NATIVE_SKY_SYSTEM)
-    #undef GAME_SKY_TELEMETRY_AVAILABLE
-    #undef GAME_SKY_SUN_DIRECTION
-    #undef GAME_SKY_SUN_POSITION
-    #undef GAME_SKY_SUN_COLOR_HDR
-    #undef GAME_SKY_SUN_COLOR_SDR
-    #undef GAME_SKY_MOON_DIRECTION
-    #undef GAME_SKY_MOON_POSITION
-    #undef GAME_SKY_MOON_COLOR
-    #undef GAME_SKY_MOON_INTENSITY
-    #undef GAME_SKY_AZIMUTH_EAST
-    #undef GAME_SKY_AZIMUTH_WEST
-    #undef GAME_SKY_AZIMUTH_TRANS
-    #undef GAME_SKY_ZENITH_COLOR
-    #undef GAME_SKY_PLANE_COLOR
-    #undef GAME_SKY_PLANE_PARAMS
-    #undef GAME_SKY_CLOUD_MID_COLOR
-    #undef GAME_SKY_CLOUD_SHADOW_COLOR
-    #undef GAME_SKY_STARFIELD_INTENSITY
-
-    #define GAME_SKY_TELEMETRY_AVAILABLE 1.0f
-    #define GAME_SKY_SUN_DIRECTION       sunDirection
-    #define GAME_SKY_SUN_POSITION        sunPosition
-    #define GAME_SKY_SUN_COLOR_HDR       sunColorHdr
-    #define GAME_SKY_SUN_COLOR_SDR       sunColor
-    #define GAME_SKY_MOON_DIRECTION      moonDirection
-    #define GAME_SKY_MOON_POSITION       moonPosition
-    #define GAME_SKY_MOON_COLOR          moonColor
-    #define GAME_SKY_MOON_INTENSITY      moonIntensity
-    #define GAME_SKY_AZIMUTH_EAST        azimuthEastColor
-    #define GAME_SKY_AZIMUTH_WEST        azimuthWestColor
-    #define GAME_SKY_AZIMUTH_TRANS       azimuthTransitionColor
-    #define GAME_SKY_ZENITH_COLOR        zenithColor
-    #define GAME_SKY_PLANE_COLOR         skyPlaneColor
-    #define GAME_SKY_PLANE_PARAMS        skyPlaneParams
-    #define GAME_SKY_CLOUD_MID_COLOR     cloudMidColour
-    #define GAME_SKY_CLOUD_SHADOW_COLOR  cloudShadowMinusBaseColourTimesShadowStrength
-    #define GAME_SKY_STARFIELD_INTENSITY starfieldIntensity
-#endif
-
-// ----------------------------------------------------------------------------
-// Texture2D Registrations (loaded via RealityFX Addon DDS loader)
-// ----------------------------------------------------------------------------
-#ifndef RFX_CLOUD_TEXTURES_DECLARED
-#define RFX_CLOUD_TEXTURES_DECLARED
-Texture2D<float4> NoiseTexture2D      : register(t100);
-// 64x64x64 volumes, not slice atlases. The hardware filters and wraps along
-// all three axes in one fetch, which is what the manual 8-load path was doing
-// by hand, seam handling included.
-Texture3D<float4> WorleyBubblyVolume   : register(t101);
-Texture3D<float4> WorleySwirleyVolume  : register(t102);
-
-// Supplied by the addon, not borrowed from the host shader: trilinear and
-// wrapping on every axis. A clamp sampler would smear the volume at each tile
-// boundary instead of repeating it.
-SamplerState RFX_WrapSampler : register(s8);
-
-// The game's whole-map terrain height (import_heightmap.py): BC4, 2.5 m cells
-// over the world bounds below, height / 1000 m. Row 0 is the south edge.
-// Unbound when the file is missing, and then reads as no terrain. The bounds
-// and scale are the converter's OUT bounds and HEIGHT_SCALE: change together.
-Texture2D<float> RfxTerrainHeightTex : register(t125);
-static const float4 RFX_TERRAIN_BOUNDS = float4(-4050.0f, -4050.0f, 5100.0f, 8400.0f);  // min x, min y, max x, max y
-static const float  RFX_TERRAIN_SCALE  = 1000.0f;
-static float2 s_rfx_terrain_dim = -1.0f;
-
-// Ground height under a GTA world x, y, or -1e6 with no height map.
-float rfx_terrain_height(float2 xy)
-{
-    if (s_rfx_terrain_dim.x < 0.0f) {
-        uint w, h;
-        RfxTerrainHeightTex.GetDimensions(w, h);
-        s_rfx_terrain_dim = float2(w, h);
-    }
-    if (s_rfx_terrain_dim.x < 1.0f) return -1.0e6f;
-    float2 t = (xy - RFX_TERRAIN_BOUNDS.xy) / (RFX_TERRAIN_BOUNDS.zw - RFX_TERRAIN_BOUNDS.xy);
-    if (any(t < 0.0f) || any(t > 1.0f)) return -1.0e6f;  // open sea
-    float2 uv = clamp(t, 0.5f / s_rfx_terrain_dim, 1.0f - 0.5f / s_rfx_terrain_dim);
-    return RfxTerrainHeightTex.SampleLevel(RFX_WrapSampler, uv, 0.0f) * RFX_TERRAIN_SCALE;
-}
-Texture2D<float4> CurlNoiseTexture     : register(t105);
-
-// The imported Worley volume and cloud type atlas, for the L1 layer (see rfx_l1_layer).
-Texture2D<float4> CloudTypeAtlas    : register(t104);
-Texture3D<float4> CloudWorleyVolume : register(t109);
-#endif
-
-// ----------------------------------------------------------------------------
-// Sampler Binding Helper
-// In sky system shaders, starFieldSampler_s (s5) or perlinSampler_s (s3) is native.
-// In composite shaders, PostFxSampler2_s is native.
-// ----------------------------------------------------------------------------
-#if !defined(RFX_CLOUD_SAMPLER)
-  #if defined(PostFxSampler2_s)
-    #define RFX_CLOUD_SAMPLER PostFxSampler2_s
-  #elif defined(starFieldSampler_s)
-    #define RFX_CLOUD_SAMPLER starFieldSampler_s
-  #elif defined(perlinSampler_s)
-    #define RFX_CLOUD_SAMPLER perlinSampler_s
-  #else
     SamplerState RFX_CLOUD_SAMPLER : register(s5);
-  #endif
-#endif
 
 // ----------------------------------------------------------------------------
 // Constants & Math
@@ -170,7 +64,6 @@ struct RealityFXCloudsResult {
     float moon_visibility;
     float top_fraction;
 };
-
 
 // ----------------------------------------------------------------------------
 // Mathematical Utility Functions
@@ -237,7 +130,6 @@ float2 rfx_intersect_altitude_sphere(float cam_height, float3 ray_dir, float sph
     float t1 = (abs(q) > 1e-20f) ? (d2 / q) : q;
     return float2(min(t0, t1), max(t0, t1));
 }
-
 
 // Same logic as before, but the inside/outside tests compare altitudes instead of
 // radii. Comparing 6371849 against 6371850 asks float32 to resolve one part in
@@ -326,24 +218,18 @@ float curved_planet_altitude(float3 p, float3 cam_pos) {
 }
 
 float2 intersect_curved_shell(float cam_height, float3 ray_dir, float layer_alt, float layer_thick, out float2 gap) {
-#if defined(RFX_RDR1_ENGINE)
     // Never let downward rays from below the cloud base curve around the spherical
-    // Earth past the -250m canyon floor and draw clouds over distant water/lakes.
+    // Earth past the -250m floor and draw clouds over distant water and lakes.
     if (cam_height < layer_alt && ray_dir.y <= 0.0f) {
         gap = float2(-1.0f, -1.0f);
         return float2(-1.0f, -1.0f);
     }
-#endif
     float2 dists = rfx_intersect_altitude_shell(cam_height, ray_dir, layer_alt, layer_alt + layer_thick, gap);
     if (dists.y < 0.0f) return dists;
 
     // Physical Earth occlusion: a ray pointing down into the planet meets the solid ground.
-    // RDR1's New Austin and Mexico canyons sit below Y=0, so place the occlusion floor at -250m.
-#if defined(RFX_RDR1_ENGINE)
+    // Ground below sea level exists, so the occlusion floor is at -250m.
     static const float rfx_earth_floor = -250.0f;
-#else
-    static const float rfx_earth_floor = 0.0f;
-#endif
     if (cam_height >= rfx_earth_floor) {
         float2 earth_dists = rfx_intersect_altitude_sphere(cam_height, ray_dir, rfx_earth_floor);
         if (earth_dists.x > 0.0f) {
@@ -366,7 +252,6 @@ float henyey_greenstein_phase(float nu, float g) {
     float gg = g * g;
     return (isotropic_phase - isotropic_phase * gg) / max(pow(max(0.001f, 1.0f + gg - 2.0f * g * nu), 1.5f), 1e-4f);
 }
-
 
 // ----------------------------------------------------------------------------
 // Texture Samplers with Hardware-Independent Seamless Wrapping
@@ -535,21 +420,18 @@ static float s_rfx_lum_power = 1.0f;
 // sampled twice, so the churn is free.
 // ----------------------------------------------------------------------------
 static float s_cloud_evolution = 0.0f;
-#if defined(RFX_RDR1_ENGINE)
 static float s_cloud_evolution_phase = 0.0f;
 static float g_l1_weather_weights[6];
-#endif
 static float s_cloud_saturation = 1.0f;
 static float s_cloud_aerial_perspective = 1.0f;
 // Sky colour behind the clouds before the stock 2-D cloud layers were added,
-// written by the ps_sky_normal_* hosts. Aerial perspective fades distant
+// for the aerial perspective. Aerial perspective fades distant
 // volumetric clouds toward this instead of the finished pixel; the finished
 // pixel carries the 2-D cirrus, which then showed through the cumulus.
 static float3 s_rfx_clear_sky = 0.0f;
 // Density-weighted distance to the cloud the last RenderSkyVolumetricClouds
 // call drew, in metres; 1e7 when it drew none. The half-resolution pass writes
-// it out beside the colour: the resolve reprojects with it and the fog host
-// tests terrain against it.
+// it out beside the colour: the resolve reprojects with it.
 static float s_rfx_cloud_dist = 1e7f;
 // Which side of a cloud the sun lights, by its elevation. s_rfx_light_top is 1
 // with the sun 15 degrees or more up (light enters through the top) and falls
@@ -575,21 +457,15 @@ float rfx_moon_lit_alt(float alt_frac)
     return 0.5f + (alt_frac - 0.5f) * s_rfx_moon_top;
 }
 
-// Low sun brightness limit (Cloud_LowSunMax). The timecycle's sun row is
-// sky_sun_col^2 x sky_sun_hdr, and many files carry their largest values at the
-// dawn and dusk columns, where the sun is hidden and the row only drives the
-// sky's glow: 2-4x noon at 05:00, and 3x noon at 20:00 in overcast. The clouds
-// took that as light and came out brighter than at midday. Real light from a
+// Low sun brightness limit. A game's sun colour can be largest at dawn and
+// dusk, where the sun is hidden and the value only drives the sky's glow. The
+// clouds would take that as light and come out brighter
 // low sun crosses tens of air masses. The cap is luminance only, so the
 // author's hue stays; it halves every 10 degrees under the horizon and doubles
 // every 10 above, leaving the sky well above the day's values by mid-morning.
 float3 rfx_low_sun_cap(float3 sun, float sun_y)
 {
-#if defined(CLOUD_LOW_SUN_MAX)
-    float at_horizon = CLOUD_LOW_SUN_MAX;
-#else
     float at_horizon = 4.0f;
-#endif
     if (at_horizon <= 0.0f) return sun;
     float elev_deg = degrees(asin(clamp(sun_y, -1.0f, 1.0f)));
     float cap = at_horizon * exp2(min(elev_deg, 60.0f) / 10.0f);
@@ -622,11 +498,7 @@ float rfx_cloud_evolution()
 
 float rfx_cloud_evolution_phase(float legacy_phase)
 {
-#if defined(RFX_RDR1_ENGINE)
     return s_cloud_evolution_phase;
-#else
-    return legacy_phase * rfx_cloud_evolution();
-#endif
 }
 
 // Sample a field so that it changes rather than merely moves.
@@ -702,7 +574,7 @@ float2 rfx_evolved_coord(float2 p, float t, float amount)
 // identical texel while holding the coordinate within a couple of units, where
 // float32 has precision to spare, instead of letting it climb forever.
 //
-// The warp phase evolves separately from the sampling offset in RDR1 so a
+// The warp phase evolves separately from the sampling offset so a
 // heading change can steer an existing cloud without rewinding its evolution.
 // The macro octave alone. Its frequency of 2e-6 per metre puts one period at
 // 500 km, so it is effectively constant across any short displacement: the
@@ -739,15 +611,6 @@ float clouds_cumulus_coverage_from_macro(float2 pos, float2 w_macro, float evo_t
         coverage_st = coverage_st / (coverage_st + 1.0f);
     }
     return lerp(coverage_cu, coverage_st, params.l0_cumulus_stratus_blend);
-}
-
-// Full evaluation, both octaves. Unchanged in behaviour for every caller that
-// has no macro value to hand.
-float clouds_cumulus_local_coverage(float2 pos, float2 wind_offset, LayerParameters params) {
-    float2 w_macro = wind_offset * CLOUDS_CUMULUS_WIND_SPEED;
-    float evo_time = wind_offset.x;
-    return clouds_cumulus_coverage_from_macro(pos, w_macro, evo_time, params,
-                                              clouds_cumulus_macro_noise(pos, w_macro, evo_time));
 }
 
 // How much a deck behaves like ground fog rather than a cumulus deck. Reaches 1
@@ -814,11 +677,9 @@ static float g_l1_gmax  = 1.0f;
 static float g_l1_base  = 0.15f;  // atlas height of the type's lowest cloud
 static float g_l1_top   = 0.95f;  // and of its highest
 static float3 g_l1_band = float3(1.0f, 1.0f, 1.0f);
-#if defined(RFX_RDR1_ENGINE)
 // One entry for each distinct atlas column in the active weather mix.
 static float4 g_l1_profiles[6]; // column, weight, base, top
 static uint g_l1_profile_count;
-#endif
 
 // Atlas and Worley volume must both be loaded: column 6 at half height has
 // A > 0 in the real atlas, and no Worley texel is zero in all four channels.
@@ -869,7 +730,6 @@ void rfx_l1_setup(LayerParameters params)
 {
     g_l1_band = max(params.l1_band, 0.0f);
     float max_band = max(g_l1_band.x, max(g_l1_band.y, g_l1_band.z));
-#if defined(RFX_RDR1_ENGINE)
     const float types[6] = {CLOUD_W_RDR_CLEAR_L1_TYPE, CLOUD_W_RDR_FAIR_L1_TYPE, CLOUD_W_RDR_CLOUDY_L1_TYPE,
                             CLOUD_W_RDR_RAINY_L1_TYPE, CLOUD_W_RDR_STORMY_L1_TYPE, CLOUD_W_RDR_SNOWY_L1_TYPE};
     g_l1_profile_count = 0u;
@@ -902,9 +762,6 @@ void rfx_l1_setup(LayerParameters params)
         return;
     }
     g_l1_col = g_l1_profile_count == 1u ? int(g_l1_profiles[0].x) : rfx_l1_column(params.l1_type);
-#else
-    g_l1_col = rfx_l1_column(params.l1_type);
-#endif
     g_l1_gmax = min(rfx_l1_profile_bounds(g_l1_col, g_l1_base, g_l1_top) * max_band, 1.0f);
 }
 
@@ -921,7 +778,7 @@ float4 rfx_l1_profile(int col, float h)
 }
 
 // L1's coverage. L0's formula puts its cut at (1 - c)^2, which suits L0's
-// coverage range but not L1's: at ExtraSunny's 0.435 the cut is 0.32, while
+// coverage range but not L1's: at a coverage of 0.435 the cut is 0.32, while
 // the shape noise never drops below about 0.4 (p5 0.40, median 0.53, p95
 // 0.68). Every texel got some coverage, mostly about 0.3, so the anvil type
 // only ever filled its wide base band: one continuous flat sheet. This cut is
@@ -966,7 +823,6 @@ float rfx_l1_coverage_from_macro(float2 pos, float2 w_macro, float evo_time,
 float2 rfx_l1_type_threshold(float h)
 {
     float2 prof;
-#if defined(RFX_RDR1_ENGINE)
     // Sample each selected type in its own height span before crossfading.
     // Interpolating column indices would visit unrelated cloud shapes.
     if (g_l1_profile_count > 1u) {
@@ -976,7 +832,6 @@ float2 rfx_l1_type_threshold(float h)
             prof += profile.y * rfx_l1_profile(int(profile.x), lerp(profile.z, profile.w, saturate(h))).gb;
         }
     } else
-#endif
     {
         prof = rfx_l1_profile(g_l1_col, lerp(g_l1_base, g_l1_top, saturate(h))).gb;
     }
@@ -1017,18 +872,6 @@ LayerParameters rfx_l1_layer(LayerParameters params)
     return q;
 }
 
-// The 2D footprint the occlusion estimate reads for L1.
-// l1_tex: rfx_l1_active(), read once by the caller rather than per sample.
-float clouds_altocumulus_local_coverage(float2 pos, float2 wind_offset, LayerParameters params, bool l1_tex) {
-    LayerParameters q = rfx_l1_layer(params);
-    pos += L1_OFFSET;
-    if (!l1_tex)
-        return clouds_cumulus_local_coverage(pos, wind_offset, q);
-    float2 w_macro = wind_offset * CLOUDS_CUMULUS_WIND_SPEED;
-    float evo_time = wind_offset.x;
-    return rfx_l1_coverage_from_macro(pos, w_macro, evo_time, q, clouds_cumulus_macro_noise(pos, w_macro, evo_time));
-}
-
 // `coverage` is the value the caller already computed for its own early-out.
 // Passing it in rather than recomputing saves two texture reads per march step
 // for a number that is guaranteed identical: same position, same wind, same
@@ -1061,16 +904,10 @@ float clouds_cumulus_density(float3 pos, float curved_alt, float2 wind_offset, L
 
     float detail_weight = smoothstep(80000.0f, 60000.0f, dist_s);
     if (detail_weight > 0.0f) {
-#ifdef CLOUD_DETAIL_SCALE
         float detail_freq_scale = CLOUD_DETAIL_SCALE;
-#else
-        float detail_freq_scale = 1.0f;
-#endif
         float3 curl_offset = float3(0.0f, 0.0f, 0.0f);
         float curl_k = 0.0f;
-#if defined(CLOUD_CURL_STRENGTH)
         curl_k = CLOUD_CURL_STRENGTH;
-#endif
         // L1's wisps: extra curl on top of the global strength, which reaches
         // down to the base at half strength instead of stopping there.
         float wisps = l1 ? rfx_l1_wispiness(params) : 0.0f;
@@ -1119,24 +956,6 @@ float clouds_cumulus_density(float3 pos, float curved_alt, float2 wind_offset, L
                             1.0f, rfx_low_deck_weight(params.cumulus_altitude));
     density *= base_floor;
 
-    // Terrain contact. pos is the cloud frame (y up), so the GTA ground under
-    // it is at world x = pos.x, y = pos.z. Cloud thins out over the last
-    // stretch above the ground instead of passing into it, and gathers a
-    // little just above that, so a deck below a ridge reads as pushed against
-    // it. The height map is a coarse grid of each cell's highest point, so
-    // the margin is generous on purpose.
-#if defined(CLOUD_TERRAIN_CONTACT)
-    if (CLOUD_TERRAIN_CONTACT > 0.001f && density > 0.0f) {
-        float ground = rfx_terrain_height(pos.xz);
-        if (ground > -1.0e5f) {
-            float margin = 120.0f * CLOUD_TERRAIN_CONTACT;
-            float above = pos.y - ground;
-            float keep = smoothstep(0.0f, margin, above);
-            float gather = keep * (1.0f - smoothstep(margin, 3.0f * margin, above));
-            density *= keep * (1.0f + 0.6f * min(CLOUD_TERRAIN_CONTACT, 1.0f) * gather);
-        }
-    }
-#endif
     return density;
 }
 
@@ -1149,139 +968,29 @@ struct CloudLightingResult {
 };
 
 // ----------------------------------------------------------------------------
-// Engine fog colour, mirrored from lighting_globals (b3 in the fog pass).
-// The sky program does not bind that buffer, so the addon captures it by size
-// and republishes the c43-c59 window into the injection buffer. A timecycle can
-// build its whole night sky out of fog rather than the sky dome, and in that
-// case the dome colours read near-black while the fog rows hold the real
-// colour. Returns false when the mirror has not been populated yet.
+// The engine's fog colour.
 // ----------------------------------------------------------------------------
-// Window base is float 452 = element 113 = lighting_globals c50.
 #define RFX_FOG_TELEMETRY_FLAG   injectedSettingsBuffer[112].w    // float 451
 #define RFX_FOG_COLOR_DAY        injectedSettingsBuffer[118].xyz  // c55 globalFogColor
 #define RFX_FOG_COLOR_EAST       injectedSettingsBuffer[119].xyz  // c56 globalFogColorE
 #define RFX_FOG_COLOR_MOON       injectedSettingsBuffer[121].xyz  // c58 globalFogColorMoon
 
 // ------------------------------------------------------------
-// 1:1 GTA V Native Atmospheric Sky Dome Color Function
-// Evaluates the exact mathematical sky gradient from b12 cbuffers
+// The game's sky gradient along a view ray.
 // ------------------------------------------------------------
 float3 get_native_sky_color(float3 viewDir)
 {
-#if defined(RFX_RDR1_ENGINE)
     return rfx_rdr1_sky_color(viewDir);
-#elif defined(GAME_SKY_TELEMETRY_AVAILABLE)
-    if (GAME_SKY_TELEMETRY_AVAILABLE > 0.5f) {
-        // Convert Cloud Simulation Frame (X=East, Y=Up, Z=North) to GTA V world space (X=East, Y=North, Z=Up)
-        float3 gta_dir = float3(viewDir.x, viewDir.z, viewDir.y);
-
-        // Azimuth blend: sqrt(-X * 0.5 + 0.5)
-        float azimuthBlend = sqrt(saturate(-gta_dir.x * 0.5f + 0.5f));
-        float zenithBlend = saturate(gta_dir.z); // Z is Up in GTA V; clamp to horizon for downward rays
-
-#if defined(RFX_RDR1_ENGINE)
-        float3 zenith_ambient = GAME_SKY_ZENITH_COLOR;
-#elif defined(NATIVE_SKY_SYSTEM)
-        float transPos = azimuthTransitionPosition;
-#else
-        float transPos = injectedSettingsBuffer[66].w; // c2.w: azimuthTransitionPosition
-#endif
-        transPos = clamp(transPos, 0.05f, 0.95f);
-
-        float3 eastCol = GAME_SKY_AZIMUTH_EAST;
-        float3 westCol = GAME_SKY_AZIMUTH_WEST;
-        float3 transCol = GAME_SKY_AZIMUTH_TRANS;
-
-        // Telemetry safety guard: captured colours unpopulated / all zeros.
-        //
-        // The fallback has to know the time of day. Three summed colour lengths
-        // under 0.005 is meant to mean "nothing captured yet", but a real night
-        // sky is genuinely that dark, so after sunset this guard fires on valid
-        // telemetry. Returning daylight blue then makes every host on this path
-        // -- water and geometry, not the sky dome -- fade its cloud into a lit
-        // blue while the sky hosts fade theirs into the actual night sky. That is
-        // the over-bright cloud over water and terrain after dark.
-        if (length(eastCol) + length(westCol) + length(transCol) < 0.005f) {
-            bool rfx_night = (GAME_SKY_SUN_DIRECTION.z <= 0.0f);
-            return rfx_night ? float3(0.0015f, 0.0025f, 0.0060f) : float3(0.35f, 0.45f, 0.65f);
-        }
-
-        float3 azimuthColor = (azimuthBlend < transPos) ?
-            lerp(eastCol, transCol, azimuthBlend / transPos) :
-            lerp(transCol, westCol, (azimuthBlend - transPos) / (1.0f - transPos));
-
-        float3 zenithCol = GAME_SKY_ZENITH_COLOR;
-#if defined(RFX_RDR1_ENGINE)
-        float3 zenith_ambient = GAME_SKY_ZENITH_COLOR;
-#elif defined(NATIVE_SKY_SYSTEM)
-        float3 zenithTransColor = zenithTransitionColor;
-        float2 zenithEastWestBlend = zenithConstants.xy;
-#else
-        float3 zenithTransColor = injectedSettingsBuffer[68].xyz; // c4: zenithTransitionColor
-        float2 zenithEastWestBlend = injectedSettingsBuffer[69].xy; // c5: zenithConstants
-#endif
-        float zEastBlend = zenithEastWestBlend.x > 0.0f ? zenithEastWestBlend.x : 0.5f;
-        float zWestBlend = zenithEastWestBlend.y > 0.0f ? zenithEastWestBlend.y : 0.5f;
-        float zenithTransBlend = lerp(zEastBlend, zWestBlend, azimuthBlend);
-        float3 newZenithTransCol = lerp(azimuthColor, zenithTransColor, saturate(zenithTransBlend));
-
-#if defined(RFX_RDR1_ENGINE)
-        float3 zenith_ambient = GAME_SKY_ZENITH_COLOR;
-#elif defined(NATIVE_SKY_SYSTEM)
-        float rawZenithTransPos = zenithConstants.z;
-#else
-        float rawZenithTransPos = injectedSettingsBuffer[69].z;
-#endif
-        float zenithTransPos = rawZenithTransPos > 0.0f ? rawZenithTransPos : 0.25f;
-        float bottomToZenith = saturate(zenithBlend / max(zenithTransPos, 0.01f));
-        float zenithToTop = saturate((zenithBlend - zenithTransPos) / max(1.0f - zenithTransPos, 0.01f));
-
-        float3 skyCol = (zenithBlend < zenithTransPos) ?
-            lerp(azimuthColor, newZenithTransCol, bottomToZenith) :
-            lerp(newZenithTransCol, zenithCol, zenithToTop);
-
-        // Returned unscaled. No vanilla GTA V sky permutation reads hdrIntensity,
-        // so the sky dome rendered by the game is unscaled by it. Returning skyCol
-        // directly ensures 1:1 radiometric parity between sky hosts and geometry/water hosts.
-        return skyCol;
-    }
-#endif
     // Same reasoning as the guard above: a daylight constant is wrong after dark.
     bool rfx_night_fallback = false;
-#if defined(GAME_SKY_SUN_DIRECTION)
     rfx_night_fallback = (GAME_SKY_SUN_DIRECTION.z <= 0.0f);
-#endif
     return rfx_night_fallback ? float3(0.0015f, 0.0025f, 0.0060f) : float3(0.35f, 0.45f, 0.65f);
 }
 
 bool rfx_engine_fog_ambient(float sun_elevation, out float3 fog_ambient)
 {
     fog_ambient = float3(0.0f, 0.0f, 0.0f);
-#if defined(RFX_RDR1_ENGINE)
     return false;
-#else
-    if (RFX_FOG_TELEMETRY_FLAG < 0.5f) return false;
-
-    // globalFogColorE is the timecycle's "Far Colour" and carries most of the
-    // dawn and dusk hue; globalFogColor is its "Sun Colour" and adds the warm
-    // cast near the sun. Weighted toward the far row because that is the one
-    // that dominates, with the moon row taking over after dark.
-    float3 far_col = RFX_FOG_COLOR_EAST;
-    float3 sun_col = RFX_FOG_COLOR_DAY;
-    float3 day_fog = (dot(far_col, 1.0f) > 1e-4f) ? lerp(far_col, sun_col, 0.35f)
-                                                  : sun_col;
-    float3 night_fog = RFX_FOG_COLOR_MOON;
-    if (dot(night_fog, 1.0f) < 1e-4f) night_fog = far_col;
-
-    // Twilight, not day/night. The previous blend keyed on night_amount, which
-    // stays pinned at 1 until the sun crosses the horizon, so every hour of
-    // dawn and dusk still picked the moon row and the clouds carried a night
-    // colour through the exact window the far colour was authored for. This
-    // band opens well before sunrise, which is when the sky actually turns.
-    float twilight = smoothstep(-0.32f, 0.02f, sun_elevation);
-    fog_ambient = lerp(night_fog, day_fog, twilight);
-    return dot(fog_ambient, 1.0f) > 1e-4f;
-#endif
 }
 
 CloudLightingResult evaluate_aaa_cloud_lighting(
@@ -1317,10 +1026,8 @@ CloudLightingResult evaluate_aaa_cloud_lighting(
     // 1. Beer-Lambert Optical Depth along View Ray:
     float step_od = density * extinction_rate * step_length;
     res.step_trans = exp(-step_od);
-#if defined(RFX_CLOUD_TRANSMITTANCE_ONLY)
     res.in_scattering = 0.0f;
     return res;
-#endif
 
     // 2. Physical Height-Gradient Self-Shadowing + Directional Light Probe Occlusion:
     // Height measured from the side the sun lights: the top with the sun high,
@@ -1355,9 +1062,7 @@ CloudLightingResult evaluate_aaa_cloud_lighting(
     static const float ms_eccentricity  = 0.50f; // Forward eccentricity reduction per octave (UE Multi-Scattering Eccentricity)
 
     float silver_lining_mult = 1.0f;
-#ifdef CLOUD_SILVER_LINING
     silver_lining_mult = max(0.0f, CLOUD_SILVER_LINING);
-#endif
 
     // Octave 0 Phase (Single Scatter: Sharp forward silver lining + retro-reflective glory backscatter)
     float hg_close_0 = henyey_greenstein_phase(cos_theta_primary, 0.82f);  // Forward diffraction peak
@@ -1391,9 +1096,7 @@ CloudLightingResult evaluate_aaa_cloud_lighting(
     // 5. Direct Sunlight Contribution:
     float3 direct_sun_energy = (sun_scat_0 + sun_scat_1 + sun_scat_2) * powder;
     float sun_mult = max(sun_power * 4.5f, 0.05f);
-#ifdef CLOUD_SUN_POWER
     sun_mult *= CLOUD_SUN_POWER;
-#endif
     float3 direct_primary = primary_color * direct_sun_energy * sun_mult;
 
     // 6. Secondary Light (Moon at night with dual-lobe glory backscatter cascade):
@@ -1447,11 +1150,9 @@ CloudLightingResult evaluate_aaa_cloud_lighting(
         // well below the single-scatter term keeps the moon's own direction
         // readable and stops it washing the whole sky evenly.
         float ms_moon = 0.45f;
-#if defined(CLOUD_MOON_POWER)
         // Above 1 the power raises only the directional term, so pushing it up
         // sharpens toward the moon rather than flooding.
         ms_moon *= 1.0f / max(CLOUD_MOON_POWER, 1.0f);
-#endif
         float direct_moon_energy = (moon_scat_0 + (moon_scat_1 + moon_scat_2) * ms_moon) * powder;
         // Its own multiplier, not the sun's. sun_mult carries a 0.05 floor, so a
         // layer whose direct sun was taken to zero still lit its clouds with the
@@ -1465,13 +1166,9 @@ CloudLightingResult evaluate_aaa_cloud_lighting(
     // up through the layer. Both ends carry the sky's own hue (ground_ambient
     // is built from it), so a base reads darker than a top but not a different
     // colour. Self-shadowing is the light march's job: the height and density
-    // AO, Base Darkness, Shadow Depth, the timecycle shadow tint, the
-    // fog-colour override and the sun-suppression term all stood in for it,
-    // and between them they pulled bases toward other hues at night.
+    // AO, darkness and shadow tint terms stood in for it, and between them they pulled bases
     float amb_mult = max(amb_power * 3.5f, 0.05f) * max(sky_power, 0.1f);
-#ifdef CLOUD_SKY_POWER
     amb_mult *= CLOUD_SKY_POWER;
-#endif
     float3 ambient = lerp(ground_ambient, sky_ambient * 1.05f, smoothstep(0.0f, 1.0f, alt_frac)) * amb_mult;
 
     // Desaturate ambient sky light with per-preset saturation control:
@@ -1484,11 +1181,7 @@ CloudLightingResult evaluate_aaa_cloud_lighting(
     // Twilight glow. Near sunrise and sunset the clouds' own scattering is what
     // carries the sky's colour; raising luminance only inside the twilight band
     // brightens dawn and dusk without flattening the day (Cloud_TwilightGlow).
-#if defined(CLOUD_TWILIGHT_GLOW)
     lum_mult *= 1.0f + max(CLOUD_TWILIGHT_GLOW, 0.0f) * saturate(s_dbg_tw) * s_rfx_glow_w;
-#else
-    lum_mult *= 1.0f + 1.5f * saturate(s_dbg_tw) * s_rfx_glow_w;
-#endif
     res.in_scattering = (direct_primary + direct_secondary + ambient) * (1.0f - res.step_trans) * lum_mult;
     return res;
 }
@@ -1567,9 +1260,7 @@ uint rfx_step_budget(float march_length, float growth_mid, uint max_steps, out f
     return n;
 }
 
-#if defined(RFX_CLOUD_PASS)
 #define RFX_CLOUD_LIGHT_MARCH 1
-#endif
 
 #if defined(RFX_CLOUD_LIGHT_MARCH)
 // Light march: optical depth (density x metres) from p toward the light
@@ -1580,8 +1271,7 @@ uint rfx_step_budget(float march_length, float growth_mid, uint max_steps, out f
 // clouds_cumulus_density skips it): shadowing
 // follows the billows' bulk, which is what reads, and detail in the light
 // path cost the most and printed as fine streaks in the shading. Stops where
-// the path leaves the layer. Only the add-on's own passes can afford it: the
-// game's reflection shaders keep the height-column estimate.
+// the path leaves the layer.
 float rfx_cloud_light_od(float3 p, float3 light_dir, float3 camPos, float2 wind_offset,
                          LayerParameters params, float dist_s, bool l1_shape,
                          float2 cov_off, float2 w_macro, float evo_t, float dither)
@@ -1662,11 +1352,9 @@ RealityFXCloudsResult draw_cumulus_clouds(
     float3 ground_bounce = sun_color * sun_up * float3(0.18f, 0.22f, 0.24f) * 0.35f;
     float3 ground_ambient = sky_base_color * float3(0.80f, 0.85f, 0.95f) * 0.55f + ground_bounce;
 
-    // Native cloud shadow tint from Rockstar's timecycle (c16)
+    // The game's own cloud shadow tint
     float3 cloud_shadow_tint = 0.0f;
-#if defined(GAME_SKY_TELEMETRY_AVAILABLE)
     cloud_shadow_tint = GAME_SKY_CLOUD_SHADOW_COLOR;
-#endif
 
     float ext_rate = 0.0028f * (params.l0_ext * params.l0_extinction_coeff / 0.2f);
     float abs_rate = 0.0028f * (params.l0_abs / 0.75f);
@@ -1813,9 +1501,6 @@ RealityFXCloudsResult draw_cumulus_clouds(
         dist_s += step_now;
     }
 
-
-
-
     res.accumulated_light = accumulated_light;
     res.transmittance = transmittance;
     res.apparent_distance = (dws == 0.0f) ? 1e7f : (ds / dws);
@@ -1828,10 +1513,6 @@ RealityFXCloudsResult draw_cumulus_clouds(
 // ----------------------------------------------------------------------------
 // Cloud Layer: Cirrus
 // ----------------------------------------------------------------------------
-
-
-
-
 
 // ----------------------------------------------------------------------------
 // Weather Preset Parameter Initializer (Per-Weather Presets)
@@ -1859,9 +1540,7 @@ LayerParameters get_cloud_weather_preset(int preset_id) {
     p.saturation = 1.0f;
     p.aerial_perspective = 1.0f;
 
-    if (preset_id == 0) { // RDR1 Clear (exact GTA V Legacy ExtraSunny preset)
-#if defined(RFX_RDR1_ENGINE)
-#ifdef CLOUD_W_RDR_CLEAR_WIND
+    if (preset_id == 0) { // RDR1 Clear
         p.wind_speed = CLOUD_W_RDR_CLEAR_WIND;
         p.height_offset = CLOUD_W_RDR_CLEAR_HEIGHT;
         p.wind_evolution = CLOUD_W_RDR_CLEAR_EVO;
@@ -1893,48 +1572,9 @@ LayerParameters get_cloud_weather_preset(int preset_id) {
         p.l1_band = float3(CLOUD_W_RDR_CLEAR_L1_SKIRT, CLOUD_W_RDR_CLEAR_L1_WAIST, CLOUD_W_RDR_CLEAR_L1_HEAD);
         p.saturation = CLOUD_W_RDR_CLEAR_SAT;
         p.aerial_perspective = CLOUD_W_RDR_CLEAR_AERIAL;
-#endif
         return p;
-#endif
-#ifdef CLOUD_W_EXTRASUNNY_WIND
-        p.wind_speed = CLOUD_W_EXTRASUNNY_WIND;
-        p.height_offset = CLOUD_W_EXTRASUNNY_HEIGHT;
-        p.wind_evolution = CLOUD_W_EXTRASUNNY_EVO;
-        p.l0_coverage = float2(CLOUD_W_EXTRASUNNY_L0_COV_MIN, CLOUD_W_EXTRASUNNY_L0_COV_MAX);
-        p.l0_cumulus_stratus_blend = CLOUD_W_EXTRASUNNY_L0_STRATUS;
-        p.l0_extinction_coeff = CLOUD_W_EXTRASUNNY_L0_EXT_COEFF;
-        p.cumulus_altitude = CLOUD_W_EXTRASUNNY_L0_ALT + p.height_offset;
-        p.l0_thickness = CLOUD_W_EXTRASUNNY_L0_THICKNESS;
-        p.l0_ext = CLOUD_W_EXTRASUNNY_L0_EXT;
-        p.l0_sun = CLOUD_W_EXTRASUNNY_L0_SUN;
-        p.l0_moon = CLOUD_W_EXTRASUNNY_L0_MOON;
-        p.l0_sky = CLOUD_W_EXTRASUNNY_L0_SKY;
-        p.l0_amb = CLOUD_W_EXTRASUNNY_L0_AMB;
-        p.l0_abs = CLOUD_W_EXTRASUNNY_L0_ABS;
-        p.l0_lum = CLOUD_W_EXTRASUNNY_L0_LUM;
-        p.l1_coverage = float2(CLOUD_W_EXTRASUNNY_L1_COV_MIN, CLOUD_W_EXTRASUNNY_L1_COV_MAX);
-        p.altocumulus_altitude = CLOUD_W_EXTRASUNNY_L1_ALT + p.height_offset;
-        p.l1_thickness = CLOUD_W_EXTRASUNNY_L1_THICKNESS;
-        p.l1_ext = CLOUD_W_EXTRASUNNY_L1_EXT;
-        p.l1_sun = CLOUD_W_EXTRASUNNY_L1_SUN;
-        p.l1_moon = CLOUD_W_EXTRASUNNY_L1_MOON;
-        p.l1_sky = CLOUD_W_EXTRASUNNY_L1_SKY;
-        p.l1_amb = CLOUD_W_EXTRASUNNY_L1_AMB;
-        p.l1_abs = CLOUD_W_EXTRASUNNY_L1_ABS;
-        p.l1_lum = CLOUD_W_EXTRASUNNY_L1_LUM;
-        p.l1_type = CLOUD_W_EXTRASUNNY_L1_TYPE;
-        p.l1_wisps = CLOUD_W_EXTRASUNNY_L1_WISPS;
-        p.l1_lump = float2(CLOUD_W_EXTRASUNNY_L1_LUMP_SCALE, CLOUD_W_EXTRASUNNY_L1_LUMPINESS);
-        p.l1_band = float3(CLOUD_W_EXTRASUNNY_L1_SKIRT, CLOUD_W_EXTRASUNNY_L1_WAIST, CLOUD_W_EXTRASUNNY_L1_HEAD);
-#ifdef CLOUD_W_EXTRASUNNY_SAT
-        p.saturation = CLOUD_W_EXTRASUNNY_SAT;
-        p.aerial_perspective = CLOUD_W_EXTRASUNNY_AERIAL;
-#endif
-#endif
     }
-    else if (preset_id == 1) { // RDR1 Fair (exact GTA V Legacy Clear preset)
-#if defined(RFX_RDR1_ENGINE)
-#ifdef CLOUD_W_RDR_FAIR_WIND
+    else if (preset_id == 1) { // RDR1 Fair
         p.wind_speed = CLOUD_W_RDR_FAIR_WIND;
         p.height_offset = CLOUD_W_RDR_FAIR_HEIGHT;
         p.wind_evolution = CLOUD_W_RDR_FAIR_EVO;
@@ -1966,48 +1606,9 @@ LayerParameters get_cloud_weather_preset(int preset_id) {
         p.l1_band = float3(CLOUD_W_RDR_FAIR_L1_SKIRT, CLOUD_W_RDR_FAIR_L1_WAIST, CLOUD_W_RDR_FAIR_L1_HEAD);
         p.saturation = CLOUD_W_RDR_FAIR_SAT;
         p.aerial_perspective = CLOUD_W_RDR_FAIR_AERIAL;
-#endif
         return p;
-#endif
-#ifdef CLOUD_W_CLEAR_WIND
-        p.wind_speed = CLOUD_W_CLEAR_WIND;
-        p.height_offset = CLOUD_W_CLEAR_HEIGHT;
-        p.wind_evolution = CLOUD_W_CLEAR_EVO;
-        p.l0_coverage = float2(CLOUD_W_CLEAR_L0_COV_MIN, CLOUD_W_CLEAR_L0_COV_MAX);
-        p.l0_cumulus_stratus_blend = CLOUD_W_CLEAR_L0_STRATUS;
-        p.l0_extinction_coeff = CLOUD_W_CLEAR_L0_EXT_COEFF;
-        p.cumulus_altitude = CLOUD_W_CLEAR_L0_ALT + p.height_offset;
-        p.l0_thickness = CLOUD_W_CLEAR_L0_THICKNESS;
-        p.l0_ext = CLOUD_W_CLEAR_L0_EXT;
-        p.l0_sun = CLOUD_W_CLEAR_L0_SUN;
-        p.l0_moon = CLOUD_W_CLEAR_L0_MOON;
-        p.l0_sky = CLOUD_W_CLEAR_L0_SKY;
-        p.l0_amb = CLOUD_W_CLEAR_L0_AMB;
-        p.l0_abs = CLOUD_W_CLEAR_L0_ABS;
-        p.l0_lum = CLOUD_W_CLEAR_L0_LUM;
-        p.l1_coverage = float2(CLOUD_W_CLEAR_L1_COV_MIN, CLOUD_W_CLEAR_L1_COV_MAX);
-        p.altocumulus_altitude = CLOUD_W_CLEAR_L1_ALT + p.height_offset;
-        p.l1_thickness = CLOUD_W_CLEAR_L1_THICKNESS;
-        p.l1_ext = CLOUD_W_CLEAR_L1_EXT;
-        p.l1_sun = CLOUD_W_CLEAR_L1_SUN;
-        p.l1_moon = CLOUD_W_CLEAR_L1_MOON;
-        p.l1_sky = CLOUD_W_CLEAR_L1_SKY;
-        p.l1_amb = CLOUD_W_CLEAR_L1_AMB;
-        p.l1_abs = CLOUD_W_CLEAR_L1_ABS;
-        p.l1_lum = CLOUD_W_CLEAR_L1_LUM;
-        p.l1_type = CLOUD_W_CLEAR_L1_TYPE;
-        p.l1_wisps = CLOUD_W_CLEAR_L1_WISPS;
-        p.l1_lump = float2(CLOUD_W_CLEAR_L1_LUMP_SCALE, CLOUD_W_CLEAR_L1_LUMPINESS);
-        p.l1_band = float3(CLOUD_W_CLEAR_L1_SKIRT, CLOUD_W_CLEAR_L1_WAIST, CLOUD_W_CLEAR_L1_HEAD);
-#ifdef CLOUD_W_CLEAR_SAT
-        p.saturation = CLOUD_W_CLEAR_SAT;
-        p.aerial_perspective = CLOUD_W_CLEAR_AERIAL;
-#endif
-#endif
     }
-    else if (preset_id == 2) { // RDR1 Cloudy (exact GTA V Legacy Clouds preset)
-#if defined(RFX_RDR1_ENGINE)
-#ifdef CLOUD_W_RDR_CLOUDY_WIND
+    else if (preset_id == 2) { // RDR1 Cloudy
         p.wind_speed = CLOUD_W_RDR_CLOUDY_WIND;
         p.height_offset = CLOUD_W_RDR_CLOUDY_HEIGHT;
         p.wind_evolution = CLOUD_W_RDR_CLOUDY_EVO;
@@ -2039,48 +1640,9 @@ LayerParameters get_cloud_weather_preset(int preset_id) {
         p.l1_band = float3(CLOUD_W_RDR_CLOUDY_L1_SKIRT, CLOUD_W_RDR_CLOUDY_L1_WAIST, CLOUD_W_RDR_CLOUDY_L1_HEAD);
         p.saturation = CLOUD_W_RDR_CLOUDY_SAT;
         p.aerial_perspective = CLOUD_W_RDR_CLOUDY_AERIAL;
-#endif
         return p;
-#endif
-#ifdef CLOUD_W_CLOUDS_WIND
-        p.wind_speed = CLOUD_W_CLOUDS_WIND;
-        p.height_offset = CLOUD_W_CLOUDS_HEIGHT;
-        p.wind_evolution = CLOUD_W_CLOUDS_EVO;
-        p.l0_coverage = float2(CLOUD_W_CLOUDS_L0_COV_MIN, CLOUD_W_CLOUDS_L0_COV_MAX);
-        p.l0_cumulus_stratus_blend = CLOUD_W_CLOUDS_L0_STRATUS;
-        p.l0_extinction_coeff = CLOUD_W_CLOUDS_L0_EXT_COEFF;
-        p.cumulus_altitude = CLOUD_W_CLOUDS_L0_ALT + p.height_offset;
-        p.l0_thickness = CLOUD_W_CLOUDS_L0_THICKNESS;
-        p.l0_ext = CLOUD_W_CLOUDS_L0_EXT;
-        p.l0_sun = CLOUD_W_CLOUDS_L0_SUN;
-        p.l0_moon = CLOUD_W_CLOUDS_L0_MOON;
-        p.l0_sky = CLOUD_W_CLOUDS_L0_SKY;
-        p.l0_amb = CLOUD_W_CLOUDS_L0_AMB;
-        p.l0_abs = CLOUD_W_CLOUDS_L0_ABS;
-        p.l0_lum = CLOUD_W_CLOUDS_L0_LUM;
-        p.l1_coverage = float2(CLOUD_W_CLOUDS_L1_COV_MIN, CLOUD_W_CLOUDS_L1_COV_MAX);
-        p.altocumulus_altitude = CLOUD_W_CLOUDS_L1_ALT + p.height_offset;
-        p.l1_thickness = CLOUD_W_CLOUDS_L1_THICKNESS;
-        p.l1_ext = CLOUD_W_CLOUDS_L1_EXT;
-        p.l1_sun = CLOUD_W_CLOUDS_L1_SUN;
-        p.l1_moon = CLOUD_W_CLOUDS_L1_MOON;
-        p.l1_sky = CLOUD_W_CLOUDS_L1_SKY;
-        p.l1_amb = CLOUD_W_CLOUDS_L1_AMB;
-        p.l1_abs = CLOUD_W_CLOUDS_L1_ABS;
-        p.l1_lum = CLOUD_W_CLOUDS_L1_LUM;
-        p.l1_type = CLOUD_W_CLOUDS_L1_TYPE;
-        p.l1_wisps = CLOUD_W_CLOUDS_L1_WISPS;
-        p.l1_lump = float2(CLOUD_W_CLOUDS_L1_LUMP_SCALE, CLOUD_W_CLOUDS_L1_LUMPINESS);
-        p.l1_band = float3(CLOUD_W_CLOUDS_L1_SKIRT, CLOUD_W_CLOUDS_L1_WAIST, CLOUD_W_CLOUDS_L1_HEAD);
-#ifdef CLOUD_W_CLOUDS_SAT
-        p.saturation = CLOUD_W_CLOUDS_SAT;
-        p.aerial_perspective = CLOUD_W_CLOUDS_AERIAL;
-#endif
-#endif
     }
-    else if (preset_id == 3) { // RDR1 Rainy (exact GTA V Legacy Rain preset)
-#if defined(RFX_RDR1_ENGINE)
-#ifdef CLOUD_W_RDR_RAINY_WIND
+    else if (preset_id == 3) { // RDR1 Rainy
         p.wind_speed = CLOUD_W_RDR_RAINY_WIND;
         p.height_offset = CLOUD_W_RDR_RAINY_HEIGHT;
         p.wind_evolution = CLOUD_W_RDR_RAINY_EVO;
@@ -2112,48 +1674,9 @@ LayerParameters get_cloud_weather_preset(int preset_id) {
         p.l1_band = float3(CLOUD_W_RDR_RAINY_L1_SKIRT, CLOUD_W_RDR_RAINY_L1_WAIST, CLOUD_W_RDR_RAINY_L1_HEAD);
         p.saturation = CLOUD_W_RDR_RAINY_SAT;
         p.aerial_perspective = CLOUD_W_RDR_RAINY_AERIAL;
-#endif
         return p;
-#endif
-#ifdef CLOUD_W_SMOG_WIND
-        p.wind_speed = CLOUD_W_SMOG_WIND;
-        p.height_offset = CLOUD_W_SMOG_HEIGHT;
-        p.wind_evolution = CLOUD_W_SMOG_EVO;
-        p.l0_coverage = float2(CLOUD_W_SMOG_L0_COV_MIN, CLOUD_W_SMOG_L0_COV_MAX);
-        p.l0_cumulus_stratus_blend = CLOUD_W_SMOG_L0_STRATUS;
-        p.l0_extinction_coeff = CLOUD_W_SMOG_L0_EXT_COEFF;
-        p.cumulus_altitude = CLOUD_W_SMOG_L0_ALT + p.height_offset;
-        p.l0_thickness = CLOUD_W_SMOG_L0_THICKNESS;
-        p.l0_ext = CLOUD_W_SMOG_L0_EXT;
-        p.l0_sun = CLOUD_W_SMOG_L0_SUN;
-        p.l0_moon = CLOUD_W_SMOG_L0_MOON;
-        p.l0_sky = CLOUD_W_SMOG_L0_SKY;
-        p.l0_amb = CLOUD_W_SMOG_L0_AMB;
-        p.l0_abs = CLOUD_W_SMOG_L0_ABS;
-        p.l0_lum = CLOUD_W_SMOG_L0_LUM;
-        p.l1_coverage = float2(CLOUD_W_SMOG_L1_COV_MIN, CLOUD_W_SMOG_L1_COV_MAX);
-        p.altocumulus_altitude = CLOUD_W_SMOG_L1_ALT + p.height_offset;
-        p.l1_thickness = CLOUD_W_SMOG_L1_THICKNESS;
-        p.l1_ext = CLOUD_W_SMOG_L1_EXT;
-        p.l1_sun = CLOUD_W_SMOG_L1_SUN;
-        p.l1_moon = CLOUD_W_SMOG_L1_MOON;
-        p.l1_sky = CLOUD_W_SMOG_L1_SKY;
-        p.l1_amb = CLOUD_W_SMOG_L1_AMB;
-        p.l1_abs = CLOUD_W_SMOG_L1_ABS;
-        p.l1_lum = CLOUD_W_SMOG_L1_LUM;
-        p.l1_type = CLOUD_W_SMOG_L1_TYPE;
-        p.l1_wisps = CLOUD_W_SMOG_L1_WISPS;
-        p.l1_lump = float2(CLOUD_W_SMOG_L1_LUMP_SCALE, CLOUD_W_SMOG_L1_LUMPINESS);
-        p.l1_band = float3(CLOUD_W_SMOG_L1_SKIRT, CLOUD_W_SMOG_L1_WAIST, CLOUD_W_SMOG_L1_HEAD);
-#ifdef CLOUD_W_SMOG_SAT
-        p.saturation = CLOUD_W_SMOG_SAT;
-        p.aerial_perspective = CLOUD_W_SMOG_AERIAL;
-#endif
-#endif
     }
-    else if (preset_id == 4) { // RDR1 Stormy (exact GTA V Legacy Thunder preset)
-#if defined(RFX_RDR1_ENGINE)
-#ifdef CLOUD_W_RDR_STORMY_WIND
+    else if (preset_id == 4) { // RDR1 Stormy
         p.wind_speed = CLOUD_W_RDR_STORMY_WIND;
         p.height_offset = CLOUD_W_RDR_STORMY_HEIGHT;
         p.wind_evolution = CLOUD_W_RDR_STORMY_EVO;
@@ -2185,48 +1708,9 @@ LayerParameters get_cloud_weather_preset(int preset_id) {
         p.l1_band = float3(CLOUD_W_RDR_STORMY_L1_SKIRT, CLOUD_W_RDR_STORMY_L1_WAIST, CLOUD_W_RDR_STORMY_L1_HEAD);
         p.saturation = CLOUD_W_RDR_STORMY_SAT;
         p.aerial_perspective = CLOUD_W_RDR_STORMY_AERIAL;
-#endif
         return p;
-#endif
-#ifdef CLOUD_W_FOGGY_WIND
-        p.wind_speed = CLOUD_W_FOGGY_WIND;
-        p.height_offset = CLOUD_W_FOGGY_HEIGHT;
-        p.wind_evolution = CLOUD_W_FOGGY_EVO;
-        p.l0_coverage = float2(CLOUD_W_FOGGY_L0_COV_MIN, CLOUD_W_FOGGY_L0_COV_MAX);
-        p.l0_cumulus_stratus_blend = CLOUD_W_FOGGY_L0_STRATUS;
-        p.l0_extinction_coeff = CLOUD_W_FOGGY_L0_EXT_COEFF;
-        p.cumulus_altitude = CLOUD_W_FOGGY_L0_ALT + p.height_offset;
-        p.l0_thickness = CLOUD_W_FOGGY_L0_THICKNESS;
-        p.l0_ext = CLOUD_W_FOGGY_L0_EXT;
-        p.l0_sun = CLOUD_W_FOGGY_L0_SUN;
-        p.l0_moon = CLOUD_W_FOGGY_L0_MOON;
-        p.l0_sky = CLOUD_W_FOGGY_L0_SKY;
-        p.l0_amb = CLOUD_W_FOGGY_L0_AMB;
-        p.l0_abs = CLOUD_W_FOGGY_L0_ABS;
-        p.l0_lum = CLOUD_W_FOGGY_L0_LUM;
-        p.l1_coverage = float2(CLOUD_W_FOGGY_L1_COV_MIN, CLOUD_W_FOGGY_L1_COV_MAX);
-        p.altocumulus_altitude = CLOUD_W_FOGGY_L1_ALT + p.height_offset;
-        p.l1_thickness = CLOUD_W_FOGGY_L1_THICKNESS;
-        p.l1_ext = CLOUD_W_FOGGY_L1_EXT;
-        p.l1_sun = CLOUD_W_FOGGY_L1_SUN;
-        p.l1_moon = CLOUD_W_FOGGY_L1_MOON;
-        p.l1_sky = CLOUD_W_FOGGY_L1_SKY;
-        p.l1_amb = CLOUD_W_FOGGY_L1_AMB;
-        p.l1_abs = CLOUD_W_FOGGY_L1_ABS;
-        p.l1_lum = CLOUD_W_FOGGY_L1_LUM;
-        p.l1_type = CLOUD_W_FOGGY_L1_TYPE;
-        p.l1_wisps = CLOUD_W_FOGGY_L1_WISPS;
-        p.l1_lump = float2(CLOUD_W_FOGGY_L1_LUMP_SCALE, CLOUD_W_FOGGY_L1_LUMPINESS);
-        p.l1_band = float3(CLOUD_W_FOGGY_L1_SKIRT, CLOUD_W_FOGGY_L1_WAIST, CLOUD_W_FOGGY_L1_HEAD);
-#ifdef CLOUD_W_FOGGY_SAT
-        p.saturation = CLOUD_W_FOGGY_SAT;
-        p.aerial_perspective = CLOUD_W_FOGGY_AERIAL;
-#endif
-#endif
     }
-    else if (preset_id == 5) { // RDR1 Snowy (exact GTA V Legacy Snow preset)
-#if defined(RFX_RDR1_ENGINE)
-#ifdef CLOUD_W_RDR_SNOWY_WIND
+    else if (preset_id == 5) { // RDR1 Snowy
         p.wind_speed = CLOUD_W_RDR_SNOWY_WIND;
         p.height_offset = CLOUD_W_RDR_SNOWY_HEIGHT;
         p.wind_evolution = CLOUD_W_RDR_SNOWY_EVO;
@@ -2258,363 +1742,14 @@ LayerParameters get_cloud_weather_preset(int preset_id) {
         p.l1_band = float3(CLOUD_W_RDR_SNOWY_L1_SKIRT, CLOUD_W_RDR_SNOWY_L1_WAIST, CLOUD_W_RDR_SNOWY_L1_HEAD);
         p.saturation = CLOUD_W_RDR_SNOWY_SAT;
         p.aerial_perspective = CLOUD_W_RDR_SNOWY_AERIAL;
-#endif
         return p;
-#endif
-#ifdef CLOUD_W_OVERCAST_WIND
-        p.wind_speed = CLOUD_W_OVERCAST_WIND;
-        p.height_offset = CLOUD_W_OVERCAST_HEIGHT;
-        p.wind_evolution = CLOUD_W_OVERCAST_EVO;
-        p.l0_coverage = float2(CLOUD_W_OVERCAST_L0_COV_MIN, CLOUD_W_OVERCAST_L0_COV_MAX);
-        p.l0_cumulus_stratus_blend = CLOUD_W_OVERCAST_L0_STRATUS;
-        p.l0_extinction_coeff = CLOUD_W_OVERCAST_L0_EXT_COEFF;
-        p.cumulus_altitude = CLOUD_W_OVERCAST_L0_ALT + p.height_offset;
-        p.l0_thickness = CLOUD_W_OVERCAST_L0_THICKNESS;
-        p.l0_ext = CLOUD_W_OVERCAST_L0_EXT;
-        p.l0_sun = CLOUD_W_OVERCAST_L0_SUN;
-        p.l0_moon = CLOUD_W_OVERCAST_L0_MOON;
-        p.l0_sky = CLOUD_W_OVERCAST_L0_SKY;
-        p.l0_amb = CLOUD_W_OVERCAST_L0_AMB;
-        p.l0_abs = CLOUD_W_OVERCAST_L0_ABS;
-        p.l0_lum = CLOUD_W_OVERCAST_L0_LUM;
-        p.l1_coverage = float2(CLOUD_W_OVERCAST_L1_COV_MIN, CLOUD_W_OVERCAST_L1_COV_MAX);
-        p.altocumulus_altitude = CLOUD_W_OVERCAST_L1_ALT + p.height_offset;
-        p.l1_thickness = CLOUD_W_OVERCAST_L1_THICKNESS;
-        p.l1_ext = CLOUD_W_OVERCAST_L1_EXT;
-        p.l1_sun = CLOUD_W_OVERCAST_L1_SUN;
-        p.l1_moon = CLOUD_W_OVERCAST_L1_MOON;
-        p.l1_sky = CLOUD_W_OVERCAST_L1_SKY;
-        p.l1_amb = CLOUD_W_OVERCAST_L1_AMB;
-        p.l1_abs = CLOUD_W_OVERCAST_L1_ABS;
-        p.l1_lum = CLOUD_W_OVERCAST_L1_LUM;
-        p.l1_type = CLOUD_W_OVERCAST_L1_TYPE;
-        p.l1_wisps = CLOUD_W_OVERCAST_L1_WISPS;
-        p.l1_lump = float2(CLOUD_W_OVERCAST_L1_LUMP_SCALE, CLOUD_W_OVERCAST_L1_LUMPINESS);
-        p.l1_band = float3(CLOUD_W_OVERCAST_L1_SKIRT, CLOUD_W_OVERCAST_L1_WAIST, CLOUD_W_OVERCAST_L1_HEAD);
-#ifdef CLOUD_W_OVERCAST_SAT
-        p.saturation = CLOUD_W_OVERCAST_SAT;
-        p.aerial_perspective = CLOUD_W_OVERCAST_AERIAL;
-#endif
-#endif
-    }
-    else if (preset_id == 6) { // Rain
-#ifdef CLOUD_W_RAIN_WIND
-        p.wind_speed = CLOUD_W_RAIN_WIND;
-        p.height_offset = CLOUD_W_RAIN_HEIGHT;
-        p.wind_evolution = CLOUD_W_RAIN_EVO;
-        p.l0_coverage = float2(CLOUD_W_RAIN_L0_COV_MIN, CLOUD_W_RAIN_L0_COV_MAX);
-        p.l0_cumulus_stratus_blend = CLOUD_W_RAIN_L0_STRATUS;
-        p.l0_extinction_coeff = CLOUD_W_RAIN_L0_EXT_COEFF;
-        p.cumulus_altitude = CLOUD_W_RAIN_L0_ALT + p.height_offset;
-        p.l0_thickness = CLOUD_W_RAIN_L0_THICKNESS;
-        p.l0_ext = CLOUD_W_RAIN_L0_EXT;
-        p.l0_sun = CLOUD_W_RAIN_L0_SUN;
-        p.l0_moon = CLOUD_W_RAIN_L0_MOON;
-        p.l0_sky = CLOUD_W_RAIN_L0_SKY;
-        p.l0_amb = CLOUD_W_RAIN_L0_AMB;
-        p.l0_abs = CLOUD_W_RAIN_L0_ABS;
-        p.l0_lum = CLOUD_W_RAIN_L0_LUM;
-        p.l1_coverage = float2(CLOUD_W_RAIN_L1_COV_MIN, CLOUD_W_RAIN_L1_COV_MAX);
-        p.altocumulus_altitude = CLOUD_W_RAIN_L1_ALT + p.height_offset;
-        p.l1_thickness = CLOUD_W_RAIN_L1_THICKNESS;
-        p.l1_ext = CLOUD_W_RAIN_L1_EXT;
-        p.l1_sun = CLOUD_W_RAIN_L1_SUN;
-        p.l1_moon = CLOUD_W_RAIN_L1_MOON;
-        p.l1_sky = CLOUD_W_RAIN_L1_SKY;
-        p.l1_amb = CLOUD_W_RAIN_L1_AMB;
-        p.l1_abs = CLOUD_W_RAIN_L1_ABS;
-        p.l1_lum = CLOUD_W_RAIN_L1_LUM;
-        p.l1_type = CLOUD_W_RAIN_L1_TYPE;
-        p.l1_wisps = CLOUD_W_RAIN_L1_WISPS;
-        p.l1_lump = float2(CLOUD_W_RAIN_L1_LUMP_SCALE, CLOUD_W_RAIN_L1_LUMPINESS);
-        p.l1_band = float3(CLOUD_W_RAIN_L1_SKIRT, CLOUD_W_RAIN_L1_WAIST, CLOUD_W_RAIN_L1_HEAD);
-#ifdef CLOUD_W_RAIN_SAT
-        p.saturation = CLOUD_W_RAIN_SAT;
-        p.aerial_perspective = CLOUD_W_RAIN_AERIAL;
-#endif
-#endif
-    }
-    else if (preset_id == 7) { // Thunder
-#ifdef CLOUD_W_THUNDER_WIND
-        p.wind_speed = CLOUD_W_THUNDER_WIND;
-        p.height_offset = CLOUD_W_THUNDER_HEIGHT;
-        p.wind_evolution = CLOUD_W_THUNDER_EVO;
-        p.l0_coverage = float2(CLOUD_W_THUNDER_L0_COV_MIN, CLOUD_W_THUNDER_L0_COV_MAX);
-        p.l0_cumulus_stratus_blend = CLOUD_W_THUNDER_L0_STRATUS;
-        p.l0_extinction_coeff = CLOUD_W_THUNDER_L0_EXT_COEFF;
-        p.cumulus_altitude = CLOUD_W_THUNDER_L0_ALT + p.height_offset;
-        p.l0_thickness = CLOUD_W_THUNDER_L0_THICKNESS;
-        p.l0_ext = CLOUD_W_THUNDER_L0_EXT;
-        p.l0_sun = CLOUD_W_THUNDER_L0_SUN;
-        p.l0_moon = CLOUD_W_THUNDER_L0_MOON;
-        p.l0_sky = CLOUD_W_THUNDER_L0_SKY;
-        p.l0_amb = CLOUD_W_THUNDER_L0_AMB;
-        p.l0_abs = CLOUD_W_THUNDER_L0_ABS;
-        p.l0_lum = CLOUD_W_THUNDER_L0_LUM;
-        p.l1_coverage = float2(CLOUD_W_THUNDER_L1_COV_MIN, CLOUD_W_THUNDER_L1_COV_MAX);
-        p.altocumulus_altitude = CLOUD_W_THUNDER_L1_ALT + p.height_offset;
-        p.l1_thickness = CLOUD_W_THUNDER_L1_THICKNESS;
-        p.l1_ext = CLOUD_W_THUNDER_L1_EXT;
-        p.l1_sun = CLOUD_W_THUNDER_L1_SUN;
-        p.l1_moon = CLOUD_W_THUNDER_L1_MOON;
-        p.l1_sky = CLOUD_W_THUNDER_L1_SKY;
-        p.l1_amb = CLOUD_W_THUNDER_L1_AMB;
-        p.l1_abs = CLOUD_W_THUNDER_L1_ABS;
-        p.l1_lum = CLOUD_W_THUNDER_L1_LUM;
-        p.l1_type = CLOUD_W_THUNDER_L1_TYPE;
-        p.l1_wisps = CLOUD_W_THUNDER_L1_WISPS;
-        p.l1_lump = float2(CLOUD_W_THUNDER_L1_LUMP_SCALE, CLOUD_W_THUNDER_L1_LUMPINESS);
-        p.l1_band = float3(CLOUD_W_THUNDER_L1_SKIRT, CLOUD_W_THUNDER_L1_WAIST, CLOUD_W_THUNDER_L1_HEAD);
-#ifdef CLOUD_W_THUNDER_SAT
-        p.saturation = CLOUD_W_THUNDER_SAT;
-        p.aerial_perspective = CLOUD_W_THUNDER_AERIAL;
-#endif
-#endif
-    }
-    else if (preset_id == 8) { // Clearing
-#ifdef CLOUD_W_CLEARING_WIND
-        p.wind_speed = CLOUD_W_CLEARING_WIND;
-        p.height_offset = CLOUD_W_CLEARING_HEIGHT;
-        p.wind_evolution = CLOUD_W_CLEARING_EVO;
-        p.l0_coverage = float2(CLOUD_W_CLEARING_L0_COV_MIN, CLOUD_W_CLEARING_L0_COV_MAX);
-        p.l0_cumulus_stratus_blend = CLOUD_W_CLEARING_L0_STRATUS;
-        p.l0_extinction_coeff = CLOUD_W_CLEARING_L0_EXT_COEFF;
-        p.cumulus_altitude = CLOUD_W_CLEARING_L0_ALT + p.height_offset;
-        p.l0_thickness = CLOUD_W_CLEARING_L0_THICKNESS;
-        p.l0_ext = CLOUD_W_CLEARING_L0_EXT;
-        p.l0_sun = CLOUD_W_CLEARING_L0_SUN;
-        p.l0_moon = CLOUD_W_CLEARING_L0_MOON;
-        p.l0_sky = CLOUD_W_CLEARING_L0_SKY;
-        p.l0_amb = CLOUD_W_CLEARING_L0_AMB;
-        p.l0_abs = CLOUD_W_CLEARING_L0_ABS;
-        p.l0_lum = CLOUD_W_CLEARING_L0_LUM;
-        p.l1_coverage = float2(CLOUD_W_CLEARING_L1_COV_MIN, CLOUD_W_CLEARING_L1_COV_MAX);
-        p.altocumulus_altitude = CLOUD_W_CLEARING_L1_ALT + p.height_offset;
-        p.l1_thickness = CLOUD_W_CLEARING_L1_THICKNESS;
-        p.l1_ext = CLOUD_W_CLEARING_L1_EXT;
-        p.l1_sun = CLOUD_W_CLEARING_L1_SUN;
-        p.l1_moon = CLOUD_W_CLEARING_L1_MOON;
-        p.l1_sky = CLOUD_W_CLEARING_L1_SKY;
-        p.l1_amb = CLOUD_W_CLEARING_L1_AMB;
-        p.l1_abs = CLOUD_W_CLEARING_L1_ABS;
-        p.l1_lum = CLOUD_W_CLEARING_L1_LUM;
-        p.l1_type = CLOUD_W_CLEARING_L1_TYPE;
-        p.l1_wisps = CLOUD_W_CLEARING_L1_WISPS;
-        p.l1_lump = float2(CLOUD_W_CLEARING_L1_LUMP_SCALE, CLOUD_W_CLEARING_L1_LUMPINESS);
-        p.l1_band = float3(CLOUD_W_CLEARING_L1_SKIRT, CLOUD_W_CLEARING_L1_WAIST, CLOUD_W_CLEARING_L1_HEAD);
-#ifdef CLOUD_W_CLEARING_SAT
-        p.saturation = CLOUD_W_CLEARING_SAT;
-        p.aerial_perspective = CLOUD_W_CLEARING_AERIAL;
-#endif
-#endif
-    }
-    else if (preset_id == 9) { // Neutral
-#ifdef CLOUD_W_NEUTRAL_WIND
-        p.wind_speed = CLOUD_W_NEUTRAL_WIND;
-        p.height_offset = CLOUD_W_NEUTRAL_HEIGHT;
-        p.wind_evolution = CLOUD_W_NEUTRAL_EVO;
-        p.l0_coverage = float2(CLOUD_W_NEUTRAL_L0_COV_MIN, CLOUD_W_NEUTRAL_L0_COV_MAX);
-        p.l0_cumulus_stratus_blend = CLOUD_W_NEUTRAL_L0_STRATUS;
-        p.l0_extinction_coeff = CLOUD_W_NEUTRAL_L0_EXT_COEFF;
-        p.cumulus_altitude = CLOUD_W_NEUTRAL_L0_ALT + p.height_offset;
-        p.l0_thickness = CLOUD_W_NEUTRAL_L0_THICKNESS;
-        p.l0_ext = CLOUD_W_NEUTRAL_L0_EXT;
-        p.l0_sun = CLOUD_W_NEUTRAL_L0_SUN;
-        p.l0_moon = CLOUD_W_NEUTRAL_L0_MOON;
-        p.l0_sky = CLOUD_W_NEUTRAL_L0_SKY;
-        p.l0_amb = CLOUD_W_NEUTRAL_L0_AMB;
-        p.l0_abs = CLOUD_W_NEUTRAL_L0_ABS;
-        p.l0_lum = CLOUD_W_NEUTRAL_L0_LUM;
-        p.l1_coverage = float2(CLOUD_W_NEUTRAL_L1_COV_MIN, CLOUD_W_NEUTRAL_L1_COV_MAX);
-        p.altocumulus_altitude = CLOUD_W_NEUTRAL_L1_ALT + p.height_offset;
-        p.l1_thickness = CLOUD_W_NEUTRAL_L1_THICKNESS;
-        p.l1_ext = CLOUD_W_NEUTRAL_L1_EXT;
-        p.l1_sun = CLOUD_W_NEUTRAL_L1_SUN;
-        p.l1_moon = CLOUD_W_NEUTRAL_L1_MOON;
-        p.l1_sky = CLOUD_W_NEUTRAL_L1_SKY;
-        p.l1_amb = CLOUD_W_NEUTRAL_L1_AMB;
-        p.l1_abs = CLOUD_W_NEUTRAL_L1_ABS;
-        p.l1_lum = CLOUD_W_NEUTRAL_L1_LUM;
-        p.l1_type = CLOUD_W_NEUTRAL_L1_TYPE;
-        p.l1_wisps = CLOUD_W_NEUTRAL_L1_WISPS;
-        p.l1_lump = float2(CLOUD_W_NEUTRAL_L1_LUMP_SCALE, CLOUD_W_NEUTRAL_L1_LUMPINESS);
-        p.l1_band = float3(CLOUD_W_NEUTRAL_L1_SKIRT, CLOUD_W_NEUTRAL_L1_WAIST, CLOUD_W_NEUTRAL_L1_HEAD);
-#ifdef CLOUD_W_NEUTRAL_SAT
-        p.saturation = CLOUD_W_NEUTRAL_SAT;
-        p.aerial_perspective = CLOUD_W_NEUTRAL_AERIAL;
-#endif
-#endif
-    }
-    else if (preset_id == 10) { // Snow
-#ifdef CLOUD_W_SNOW_WIND
-        p.wind_speed = CLOUD_W_SNOW_WIND;
-        p.height_offset = CLOUD_W_SNOW_HEIGHT;
-        p.wind_evolution = CLOUD_W_SNOW_EVO;
-        p.l0_coverage = float2(CLOUD_W_SNOW_L0_COV_MIN, CLOUD_W_SNOW_L0_COV_MAX);
-        p.l0_cumulus_stratus_blend = CLOUD_W_SNOW_L0_STRATUS;
-        p.l0_extinction_coeff = CLOUD_W_SNOW_L0_EXT_COEFF;
-        p.cumulus_altitude = CLOUD_W_SNOW_L0_ALT + p.height_offset;
-        p.l0_thickness = CLOUD_W_SNOW_L0_THICKNESS;
-        p.l0_ext = CLOUD_W_SNOW_L0_EXT;
-        p.l0_sun = CLOUD_W_SNOW_L0_SUN;
-        p.l0_moon = CLOUD_W_SNOW_L0_MOON;
-        p.l0_sky = CLOUD_W_SNOW_L0_SKY;
-        p.l0_amb = CLOUD_W_SNOW_L0_AMB;
-        p.l0_abs = CLOUD_W_SNOW_L0_ABS;
-        p.l0_lum = CLOUD_W_SNOW_L0_LUM;
-        p.l1_coverage = float2(CLOUD_W_SNOW_L1_COV_MIN, CLOUD_W_SNOW_L1_COV_MAX);
-        p.altocumulus_altitude = CLOUD_W_SNOW_L1_ALT + p.height_offset;
-        p.l1_thickness = CLOUD_W_SNOW_L1_THICKNESS;
-        p.l1_ext = CLOUD_W_SNOW_L1_EXT;
-        p.l1_sun = CLOUD_W_SNOW_L1_SUN;
-        p.l1_moon = CLOUD_W_SNOW_L1_MOON;
-        p.l1_sky = CLOUD_W_SNOW_L1_SKY;
-        p.l1_amb = CLOUD_W_SNOW_L1_AMB;
-        p.l1_abs = CLOUD_W_SNOW_L1_ABS;
-        p.l1_lum = CLOUD_W_SNOW_L1_LUM;
-        p.l1_type = CLOUD_W_SNOW_L1_TYPE;
-        p.l1_wisps = CLOUD_W_SNOW_L1_WISPS;
-        p.l1_lump = float2(CLOUD_W_SNOW_L1_LUMP_SCALE, CLOUD_W_SNOW_L1_LUMPINESS);
-        p.l1_band = float3(CLOUD_W_SNOW_L1_SKIRT, CLOUD_W_SNOW_L1_WAIST, CLOUD_W_SNOW_L1_HEAD);
-#ifdef CLOUD_W_SNOW_SAT
-        p.saturation = CLOUD_W_SNOW_SAT;
-        p.aerial_perspective = CLOUD_W_SNOW_AERIAL;
-#endif
-#endif
-    }
-    else if (preset_id == 11) { // Blizzard
-#ifdef CLOUD_W_BLIZZARD_WIND
-        p.wind_speed = CLOUD_W_BLIZZARD_WIND;
-        p.height_offset = CLOUD_W_BLIZZARD_HEIGHT;
-        p.wind_evolution = CLOUD_W_BLIZZARD_EVO;
-        p.l0_coverage = float2(CLOUD_W_BLIZZARD_L0_COV_MIN, CLOUD_W_BLIZZARD_L0_COV_MAX);
-        p.l0_cumulus_stratus_blend = CLOUD_W_BLIZZARD_L0_STRATUS;
-        p.l0_extinction_coeff = CLOUD_W_BLIZZARD_L0_EXT_COEFF;
-        p.cumulus_altitude = CLOUD_W_BLIZZARD_L0_ALT + p.height_offset;
-        p.l0_thickness = CLOUD_W_BLIZZARD_L0_THICKNESS;
-        p.l0_ext = CLOUD_W_BLIZZARD_L0_EXT;
-        p.l0_sun = CLOUD_W_BLIZZARD_L0_SUN;
-        p.l0_moon = CLOUD_W_BLIZZARD_L0_MOON;
-        p.l0_sky = CLOUD_W_BLIZZARD_L0_SKY;
-        p.l0_amb = CLOUD_W_BLIZZARD_L0_AMB;
-        p.l0_abs = CLOUD_W_BLIZZARD_L0_ABS;
-        p.l0_lum = CLOUD_W_BLIZZARD_L0_LUM;
-        p.l1_coverage = float2(CLOUD_W_BLIZZARD_L1_COV_MIN, CLOUD_W_BLIZZARD_L1_COV_MAX);
-        p.altocumulus_altitude = CLOUD_W_BLIZZARD_L1_ALT + p.height_offset;
-        p.l1_thickness = CLOUD_W_BLIZZARD_L1_THICKNESS;
-        p.l1_ext = CLOUD_W_BLIZZARD_L1_EXT;
-        p.l1_sun = CLOUD_W_BLIZZARD_L1_SUN;
-        p.l1_moon = CLOUD_W_BLIZZARD_L1_MOON;
-        p.l1_sky = CLOUD_W_BLIZZARD_L1_SKY;
-        p.l1_amb = CLOUD_W_BLIZZARD_L1_AMB;
-        p.l1_abs = CLOUD_W_BLIZZARD_L1_ABS;
-        p.l1_lum = CLOUD_W_BLIZZARD_L1_LUM;
-        p.l1_type = CLOUD_W_BLIZZARD_L1_TYPE;
-        p.l1_wisps = CLOUD_W_BLIZZARD_L1_WISPS;
-        p.l1_lump = float2(CLOUD_W_BLIZZARD_L1_LUMP_SCALE, CLOUD_W_BLIZZARD_L1_LUMPINESS);
-        p.l1_band = float3(CLOUD_W_BLIZZARD_L1_SKIRT, CLOUD_W_BLIZZARD_L1_WAIST, CLOUD_W_BLIZZARD_L1_HEAD);
-#ifdef CLOUD_W_BLIZZARD_SAT
-        p.saturation = CLOUD_W_BLIZZARD_SAT;
-        p.aerial_perspective = CLOUD_W_BLIZZARD_AERIAL;
-#endif
-#endif
-    }
-    else if (preset_id == 12) { // SnowLight
-#ifdef CLOUD_W_SNOWLIGHT_WIND
-        p.wind_speed = CLOUD_W_SNOWLIGHT_WIND;
-        p.height_offset = CLOUD_W_SNOWLIGHT_HEIGHT;
-        p.wind_evolution = CLOUD_W_SNOWLIGHT_EVO;
-        p.l0_coverage = float2(CLOUD_W_SNOWLIGHT_L0_COV_MIN, CLOUD_W_SNOWLIGHT_L0_COV_MAX);
-        p.l0_cumulus_stratus_blend = CLOUD_W_SNOWLIGHT_L0_STRATUS;
-        p.l0_extinction_coeff = CLOUD_W_SNOWLIGHT_L0_EXT_COEFF;
-        p.cumulus_altitude = CLOUD_W_SNOWLIGHT_L0_ALT + p.height_offset;
-        p.l0_thickness = CLOUD_W_SNOWLIGHT_L0_THICKNESS;
-        p.l0_ext = CLOUD_W_SNOWLIGHT_L0_EXT;
-        p.l0_sun = CLOUD_W_SNOWLIGHT_L0_SUN;
-        p.l0_moon = CLOUD_W_SNOWLIGHT_L0_MOON;
-        p.l0_sky = CLOUD_W_SNOWLIGHT_L0_SKY;
-        p.l0_amb = CLOUD_W_SNOWLIGHT_L0_AMB;
-        p.l0_abs = CLOUD_W_SNOWLIGHT_L0_ABS;
-        p.l0_lum = CLOUD_W_SNOWLIGHT_L0_LUM;
-        p.l1_coverage = float2(CLOUD_W_SNOWLIGHT_L1_COV_MIN, CLOUD_W_SNOWLIGHT_L1_COV_MAX);
-        p.altocumulus_altitude = CLOUD_W_SNOWLIGHT_L1_ALT + p.height_offset;
-        p.l1_thickness = CLOUD_W_SNOWLIGHT_L1_THICKNESS;
-        p.l1_ext = CLOUD_W_SNOWLIGHT_L1_EXT;
-        p.l1_sun = CLOUD_W_SNOWLIGHT_L1_SUN;
-        p.l1_moon = CLOUD_W_SNOWLIGHT_L1_MOON;
-        p.l1_sky = CLOUD_W_SNOWLIGHT_L1_SKY;
-        p.l1_amb = CLOUD_W_SNOWLIGHT_L1_AMB;
-        p.l1_abs = CLOUD_W_SNOWLIGHT_L1_ABS;
-        p.l1_lum = CLOUD_W_SNOWLIGHT_L1_LUM;
-        p.l1_type = CLOUD_W_SNOWLIGHT_L1_TYPE;
-        p.l1_wisps = CLOUD_W_SNOWLIGHT_L1_WISPS;
-        p.l1_lump = float2(CLOUD_W_SNOWLIGHT_L1_LUMP_SCALE, CLOUD_W_SNOWLIGHT_L1_LUMPINESS);
-        p.l1_band = float3(CLOUD_W_SNOWLIGHT_L1_SKIRT, CLOUD_W_SNOWLIGHT_L1_WAIST, CLOUD_W_SNOWLIGHT_L1_HEAD);
-#ifdef CLOUD_W_SNOWLIGHT_SAT
-        p.saturation = CLOUD_W_SNOWLIGHT_SAT;
-        p.aerial_perspective = CLOUD_W_SNOWLIGHT_AERIAL;
-#endif
-#endif
     }
     return p;
 }
 
 // ----------------------------------------------------------------------------
-// Native GTA V Weather Mapping:
-// Translates GTA V native 1-based weather ID (from sky_plane_inten = -ID)
-// into the respective cloud preset:
-//  1 = EXTRASUNNY  -> Preset 1 (ExtraSunny)
-//  2 = CLEAR       -> Preset 0 (Clear)
-//  3 = CLOUDS      -> Preset 2 (Clouds)
-//  4 = SMOG        -> Preset 7 (Smog)
-//  5 = FOGGY       -> Preset 8 (Foggy)
-//  6 = OVERCAST    -> Preset 3 (Overcast)
-//  7 = RAIN        -> Preset 4 (Rain)
-//  8 = THUNDER     -> Preset 6 (Thunder)
-//  9 = CLEARING    -> Preset 5 (Clearing)
-// 10 = NEUTRAL     -> Preset 12 (Neutral)
-// 11 = SNOW        -> Preset 9 (Snow)
-// 12 = BLIZZARD    -> Preset 10 (Blizzard)
-// 13 = SNOWLIGHT   -> Preset 11 (SnowLight)
+// Blending two weather presets
 // ----------------------------------------------------------------------------
-// ----------------------------------------------------------------------------
-// GTA V Native Weather ID -> Preset ID (1:1 direct mapping)
-// 1 = EXTRASUNNY   -> Preset 0 (ExtraSunny)
-// 2 = CLEAR        -> Preset 1 (Clear)
-// 3 = CLOUDS       -> Preset 2 (Clouds)
-// 4 = SMOG         -> Preset 3 (Smog)
-// 5 = FOGGY        -> Preset 4 (Foggy)
-// 6 = OVERCAST     -> Preset 5 (Overcast)
-// 7 = RAIN         -> Preset 6 (Rain)
-// 8 = THUNDER      -> Preset 7 (Thunder)
-// 9 = CLEARING     -> Preset 8 (Clearing)
-// 10 = NEUTRAL     -> Preset 9 (Neutral)
-// 11 = SNOW        -> Preset 10 (Snow)
-// 12 = BLIZZARD    -> Preset 11 (Blizzard)
-// 13 = SNOWLIGHT   -> Preset 12 (SnowLight)
-// ----------------------------------------------------------------------------
-// Blends two presets component by component.
-//
-// The weather tag is a timecycle value, so the engine interpolates it: a
-// transition from CLEAR to OVERCAST sweeps it continuously from 2 to 6. Rounding
-// that to the nearest preset walked the intervening indices one whole step at a
-// time -- CLOUDS, SMOG, FOGGY -- and each step moved coverage, altitude and
-// thickness at once, which read as a series of pops rather than weather
-// changing. Following the tag continuously walks the same path smoothly.
-//
-// Altitudes and thicknesses are blended like everything else. They are metres
-// rather than ratios, so a linear blend moves the deck through the intermediate
-// heights instead of teleporting it.
-// A layer one weather has and the other does not (ExtraSunny's L1 at 800 m
-// against Clear's empty L1 at 1800 m) fades out by its coverage alone. Its
-// height, thickness, shape and lighting stay those of the weather that has it,
-// so it does not climb a kilometre or change shape while it fades.
-float rfx_layer_blend(float cov_a, float cov_b, float t)
-{
-    bool on_a = cov_a >= 0.01f;
-    bool on_b = cov_b >= 0.01f;
-    return (on_a == on_b) ? t : (on_a ? 0.0f : 1.0f);
-}
 
 LayerParameters rfx_blend_cloud_presets(LayerParameters a, LayerParameters b, float t, float t0, float t1)
 {
@@ -2658,13 +1793,6 @@ LayerParameters rfx_blend_cloud_presets(LayerParameters a, LayerParameters b, fl
     return r;
 }
 
-LayerParameters lerp_cloud_presets(LayerParameters a, LayerParameters b, float t)
-{
-    return rfx_blend_cloud_presets(a, b, t, rfx_layer_blend(a.l0_coverage.y, b.l0_coverage.y, t),
-                                 rfx_layer_blend(a.l1_coverage.y, b.l1_coverage.y, t));
-}
-
-#if defined(RFX_RDR1_ENGINE)
 LayerParameters rfx_rdr1_cloud_parameters()
 {
     float weights[6];
@@ -2693,93 +1821,15 @@ LayerParameters rfx_rdr1_cloud_parameters()
     }
     return params;
 }
-#endif
 
 // ============================================================================
 // Active Cloud Parameters with Live Tuning & Panic Safeguards
 // Resolves the active weather preset and applies master global modifiers.
-// Supports automatic GTA V weather detection from timecycle sky_plane_r (c6.x)
-// with discrete nearest weather locking and panic safeguards against untagged mods.
+// The weather's weights come from the game (clouds.cpp).
 // ============================================================================
 LayerParameters get_active_cloud_parameters()
 {
-#if defined(RFX_RDR1_ENGINE)
     LayerParameters params = rfx_rdr1_cloud_parameters();
-#else
-    LayerParameters params;
-    bool auto_active = false;
-#ifdef CLOUD_WEATHER_AUTO
-    auto_active = (CLOUD_WEATHER_AUTO > 0.5f);
-#endif
-
-    float raw_tag = 0.0f;
-    bool tag_valid = false;
-
-#if defined(GAME_SKY_TELEMETRY_AVAILABLE)
-    if (GAME_SKY_TELEMETRY_AVAILABLE > 0.5f) {
-        float4 c6 = GAME_SKY_PLANE_COLOR;
-
-        if (auto_active) {
-            // Panic Safeguard 1: sky_plane_r (c6.x) is the primary weather tag.
-            // Valid tags are integers in range [1.0, 13.0]:
-            //  1 = EXTRASUNNY
-            //  2 = CLEAR
-            //  3 = CLOUDS
-            //  4 = SMOG
-            //  5 = FOGGY
-            //  6 = OVERCAST
-            //  7 = RAIN
-            //  8 = THUNDER
-            //  9 = CLEARING
-            // 10 = NEUTRAL
-            // 11 = SNOW
-            // 12 = BLIZZARD
-            // 13 = SNOWLIGHT
-            // The window starts at 1.0 rather than 0.5. An untagged timecycle
-            // leaves a real colour in this channel, and sky-plane red sits in
-            // [0, 1] often enough that a 0.5 floor accepts it and locks the
-            // whole system to EXTRASUNNY. Nothing below the first tag is a tag.
-            //
-            // The upper bound keeps its half-step of slack: the tag is
-            // interpolated, so a transition legitimately produces any value
-            // between two integers, and only values past the last one are wrong.
-            if (c6.x >= 1.0f && c6.x <= 13.0f) {
-                raw_tag = c6.x;
-                tag_valid = true;
-            }
-        }
-    }
-#endif
-
-    if (tag_valid) {
-        // Auto weather. The tag is followed rather than rounded: the engine
-        // interpolates it across a transition, and snapping to the nearest
-        // preset turned that sweep into one jump per index crossed. The two
-        // presets either side of the current value are blended by the fraction
-        // between them, so the same path is walked without steps.
-        //
-        // A trainer that jumps weather outright still lands on a single frame's
-        // discontinuity, but that is the game changing weather instantly, not
-        // this code inventing one.
-        float tag = clamp(raw_tag, 1.0f, 13.0f);
-        int lo_preset = (int)clamp(floor(tag) - 1.0f, 0.0f, 12.0f);
-        int hi_preset = (int)clamp(ceil(tag) - 1.0f, 0.0f, 12.0f);
-        float blend = frac(tag);
-        if (lo_preset == hi_preset) {
-            params = get_cloud_weather_preset(lo_preset);
-        } else {
-            params = lerp_cloud_presets(get_cloud_weather_preset(lo_preset),
-                                        get_cloud_weather_preset(hi_preset), blend);
-        }
-    } else {
-        // Manual fallback: the ReShade dropdown, or an untagged timecycle.
-        int active_preset = 1; // Clear
-#ifdef CLOUD_WEATHER_PRESET
-        active_preset = (int)clamp(round(CLOUD_WEATHER_PRESET), 0.0f, 12.0f);
-#endif
-        params = get_cloud_weather_preset(active_preset);
-    }
-#endif
 
     // Panic Safeguard 3: Sanity clamps on all resolved layer parameters
     params.wind_speed = clamp(params.wind_speed, 0.0f, 500.0f);
@@ -2792,26 +1842,16 @@ LayerParameters get_active_cloud_parameters()
     params.saturation = clamp(params.saturation, 0.0f, 3.0f);
     params.aerial_perspective = clamp(params.aerial_perspective, 0.0f, 3.0f);
 
-#ifdef CLOUD_SCALE
     params.l0_thickness *= max(CLOUD_SCALE, 0.1f);
     params.l1_thickness *= max(CLOUD_SCALE, 0.1f);
-#endif
-#ifdef CLOUD_COVER
     params.l0_coverage = saturate(params.l0_coverage * CLOUD_COVER);
     params.l1_coverage = saturate(params.l1_coverage * CLOUD_COVER);
-#endif
-#ifdef CLOUD_EXTINCTION
     params.l0_ext *= max(CLOUD_EXTINCTION, 0.05f);
     params.l1_ext *= max(CLOUD_EXTINCTION, 0.05f);
-#endif
-#ifdef CLOUD_SUN_POWER
     params.l0_sun *= CLOUD_SUN_POWER;
     params.l1_sun *= CLOUD_SUN_POWER;
-#endif
-#ifdef CLOUD_SKY_POWER
     params.l0_sky *= CLOUD_SKY_POWER;
     params.l1_sky *= CLOUD_SKY_POWER;
-#endif
 
     s_cloud_evolution = params.wind_evolution;
     s_cloud_saturation = params.saturation;
@@ -2822,30 +1862,16 @@ LayerParameters get_active_cloud_parameters()
 // ----------------------------------------------------------------------------
 // Twilight sunlight (Cloud_TwilightSun)
 // ----------------------------------------------------------------------------
-// The day gate below shuts the sun off 2.3 degrees under the horizon. In GTA V
-// that is 06:00 and 20:00, but dawn starts around 04:00 and dusk runs to about
-// 21:30, so for two hours either side the clouds were lit by the moon alone:
-// dark, grey and the wrong colour, while the timecycle still carries the
-// author's dawn and dusk sun colour and brightness for those hours. Clouds a
-// kilometre or more up do see the sun before the ground does, from the horizon
-// where it is about to rise. This keeps the engine's sun colour on the clouds
-// through that window, lit from the sun's bearing at the horizon.
+// The day gate below shuts the sun off 2.3 degrees under the horizon, but dawn
+// and dusk last longer, and clouds a kilometre or more up do see the sun before
+// the ground does. This keeps the game's sun colour on the clouds through
+// that window, lit from the sun's bearing at the horizon.
 //
 // The weight is full down to half the depth and fades out at the full depth.
-// The timecycle's own sky_sun_col and sky_sun_hdr set how bright it is, so a
-// file that fades its sun at 05:00 still fades it here.
 float rfx_twilight_sun_weight(float sun_elevation, float day_amount)
 {
-#if defined(CLOUD_TWILIGHT_SUN)
     float strength = saturate(CLOUD_TWILIGHT_SUN);
-#else
-    float strength = 1.0f;
-#endif
-#if defined(CLOUD_TWILIGHT_SUN_DEPTH)
-    float depth_deg = clamp(CLOUD_TWILIGHT_SUN_DEPTH, 4.0f, 30.0f);
-#else
     float depth_deg = 24.0f;
-#endif
     float lo = -sin(radians(depth_deg));
     float w = smoothstep(lo, lo * 0.5f, sun_elevation);
     return w * (1.0f - day_amount) * strength;
@@ -2858,39 +1884,18 @@ float rfx_twilight_sun_weight(float sun_elevation, float day_amount)
 // Above the horizon nothing changes. Also sets s_rfx_light_below.
 float3 rfx_twilight_sun_dir(float3 sun_dir)
 {
-#if defined(CLOUD_TWILIGHT_UNDERLIGHT)
     float under_deg = clamp(CLOUD_TWILIGHT_UNDERLIGHT, 0.0f, 20.0f);
-#else
-    float under_deg = 10.0f;
-#endif
     float y = max(sun_dir.y, -sin(radians(under_deg)));
     s_rfx_light_top = smoothstep(0.0f, 0.26f, y);
     s_rfx_light_below = smoothstep(0.0f, -0.10f, y);
     return normalize(float3(sun_dir.x, y, sun_dir.z));
 }
 
-// Sky behind a cloud, with the stars held back harder than the rest of it
-// (Cloud_StarOcclusion). The march stops before full opacity and thin parts
-// pass a few percent of the background. Against a day sky that is invisible;
-// against a night cloud it shows every star, and dark clouds read as
-// transparent. Only the star term takes the stronger falloff.
-float3 rfx_sky_behind_cloud(float3 sky, float3 stars, float transmittance)
-{
-#if defined(CLOUD_STAR_OCCLUSION)
-    float k = clamp(CLOUD_STAR_OCCLUSION, 1.0f, 16.0f);
-#else
-    float k = 6.0f;
-#endif
-    float t = saturate(transmittance);
-    float3 s = clamp(stars, 0.0f, max(sky, 0.0f));
-    return (sky - s) * t + s * pow(t, k);
-}
-
 // ----------------------------------------------------------------------------
 // Atmospheric Aerial Perspective Engine
 // Simulates exponential barometric optical depth and directional in-scattering
 // between the camera and distant cloud masses, seamlessly harmonizing cloud color
-// with GTA V's native sky dome, azimuth transition, and horizon haze.
+// with the game's sky dome, azimuth transition, and horizon haze.
 // ----------------------------------------------------------------------------
 struct AtmosphericPerspectiveResult {
     float3 cloud_radiance;
@@ -2958,24 +1963,10 @@ AtmosphericPerspectiveResult evaluate_atmospheric_aerial_perspective(
     float atm_transmittance = rfx_aerial_transmittance(cloud_distance, camPos, ray_dir, aerial_strength);
 
     // 2. Physical Air-Light In-Scattering Radiance:
-#if (defined(NATIVE_SKY_SYSTEM) || defined(HOST_IS_SKY))
-    // In sky dome (ps_sky_normal_*) and horizon sky plane (ps_sky_plane) hosts:
-    // The pixel sitting directly behind the cloud is the actual GTA V rendered sky/fog dome (backgroundSkyColor).
-    // Fading directly into backgroundSkyColor guarantees that as optical depth -> infinity,
-    // the cloud dissolves with mathematical perfection into the exact sky pixels behind it
-    // across all view angles, sun positions, and timecycles, with zero color mismatch or dark band.
-    float3 air_light_color = (s_rfx_clear_sky_set > 0.5f) ? s_rfx_clear_sky : backgroundSkyColor.xyz;
-    if (dot(air_light_color, 1.0f) < 1e-4f) {
-        air_light_color = sky_base_color;
-    }
-#else
-    // In geometry and water hosts (PS_DepthEffects, PS_WaterFLOD), backgroundSkyColor
-    // is terrain or water, so it cannot be the fade target.
     // Here, air-light is the atmospheric sky dome radiance along ray_dir (scaled by hdrIntensity),
     // floored by sky_base_color * 0.85f to guarantee it never collapses to black.
     float3 sky_inscatter = get_native_sky_color(ray_dir);
     float3 air_light_color = max(sky_inscatter, sky_base_color * 0.85f);
-#endif
 
     // 3. Physical In-Scattering & Out-Scattering Combination:
     // Out-scattering attenuates the cloud's intrinsic radiance by atmospheric transmittance.
@@ -2989,72 +1980,49 @@ AtmosphericPerspectiveResult evaluate_atmospheric_aerial_perspective(
 }
 
 // ============================================================================
-// Native GTA V Sky System Entry Point
-// Called from ps_sky_* pixel shaders before final exposure / tonemapping.
-// Takes native GTA V world coordinates (+X = East, +Y = North, +Z = Up).
-// Early-Z culls opaque terrain, buildings, and vehicles before this shader executes.
+// Entry point of the march
+// Takes Z-up world coordinates (+X = East, +Y = North, +Z = Up).
 // ============================================================================
 float4 RenderSkyVolumetricClouds(
     float2 pixelPos,
     float3 cameraPosition,
-    float3 rayDirGTA,
+    float3 rayDirZUp,
     float nativeTime,
     float3 backgroundSkyColor,
     int sampleCountOverride = 0,
     float sceneDistance = -1.0f)
 {
-#ifdef CLOUD_ENABLE
     if (CLOUD_ENABLE < 0.5f) return float4(0.0f, 0.0f, 0.0f, 1.0f);
-#endif
 
-    // 1. Map GTA V Native Coordinates (+X=East, +Y=North, +Z=Up) to Cloud Simulation Frame (+X=East, +Y=Up, +Z=North)
+    // 1. Map Z-up coordinates (+X=East, +Y=North, +Z=Up) to the cloud frame (+X=East, +Y=Up, +Z=North)
     float3 camPos = float3(cameraPosition.x, cameraPosition.z, cameraPosition.y);
-    float3 ray_dir = normalize(float3(rayDirGTA.x, rayDirGTA.z, rayDirGTA.y));
+    float3 ray_dir = normalize(float3(rayDirZUp.x, rayDirZUp.z, rayDirZUp.y));
 
     // 2. Setup Camera and Culling
     float cam_height = camPos.y;
-    // Distance to the nearest opaque surface along this ray, or -1 for an
-    // unbounded view. Sky hosts have no depth and pass -1; the fog pass runs on
-    // shaded geometry and passes the real distance, which is what makes it cheap:
-    // at ground level the terrain sits tens of metres away while the deck starts
-    // hundreds up, so the shell test below rejects the ray before a single sample
-    // is taken. A length is invariant under the axis swizzle above, so this needs
-    // no conversion.
+    // The distance to the nearest opaque surface along this ray, or -1 for an unbounded view.
     float distance_to_terrain = sceneDistance;
     float rawCloudDepth = 0.0f;
 
     // 3. Time and Dither Setup
     float dither = frac(52.9829189f * frac(dot(pixelPos, float2(0.06711056f, 0.00583715f))));
-#if defined(RFX_CLOUD_PASS)
     // Golden ratio: the pattern stays put and one offset is added to every
     // pixel each frame. Sharpest and steadiest of what was tried; the march's
     // step slices can show as faint layers in L1. See README, "Cloud banding".
     dither = frac(dither + 0.61803399f * (float)(rfx_cloud_frame() & 1023u));
-#endif
 
     // 4. Weather Presets & Parameters (with all live tuning knobs wired)
     LayerParameters params = get_active_cloud_parameters();
-#if defined(RFX_RDR1_ENGINE)
     float3 motion = rfx_state_f4(RDR1_CLOUD_MOTION_SLOT).xyz;
     float2 wind_offset = motion.xy;
     s_cloud_evolution_phase = motion.z;
-#elif defined(CLOUD_WIND_SPEED)
-    float2 wind_offset = float2(nativeTime, nativeTime * 0.7f) * 0.001f * (params.wind_speed * CLOUD_WIND_SPEED);
-#else
-    float2 wind_offset = float2(nativeTime, nativeTime * 0.7f) * 0.001f * params.wind_speed;
-#endif
 
     // 4b. Cheap geometric rejection, ahead of all the sky work below.
     //
-    // The fog host runs on every shaded geometry pixel, and at ground level
-    // almost none of them can see cloud: the eye sits tens of metres up and the
-    // deck starts hundreds higher, so no point on the segment between the eye and
-    // the surface ever reaches the layer. Testing that here costs a handful of
-    // instructions and skips the telemetry reads, the sun and moon vectors, the
-    // dome colour and both marches. Leaving it to the horizon cull further down
-    // would mean paying for all of that on most of the screen.
+    // A ray that ends below the deck cannot see cloud. Testing that here skips
+    // the sun and moon vectors, the dome colour and both marches.
     //
-    // Sky hosts pass a negative distance, meaning unbounded, and never take this
+    // A negative distance means unbounded and never takes this
     // branch, so their output is unchanged.
     float rfx_min_base = 1e9f;
     if (params.l0_coverage.y >= 0.01f) rfx_min_base = min(rfx_min_base, params.cumulus_altitude);
@@ -3079,14 +2047,13 @@ float4 RenderSkyVolumetricClouds(
 
     if (rfx_reach_reject) return float4(0.0f, 0.0f, 0.0f, 1.0f);
 
-    // 5. Native GTA V Sky System Telemetry (Streamed 1:1 from b12)
+    // 5. The game's sky and lights
     float3 sun_dir;
     float3 moon_dir;
     float3 sun_color = 0.0f;
     float3 moon_color = 0.0f;
     float3 sky_color_base = 0.0f;
 
-#if defined(GAME_SKY_TELEMETRY_AVAILABLE)
     if (GAME_SKY_TELEMETRY_AVAILABLE > 0.5f) {
         float3 raw_sun_vec = GAME_SKY_SUN_DIRECTION;
         float3 raw_moon_vec = GAME_SKY_MOON_DIRECTION;
@@ -3128,17 +2095,11 @@ float4 RenderSkyVolumetricClouds(
             // so any edit to the cirrus grade relit the cumulus too. Its hue is
             // now optional (CLOUD_SUN_MID_TINT, default off) and a fixed 0.7
             // stands in for its typical brightness so exposure stays put.
-#if defined(CLOUD_SUN_MID_TINT)
             float mid_tint = saturate(CLOUD_SUN_MID_TINT);
-#else
-            float mid_tint = 0.0f;
-#endif
             float mid_present = smoothstep(0.02f, 0.08f, length(GAME_SKY_CLOUD_MID_COLOR));
             sun_color *= lerp(0.7f.xxx, GAME_SKY_CLOUD_MID_COLOR, mid_present * mid_tint);
         }
-#ifdef CLOUD_SUN_POWER
         sun_color *= CLOUD_SUN_POWER;
-#endif
 
         float moon_elevation = moon_dir.y;
         float moon_visible = smoothstep(-0.02f, 0.06f, moon_elevation);
@@ -3148,59 +2109,37 @@ float4 RenderSkyVolumetricClouds(
         // daylight left night running at roughly three times the day's
         // direct-to-ambient contrast: lit faces blew out to white.
         float moon_energy = 1.0f;
-#if defined(GAME_SKY_MOON_INTENSITY)
         moon_energy = max(GAME_SKY_MOON_INTENSITY, 0.0f);
-#endif
         moon_color = GAME_SKY_MOON_COLOR * moon_visible * dark_amount * moon_energy;
         // The global sun power used to scale the moon as well, which meant no
         // sun setting could be chosen without moving night with it. The moon has
         // its own global now, and its own per-layer multiplier below.
-#if defined(CLOUD_MOON_POWER)
         moon_color *= CLOUD_MOON_POWER;
-#endif
 
         float east_west = ray_dir.x * 0.5f + 0.5f;
         float3 horizon_ambient = lerp(GAME_SKY_AZIMUTH_WEST, GAME_SKY_AZIMUTH_EAST, east_west);
-#if defined(RFX_RDR1_ENGINE)
         float3 zenith_ambient = GAME_SKY_ZENITH_COLOR;
-#elif defined(NATIVE_SKY_SYSTEM)
-        float3 zenith_ambient = zenithTransitionColor;
-        zenith_ambient = lerp(GAME_SKY_ZENITH_COLOR, zenith_ambient,
-                              smoothstep(0.004f, 0.020f, length(zenith_ambient)));
-#else
-        float3 zenith_ambient = injectedSettingsBuffer[68].xyz; // c4: zenithTransitionColor
-        zenith_ambient = lerp(GAME_SKY_ZENITH_COLOR, zenith_ambient,
-                              smoothstep(0.004f, 0.020f, length(zenith_ambient)));
-#endif
         float3 dome_ambient = lerp(horizon_ambient, zenith_ambient, saturate(ray_dir.y * 1.5f));
 
-        // Night ambient floor. A timecycle that paints its night sky with fog
+        // Night ambient floor. A game that paints its night sky with fog
         // rather than the sky dome leaves dome_ambient near-black, and clouds lit
         // by nothing but the moon go flat white. Prefer the engine's own fog
         // colour and keep the constant only as a fallback when the mirror is
         // empty, so this never depends on the capture having landed.
         float3 engine_fog_ambient;
         bool have_fog_ambient = rfx_engine_fog_ambient(sun_elevation, engine_fog_ambient);
-#if defined(CLOUD_FOG_AMBIENT)
-        float fog_ambient_strength = CLOUD_FOG_AMBIENT;
-#else
         float fog_ambient_strength = 1.0f;
-#endif
         // The floor is unconditional. It used to sit in the else branch, so
         // any non-zero fog strength skipped it entirely and dome_ambient stayed
         // near-black: the difference between 0.00 and 0.01 on the slider was a
         // branch flip, not a fade, and everything away from the moon collapsed
         // to grey. The floor does the lifting; the fog colour only recolours it.
-#if defined(RFX_RDR1_ENGINE)
         float3 night_sky_floor = float3(0.005f, 0.011f, 0.024f) * night_amount;
-#else
-        float3 night_sky_floor = float3(0.02f, 0.025f, 0.06f) * night_amount;
-#endif
         dome_ambient = max(dome_ambient, night_sky_floor);
 
         // The engine's night fog colour is almost black in absolute terms
         // (value around 0.016), so it is useless as a brightness source. Its
-        // hue is the part worth having: the blue a timecycle paints the night
+        // hue is the part worth having: the blue the fog paints the night
         // sky with. Apply that at the ambient's own brightness.
         if (have_fog_ambient && fog_ambient_strength > 0.001f) {
             float3 luma_w = float3(0.2126f, 0.7152f, 0.0722f);
@@ -3212,16 +2151,12 @@ float4 RenderSkyVolumetricClouds(
             // gives before sunrise, so the tint had nothing to colour. The fog
             // rows are almost black at night, so dome_luma still wins there and
             // the night look is unchanged.
-            // Cap the fog's brightness relative to the dome. A timecycle that
-            // paints its sky with fog (fog_hdr around 10) gives a fog row 5-40x
+            // Cap the fog's brightness relative to the dome. A weather that
+            // paints its sky with fog gives a fog colour 5-40x
             // the dome, which made the fog colour the cloud colour and left the
             // sun nothing to shade against. The cap keeps the dawn rescue (dome
             // near black) through the absolute floor.
-#if defined(CLOUD_FOG_AMBIENT_CAP)
-            float fog_cap = CLOUD_FOG_AMBIENT_CAP;
-#else
             float fog_cap = 3.0f;
-#endif
             // Dawn and dusk are when the fog colour should reach the clouds, so
             // the cap relaxes around the horizon and holds through the day.
             float twilight_band = 1.0f - smoothstep(0.06f, 0.26f, abs(sun_elevation + 0.03f));
@@ -3241,11 +2176,7 @@ float4 RenderSkyVolumetricClouds(
         // purple at dawn, orange and rose after sunset. Borrow its hue at the
         // ambient's own brightness so the clouds stop reading grey against it.
         if (s_rfx_clear_sky_set > 0.5f) {
-#if defined(CLOUD_TWILIGHT_SKY_TINT)
-            float tw_strength = saturate(CLOUD_TWILIGHT_SKY_TINT);
-#else
             float tw_strength = 0.6f;
-#endif
             float tw_band = 1.0f - smoothstep(0.06f, 0.26f, abs(sun_elevation + 0.03f));
             s_dbg_tw = tw_band;
             float3 lw = float3(0.2126f, 0.7152f, 0.0722f);
@@ -3264,33 +2195,28 @@ float4 RenderSkyVolumetricClouds(
             }
         }
 
-        // Blend with Rockstar's native cloud mid color for authentic grading
+        // Blend with the game's own cloud mid color
         // At night, tint toward moonlight color instead of potentially near-white cloud mid color
-        float3 rockstar_cloud = GAME_SKY_CLOUD_MID_COLOR;
+        float3 game_cloud = GAME_SKY_CLOUD_MID_COLOR;
         {
-            float3 night_cloud_tint = lerp(rockstar_cloud, GAME_SKY_MOON_COLOR * 0.15f, dark_amount);
-            float mid_present = smoothstep(0.004f, 0.020f, length(rockstar_cloud));
+            float3 night_cloud_tint = lerp(game_cloud, GAME_SKY_MOON_COLOR * 0.15f, dark_amount);
+            float mid_present = smoothstep(0.004f, 0.020f, length(game_cloud));
             sky_color_base = lerp(dome_ambient, lerp(dome_ambient, night_cloud_tint, 0.35f), mid_present);
         }
-#ifdef CLOUD_SKY_POWER
         sky_color_base *= CLOUD_SKY_POWER;
-#endif
         s_dbg_amb = sky_color_base;
 
         // Night trim. lum_mult scales (direct_sun + direct_moon + ambient), so
         // scaling those three inputs here is the same arithmetic applied once
         // instead of per layer, and it reaches every layer at no extra cost.
         // night_amount is 0 in daylight, so a day-tuned look is untouched.
-#if defined(CLOUD_NIGHT_LUMINANCE)
         {
             float night_trim = lerp(1.0f, CLOUD_NIGHT_LUMINANCE, dark_amount);
             sun_color      *= night_trim;
             moon_color     *= night_trim;
             sky_color_base *= night_trim;
         }
-#endif
     } else
-#endif
     {
         // Fallback for initial load
         sun_dir = normalize(float3(0.20f, 0.85f, 0.20f));
@@ -3300,17 +2226,13 @@ float4 RenderSkyVolumetricClouds(
         sky_color_base = float3(0.35f, 0.45f, 0.65f);
     }
 
-
     // 6. Early-Out Horizon & Zenith Culling
     float min_cloud_alt = 1e9f;
     if (params.l0_coverage.y >= 0.01f) min_cloud_alt = min(min_cloud_alt, params.cumulus_altitude);
     if (params.l1_coverage.y >= 0.01f) min_cloud_alt = min(min_cloud_alt, params.altocumulus_altitude);
 
-
     int samples = 48;
-#ifdef CLOUD_VOLUME_SAMPLES
     samples = (int)clamp(CLOUD_VOLUME_SAMPLES, 8.0f, 96.0f);
-#endif
     if (sampleCountOverride > 0) {
         // Same range the macro path clamps to. Unclamped, a negative value
         // becomes a huge uint in the march loop bound.
@@ -3318,10 +2240,7 @@ float4 RenderSkyVolumetricClouds(
     }
 
     float render_dist = 300000.0f;
-#ifdef CLOUD_RENDER_DISTANCE
     render_dist = max(CLOUD_RENDER_DISTANCE, 1000.0f);
-#endif
-
 
     // 7. Multi-Layer Raymarch (Direction-aware front-to-back ordering)
     RealityFXCloudsResult result = get_realityfx_clouds_not_hit();
@@ -3338,7 +2257,6 @@ float4 RenderSkyVolumetricClouds(
             params, samples, render_dist, false);
         w_l0 = saturate(1.0f - result_l0.transmittance);
         result = blend_layers(result, result_l0);
-
 
         // Altocumulus L1 (only if lower layers are not already opaque)
         if (result.transmittance > 0.02f && params.l1_coverage.y >= 0.01f) {
@@ -3362,7 +2280,6 @@ float4 RenderSkyVolumetricClouds(
             w_l1 = saturate(1.0f - result_ac.transmittance);
             result = blend_layers(result, result_ac);
         }
-
 
         // Cumulus L0 (only if upper layers are not already opaque)
         if (result.transmittance > 0.02f && params.l0_coverage.y >= 0.01f) {
@@ -3440,7 +2357,6 @@ float4 RenderSkyVolumetricClouds(
     //
     // It fades out with distance. Applied flat it also thinned the horizon deck,
     // which is optically thick and should stay opaque, and washed out dusk.
-#if defined(CLOUD_TRANSLUCENCY)
     if (CLOUD_TRANSLUCENCY > 0.001f) {
         float near_weight = 1.0f - saturate((result.apparent_distance - 12000.0f) / 26000.0f);
         float amount = CLOUD_TRANSLUCENCY * near_weight;
@@ -3450,23 +2366,8 @@ float4 RenderSkyVolumetricClouds(
             cloudTransmittance = 1.0f - cloudOpacity;
         }
     }
-#endif
     if (isnan(cloudTransmittance) || isinf(cloudTransmittance)) cloudTransmittance = 1.0f;
 
-
-
-#if defined(CLOUD_DEBUG_VIEW)
-    // 1: R = clear-sky hand-off present, G = twilight band, B = 1 when the
-    //    twilight block never ran. 2: clear sky behind the cloud. 3: final
-    //    cloud ambient (sky_color_base). Painted where the cloud is opaque.
-    if (CLOUD_DEBUG_VIEW > 0.5f && CLOUD_DEBUG_VIEW < 3.5f && cloudTransmittance < 0.98f) {
-        float3 dbg = 0.0f;
-        if (CLOUD_DEBUG_VIEW < 1.5f) dbg = float3(s_rfx_clear_sky_set, max(s_dbg_tw, 0.0f), s_dbg_tw < 0.0f ? 1.0f : 0.0f);
-        else if (CLOUD_DEBUG_VIEW < 2.5f) dbg = s_rfx_clear_sky;
-        else dbg = s_dbg_amb;
-        return float4(dbg, 0.0f);
-    }
-#endif
     return float4(cloudRadiance, cloudTransmittance);
 }
 
@@ -3474,54 +2375,16 @@ float4 RenderSkyVolumetricClouds(
 float4 RenderSkyVolumetricClouds(
     float2 pixelPos,
     float3 cameraPosition,
-    float3 rayDirGTA,
+    float3 rayDirZUp,
     float nativeTime,
     float3 backgroundSkyColor,
     out float sunOcclusion,
     int sampleCountOverride = 0)
 {
     sunOcclusion = 1.0f;
-    return RenderSkyVolumetricClouds(pixelPos, cameraPosition, rayDirGTA, nativeTime, backgroundSkyColor, sampleCountOverride);
+    return RenderSkyVolumetricClouds(pixelPos, cameraPosition, rayDirZUp, nativeTime, backgroundSkyColor, sampleCountOverride);
 }
 
 // ============================================================================
-// Half-resolution clouds: the hosts' side
-// ============================================================================
-// At Half or Quarter Cloud_Resolution, the clouds are marched once per frame by
-// the add-on's own passes (include/rfx_cloud_pass.hlsl), at that resolution, and
-// steadied over time there. The march stops at the terrain, as the fog host's
-// own march did. The sky and fog hosts then read that result here instead of
-// marching every pixel themselves.
-//
-// The reflection hosts keep their own march. Their camera is not the one the
-// pass marched for.
-// ============================================================================
-// Reflections: the cloud panorama
-// ============================================================================
-// The water reflection hosts look their ray up in the panorama the add-on's
-// passes march once per frame (shaders/rfx_cloud_pano_*.hlsl) instead of
-// marching themselves. Direction in GTA space (z up). Below the horizon the
-// horizon row is used. Transparent while the panorama is not bound.
-#if defined(RFX_CLOUD_REFLECTION)
-Texture2D<float4> RfxCloudPanoTex : register(t127);
-
-float4 rfx_sample_cloud_panorama(float3 dirGTA)
-{
-    uint w, h;
-    RfxCloudPanoTex.GetDimensions(w, h);
-    if (w == 0u || h == 0u) return float4(0.0f, 0.0f, 0.0f, 1.0f);
-    float3 d = normalize(dirGTA);
-    float u = atan2(d.x, d.y) * (1.0f / 6.28318530718f) + 0.5f;
-    float v = 1.0f - sqrt(saturate(d.z));
-    v = clamp(v, 0.5f / (float)h, 1.0f - 0.5f / (float)h);
-    float4 c = RfxCloudPanoTex.SampleLevel(RFX_WrapSampler, float2(u, v), 0.0f);
-    // Twice the cloud in reflections: double the radiance and the optical
-    // depth (transmittance squared), or it is hard to see on the water.
-    c.rgb = 2.0f * max(c.rgb, 0.0f);
-    c.a = saturate(c.a);
-    c.a *= c.a;
-    return c;
-}
-#endif
 
 #endif // RFX_CLOUDS_HLSL

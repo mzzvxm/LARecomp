@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- volumetric clouds (ported from RealityFX RDR1). See clouds.h.
+// MCLA GPU renderer -- volumetric clouds and sky. See clouds.h.
 
 #include "clouds.h"
 #include "clouds_rules.h"
@@ -372,7 +372,7 @@ void VolumetricClouds::NoteSkyDraw(const ConstantBanks::Banks& banks, uint64_t p
   } else {
     // MCLA's main night sky uses xSkyhat ps_main_withstarfield (no moon uniform registers)
     // and draws the moon sprite separately. Synthesize opposite-sun lunar direction & visibility
-    // so night clouds receive crisp RDR1-calibrated silver-blue moonlight and lunar rims.
+    // so night clouds receive silver-blue moonlight and lunar rims.
     const float mx = -sky_.sun_dir[0];
     const float my = std::max(-sky_.sun_dir[1], 0.28f);
     const float mz = -sky_.sun_dir[2];
@@ -512,7 +512,7 @@ void VolumetricClouds::OnAnchor(const ConstantBanks::Banks& banks) {
 void VolumetricClouds::ComputeWeatherWeights(float out_w[6]) const {
   for (int i = 0; i < 6; ++i) out_w[i] = 0.0f;
   // Map MCLA's 4 engine weathers (0=Nice, 1=Cloudy, 2=Stormy, 3=Foggy) onto their
-  // matching RDR1 shader slots: Nice->1(Fair), Cloudy->2(Cloudy), Stormy->4(Stormy), Foggy->5(Overcast).
+  // matching shader weather slots: Nice->1(Fair), Cloudy->2(Cloudy), Stormy->4(Stormy), Foggy->5(Overcast).
   static constexpr int kMclaToShaderSlot[4] = {1, 2, 4, 5};
   if (!settings_.weather_auto) {
     const int idx = std::clamp(settings_.weather_preset, 0, 3);
@@ -944,7 +944,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   ComputeWeatherWeights(target_w);
 
   // Sync cloud motion & evolution with MCLA's own game clock (world_clock::Hour(), ~120 real sec / game hour
-  // at stock midday rate, identical to RDR1). Freezes automatically when paused or on TOD jumps,
+  // at stock midday rate). Freezes automatically when paused or on TOD jumps,
   // and scales naturally with slow-motion (Zone) and time_of_day_speed!
   // If time_of_day_hold is active during live play (dt_h == 0 while DetailOffset still drifts), fall back to last_dt_s_.
   float motion_dt = 0.0f;
@@ -984,7 +984,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   }
   for (int i = 0; i < 6; ++i) w[i] = smooth_weather_w_[i];
 
-  // Integrate continuous cloud wind drift and evolution phase (matches rdr1_cloud_snapshot + rdr1_cloud_weather)
+  // Integrate continuous cloud wind drift and evolution phase (RealityFX's drift and weather rules)
   static constexpr int kShaderSlotToMcla[6] = {0, 0, 1, 2, 2, 3};
   float weighted_wind = 0.0f;
   float weighted_evo = 0.0f;
@@ -998,7 +998,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   const float wlen = std::sqrt(engine_wind_[0] * engine_wind_[0] + engine_wind_[1] * engine_wind_[1]);
   const float wx = (wlen > 1e-4f) ? (engine_wind_[0] / wlen) : 0.819232f;
   const float wz = (wlen > 1e-4f) ? (engine_wind_[1] / wlen) : 0.573462f;
-  // 1.220656 = length(1.0, 0.7) prevailing upper-altitude drift scale from rdr1_cloud_snapshot
+  // 1.220656 = length(1.0, 0.7) prevailing upper-altitude drift scale of RealityFX's clouds
   cloud_motion_[0] += motion_dt * ctrl_x * (wx * 1.220656f);
   cloud_motion_[1] += motion_dt * ctrl_x * (wz * 1.220656f);
   cloud_motion_[2] += motion_dt * ctrl_x * ctrl_y;

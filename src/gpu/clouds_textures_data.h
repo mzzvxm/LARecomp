@@ -1,7 +1,6 @@
 #pragma once
 // Embedded RealityFX volumetric cloud noise textures (zstd-compressed).
-// All 3D 64x64x64 Worley volumes are pre-packed as 512x512 2D 8x8 tile atlases
-// so they bind as standard 2D textures across D3D12, Vulkan, Metal, and Android.
+// Three 2D textures and three 64x64x64 Worley volumes, bound as 3D textures.
 
 #include <cstddef>
 #include <cstdint>

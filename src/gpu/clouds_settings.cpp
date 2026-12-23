@@ -93,7 +93,7 @@ class CloudSettingsOwner final : public rex::SettingOwner {
   REX_SETTING(rex::f64, mcla_gpu_clouds_fog_blend, 1.00,
               "Global volumetric cloud aerial perspective / horizon fog multiplier (0.0 to 2.0). Live.", rex::kDebugOnly);
   REX_SETTING(rex::i32, mcla_gpu_clouds_march_steps, 0,
-              "Volumetric cloud raymarch step count (0 = RDR1 adaptive auto, or 16 to 96 manual override). Live.", rex::kDebugOnly);
+              "Volumetric cloud raymarch step count (0 = adaptive, or 16 to 96 manual override). Live.", rex::kDebugOnly);
   REX_SETTING(std::string, mcla_gpu_clouds_debug_view, "off",
               "Diagnostic view for volumetric clouds: off, march, hist, transmittance, pano. Live.", rex::kDebugOnly);
 

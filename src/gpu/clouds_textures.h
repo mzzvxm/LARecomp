@@ -1,9 +1,8 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- volumetric cloud noise textures (2D + 2D tile atlases)
+// MCLA GPU renderer -- volumetric cloud noise textures (three 2D, three 3D)
 // ===========================================================================
-// Uploads the 6 RealityFX cloud noise textures into BindlessHeap as standard
-// 2D textures (zero 3D descriptors, identical on D3D12, Vulkan, Metal, Android).
+// Uploads the 6 RealityFX cloud noise textures into BindlessHeap.
 // Decompresses from embedded zstd data (clouds_textures_data.h) with optional
 // loose .dds overrides in <exe>/assets/clouds/.
 
