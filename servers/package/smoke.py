@@ -33,9 +33,11 @@ SEND_CTRL_C = (
     "assert k.GenerateConsoleCtrlEvent(0,0)\n"
 )
 STARTER = (
-    "import ctypes,subprocess,sys\n"
+    "import ctypes,signal,subprocess,sys\n"
     "ctypes.windll.kernel32.SetConsoleCtrlHandler(None,False)\n"
-    "sys.exit(subprocess.call(sys.argv[1:]))\n"
+    "p=subprocess.Popen(sys.argv[1:])\n"
+    "signal.signal(signal.SIGINT,signal.SIG_IGN)\n"
+    "sys.exit(p.wait())\n"
 )
 
 
