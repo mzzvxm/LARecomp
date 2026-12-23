@@ -235,6 +235,11 @@ void VolumetricClouds::BeginFrame() {
     hist_valid_ = false;
     last_quality_ = settings_.quality;
   }
+  if (settings_.pbr_sky_enable != last_pbr_sky_) {
+    hist_valid_ = false;
+    pano_ready_ = false;
+    last_pbr_sky_ = settings_.pbr_sky_enable;
+  }
   detail_offset_moved_ = false;
   vs_view_inverse_draws_ = 0;
   draw_camera_.reset();
@@ -1034,7 +1039,9 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
     dst.v4[3] = p.height_offset;
   }
 
-  c.pbr_sky0[0] = pbr_on ? 1.0f : 0.0f;
+  const bool pbr_lut_valid = pbr_on && sky_lut_.texture && sky_delta_lut_.texture && pbrsky_uav_ &&
+                             sky_lut_.slot != kInvalidBindlessSlot;
+  c.pbr_sky0[0] = pbr_lut_valid ? 1.0f : 0.0f;
   c.pbr_sky0[1] = settings_.pbr_sky_strength;
   c.pbr_sky0[2] = settings_.pbr_sky_palette;
   c.pbr_sky0[3] = settings_.pbr_sky_turbidity;
@@ -1045,8 +1052,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   c.pbr_sky2[0] = 0.0f;
   c.pbr_sky2[1] = float(settings_.pbr_sky_steps);
   c.pbr_sky2[2] = float(settings_.pbr_sky_debug);
-  c.pbr_sky2[3] = std::bit_cast<float>(
-      (pbr_on && sky_lut_.slot != kInvalidBindlessSlot) ? sky_lut_.slot : kInvalidBindlessSlot);
+  c.pbr_sky2[3] = std::bit_cast<float>(pbr_lut_valid ? sky_lut_.slot : kInvalidBindlessSlot);
   c.pbr_sky3[0] = settings_.pbr_sky_exposure;
   c.pbr_sky3[1] = settings_.pbr_sky_blue_depth;
   c.pbr_sky3[2] = 0.0f;

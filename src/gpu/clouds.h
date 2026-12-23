@@ -207,6 +207,7 @@ class VolumetricClouds {
   // Per-frame state
   clouds::SettingsSnapshot settings_{};
   clouds::Quality last_quality_ = clouds::Quality::kOff;
+  bool last_pbr_sky_ = false;
   bool active_this_frame_ = false;
   uint64_t frame_ = 0;
   double last_clock_ms_ = 0.0;

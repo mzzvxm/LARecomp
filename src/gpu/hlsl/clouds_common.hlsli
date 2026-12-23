@@ -644,10 +644,12 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
     const float3 dome_b = g_textures[BindlessTexture2DIndex(sky_lut_slot)].SampleLevel(
         g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], float2(0.75f, 0.30f), 0.0f).rgb;
     const float3 pbr_dome = max((dome_a + dome_b) * 0.5f, 0.0f);
-    const float dome_luma = max(dot(pbr_dome, luma_w), 1e-4f);
-    const float3 pbr_dome_hue = clamp(pbr_dome / dome_luma, 0.35f, 1.85f);
-    cloud_col_tinted = cloud_col_raw * lerp(float3(1.0f, 1.0f, 1.0f), pbr_dome_hue, 0.55f * pbr_active * twilight);
-    sky_amb_raw = lerp(sky_amb_raw, pbr_dome, 0.30f * pbr_active * twilight);
+    if (all(isfinite(pbr_dome))) {
+      const float dome_luma = max(dot(pbr_dome, luma_w), 1e-4f);
+      const float3 pbr_dome_hue = clamp(pbr_dome / dome_luma, 0.35f, 1.85f);
+      cloud_col_tinted = cloud_col_raw * lerp(float3(1.0f, 1.0f, 1.0f), pbr_dome_hue, 0.55f * pbr_active * twilight);
+      sky_amb_raw = lerp(sky_amb_raw, pbr_dome, 0.30f * pbr_active * twilight);
+    }
   }
 
   const float sat_k = clamp(s_cloud_saturation, 0.0f, 3.0f);
