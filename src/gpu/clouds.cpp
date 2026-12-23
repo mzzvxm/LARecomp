@@ -43,9 +43,18 @@ float BankFloat(const uint8_t* bank, uint32_t reg, uint32_t comp) {
 }
 
 void ReadF3(const uint8_t* bank, uint32_t reg, float out[3]) {
-  out[0] = BankFloat(bank, reg, 0);
-  out[1] = BankFloat(bank, reg, 1);
-  out[2] = BankFloat(bank, reg, 2);
+  const float x = BankFloat(bank, reg, 0);
+  const float y = BankFloat(bank, reg, 1);
+  const float z = BankFloat(bank, reg, 2);
+  if (std::isfinite(x) && std::isfinite(y) && std::isfinite(z)) {
+    out[0] = x;
+    out[1] = y;
+    out[2] = z;
+  }
+}
+
+float SafeFloat(float v, float fallback) {
+  return std::isfinite(v) ? v : fallback;
 }
 
 bool Finite3(const float v[3]) {
@@ -207,11 +216,11 @@ void VolumetricClouds::BeginFrame() {
 
   const double now_ms = mc::cinematic::SceneClockNowMs(frame_);
   if (last_clock_ms_ > 0.0 && now_ms > last_clock_ms_) {
-    const float dt = static_cast<float>(std::min((now_ms - last_clock_ms_) * 1e-3, 0.25));
-    cloud_time_s_ += dt;
+    last_dt_s_ = static_cast<float>(std::min((now_ms - last_clock_ms_) * 1e-3, 0.25));
   } else {
-    cloud_time_s_ += 1.0f / 60.0f;
+    last_dt_s_ = 1.0f / 60.0f;
   }
+  cloud_time_s_ += last_dt_s_;
   last_clock_ms_ = now_ms;
 }
 
@@ -235,12 +244,12 @@ void VolumetricClouds::NoteSkyDraw(const ConstantBanks::Banks& banks, uint64_t p
   ReadF3(ps, m->cloud_col, sky_.cloud_col);
   ReadF3(ps, m->sunset_col, sky_.sunset_col);
   ReadF3(ps, m->top_cloud_col, sky_.top_cloud_col);
-  sky_.cloud_threshold = BankFloat(ps, m->cloud_thresh, 0);
-  sky_.cloud_bias = BankFloat(ps, m->cloud_bias, 0);
-  sky_.cloud_shadow_strength = BankFloat(ps, m->cloud_shadow, 0);
-  sky_.inscattering_range = m->inscatter ? BankFloat(ps, m->inscatter, 0) : 1.0f;
-  sky_.hdr_exposure = std::max(BankFloat(ps, m->hdr_exp, 0), 0.001f);
-  sky_.hdr_sun_exposure = std::max(BankFloat(ps, m->hdr_sun_exp, 0), 0.0f);
+  sky_.cloud_threshold = SafeFloat(BankFloat(ps, m->cloud_thresh, 0), sky_.cloud_threshold);
+  sky_.cloud_bias = SafeFloat(BankFloat(ps, m->cloud_bias, 0), sky_.cloud_bias);
+  sky_.cloud_shadow_strength = SafeFloat(BankFloat(ps, m->cloud_shadow, 0), sky_.cloud_shadow_strength);
+  sky_.inscattering_range = m->inscatter ? SafeFloat(BankFloat(ps, m->inscatter, 0), 1.0f) : 1.0f;
+  sky_.hdr_exposure = std::max(SafeFloat(BankFloat(ps, m->hdr_exp, 0), 1.0f), 0.001f);
+  sky_.hdr_sun_exposure = std::max(SafeFloat(BankFloat(ps, m->hdr_sun_exp, 0), 1.0f), 0.0f);
 
   if (m->moon_pos != 0) {
     float mp[3];
@@ -573,8 +582,16 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   plume::RenderFramebuffer* framebuffer = edram_->Framebuffer(only, 1, nullptr);
   if (!framebuffer) return false;
 
-  const uint32_t render_w = colour_target->width;
-  const uint32_t render_h = colour_target->height;
+  // Host-scaled picture dimensions (EdramTargets::Target::width/height are guest pixels;
+  // the actual host texture is scale.Edge(width) x scale.Edge(height)).
+  const uint32_t pic_w = (cam_cur_.width >= 64 && cam_cur_.width <= colour_target->width)
+                             ? cam_cur_.width
+                             : colour_target->width;
+  const uint32_t pic_h = (cam_cur_.height >= 64 && cam_cur_.height <= colour_target->height)
+                             ? cam_cur_.height
+                             : colour_target->height;
+  const uint32_t render_w = colour_target->scale.Edge(pic_w);
+  const uint32_t render_h = colour_target->scale.Edge(pic_h);
   if (render_w < 64 || render_h < 64) return false;
 
   const uint32_t div = (settings_.quality == clouds::Quality::kQuarter) ? 4u
@@ -606,12 +623,24 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
     }
   }
 
+  float w[6];
+  ComputeWeatherWeights(w);
+
+  // Integrate continuous cloud wind drift and evolution phase (matches rdr1_cloud_snapshot)
+  const float wlen = std::sqrt(engine_wind_[0] * engine_wind_[0] + engine_wind_[1] * engine_wind_[1]);
+  const float wx = (wlen > 1e-4f) ? (engine_wind_[0] / wlen) : 0.819232f;
+  const float wz = (wlen > 1e-4f) ? (engine_wind_[1] / wlen) : 0.573462f;
+  const float speed_step = last_dt_s_ * 0.025f * std::max(settings_.wind_speed, 0.0f);
+  cloud_motion_[0] += wx * speed_step;
+  cloud_motion_[1] += wz * speed_step;
+  cloud_motion_[2] += last_dt_s_ * 0.04f * std::max(settings_.evolution, 0.0f);
+
   // Pack CloudGpuConstants
   clouds::CloudGpuConstants c{};
   c.cam_pos[0] = float(cam_cur_.position[0]);
   c.cam_pos[1] = float(cam_cur_.position[1]);
   c.cam_pos[2] = float(cam_cur_.position[2]);
-  c.cam_pos[3] = cloud_time_s_;
+  c.cam_pos[3] = cloud_motion_[2];
 
   const float tan_y = std::tan(float(cam_cur_.fov_y) * 0.5f);
   const float aspect = float(render_w) / std::max(float(render_h), 1.0f);
@@ -628,7 +657,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   c.cam_fwd[0] = float(cam_cur_.forward[0]);
   c.cam_fwd[1] = float(cam_cur_.forward[1]);
   c.cam_fwd[2] = float(cam_cur_.forward[2]);
-  c.cam_fwd[3] = float(frame_ & 0xFFFFu);
+  c.cam_fwd[3] = cloud_time_s_;
 
   const temporal::Mat4& prev_vp = have_prev_cam_ ? cam_prev_.view_projection : cam_cur_.view_projection;
   for (int r = 0; r < 4; ++r) {
@@ -662,16 +691,14 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   c.top_cloud_col[3] = sky_.cloud_shadow_strength;
   c.fog_col[3] = fog_seen_ ? fog_col_[3] : 0.0f;
 
-  float w[6];
-  ComputeWeatherWeights(w);
   c.weather_w0[0] = w[0];
   c.weather_w0[1] = w[1];
   c.weather_w0[2] = w[2];
   c.weather_w0[3] = w[3];
   c.weather_w1[0] = w[4];
   c.weather_w1[1] = w[5];
-  c.weather_w1[2] = engine_wind_[0];
-  c.weather_w1[3] = engine_wind_[1];
+  c.weather_w1[2] = cloud_motion_[0];
+  c.weather_w1[3] = cloud_motion_[1];
 
   c.shape_params[0] = settings_.coverage;
   c.shape_params[1] = settings_.density;
@@ -811,10 +838,15 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
 
   if (!first_logged_) {
     first_logged_ = true;
-    REXLOG_INFO("{} active: {}x{} march -> {}x{} ({}x MSAA), pano={} ({}x{}), weather_auto={}",
-                kPrefix, march_w, march_h, render_w, render_h, colour_target->host_samples,
-                pano_ready_ ? "on" : "off", kPanoWidth, kPanoHeight,
-                settings_.weather_auto ? "true" : "false");
+    REXLOG_INFO("{} active: {}x{} march -> {}x{} host ({}x{} guest, {}x MSAA), pano={} ({}x{}), "
+                "sun=({:.2f},{:.2f},{:.2f}) hdr_exp={:.3f} cloud=({:.2f},{:.2f},{:.2f}) "
+                "top=({:.2f},{:.2f},{:.2f}) sky=({:.2f},{:.2f},{:.2f})",
+                kPrefix, march_w, march_h, render_w, render_h, pic_w, pic_h,
+                colour_target->host_samples, pano_ready_ ? "on" : "off", kPanoWidth, kPanoHeight,
+                sky_.sun_dir[0], sky_.sun_dir[1], sky_.sun_dir[2], sky_.hdr_exposure,
+                sky_.cloud_col[0], sky_.cloud_col[1], sky_.cloud_col[2],
+                sky_.top_cloud_col[0], sky_.top_cloud_col[1], sky_.top_cloud_col[2],
+                sky_.sky_zenith[0], sky_.sky_zenith[1], sky_.sky_zenith[2]);
   }
 
   return true;
@@ -907,18 +939,20 @@ bool VolumetricClouds::BeforeResolve(const ResolveRecord& record, plume::RenderC
     uint32_t slots[4];
     float sizes[4];
   };
+  const uint32_t env_w = colour->scale.Edge(512u);
+  const uint32_t env_h = colour->scale.Edge(256u);
   EnvPush push{};
   push.slots[0] = depth_slot;
   push.slots[1] = pano_[pano_parity_].slot;
   push.slots[2] = depth->host_samples;
-  push.sizes[0] = float(colour->width);
-  push.sizes[1] = float(colour->height);
+  push.sizes[0] = float(env_w);
+  push.sizes[1] = float(env_h);
   push.sizes[2] = 1e-5f;
 
   list->setFramebuffer(framebuffer);
-  const plume::RenderViewport viewport{0.0f, 0.0f, float(colour->width), float(colour->height)};
+  const plume::RenderViewport viewport{0.0f, 0.0f, float(env_w), float(env_h)};
   list->setViewports(&viewport, 1);
-  const plume::RenderRect scissor(0, 0, int32_t(colour->width), int32_t(colour->height));
+  const plume::RenderRect scissor(0, 0, int32_t(env_w), int32_t(env_h));
   list->setScissors(&scissor, 1);
   passes_->Bind(list, nullptr);
   list->setPipeline(env_composite_pipelines_[bucket].get());

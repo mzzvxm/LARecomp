@@ -1,6 +1,6 @@
 // MCLA GPU renderer -- volumetric clouds, pass 2: temporal resolve (cs_6_0).
-// Reprojects the marched cloud point into the previous frame's clip space and
-// blends with CloudPrevHist using a 3x3 neighborhood variance clamp.
+// Reprojects the marched cloud point into the previous frame's clip space (row-vector v * M)
+// and blends with CloudPrevHist using RDR1's 3x3 mean/sigma variance clamp.
 
 #include "clouds_common.hlsli"
 
@@ -10,11 +10,8 @@ bool ReprojectPrevUV(float3 world_yup, out float2 prev_uv) {
   const float4 r1 = CloudF4(kO_prev_vp1);
   const float4 r2 = CloudF4(kO_prev_vp2);
   const float4 r3 = CloudF4(kO_prev_vp3);
-  const float4 clip = float4(
-      dot(r0, float4(world_yup, 1.0f)),
-      dot(r1, float4(world_yup, 1.0f)),
-      dot(r2, float4(world_yup, 1.0f)),
-      dot(r3, float4(world_yup, 1.0f)));
+  // temporal::Camera::view_projection is row-vector (v' = v * M, see temporal_camera.h).
+  const float4 clip = world_yup.x * r0 + world_yup.y * r1 + world_yup.z * r2 + r3;
   if (clip.w <= 1e-4f) return false;
   const float2 ndc = clip.xy / clip.w;
   prev_uv = float2(ndc.x * 0.5f + 0.5f, 0.5f - ndc.y * 0.5f);
@@ -39,23 +36,25 @@ void main(uint3 tid : SV_DispatchThreadID) {
     return;
   }
 
-  // 3x3 neighborhood AABB clamp to eliminate ghosting on camera motion
-  float4 mn = cur;
-  float4 mx = cur;
+  // 3x3 mean/sigma variance clamp (matches rdr1_cloud_resolve.ps_6_0.hlsl)
+  float4 m1 = 0.0f;
+  float4 m2 = 0.0f;
   const int2 last = int2(dim) - 1;
   [unroll] for (int dy = -1; dy <= 1; ++dy) {
     [unroll] for (int dx = -1; dx <= 1; ++dx) {
       const int2 p = clamp(int2(tid.xy) + int2(dx, dy), int2(0, 0), last);
       const float4 s = cur_tex.Load(int3(p, 0));
-      mn = min(mn, s);
-      mx = max(mx, s);
+      m1 += s;
+      m2 += s * s;
     }
   }
+  const float4 mean = m1 * (1.0f / 9.0f);
+  const float4 sigma = sqrt(max(m2 * (1.0f / 9.0f) - mean * mean, 0.0f)) * 1.5f;
 
   const float2 uv = (float2(tid.xy) + 0.5f) / float2(dim);
   const float3 ray_yup = CloudRayFromUV(uv);
-  const float dist = max(depth_tex.Load(int3(tid.xy, 0)).x, 1500.0f);
-  const float3 world_pt = CloudF4(kO_cam_pos).xyz + ray_yup * min(dist, 50000.0f);
+  const float dist = clamp(depth_tex.Load(int3(tid.xy, 0)).x, 500.0f, kCloudFar);
+  const float3 world_pt = CloudF4(kO_cam_pos).xyz + ray_yup * dist;
 
   float2 prev_uv;
   if (!ReprojectPrevUV(world_pt, prev_uv)) {
@@ -63,10 +62,18 @@ void main(uint3 tid : SV_DispatchThreadID) {
     return;
   }
 
-  float4 hist = prev_tex.SampleLevel(g_samplers[kSamplerLinearClamp], prev_uv, 0.0f);
-  hist = clamp(hist, mn, mx);
+  const float2 half_texel = 0.5f / float2(dim);
+  const float2 sample_uv = clamp(prev_uv, half_texel, 1.0f - half_texel);
+  float4 hist = prev_tex.SampleLevel(g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], sample_uv, 0.0f);
+  if (!all(isfinite(hist))) {
+    g_out0[tid.xy] = cur;
+    return;
+  }
+  hist = clamp(hist, mean - sigma, mean + sigma);
 
-  // 85% history weight for smooth noise convergence without lag
-  const float blend = 0.15f;
-  g_out0[tid.xy] = lerp(hist, cur, blend);
+  // 88% history weight for crisp, flicker-free temporal convergence
+  float4 o = lerp(cur, hist, 0.88f);
+  o.rgb = max(o.rgb, 0.0f);
+  o.a = saturate(o.a);
+  g_out0[tid.xy] = o;
 }

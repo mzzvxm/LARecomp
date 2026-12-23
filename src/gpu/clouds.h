@@ -184,7 +184,9 @@ class VolumetricClouds {
   bool active_this_frame_ = false;
   uint64_t frame_ = 0;
   double last_clock_ms_ = 0.0;
+  float last_dt_s_ = 1.0f / 60.0f;
   float cloud_time_s_ = 0.0f;
+  float cloud_motion_[3] = {0.0f, 0.0f, 0.0f};
 
   // Captured game sky, fog, wetness, and wind
   SkyCapture sky_{};
