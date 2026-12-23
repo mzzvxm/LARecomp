@@ -18,8 +18,8 @@
 // world) picks a row of the vehicle table, one 4 x 24 RGBA32F image (vehicle_motion.h): texels 0, 1 and 2
 // are that vehicle's columns x, y and w (the camera's motion and the vehicle's own, one 4x4 made on the
 // host), texel 3 holds 1 in x when the row is usable. A row that is not usable, an ID without a row, and
-// a vehicle vector more than `guard` pixels away from the camera's (a car placed or teleported in this
-// frame: its slot holds garbage) keep the camera's. Mode 2 writes zero (no previous frame: the history
+// a vehicle vector longer than `guard` pixels that is also more than that away from the camera's (a car
+// placed or teleported in this frame: its slot holds garbage, temporal_mv_rules.hlsli) keep the camera's. Mode 2 writes zero (no previous frame: the history
 // starts again).
 //
 // The depth and the stencil view are read through the bindless slots the anchor draw binds, so the format
@@ -29,6 +29,7 @@
 #include "bindless_slots.hlsli"
 
 #include "temporal_common.hlsli"
+#include "temporal_mv_rules.hlsli"
 
 struct MotionPush {
   uint depth;        // slot: the scene's depth, R32_FLOAT, 1 near / 0 far (the anchor's fetch 2)
@@ -38,7 +39,7 @@ struct MotionPush {
   float2 jitter;     // render pixels this frame's draws were moved by, +y down
   float2 size;       // the image's size, render pixels
   float2 to_render;  // render pixels per guest pixel, each way
-  float guard;       // render pixels: the most a vehicle's vector may differ from the camera's
+  float guard;       // render pixels: the vehicle vector's guard (temporal_mv_rules.hlsli)
   float reserved;
   float4 col_x;      // M's column x, y and w: prev.x = dot(clip, col_x), ...
   float4 col_y;
@@ -84,7 +85,7 @@ float2 MotionAt(int3 at, float depth) {
         if (abs(wk) > 1e-6f) {
           const float2 previous_k = float2(dot(clip, col_x), dot(clip, col_y)) / wk;
           const float2 mv_k = previous_k * g_push.to_render - pos;
-          if (all(abs(mv_k) < 1e30f) && all(abs(mv_k - mv) < g_push.guard)) {
+          if (VehicleVectorUsable(mv_k.x, mv_k.y, mv.x, mv.y, g_push.guard)) {
             mv = mv_k;
           }
         }
