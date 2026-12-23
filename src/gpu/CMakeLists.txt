@@ -466,6 +466,10 @@ if(WIN32)
     add_executable(larecomp_contact_trace_bend_warp_test EXCLUDE_FROM_ALL contact_trace_bend_warp_test.cpp)
     target_compile_definitions(larecomp_contact_trace_bend_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
     target_link_libraries(larecomp_contact_trace_bend_warp_test PRIVATE d3d12 dxgi)
+    # The game's large depth offset (depth_offset_rules.h) on WARP: a surface behind another stays behind it on both sides of a power of two of depth,
+    # where the host's constant depth bias puts it in front; clipping at the near plane is unchanged.
+    add_executable(larecomp_depth_offset_warp_test EXCLUDE_FROM_ALL depth_offset_warp_test.cpp)
+    target_link_libraries(larecomp_depth_offset_warp_test PRIVATE d3d12 dxgi d3dcompiler)
     add_executable(larecomp_resolve_range_warp_test EXCLUDE_FROM_ALL resolve_range_warp_test.cpp)
     target_link_libraries(larecomp_resolve_range_warp_test PRIVATE d3d12 dxgi)
     add_executable(larecomp_resolve_scale_warp_test EXCLUDE_FROM_ALL resolve_scale_warp_test.cpp)

@@ -1,6 +1,7 @@
 // MCLA GPU renderer -- the replay of the guest's frames. See scene.h.
 
 #include "scene.h"
+#include "depth_offset_rules.h"
 #include "denoiser_reference_request.h"
 #include "denoiser_setting.h"
 #include "car_body_decal_link.h"
@@ -2355,6 +2356,10 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
     memo.samples = host_samples;
     memo.viewport = d.viewport;
     memo.shared = shared;
+  }
+  // A large guest depth offset moves the near end of the draw's depth range (depth_offset_rules.h). After the memo: it is the draw's, not the viewport's.
+  if (d.bias.range_shift != 0.0f) {
+    d.viewport.viewport.minDepth = depth_offset::ShiftedMinDepth(d.viewport.viewport.minDepth, d.viewport.viewport.maxDepth, d.bias.range_shift);
   }
   if (issues & ~constants_issues_reported_) {
     const uint32_t fresh = issues & ~constants_issues_reported_;
