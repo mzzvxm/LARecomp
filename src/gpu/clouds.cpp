@@ -444,11 +444,12 @@ bool VolumetricClouds::EnsurePipelines(uint32_t host_samples) {
 
     plume::RenderPipelineLayoutBuilder b;
     b.begin(/*isLocal=*/false, /*allowInputLayout=*/false);
-    b.addDescriptorSet(heap_->texture_set_builder());  // set 0, space 0
-    b.addDescriptorSet(heap_->sampler_set_builder());  // set 1, space 1
-    b.addDescriptorSet(cb_builder_);                   // set 2, space 2
-    b.addDescriptorSet(uav_builder_);                  // set 3, space 3
-    b.addPushConstant(0, 4, sizeof(ComputePush), plume::RenderShaderStageFlag::COMPUTE);
+    b.addDescriptorSet(heap_->texture_set_builder());  // set 0, space 0: Texture2D[]
+    b.addDescriptorSet(heap_->texture_set_builder());  // set 1, space 1: Texture3D[]
+    b.addDescriptorSet(heap_->sampler_set_builder());  // set 2, space 2: SamplerState[]
+    b.addDescriptorSet(cb_builder_);                   // set 3, space 3: CloudGpuConstants
+    b.addDescriptorSet(uav_builder_);                  // set 4, space 4: RWTexture2D u0/u1
+    b.addPushConstant(0, 5, sizeof(ComputePush), plume::RenderShaderStageFlag::COMPUTE);
     b.end();
     compute_layout_ = device_->CreatePipelineLayout(b, "clouds compute layout");
     if (!compute_layout_) {
@@ -686,6 +687,10 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
         live_pos[i] = draw_camera_->volume.pos[i];
       }
       live_proj = draw_camera_->projection;
+      // Strip any TAA sub-pixel jitter from live_proj so CloudRayFromUV and ReprojectPrevUV
+      // stay exact mathematical inverses even when FSR/DLSS/XeSS upscalers are active.
+      live_proj.m[2][0] = 0.0;
+      live_proj.m[2][1] = 0.0;
       cur_vp = temporal::Mul(vs_view, live_proj);
       used_vs_pose = true;
     }
@@ -883,6 +888,31 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   c.noise_slots1[2] = 0u;
   c.noise_slots1[3] = 0u;
 
+  for (int i = 0; i < 6; ++i) {
+    const auto& p = settings_.presets[i];
+    auto& dst = c.weather_presets[i];
+    dst.v0[0] = p.l0_cov_min;
+    dst.v0[1] = p.l0_cov_max;
+    dst.v0[2] = p.l0_alt;
+    dst.v0[3] = p.l0_thickness;
+    dst.v1[0] = p.l0_ext;
+    dst.v1[1] = p.l1_cov_min;
+    dst.v1[2] = p.l1_cov_max;
+    dst.v1[3] = p.l1_alt;
+    dst.v2[0] = p.l1_thickness;
+    dst.v2[1] = p.l1_ext;
+    dst.v2[2] = p.sun_mul;
+    dst.v2[3] = p.sky_mul;
+    dst.v3[0] = p.amb_mul;
+    dst.v3[1] = p.lum_mul;
+    dst.v3[2] = p.wind_speed;
+    dst.v3[3] = p.wind_evo;
+    dst.v4[0] = p.saturation;
+    dst.v4[1] = p.aerial_perspective;
+    dst.v4[2] = p.l0_stratus;
+    dst.v4[3] = p.height_offset;
+  }
+
   void* mapped = cb_[frame_slot]->map();
   if (!mapped) return false;
   std::memcpy(mapped, &c, sizeof(c));
@@ -907,13 +937,14 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
 
   list->setComputePipelineLayout(compute_layout_.get());
   list->setComputeDescriptorSet(heap_->texture_set(), 0);
-  list->setComputeDescriptorSet(heap_->sampler_set(), 1);
-  list->setComputeDescriptorSet(cb_set_[frame_slot].get(), 2);
+  list->setComputeDescriptorSet(heap_->texture_set(), 1);
+  list->setComputeDescriptorSet(heap_->sampler_set(), 2);
+  list->setComputeDescriptorSet(cb_set_[frame_slot].get(), 3);
 
   // 1. Primary raymarch
   pass_timing_->Mark(list, "clouds march");
   transition(Stage::COMPUTE, {{&cur_tex_, Layout::GENERAL}, {&depth_tex_, Layout::GENERAL}});
-  list->setComputeDescriptorSet(march_uav_.get(), 3);
+  list->setComputeDescriptorSet(march_uav_.get(), 4);
   list->setPipeline(march_pipeline_.get());
   ComputePush push{};
   push.dim_slots[0] = march_w;
@@ -928,7 +959,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
                               {&depth_tex_, Layout::SHADER_READ},
                               {&hist_[read_hist], Layout::SHADER_READ},
                               {&hist_[write_hist], Layout::GENERAL}});
-  list->setComputeDescriptorSet(resolve_uav_[write_hist].get(), 3);
+  list->setComputeDescriptorSet(resolve_uav_[write_hist].get(), 4);
   list->setPipeline(resolve_pipeline_.get());
   push.dim_slots[2] = cur_tex_.slot;
   push.dim_slots[3] = depth_tex_.slot;
@@ -947,7 +978,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
     pass_timing_->Mark(list, "clouds pano");
     transition(Stage::COMPUTE,
                {{&pano_[read_pano], Layout::SHADER_READ}, {&pano_[write_pano], Layout::GENERAL}});
-    list->setComputeDescriptorSet(pano_uav_[write_pano].get(), 3);
+    list->setComputeDescriptorSet(pano_uav_[write_pano].get(), 4);
     list->setPipeline(pano_pipeline_.get());
     ComputePush pano_push{};
     pano_push.dim_slots[0] = kPanoWidth;

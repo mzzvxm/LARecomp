@@ -17,14 +17,15 @@
 #include "bindless_slots.hlsli"
 
 Texture2D<float4> g_textures[] : register(t0, space0);
-SamplerState g_samplers[] : register(s0, space1);
-ByteAddressBuffer g_clouds : register(t0, space2);
+Texture3D<float4> g_textures_3d[] : register(t0, space1);
+SamplerState g_samplers[] : register(s0, space2);
+ByteAddressBuffer g_clouds : register(t0, space3);
 #ifdef __spirv__
-[[vk::image_format("rgba16f")]] RWTexture2D<float4> g_out0 : register(u0, space3);
-[[vk::image_format("rg32f")]]   RWTexture2D<float2> g_out1 : register(u1, space3);
+[[vk::image_format("rgba16f")]] RWTexture2D<float4> g_out0 : register(u0, space4);
+[[vk::image_format("rg32f")]]   RWTexture2D<float2> g_out1 : register(u1, space4);
 #else
-RWTexture2D<float4> g_out0 : register(u0, space3);
-RWTexture2D<float2> g_out1 : register(u1, space3);
+RWTexture2D<float4> g_out0 : register(u0, space4);
+RWTexture2D<float2> g_out1 : register(u1, space4);
 #endif
 
 struct CloudPush {
@@ -37,7 +38,7 @@ struct CloudPush {
 #ifdef __spirv__
 [[vk::push_constant]] ConstantBuffer<CloudPush> g_push;
 #else
-ConstantBuffer<CloudPush> g_push : register(b0, space4);
+ConstantBuffer<CloudPush> g_push : register(b0, space5);
 #endif
 
 static const uint kSamplerLinearClamp = 0u;
@@ -69,33 +70,21 @@ static const uint kO_weather_w1     = 320u;  // float4: x=weights[4] (Stormy), y
 static const uint kO_shape_params   = 336u;  // float4: x=coverage, y=density, z=base_height, w=thickness
 static const uint kO_detail_params  = 352u;  // float4: x=detail, y=wind_speed, z=evolution, w=march_steps
 static const uint kO_light_params   = 368u;  // float4: x=sun_intensity, y=ambient_intensity, z=silver_lining, w=fog_blend
-static const uint kO_noise_slots0   = 384u;  // uint4: noise_2d, curl_2d, cloud_types_2d, worley_bubbly
-static const uint kO_noise_slots1   = 400u;  // uint4: worley_swirley, worley_noise, flags, reserved
+static const uint kO_noise_slots0   = 384u;  // uint4: noise_2d, curl_2d, cloud_types_2d, worley_bubbly (3D)
+static const uint kO_noise_slots1   = 400u;  // uint4: worley_swirley (3D), worley_noise (3D), flags, reserved
+static const uint kO_weather_presets = 416u; // 6 x 5 float4s = 480 bytes (live F4 per-weather overrides)
 
 float4 CloudF4(uint offset) { return asfloat(g_clouds.Load4(offset)); }
 uint4  CloudU4(uint offset) { return g_clouds.Load4(offset); }
+float4 CloudWeatherF4(uint preset, uint vec) { return CloudF4(kO_weather_presets + preset * 80u + vec * 16u); }
 
 static const float kCloudFar = 1.0e6f;
 static const float kPi = 3.14159265359f;
 
-// --- 2D tile-atlas 3D Worley volume sampler (64x64x64 packed as 8x8 tiles of 64x64 in 512x512) ---
-// Zero 3D descriptors needed; works identically on D3D12, Vulkan, Metal, and Android.
+// Native hardware Texture3D (64x64x64) trilinear wrap sampler (single hardware fetch on D3D12/Vulkan/Metal).
 float4 SampleVolume64Atlas(uint slot, float3 uvw) {
-  const Texture2D<float4> tex = g_textures[BindlessTexture2DIndex(slot)];
-  const float3 p = frac(uvw);
-  const float zf = p.z * 64.0f - 0.5f;
-  const int z0i = (int(floor(zf)) % 64 + 64) % 64;
-  const int z1i = (z0i + 1) % 64;
-  const float fz = frac(zf);
-
-  // Clamp inside each 64x64 tile by half a texel to prevent inter-tile bleed.
-  const float2 tile_uv = (p.xy * 63.0f + 0.5f) * (1.0f / 512.0f);
-  const float2 base0 = float2(float(z0i & 7), float(z0i >> 3)) * (64.0f / 512.0f);
-  const float2 base1 = float2(float(z1i & 7), float(z1i >> 3)) * (64.0f / 512.0f);
-
-  const float4 s0 = tex.SampleLevel(g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], base0 + tile_uv, 0.0f);
-  const float4 s1 = tex.SampleLevel(g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], base1 + tile_uv, 0.0f);
-  return lerp(s0, s1, fz);
+  return g_textures_3d[BindlessTexture3DIndex(slot)].SampleLevel(
+      g_samplers[BindlessSamplerIndex(kSamplerLinearWrap)], uvw, 0.0f);
 }
 
 float4 SampleNoise2D(uint slot, float2 uv) {
@@ -121,6 +110,302 @@ float3 CloudRayFromUV(float2 uv) {
 #define RFX_CLOUD_TRANSMITTANCE_ONLY 1
 
 #include "clouds_rdr1_presets.hlsli"
+
+// Helper macros reading live F4 weather preset overrides (0=Clear, 1=Fair, 2=Cloudy, 3=Rainy, 4=Stormy, 5=Overcast)
+// Per-preset macros below override the static defaults from clouds_rdr1_presets.hlsli.
+#undef CLOUD_W_RDR_CLEAR_L0_COV_MIN
+#undef CLOUD_W_RDR_CLEAR_L0_COV_MAX
+#undef CLOUD_W_RDR_CLEAR_L0_ALT
+#undef CLOUD_W_RDR_CLEAR_L0_THICKNESS
+#undef CLOUD_W_RDR_CLEAR_L0_EXT
+#undef CLOUD_W_RDR_CLEAR_L0_STRATUS
+#undef CLOUD_W_RDR_CLEAR_L1_COV_MIN
+#undef CLOUD_W_RDR_CLEAR_L1_COV_MAX
+#undef CLOUD_W_RDR_CLEAR_L1_ALT
+#undef CLOUD_W_RDR_CLEAR_L1_THICKNESS
+#undef CLOUD_W_RDR_CLEAR_L1_EXT
+#undef CLOUD_W_RDR_CLEAR_L0_SUN
+#undef CLOUD_W_RDR_CLEAR_L0_SKY
+#undef CLOUD_W_RDR_CLEAR_L0_AMB
+#undef CLOUD_W_RDR_CLEAR_L0_LUM
+#undef CLOUD_W_RDR_CLEAR_L1_SUN
+#undef CLOUD_W_RDR_CLEAR_L1_SKY
+#undef CLOUD_W_RDR_CLEAR_L1_AMB
+#undef CLOUD_W_RDR_CLEAR_L1_LUM
+#undef CLOUD_W_RDR_CLEAR_WIND
+#undef CLOUD_W_RDR_CLEAR_EVO
+#undef CLOUD_W_RDR_CLEAR_SAT
+#undef CLOUD_W_RDR_CLEAR_AERIAL
+#undef CLOUD_W_RDR_CLEAR_HEIGHT
+#define CLOUD_W_RDR_CLEAR_L0_COV_MIN   CloudWeatherF4(0u, 0u).x
+#define CLOUD_W_RDR_CLEAR_L0_COV_MAX   CloudWeatherF4(0u, 0u).y
+#define CLOUD_W_RDR_CLEAR_L0_ALT       CloudWeatherF4(0u, 0u).z
+#define CLOUD_W_RDR_CLEAR_L0_THICKNESS CloudWeatherF4(0u, 0u).w
+#define CLOUD_W_RDR_CLEAR_L0_EXT       CloudWeatherF4(0u, 1u).x
+#define CLOUD_W_RDR_CLEAR_L1_COV_MIN   CloudWeatherF4(0u, 1u).y
+#define CLOUD_W_RDR_CLEAR_L1_COV_MAX   CloudWeatherF4(0u, 1u).z
+#define CLOUD_W_RDR_CLEAR_L1_ALT       CloudWeatherF4(0u, 1u).w
+#define CLOUD_W_RDR_CLEAR_L1_THICKNESS CloudWeatherF4(0u, 2u).x
+#define CLOUD_W_RDR_CLEAR_L1_EXT       CloudWeatherF4(0u, 2u).y
+#define CLOUD_W_RDR_CLEAR_L0_SUN       (0.50f * CloudWeatherF4(0u, 2u).z)
+#define CLOUD_W_RDR_CLEAR_L0_SKY       (0.30f * CloudWeatherF4(0u, 2u).w)
+#define CLOUD_W_RDR_CLEAR_L0_AMB       (0.55f * CloudWeatherF4(0u, 3u).x)
+#define CLOUD_W_RDR_CLEAR_L0_LUM       (1.05f * CloudWeatherF4(0u, 3u).y)
+#define CLOUD_W_RDR_CLEAR_L1_SUN       (0.50f * CloudWeatherF4(0u, 2u).z)
+#define CLOUD_W_RDR_CLEAR_L1_SKY       (0.30f * CloudWeatherF4(0u, 2u).w)
+#define CLOUD_W_RDR_CLEAR_L1_AMB       (0.55f * CloudWeatherF4(0u, 3u).x)
+#define CLOUD_W_RDR_CLEAR_L1_LUM       (1.05f * CloudWeatherF4(0u, 3u).y)
+#define CLOUD_W_RDR_CLEAR_WIND         CloudWeatherF4(0u, 3u).z
+#define CLOUD_W_RDR_CLEAR_EVO          CloudWeatherF4(0u, 3u).w
+#define CLOUD_W_RDR_CLEAR_SAT          CloudWeatherF4(0u, 4u).x
+#define CLOUD_W_RDR_CLEAR_AERIAL       CloudWeatherF4(0u, 4u).y
+#define CLOUD_W_RDR_CLEAR_L0_STRATUS   CloudWeatherF4(0u, 4u).z
+#define CLOUD_W_RDR_CLEAR_HEIGHT       CloudWeatherF4(0u, 4u).w
+
+#undef CLOUD_W_RDR_FAIR_L0_COV_MIN
+#undef CLOUD_W_RDR_FAIR_L0_COV_MAX
+#undef CLOUD_W_RDR_FAIR_L0_ALT
+#undef CLOUD_W_RDR_FAIR_L0_THICKNESS
+#undef CLOUD_W_RDR_FAIR_L0_EXT
+#undef CLOUD_W_RDR_FAIR_L0_STRATUS
+#undef CLOUD_W_RDR_FAIR_L1_COV_MIN
+#undef CLOUD_W_RDR_FAIR_L1_COV_MAX
+#undef CLOUD_W_RDR_FAIR_L1_ALT
+#undef CLOUD_W_RDR_FAIR_L1_THICKNESS
+#undef CLOUD_W_RDR_FAIR_L1_EXT
+#undef CLOUD_W_RDR_FAIR_L0_SUN
+#undef CLOUD_W_RDR_FAIR_L0_SKY
+#undef CLOUD_W_RDR_FAIR_L0_AMB
+#undef CLOUD_W_RDR_FAIR_L0_LUM
+#undef CLOUD_W_RDR_FAIR_L1_SUN
+#undef CLOUD_W_RDR_FAIR_L1_SKY
+#undef CLOUD_W_RDR_FAIR_L1_AMB
+#undef CLOUD_W_RDR_FAIR_L1_LUM
+#undef CLOUD_W_RDR_FAIR_WIND
+#undef CLOUD_W_RDR_FAIR_EVO
+#undef CLOUD_W_RDR_FAIR_SAT
+#undef CLOUD_W_RDR_FAIR_AERIAL
+#undef CLOUD_W_RDR_FAIR_HEIGHT
+#define CLOUD_W_RDR_FAIR_L0_COV_MIN    CloudWeatherF4(1u, 0u).x
+#define CLOUD_W_RDR_FAIR_L0_COV_MAX    CloudWeatherF4(1u, 0u).y
+#define CLOUD_W_RDR_FAIR_L0_ALT        CloudWeatherF4(1u, 0u).z
+#define CLOUD_W_RDR_FAIR_L0_THICKNESS  CloudWeatherF4(1u, 0u).w
+#define CLOUD_W_RDR_FAIR_L0_EXT        CloudWeatherF4(1u, 1u).x
+#define CLOUD_W_RDR_FAIR_L1_COV_MIN    CloudWeatherF4(1u, 1u).y
+#define CLOUD_W_RDR_FAIR_L1_COV_MAX    CloudWeatherF4(1u, 1u).z
+#define CLOUD_W_RDR_FAIR_L1_ALT        CloudWeatherF4(1u, 1u).w
+#define CLOUD_W_RDR_FAIR_L1_THICKNESS  CloudWeatherF4(1u, 2u).x
+#define CLOUD_W_RDR_FAIR_L1_EXT        CloudWeatherF4(1u, 2u).y
+#define CLOUD_W_RDR_FAIR_L0_SUN        (1.00f * CloudWeatherF4(1u, 2u).z)
+#define CLOUD_W_RDR_FAIR_L0_SKY        (0.35f * CloudWeatherF4(1u, 2u).w)
+#define CLOUD_W_RDR_FAIR_L0_AMB        (0.60f * CloudWeatherF4(1u, 3u).x)
+#define CLOUD_W_RDR_FAIR_L0_LUM        (1.00f * CloudWeatherF4(1u, 3u).y)
+#define CLOUD_W_RDR_FAIR_L1_SUN        (1.00f * CloudWeatherF4(1u, 2u).z)
+#define CLOUD_W_RDR_FAIR_L1_SKY        (0.35f * CloudWeatherF4(1u, 2u).w)
+#define CLOUD_W_RDR_FAIR_L1_AMB        (0.60f * CloudWeatherF4(1u, 3u).x)
+#define CLOUD_W_RDR_FAIR_L1_LUM        (1.00f * CloudWeatherF4(1u, 3u).y)
+#define CLOUD_W_RDR_FAIR_WIND          CloudWeatherF4(1u, 3u).z
+#define CLOUD_W_RDR_FAIR_EVO           CloudWeatherF4(1u, 3u).w
+#define CLOUD_W_RDR_FAIR_SAT           CloudWeatherF4(1u, 4u).x
+#define CLOUD_W_RDR_FAIR_AERIAL        CloudWeatherF4(1u, 4u).y
+#define CLOUD_W_RDR_FAIR_L0_STRATUS    CloudWeatherF4(1u, 4u).z
+#define CLOUD_W_RDR_FAIR_HEIGHT        CloudWeatherF4(1u, 4u).w
+
+#undef CLOUD_W_RDR_CLOUDY_L0_COV_MIN
+#undef CLOUD_W_RDR_CLOUDY_L0_COV_MAX
+#undef CLOUD_W_RDR_CLOUDY_L0_ALT
+#undef CLOUD_W_RDR_CLOUDY_L0_THICKNESS
+#undef CLOUD_W_RDR_CLOUDY_L0_EXT
+#undef CLOUD_W_RDR_CLOUDY_L0_STRATUS
+#undef CLOUD_W_RDR_CLOUDY_L1_COV_MIN
+#undef CLOUD_W_RDR_CLOUDY_L1_COV_MAX
+#undef CLOUD_W_RDR_CLOUDY_L1_ALT
+#undef CLOUD_W_RDR_CLOUDY_L1_THICKNESS
+#undef CLOUD_W_RDR_CLOUDY_L1_EXT
+#undef CLOUD_W_RDR_CLOUDY_L0_SUN
+#undef CLOUD_W_RDR_CLOUDY_L0_SKY
+#undef CLOUD_W_RDR_CLOUDY_L0_AMB
+#undef CLOUD_W_RDR_CLOUDY_L0_LUM
+#undef CLOUD_W_RDR_CLOUDY_L1_SUN
+#undef CLOUD_W_RDR_CLOUDY_L1_SKY
+#undef CLOUD_W_RDR_CLOUDY_L1_AMB
+#undef CLOUD_W_RDR_CLOUDY_L1_LUM
+#undef CLOUD_W_RDR_CLOUDY_WIND
+#undef CLOUD_W_RDR_CLOUDY_EVO
+#undef CLOUD_W_RDR_CLOUDY_SAT
+#undef CLOUD_W_RDR_CLOUDY_AERIAL
+#undef CLOUD_W_RDR_CLOUDY_HEIGHT
+#define CLOUD_W_RDR_CLOUDY_L0_COV_MIN   CloudWeatherF4(2u, 0u).x
+#define CLOUD_W_RDR_CLOUDY_L0_COV_MAX   CloudWeatherF4(2u, 0u).y
+#define CLOUD_W_RDR_CLOUDY_L0_ALT       CloudWeatherF4(2u, 0u).z
+#define CLOUD_W_RDR_CLOUDY_L0_THICKNESS CloudWeatherF4(2u, 0u).w
+#define CLOUD_W_RDR_CLOUDY_L0_EXT       CloudWeatherF4(2u, 1u).x
+#define CLOUD_W_RDR_CLOUDY_L1_COV_MIN   CloudWeatherF4(2u, 1u).y
+#define CLOUD_W_RDR_CLOUDY_L1_COV_MAX   CloudWeatherF4(2u, 1u).z
+#define CLOUD_W_RDR_CLOUDY_L1_ALT       CloudWeatherF4(2u, 1u).w
+#define CLOUD_W_RDR_CLOUDY_L1_THICKNESS CloudWeatherF4(2u, 2u).x
+#define CLOUD_W_RDR_CLOUDY_L1_EXT       CloudWeatherF4(2u, 2u).y
+#define CLOUD_W_RDR_CLOUDY_L0_SUN       (0.45f * CloudWeatherF4(2u, 2u).z)
+#define CLOUD_W_RDR_CLOUDY_L0_SKY       (0.90f * CloudWeatherF4(2u, 2u).w)
+#define CLOUD_W_RDR_CLOUDY_L0_AMB       (0.60f * CloudWeatherF4(2u, 3u).x)
+#define CLOUD_W_RDR_CLOUDY_L0_LUM       (0.65f * CloudWeatherF4(2u, 3u).y)
+#define CLOUD_W_RDR_CLOUDY_L1_SUN       (0.45f * CloudWeatherF4(2u, 2u).z)
+#define CLOUD_W_RDR_CLOUDY_L1_SKY       (0.90f * CloudWeatherF4(2u, 2u).w)
+#define CLOUD_W_RDR_CLOUDY_L1_AMB       (0.60f * CloudWeatherF4(2u, 3u).x)
+#define CLOUD_W_RDR_CLOUDY_L1_LUM       (0.65f * CloudWeatherF4(2u, 3u).y)
+#define CLOUD_W_RDR_CLOUDY_WIND         CloudWeatherF4(2u, 3u).z
+#define CLOUD_W_RDR_CLOUDY_EVO          CloudWeatherF4(2u, 3u).w
+#define CLOUD_W_RDR_CLOUDY_SAT          CloudWeatherF4(2u, 4u).x
+#define CLOUD_W_RDR_CLOUDY_AERIAL       CloudWeatherF4(2u, 4u).y
+#define CLOUD_W_RDR_CLOUDY_L0_STRATUS   CloudWeatherF4(2u, 4u).z
+#define CLOUD_W_RDR_CLOUDY_HEIGHT       CloudWeatherF4(2u, 4u).w
+
+#undef CLOUD_W_RDR_RAINY_L0_COV_MIN
+#undef CLOUD_W_RDR_RAINY_L0_COV_MAX
+#undef CLOUD_W_RDR_RAINY_L0_ALT
+#undef CLOUD_W_RDR_RAINY_L0_THICKNESS
+#undef CLOUD_W_RDR_RAINY_L0_EXT
+#undef CLOUD_W_RDR_RAINY_L0_STRATUS
+#undef CLOUD_W_RDR_RAINY_L1_COV_MIN
+#undef CLOUD_W_RDR_RAINY_L1_COV_MAX
+#undef CLOUD_W_RDR_RAINY_L1_ALT
+#undef CLOUD_W_RDR_RAINY_L1_THICKNESS
+#undef CLOUD_W_RDR_RAINY_L1_EXT
+#undef CLOUD_W_RDR_RAINY_L0_SUN
+#undef CLOUD_W_RDR_RAINY_L0_SKY
+#undef CLOUD_W_RDR_RAINY_L0_AMB
+#undef CLOUD_W_RDR_RAINY_L0_LUM
+#undef CLOUD_W_RDR_RAINY_L1_SUN
+#undef CLOUD_W_RDR_RAINY_L1_SKY
+#undef CLOUD_W_RDR_RAINY_L1_AMB
+#undef CLOUD_W_RDR_RAINY_L1_LUM
+#undef CLOUD_W_RDR_RAINY_WIND
+#undef CLOUD_W_RDR_RAINY_EVO
+#undef CLOUD_W_RDR_RAINY_SAT
+#undef CLOUD_W_RDR_RAINY_AERIAL
+#undef CLOUD_W_RDR_RAINY_HEIGHT
+#define CLOUD_W_RDR_RAINY_L0_COV_MIN    CloudWeatherF4(3u, 0u).x
+#define CLOUD_W_RDR_RAINY_L0_COV_MAX    CloudWeatherF4(3u, 0u).y
+#define CLOUD_W_RDR_RAINY_L0_ALT        CloudWeatherF4(3u, 0u).z
+#define CLOUD_W_RDR_RAINY_L0_THICKNESS  CloudWeatherF4(3u, 0u).w
+#define CLOUD_W_RDR_RAINY_L0_EXT        CloudWeatherF4(3u, 1u).x
+#define CLOUD_W_RDR_RAINY_L1_COV_MIN    CloudWeatherF4(3u, 1u).y
+#define CLOUD_W_RDR_RAINY_L1_COV_MAX    CloudWeatherF4(3u, 1u).z
+#define CLOUD_W_RDR_RAINY_L1_ALT        CloudWeatherF4(3u, 1u).w
+#define CLOUD_W_RDR_RAINY_L1_THICKNESS  CloudWeatherF4(3u, 2u).x
+#define CLOUD_W_RDR_RAINY_L1_EXT        CloudWeatherF4(3u, 2u).y
+#define CLOUD_W_RDR_RAINY_L0_SUN        (0.00f * CloudWeatherF4(3u, 2u).z)
+#define CLOUD_W_RDR_RAINY_L0_SKY        (0.30f * CloudWeatherF4(3u, 2u).w)
+#define CLOUD_W_RDR_RAINY_L0_AMB        (1.50f * CloudWeatherF4(3u, 3u).x)
+#define CLOUD_W_RDR_RAINY_L0_LUM        (1.25f * CloudWeatherF4(3u, 3u).y)
+#define CLOUD_W_RDR_RAINY_L1_SUN        (0.15f * CloudWeatherF4(3u, 2u).z)
+#define CLOUD_W_RDR_RAINY_L1_SKY        (0.30f * CloudWeatherF4(3u, 2u).w)
+#define CLOUD_W_RDR_RAINY_L1_AMB        (1.50f * CloudWeatherF4(3u, 3u).x)
+#define CLOUD_W_RDR_RAINY_L1_LUM        (1.25f * CloudWeatherF4(3u, 3u).y)
+#define CLOUD_W_RDR_RAINY_WIND          CloudWeatherF4(3u, 3u).z
+#define CLOUD_W_RDR_RAINY_EVO           CloudWeatherF4(3u, 3u).w
+#define CLOUD_W_RDR_RAINY_SAT           CloudWeatherF4(3u, 4u).x
+#define CLOUD_W_RDR_RAINY_AERIAL        CloudWeatherF4(3u, 4u).y
+#define CLOUD_W_RDR_RAINY_L0_STRATUS    CloudWeatherF4(3u, 4u).z
+#define CLOUD_W_RDR_RAINY_HEIGHT        CloudWeatherF4(3u, 4u).w
+
+#undef CLOUD_W_RDR_STORMY_L0_COV_MIN
+#undef CLOUD_W_RDR_STORMY_L0_COV_MAX
+#undef CLOUD_W_RDR_STORMY_L0_ALT
+#undef CLOUD_W_RDR_STORMY_L0_THICKNESS
+#undef CLOUD_W_RDR_STORMY_L0_EXT
+#undef CLOUD_W_RDR_STORMY_L0_STRATUS
+#undef CLOUD_W_RDR_STORMY_L1_COV_MIN
+#undef CLOUD_W_RDR_STORMY_L1_COV_MAX
+#undef CLOUD_W_RDR_STORMY_L1_ALT
+#undef CLOUD_W_RDR_STORMY_L1_THICKNESS
+#undef CLOUD_W_RDR_STORMY_L1_EXT
+#undef CLOUD_W_RDR_STORMY_L0_SUN
+#undef CLOUD_W_RDR_STORMY_L0_SKY
+#undef CLOUD_W_RDR_STORMY_L0_AMB
+#undef CLOUD_W_RDR_STORMY_L0_LUM
+#undef CLOUD_W_RDR_STORMY_L1_SUN
+#undef CLOUD_W_RDR_STORMY_L1_SKY
+#undef CLOUD_W_RDR_STORMY_L1_AMB
+#undef CLOUD_W_RDR_STORMY_L1_LUM
+#undef CLOUD_W_RDR_STORMY_WIND
+#undef CLOUD_W_RDR_STORMY_EVO
+#undef CLOUD_W_RDR_STORMY_SAT
+#undef CLOUD_W_RDR_STORMY_AERIAL
+#undef CLOUD_W_RDR_STORMY_HEIGHT
+#define CLOUD_W_RDR_STORMY_L0_COV_MIN   CloudWeatherF4(4u, 0u).x
+#define CLOUD_W_RDR_STORMY_L0_COV_MAX   CloudWeatherF4(4u, 0u).y
+#define CLOUD_W_RDR_STORMY_L0_ALT       CloudWeatherF4(4u, 0u).z
+#define CLOUD_W_RDR_STORMY_L0_THICKNESS CloudWeatherF4(4u, 0u).w
+#define CLOUD_W_RDR_STORMY_L0_EXT       CloudWeatherF4(4u, 1u).x
+#define CLOUD_W_RDR_STORMY_L1_COV_MIN   CloudWeatherF4(4u, 1u).y
+#define CLOUD_W_RDR_STORMY_L1_COV_MAX   CloudWeatherF4(4u, 1u).z
+#define CLOUD_W_RDR_STORMY_L1_ALT       CloudWeatherF4(4u, 1u).w
+#define CLOUD_W_RDR_STORMY_L1_THICKNESS CloudWeatherF4(4u, 2u).x
+#define CLOUD_W_RDR_STORMY_L1_EXT       CloudWeatherF4(4u, 2u).y
+#define CLOUD_W_RDR_STORMY_L0_SUN       (0.15f * CloudWeatherF4(4u, 2u).z)
+#define CLOUD_W_RDR_STORMY_L0_SKY       (0.60f * CloudWeatherF4(4u, 2u).w)
+#define CLOUD_W_RDR_STORMY_L0_AMB       (0.40f * CloudWeatherF4(4u, 3u).x)
+#define CLOUD_W_RDR_STORMY_L0_LUM       (0.50f * CloudWeatherF4(4u, 3u).y)
+#define CLOUD_W_RDR_STORMY_L1_SUN       (0.15f * CloudWeatherF4(4u, 2u).z)
+#define CLOUD_W_RDR_STORMY_L1_SKY       (0.60f * CloudWeatherF4(4u, 2u).w)
+#define CLOUD_W_RDR_STORMY_L1_AMB       (0.40f * CloudWeatherF4(4u, 3u).x)
+#define CLOUD_W_RDR_STORMY_L1_LUM       (0.50f * CloudWeatherF4(4u, 3u).y)
+#define CLOUD_W_RDR_STORMY_WIND         CloudWeatherF4(4u, 3u).z
+#define CLOUD_W_RDR_STORMY_EVO          CloudWeatherF4(4u, 3u).w
+#define CLOUD_W_RDR_STORMY_SAT          CloudWeatherF4(4u, 4u).x
+#define CLOUD_W_RDR_STORMY_AERIAL       CloudWeatherF4(4u, 4u).y
+#define CLOUD_W_RDR_STORMY_L0_STRATUS   CloudWeatherF4(4u, 4u).z
+#define CLOUD_W_RDR_STORMY_HEIGHT       CloudWeatherF4(4u, 4u).w
+
+#undef CLOUD_W_RDR_SNOWY_L0_COV_MIN
+#undef CLOUD_W_RDR_SNOWY_L0_COV_MAX
+#undef CLOUD_W_RDR_SNOWY_L0_ALT
+#undef CLOUD_W_RDR_SNOWY_L0_THICKNESS
+#undef CLOUD_W_RDR_SNOWY_L0_EXT
+#undef CLOUD_W_RDR_SNOWY_L0_STRATUS
+#undef CLOUD_W_RDR_SNOWY_L1_COV_MIN
+#undef CLOUD_W_RDR_SNOWY_L1_COV_MAX
+#undef CLOUD_W_RDR_SNOWY_L1_ALT
+#undef CLOUD_W_RDR_SNOWY_L1_THICKNESS
+#undef CLOUD_W_RDR_SNOWY_L1_EXT
+#undef CLOUD_W_RDR_SNOWY_L0_SUN
+#undef CLOUD_W_RDR_SNOWY_L0_SKY
+#undef CLOUD_W_RDR_SNOWY_L0_AMB
+#undef CLOUD_W_RDR_SNOWY_L0_LUM
+#undef CLOUD_W_RDR_SNOWY_L1_SUN
+#undef CLOUD_W_RDR_SNOWY_L1_SKY
+#undef CLOUD_W_RDR_SNOWY_L1_AMB
+#undef CLOUD_W_RDR_SNOWY_L1_LUM
+#undef CLOUD_W_RDR_SNOWY_WIND
+#undef CLOUD_W_RDR_SNOWY_EVO
+#undef CLOUD_W_RDR_SNOWY_SAT
+#undef CLOUD_W_RDR_SNOWY_AERIAL
+#undef CLOUD_W_RDR_SNOWY_HEIGHT
+#define CLOUD_W_RDR_SNOWY_L0_COV_MIN    CloudWeatherF4(5u, 0u).x
+#define CLOUD_W_RDR_SNOWY_L0_COV_MAX    CloudWeatherF4(5u, 0u).y
+#define CLOUD_W_RDR_SNOWY_L0_ALT        CloudWeatherF4(5u, 0u).z
+#define CLOUD_W_RDR_SNOWY_L0_THICKNESS  CloudWeatherF4(5u, 0u).w
+#define CLOUD_W_RDR_SNOWY_L0_EXT        CloudWeatherF4(5u, 1u).x
+#define CLOUD_W_RDR_SNOWY_L1_COV_MIN    CloudWeatherF4(5u, 1u).y
+#define CLOUD_W_RDR_SNOWY_L1_COV_MAX    CloudWeatherF4(5u, 1u).z
+#define CLOUD_W_RDR_SNOWY_L1_ALT        CloudWeatherF4(5u, 1u).w
+#define CLOUD_W_RDR_SNOWY_L1_THICKNESS  CloudWeatherF4(5u, 2u).x
+#define CLOUD_W_RDR_SNOWY_L1_EXT        CloudWeatherF4(5u, 2u).y
+#define CLOUD_W_RDR_SNOWY_L0_SUN        (0.59f * CloudWeatherF4(5u, 2u).z)
+#define CLOUD_W_RDR_SNOWY_L0_SKY        (1.55f * CloudWeatherF4(5u, 2u).w)
+#define CLOUD_W_RDR_SNOWY_L0_AMB        (0.75f * CloudWeatherF4(5u, 3u).x)
+#define CLOUD_W_RDR_SNOWY_L0_LUM        (0.90f * CloudWeatherF4(5u, 3u).y)
+#define CLOUD_W_RDR_SNOWY_L1_SUN        (0.59f * CloudWeatherF4(5u, 2u).z)
+#define CLOUD_W_RDR_SNOWY_L1_SKY        (1.55f * CloudWeatherF4(5u, 2u).w)
+#define CLOUD_W_RDR_SNOWY_L1_AMB        (0.75f * CloudWeatherF4(5u, 3u).x)
+#define CLOUD_W_RDR_SNOWY_L1_LUM        (0.90f * CloudWeatherF4(5u, 3u).y)
+#define CLOUD_W_RDR_SNOWY_WIND          CloudWeatherF4(5u, 3u).z
+#define CLOUD_W_RDR_SNOWY_EVO           CloudWeatherF4(5u, 3u).w
+#define CLOUD_W_RDR_SNOWY_SAT           CloudWeatherF4(5u, 4u).x
+#define CLOUD_W_RDR_SNOWY_AERIAL        CloudWeatherF4(5u, 4u).y
+#define CLOUD_W_RDR_SNOWY_L0_STRATUS    CloudWeatherF4(5u, 4u).z
+#define CLOUD_W_RDR_SNOWY_HEIGHT        CloudWeatherF4(5u, 4u).w
 
 // Live F4 Settings mapped into rfx_clouds.hlsli knobs
 #define CLOUD_ENABLE             1.0f
