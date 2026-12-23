@@ -27,6 +27,7 @@
 #include "ab.h"
 #include "ao.h"
 #include "car_dump.h"
+#include "traffic_shadow.h"
 #include "car_frame.h"
 #include "hdr_tonemap_rules.h"
 #include "headlight_rig.h"
@@ -1698,6 +1699,11 @@ void Scene::OnDraw(const uint8_t* payload, plume::RenderCommandList* list, bool 
                UpscalerMasks::KindOf(r.vs_identity, r.ps_identity) == UpscalerMasks::Kind::kLightVolume) {
       // The game's cone mesh under a lamp (xrage_spotlightfog): the volumetric light of this frame holds the same lamps, with depth and a medium
       // (mcla_gpu_vol_keep_cones draws both). Not recorded; counted with the culled draws.
+      ++window_.no_effect[size_t(NoEffect::kCulled)];
+    } else if (r.traffic_cascade && [&] {
+                 const car_dump::CarMatrices m = car_dump::DecodeCarMatrices(banks.vs.data());
+                 return traffic_shadow::PartDrawnElsewhere(m.bone_valid, m.palette.m[3][0], m.palette.m[3][1], m.palette.m[3][2]);
+               }()) {
       ++window_.no_effect[size_t(NoEffect::kCulled)];
     } else {
       ++window_.prepared;
