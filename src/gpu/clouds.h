@@ -27,6 +27,7 @@
 #include "edram.h"
 #include "frame.h"
 #include "host_passes.h"
+#include "menu_world.h"
 #include "records.h"
 #include "resolve.h"
 #include "temporal_camera.h"
@@ -191,6 +192,10 @@ class VolumetricClouds {
   float last_dt_s_ = 1.0f / 60.0f;
   float cloud_time_s_ = 0.0f;
   float cloud_motion_[3] = {0.0f, 0.0f, 0.0f};
+  float prev_world_hour_ = -1.0f;
+  uint32_t last_hour_jumps_ = 0;
+  bool detail_offset_moved_ = false;
+  menu_world::World last_world_ = menu_world::World::kNone;
 
   // Captured game sky, fog, wetness, and wind
   SkyCapture sky_{};

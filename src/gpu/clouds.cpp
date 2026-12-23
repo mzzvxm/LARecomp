@@ -19,6 +19,7 @@
 #include "pass_timing.h"
 #include "scene_noise.h"
 #include "upload.h"
+#include "world_clock.h"
 
 namespace mcla::gpu {
 namespace {
@@ -206,7 +207,7 @@ uint64_t VolumetricClouds::HeldBytes() const {
     if (img.texture) bytes += uint64_t(img.width) * img.height * bpp;
   };
   add(cur_tex_, 8);
-  add(depth_tex_, 4);
+  add(depth_tex_, 8);
   add(hist_[0], 8);
   add(hist_[1], 8);
   add(pano_[0], 8);
@@ -223,6 +224,7 @@ void VolumetricClouds::BeginFrame() {
     last_quality_ = settings_.quality;
   }
   sky_.seen = false;
+  detail_offset_moved_ = false;
   vs_view_inverse_draws_ = 0;
   env_composited_this_frame_ = false;
   if (!active_this_frame_) {
@@ -235,7 +237,6 @@ void VolumetricClouds::BeginFrame() {
   } else {
     last_dt_s_ = 1.0f / 60.0f;
   }
-  cloud_time_s_ += last_dt_s_;
   last_clock_ms_ = now_ms;
 }
 
@@ -299,6 +300,7 @@ void VolumetricClouds::NoteSkyDraw(const ConstantBanks::Banks& banks, uint64_t p
         // Smoothly track MCLA's live engine wind direction from DetailOffset drift
         engine_wind_[0] = engine_wind_[0] * 0.9f + (vx / vlen) * 0.1f;
         engine_wind_[1] = engine_wind_[1] * 0.9f + (vz / vlen) * 0.1f;
+        detail_offset_moved_ = true;
       }
     }
     prev_detail_offset_[0] = dx_off;
@@ -317,10 +319,16 @@ void VolumetricClouds::OnMainDraw(const temporal::MainMatch& match,
   if (match.color) {
     exp_bias_ = exp_bias;
     const uint8_t* vs = banks.vs.data();
+    temporal::Mat4 candidate{};
+    uint32_t raw[16];
     for (uint32_t i = 0; i < 16; ++i) {
-      vs_view_inverse_[i] = LoadBe32(vs + 12 * 16 + i * 4);
+      raw[i] = LoadBe32(vs + 12 * 16 + i * 4);
+      candidate.m[i / 4][i % 4] = double(std::bit_cast<float>(raw[i]));
     }
-    ++vs_view_inverse_draws_;
+    if (PoseSane(candidate)) {
+      std::memcpy(vs_view_inverse_, raw, sizeof(raw));
+      ++vs_view_inverse_draws_;
+    }
   }
   NoteSkyDraw(banks, ps_identity);
   OnFogDraw(banks, ps_identity);
@@ -521,7 +529,7 @@ bool VolumetricClouds::EnsureTargets(uint32_t march_w, uint32_t march_h, bool wa
     };
 
     if (!make_img(cur_tex_, march_w, march_h, plume::RenderFormat::R16G16B16A16_FLOAT, "clouds cur") ||
-        !make_img(depth_tex_, march_w, march_h, plume::RenderFormat::R16G16_FLOAT, "clouds depth") ||
+        !make_img(depth_tex_, march_w, march_h, plume::RenderFormat::R32G32_FLOAT, "clouds depth") ||
         !make_img(hist_[0], march_w, march_h, plume::RenderFormat::R16G16B16A16_FLOAT, "clouds hist 0") ||
         !make_img(hist_[1], march_w, march_h, plume::RenderFormat::R16G16B16A16_FLOAT, "clouds hist 1")) {
       ReleaseTargets();
@@ -578,6 +586,14 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
     return false;
   }
   if (!sky_.ever_seen) return false;
+
+  // Classify current 3D view (game, pause/photo, garage, overhead map): skip indoor garage.
+  const bool is_pause_view = temporal::IsPauseView(summary.source_key.samples);
+  const menu_world::World world =
+      menu_world::Classify(is_pause_view, menu_world::LensOf(&cam_cur_), menu_world::GarageLighting());
+  if (world == menu_world::World::kGarage) {
+    return false;
+  }
 
   // Locate the main HDR colour target & depth target matching this mid-scene depth copy
   EdramKey colour_key{};
@@ -658,8 +674,16 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
     }
   }
 
-  // Detect camera cut/teleport for temporal history reset
-  bool reset_hist = !hist_valid_ || !have_prev_vp_;
+  // Detect camera cut/teleport, view-kind switch, or manual time-of-day jump for history reset.
+  const uint32_t hour_jumps = world_clock::HourJumps();
+  const bool tod_jumped = (hour_jumps != last_hour_jumps_);
+  last_hour_jumps_ = hour_jumps;
+  if (tod_jumped) {
+    pano_ready_ = false;
+  }
+
+  bool reset_hist = !hist_valid_ || !have_prev_vp_ || tod_jumped || (world != last_world_);
+  last_world_ = world;
   if (!reset_hist && have_prev_cam_) {
     const float dx = float(live_pos[0] - cam_prev_.position[0]);
     const float dy = float(live_pos[1] - cam_prev_.position[1]);
@@ -678,14 +702,34 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   float w[6];
   ComputeWeatherWeights(w);
 
+  // Sync cloud motion & evolution with MCLA's own game clock (world_clock::Hour(), ~120 real sec / game hour
+  // at stock midday rate, identical to RDR1). Freezes automatically when paused or on TOD jumps!
+  // If time_of_day_hold is active during live play (dt_h == 0 while DetailOffset still drifts), fall back to last_dt_s_.
+  float motion_dt = 0.0f;
+  const float cur_hour = world_clock::Hour();
+  if (cur_hour >= 0.0f && cur_hour < 24.0f) {
+    if (prev_world_hour_ >= 0.0f && !tod_jumped) {
+      const float dt_h = world_clock::HourStep(prev_world_hour_, cur_hour);
+      if (dt_h > 1e-7f && dt_h < 0.1f) {
+        motion_dt = std::min(dt_h * 120.0f, 0.25f);
+      } else if (std::fabs(dt_h) <= 1e-7f && world == menu_world::World::kPlay && detail_offset_moved_) {
+        motion_dt = last_dt_s_;
+      }
+    }
+    prev_world_hour_ = cur_hour;
+  } else if (world == menu_world::World::kPlay) {
+    motion_dt = last_dt_s_;
+  }
+  cloud_time_s_ += motion_dt;
+
   // Integrate continuous cloud wind drift and evolution phase (matches rdr1_cloud_snapshot)
   const float wlen = std::sqrt(engine_wind_[0] * engine_wind_[0] + engine_wind_[1] * engine_wind_[1]);
   const float wx = (wlen > 1e-4f) ? (engine_wind_[0] / wlen) : 0.819232f;
   const float wz = (wlen > 1e-4f) ? (engine_wind_[1] / wlen) : 0.573462f;
-  const float speed_step = last_dt_s_ * 0.025f * std::max(settings_.wind_speed, 0.0f);
+  const float speed_step = motion_dt * 0.025f * std::max(settings_.wind_speed, 0.0f);
   cloud_motion_[0] += wx * speed_step;
   cloud_motion_[1] += wz * speed_step;
-  cloud_motion_[2] += last_dt_s_ * 0.04f * std::max(settings_.evolution, 0.0f);
+  cloud_motion_[2] += motion_dt * 0.04f * std::max(settings_.evolution, 0.0f);
 
   const float exp_factor = std::ldexp(1.0f, std::clamp(exp_bias_, -8, 12));
   const float tan_x = float(1.0 / std::max(std::fabs(cam_cur_.projection.m[0][0]), 1e-6));
@@ -880,8 +924,8 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
                        (uint32_t(settings_.debug_view) << 8u);
   comp_push.sizes[0] = float(render_w);
   comp_push.sizes[1] = float(render_h);
-  comp_push.sizes[2] = 1e-5f;
-  comp_push.sizes[3] = 0.0f;
+  comp_push.sizes[2] = float(march_w);
+  comp_push.sizes[3] = float(march_h);
   comp_push.lin[0] = float(cam_cur_.projection.m[2][2]);
   comp_push.lin[1] = float(cam_cur_.projection.m[2][3]);
   comp_push.lin[2] = float(cam_cur_.projection.m[3][2]);
@@ -889,7 +933,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   comp_push.lens[0] = tan_x;
   comp_push.lens[1] = tan_y;
   comp_push.lens[2] = exp_factor;
-  comp_push.lens[3] = 0.0f;
+  comp_push.lens[3] = 1e-5f;
 
   const uint32_t bucket = SampleBucket(colour_target->host_samples);
   list->setFramebuffer(framebuffer);
