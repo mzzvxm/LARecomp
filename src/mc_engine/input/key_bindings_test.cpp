@@ -235,5 +235,18 @@ int main() {
         v[horn] = "G";
         check(apply(v) == 0 && v[pause].empty(), "a radio row the player cleared stays empty");
     }
+    {
+        // Which radio rows a keyboard page save has to write.
+        const size_t next = action("drive.music_next"), pause = action("drive.music_pause"), horn = action("drive.horn");
+        std::vector<bool> edited(actions().size(), false);
+        Values v = defaults();
+        check(radio_rows_to_keep(v, edited, resolve).empty(), "untouched radio rows are not written");
+        check(edit(v, horn, 1, "P", Choice::KeepBoth, resolve).status == Status::Applied && v[pause] == "P", "keep both");
+        check(radio_rows_to_keep(v, edited, resolve) == std::vector<size_t>{pause}, "a shared default is written");
+        v = defaults();
+        edited[next] = true;
+        v[next].clear();
+        check(radio_rows_to_keep(v, edited, resolve) == std::vector<size_t>{next}, "an edited radio row is written");
+    }
     std::cout << checks << " checks passed\n";
 }

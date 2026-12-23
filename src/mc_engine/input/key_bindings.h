@@ -179,29 +179,43 @@ struct Result {
     bool intercepted = false;
 };
 
-// The radio's keys arrived after players had already rebound others. A radio row nobody has set starts empty when another
-// road action or extra button already holds its default key, and has the default again once that key is free. `never_set`
-// says which rows still carry LARecomp's own value; returns the rows to change and their new text.
+// The radio's keys arrived after players had already rebound others.
+inline bool is_radio(const Action& a) {
+    return a.setting == "kb_drive_music_next" || a.setting == "kb_drive_music_pause";
+}
+// Whether another road action or extra button holds the default key of this radio row.
+inline bool radio_default_taken(const Values& values, size_t index, Resolver resolve) {
+    const int id = key_id(actions()[index].defaults, resolve);
+    for (size_t j = 0; id && j < actions().size(); ++j) {
+        if (is_radio(actions()[j]) || !(actions()[j].contexts & Road)) continue;
+        for (const auto& part : split(values[j]))
+            if (key_id(part, resolve) == id) return true;
+    }
+    return false;
+}
+// A radio row nobody has set starts empty when its default key is taken, and has the default again once that key is free.
+// `never_set` says which rows still carry LARecomp's own value; returns the rows to change and their new text.
 inline std::vector<std::pair<size_t, std::string>> radio_default_changes(const Values& values,
                                                                         const std::vector<bool>& never_set, Resolver resolve) {
     std::vector<std::pair<size_t, std::string>> changes;
     if (values.size() != actions().size() || never_set.size() != actions().size() || !resolve) return changes;
-    const auto is_radio = [](const Action& a) {
-        return a.setting == "kb_drive_music_next" || a.setting == "kb_drive_music_pause";
-    };
     for (size_t i = 0; i < actions().size(); ++i) {
         if (!is_radio(actions()[i]) || !never_set[i]) continue;
-        const int id = key_id(actions()[i].defaults, resolve);
-        bool taken = false;
-        for (size_t j = 0; j < actions().size() && !taken; ++j) {
-            if (is_radio(actions()[j]) || !(actions()[j].contexts & Road)) continue;
-            for (const auto& part : split(values[j]))
-                if (id && key_id(part, resolve) == id) taken = true;
-        }
-        std::string want = taken ? std::string{} : std::string(actions()[i].defaults);
+        std::string want = radio_default_taken(values, i, resolve) ? std::string{} : std::string(actions()[i].defaults);
         if (values[i] != want) changes.emplace_back(i, std::move(want));
     }
     return changes;
+}
+// The radio rows whose line a keyboard page save has to write: the ones the player edited, and the ones it leaves on a
+// default key that another row holds (the player chose Keep both; without a line the next start would empty the row).
+inline std::vector<size_t> radio_rows_to_keep(const Values& values, const std::vector<bool>& edited, Resolver resolve) {
+    std::vector<size_t> rows;
+    if (values.size() != actions().size() || edited.size() != actions().size() || !resolve) return rows;
+    for (size_t i = 0; i < actions().size(); ++i)
+        if (is_radio(actions()[i]) &&
+            (edited[i] || (values[i] == actions()[i].defaults && radio_default_taken(values, i, resolve))))
+            rows.push_back(i);
+    return rows;
 }
 
 // No changes are committed unless all required actions remain usable. Conflict

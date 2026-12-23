@@ -317,6 +317,11 @@ void KeyboardRefreshDialog(bool first = false) {
 }
 
 bool KeyboardSave(const std::filesystem::path* path = nullptr) {
+    // A radio row's line has to be written when the player edited it or chose to share its default key, even though its value
+    // is the default: with no line the next start would take it for a row nobody has set and empty it.
+    for (size_t i : kb::radio_rows_to_keep(g_keyboard_menu->values(),
+             std::vector<bool>(g_keyboard_pending_settings.begin(), g_keyboard_pending_settings.end()), KeyboardResolve))
+        larecomp::NoteKeptCvar(kb::actions()[i].setting);
     bool accepted = true;
     for (size_t i = 0; i < g_keyboard_pending_settings.size(); ++i) {
         if (!g_keyboard_pending_settings[i]) continue;
