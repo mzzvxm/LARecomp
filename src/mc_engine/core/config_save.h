@@ -65,6 +65,10 @@ void NoteStartupCvar(std::string_view name);
 // this PC, not something anybody chose.
 bool IsAtStartupValue(std::string_view name);
 
+// A cvar the player chose even though its value is the default or the startup value: every later save writes its line.
+void NoteKeptCvar(std::string_view name);
+bool IsKeptCvar(std::string_view name);
+
 // A cvar that belongs to this run only, such as a preview a menu row switches on while the row is
 // highlighted: a save never writes its live value, whoever set it. A line the file already has for it
 // is put back to the cvar's default (so an old save of the cvar is cleaned, not kept), and no line is
@@ -80,6 +84,7 @@ struct CvarSaveFacts {
   bool debug_only = false;            // tagged .debug_only()
   bool held_by_scene = false;         // a scene holds it right now (SetCvarForScene)
   bool changed_before_scene = false;  // with held_by_scene: its source was "set at run time" when the scene took it
+  bool kept = false;                  // NoteKeptCvar
 };
 
 enum class CvarSaveAction : uint8_t {
@@ -100,7 +105,7 @@ inline CvarSaveAction DecideCvarSave(const CvarSaveFacts& f) {
     return CvarSaveAction::kPutDefault;
   }
   const bool changed = f.held_by_scene ? f.changed_before_scene : f.changed_this_session;
-  if (!changed || f.debug_only) {
+  if ((!changed && !f.kept) || f.debug_only) {
     return CvarSaveAction::kSkip;
   }
   return f.held_by_scene ? CvarSaveAction::kWriteBeforeScene : CvarSaveAction::kWriteLive;

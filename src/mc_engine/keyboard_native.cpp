@@ -2530,6 +2530,7 @@ void StepBackRadioKeys() {
         values.push_back(value);
         never_set.push_back(larecomp::cvar::GetFlagSource(name) == larecomp::cvar::Source::kDefault ||
                             larecomp::IsAtStartupValue(name));
+        if (larecomp::IsKeptCvar(name)) never_set.back() = false;  // the player edited the row
     }
     const auto changes = bindings::radio_default_changes(values, never_set, +[](std::string_view token) {
         const auto keys = ParseKeyList(std::string(token));
