@@ -364,6 +364,13 @@ add_executable(larecomp_compute_group_test EXCLUDE_FROM_ALL compute_group_test.c
 # The clouds and sky's rules that need no device and no game (clouds_rules_test.cpp):
 #   cmake --build <dir> --target larecomp_clouds_rules_test, then run src/gpu/larecomp_clouds_rules_test <src/gpu dir> (exit 0 = passed).
 add_executable(larecomp_clouds_rules_test EXCLUDE_FROM_ALL clouds_rules_test.cpp)
+# Which march texels the clouds march, the shader's own text on WARP (clouds_cover_warp_test.cpp):
+#   cmake --build <dir> --target larecomp_clouds_cover_warp_test, then run src/gpu/larecomp_clouds_cover_warp_test <src/gpu dir>.
+if(WIN32)
+    add_executable(larecomp_clouds_cover_warp_test EXCLUDE_FROM_ALL clouds_cover_warp_test.cpp)
+    target_compile_definitions(larecomp_clouds_cover_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
+    target_link_libraries(larecomp_clouds_cover_warp_test PRIVATE d3d12 dxgi)
+endif()
 # The GPU class rule and the `auto` table (gpu_class.h) have a check that needs no renderer:
 #   cmake --build <dir> --target larecomp_gpu_class_test, then run src/gpu/larecomp_gpu_class_test (exit 0 = passed).
 add_executable(larecomp_gpu_class_test EXCLUDE_FROM_ALL gpu_class_test.cpp)
@@ -2188,6 +2195,8 @@ larecomp_gpu_host_shader(atmosphere_apply_ps ps_6_0 SOURCE volumetrics_apply_ps 
 larecomp_gpu_host_shader(atmosphere_apply_ms_ps ps_6_0 SOURCE volumetrics_apply_ps DEFINES APPLY_MS=1 ATM_SHAFTS=1)
 # Volumetric clouds (clouds.h): raymarch, temporal resolve, 512x128 panorama (compute, cs_6_0),
 # and MSAA-aware sky composite (ps_6_0).
+larecomp_gpu_host_shader(clouds_cover_cs cs_6_0 DEFINES CLOUDS_MS=0)
+larecomp_gpu_host_shader(clouds_cover_ms_cs cs_6_0 SOURCE clouds_cover_cs DEFINES CLOUDS_MS=1)
 larecomp_gpu_host_shader(clouds_march_cs cs_6_0)
 larecomp_gpu_host_shader(clouds_resolve_cs cs_6_0)
 larecomp_gpu_host_shader(clouds_pano_cs cs_6_0)

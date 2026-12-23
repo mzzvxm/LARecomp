@@ -6,6 +6,8 @@
 #include <iterator>
 #include <string>
 
+#include "clouds_rules.h"
+
 namespace {
 
 int checks = 0, failures = 0;
@@ -53,6 +55,18 @@ void Pipelines(const std::string& s) {
   Check(stop.find("precache().Stop()") < stop.find("compute_layout_.reset()"), "the builder stops before the layout goes");
 }
 
+void Floor() {
+  using mcla::gpu::clouds::NearestCloudDistance;
+  mcla::gpu::clouds::WeatherPresetSnapshot presets[2];
+  presets[0].l0_alt = 900.0f;
+  presets[0].l1_alt = 1800.0f;
+  presets[1].l0_alt = 700.0f;
+  presets[1].l1_alt = 1500.0f;
+  presets[1].height_offset = -100.0f;
+  Check(NearestCloudDistance(presets, 50.0f) == 550.0f, "the lowest layer of any weather, its offset counted, from the camera's height");
+  Check(NearestCloudDistance(presets, 650.0f) == 0.0f, "from inside or above the layers nothing is left out");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -64,6 +78,7 @@ int main(int argc, char** argv) {
   const std::string clouds = Read(dir + "/clouds.cpp");
   Check(!clouds.empty(), "clouds.cpp read");
   Pipelines(clouds);
+  Floor();
   std::printf("clouds rules: %d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
 }

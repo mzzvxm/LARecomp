@@ -32,7 +32,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
 
   const float4 cur = cur_tex.Load(int3(tid.xy, 0));
   const bool reset = (g_push.extra.z & 1u) != 0u;
-  if (reset) {
+  if (reset || cur.a < 0.0f) {
     g_out0[tid.xy] = cur;
     return;
   }
@@ -40,17 +40,21 @@ void main(uint3 tid : SV_DispatchThreadID) {
   // 3x3 mean/sigma variance clamp (matches rdr1_cloud_resolve.ps_6_0.hlsl)
   float4 m1 = 0.0f;
   float4 m2 = 0.0f;
+  float count = 0.0f;
   const int2 last = int2(dim) - 1;
   [unroll] for (int dy = -1; dy <= 1; ++dy) {
     [unroll] for (int dx = -1; dx <= 1; ++dx) {
       const int2 p = clamp(int2(tid.xy) + int2(dx, dy), int2(0, 0), last);
       const float4 s = cur_tex.Load(int3(p, 0));
-      m1 += s;
-      m2 += s * s;
+      if (s.a >= 0.0f) {  // a texel that was not marched holds nothing
+        m1 += s;
+        m2 += s * s;
+        count += 1.0f;
+      }
     }
   }
-  const float4 mean = m1 * (1.0f / 9.0f);
-  const float4 sigma = sqrt(max(m2 * (1.0f / 9.0f) - mean * mean, 0.0f)) * 1.5f;
+  const float4 mean = m1 / count;
+  const float4 sigma = sqrt(max(m2 / count - mean * mean, 0.0f)) * 1.5f;
 
   const float2 uv = (float2(tid.xy) + 0.5f) / float2(dim);
   const float3 ray_yup = CloudRayFromUV(uv);
@@ -67,6 +71,16 @@ void main(uint3 tid : SV_DispatchThreadID) {
 
   const float2 half_texel = 0.5f / float2(dim);
   const float2 sample_uv = clamp(prev_uv, half_texel, 1.0f - half_texel);
+  // History that was not marched (scenery hid it) is no history: any of the four texels the sample would read.
+  const int2 corner = int2(floor(sample_uv * float2(dim) - 0.5f));
+  const float held = min(min(prev_tex.Load(int3(clamp(corner, int2(0, 0), last), 0)).a,
+                             prev_tex.Load(int3(clamp(corner + int2(1, 0), int2(0, 0), last), 0)).a),
+                         min(prev_tex.Load(int3(clamp(corner + int2(0, 1), int2(0, 0), last), 0)).a,
+                             prev_tex.Load(int3(clamp(corner + int2(1, 1), int2(0, 0), last), 0)).a));
+  if (held < 0.0f) {
+    g_out0[tid.xy] = cur;
+    return;
+  }
   float4 hist = prev_tex.SampleLevel(g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], sample_uv, 0.0f);
   if (!all(isfinite(hist))) {
     g_out0[tid.xy] = cur;

@@ -188,6 +188,7 @@ const ImagePair kImages[] = {
     {"rt_lights_trace_cs.hlsl", "g_normal", "rgba8snorm", "rt_lights.cpp", "rt lights normal and share", false, "R8G8B8A8_SNORM"},
     {"rt_lights_trace_cs.hlsl", "g_carrier", "rgba32f", "rt_lights.cpp", "local shadow distance carrier", false, "R32G32B32A32_FLOAT"},
     // The clouds' passes share two outputs (clouds_common.hlsli); the march and the resolve write the second in RG32F.
+    {"clouds_cover_cs.hlsl", "g_out1", "rg32f", "clouds.cpp", "clouds cover", false, "R32G32_FLOAT"},
     {"clouds_march_cs.hlsl", "g_out0", "rgba16f", "clouds.cpp", "clouds cur", false, "R16G16B16A16_FLOAT"},
     {"clouds_march_cs.hlsl", "g_out1", "rg32f", "clouds.cpp", "clouds depth", false, "R32G32_FLOAT"},
     {"clouds_pbrsky_cs.hlsl", "g_out0", "rgba16f", "clouds.cpp", "clouds sky table", false, "R16G16B16A16_FLOAT"},

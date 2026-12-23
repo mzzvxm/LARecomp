@@ -1,6 +1,7 @@
 // MCLA GPU renderer -- volumetric clouds (ported from RealityFX RDR1). See clouds.h.
 
 #include "clouds.h"
+#include "clouds_rules.h"
 
 #include <algorithm>
 #include <bit>
@@ -137,6 +138,7 @@ namespace {
 std::string VariantName(uint32_t variant) {
   static constexpr const char* kCompute[4] = {"clouds march", "clouds resolve", "clouds pano", "clouds pbrsky lut"};
   if (variant < 4u) return kCompute[variant];
+  if (variant >= 16u) return variant == 16u ? "clouds cover 1x" : "clouds cover msaa";
   static constexpr const char* kDraws[3] = {"clouds composite", "clouds env composite", "clouds pbrsky composite"};
   return std::string(kDraws[(variant - 4u) / 4u]) + " " + std::to_string(1u << (variant % 4u)) + "x";
 }
@@ -187,10 +189,12 @@ void VolumetricClouds::Shutdown() {
   for (auto& s : env_composite_shaders_) s.reset();
   for (auto& p : pbrsky_ps_pipelines_) p.reset();
   for (auto& s : pbrsky_ps_shaders_) s.reset();
+  for (auto& p : cover_pipelines_) p.reset();
   march_pipeline_.reset();
   resolve_pipeline_.reset();
   pano_pipeline_.reset();
   pbrsky_cs_pipeline_.reset();
+  for (auto& s : cover_shaders_) s.reset();
   march_shader_.reset();
   resolve_shader_.reset();
   pano_shader_.reset();
@@ -217,6 +221,7 @@ void VolumetricClouds::ReleaseTargets() {
     if (set && frames_) frames_->Retire(std::move(set));
     set.reset();
   };
+  retire(cover_uav_);
   retire(march_uav_);
   for (auto& s : resolve_uav_) retire(s);
   for (auto& s : pano_uav_) retire(s);
@@ -234,6 +239,7 @@ void VolumetricClouds::ReleaseTargets() {
   };
   drop(cur_tex_);
   drop(depth_tex_);
+  drop(mask_tex_);
   drop(hist_[0]);
   drop(hist_[1]);
   drop(pano_[0]);
@@ -254,6 +260,7 @@ uint64_t VolumetricClouds::HeldBytes() const {
   };
   add(cur_tex_, 8);
   add(depth_tex_, 8);
+  add(mask_tex_, 8);
   add(hist_[0], 8);
   add(hist_[1], 8);
   add(pano_[0], 8);
@@ -566,7 +573,8 @@ bool VolumetricClouds::MakeLayoutAndShaders() {
     sh = device_->CreateShader(blob.data, blob.size, "main", blob.name);
     return sh != nullptr;
   };
-  if (!make(CloudsMarchShader(), march_shader_) || !make(CloudsResolveShader(), resolve_shader_) ||
+  if (!make(CloudsCoverShader(false), cover_shaders_[0]) || !make(CloudsCoverShader(true), cover_shaders_[1]) ||
+      !make(CloudsMarchShader(), march_shader_) || !make(CloudsResolveShader(), resolve_shader_) ||
       !make(CloudsPanoShader(), pano_shader_) || !make(CloudsPbrSkyComputeShader(), pbrsky_cs_shader_)) {
     REXLOG_ERROR("{} failed to create compute shaders", kPrefix);
     pipelines_failed_ = true;
@@ -602,7 +610,7 @@ bool VolumetricClouds::MakeLayoutAndShaders() {
 
 std::vector<uint32_t> VolumetricClouds::Variants() const {
   // Both parts and every sample count of the MSAA setting, so that a switch of either during play waits for nothing.
-  std::vector<uint32_t> variants = {kVMarch, kVResolve, kVPano, kVSkyLut};
+  std::vector<uint32_t> variants = {kVMarch, kVResolve, kVPano, kVSkyLut, kVCover, kVCoverMs};
   const uint32_t buckets = edram_ && edram_->SupportedMsaaLevel(8) == 8 ? 4u : 3u;
   for (uint32_t bucket = 0; bucket < buckets; ++bucket) {
     variants.push_back(kVComposite + bucket);
@@ -615,6 +623,10 @@ std::vector<uint32_t> VolumetricClouds::Variants() const {
 std::unique_ptr<plume::RenderPipeline> VolumetricClouds::MakePipeline(uint32_t variant) {
   if (!layout_ready_ || !device_ || !passes_) return nullptr;
   const std::string name = VariantName(variant);
+  if (variant >= kVCover) {
+    return device_->CreateComputePipeline(
+        plume::RenderComputePipelineDesc(compute_layout_.get(), cover_shaders_[variant - kVCover].get(), 8, 8, 1), name.c_str());
+  }
   if (variant < kVComposite) {
     plume::RenderShader* shaders[4] = {march_shader_.get(), resolve_shader_.get(), pano_shader_.get(), pbrsky_cs_shader_.get()};
     // Metal dispatches with these sizes; D3D12 and Vulkan read the shader's own. All four cloud shaders are 8 x 8 x 1.
@@ -676,7 +688,8 @@ bool VolumetricClouds::PipelinesBuilt() {
 bool VolumetricClouds::EnsurePipelines(uint32_t host_samples) {
   if (pipelines_failed_ || !layout_ready_) return false;
   const uint32_t bucket = SampleBucket(host_samples);
-  return Pipeline(march_pipeline_, kVMarch) && Pipeline(resolve_pipeline_, kVResolve) &&
+  const uint32_t ms = host_samples > 1 ? 1u : 0u;
+  return Pipeline(cover_pipelines_[ms], kVCover + ms) && Pipeline(march_pipeline_, kVMarch) && Pipeline(resolve_pipeline_, kVResolve) &&
          Pipeline(pano_pipeline_, kVPano) && Pipeline(pbrsky_cs_pipeline_, kVSkyLut) &&
          Pipeline(composite_pipelines_[bucket], kVComposite + bucket) &&
          Pipeline(pbrsky_ps_pipelines_[bucket], kVSkyComposite + bucket);
@@ -711,7 +724,8 @@ bool VolumetricClouds::EnsureTargets(uint32_t march_w, uint32_t march_h, bool wa
   if (want_clouds && (march_w_ != march_w || march_h_ != march_h || !cur_tex_.texture)) {
     ReleaseTargets();
 
-    if (!make_img(cur_tex_, march_w, march_h, plume::RenderFormat::R16G16B16A16_FLOAT, "clouds cur") ||
+    if (!make_img(mask_tex_, march_w, march_h, plume::RenderFormat::R32G32_FLOAT, "clouds cover") ||
+        !make_img(cur_tex_, march_w, march_h, plume::RenderFormat::R16G16B16A16_FLOAT, "clouds cur") ||
         !make_img(depth_tex_, march_w, march_h, plume::RenderFormat::R32G32_FLOAT, "clouds depth") ||
         !make_img(hist_[0], march_w, march_h, plume::RenderFormat::R16G16B16A16_FLOAT, "clouds hist 0") ||
         !make_img(hist_[1], march_w, march_h, plume::RenderFormat::R16G16B16A16_FLOAT, "clouds hist 1")) {
@@ -726,6 +740,11 @@ bool VolumetricClouds::EnsureTargets(uint32_t march_w, uint32_t march_h, bool wa
     }
     march_uav_->setTexture(0, cur_tex_.texture.get(), plume::RenderTextureLayout::GENERAL, cur_tex_.view.get());
     march_uav_->setTexture(1, depth_tex_.texture.get(), plume::RenderTextureLayout::GENERAL, depth_tex_.view.get());
+    // The coverage pass writes the second output only.
+    cover_uav_ = device_->CreateDescriptorSet(uav_builder_, 2, 0, "clouds cover uav");
+    if (!cover_uav_) return false;
+    cover_uav_->setTexture(0, cur_tex_.texture.get(), plume::RenderTextureLayout::GENERAL, cur_tex_.view.get());
+    cover_uav_->setTexture(1, mask_tex_.texture.get(), plume::RenderTextureLayout::GENERAL, mask_tex_.view.get());
 
     for (uint32_t p = 0; p < 2; ++p) {
       resolve_uav_[p] = device_->CreateDescriptorSet(uav_builder_, 2, 0, "clouds resolve uav");
@@ -1131,6 +1150,14 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   c.pbr_sky3[1] = settings_.pbr_sky_blue_depth;
   c.pbr_sky3[2] = 0.0f;
   c.pbr_sky3[3] = 0.0f;
+  c.cover_lin[0] = float(live_proj.m[2][2]);
+  c.cover_lin[1] = float(live_proj.m[2][3]);
+  c.cover_lin[2] = float(live_proj.m[3][2]);
+  c.cover_lin[3] = float(live_proj.m[3][3]);
+  c.cover_view[0] = tan_x;
+  c.cover_view[1] = tan_y;
+  c.cover_view[2] = clouds::NearestCloudDistance(settings_.presets, float(live_pos[1]));
+  c.cover_view[3] = 0.0f;
 
   void* mapped = cb_[frame_slot]->map();
   if (!mapped) return false;
@@ -1180,19 +1207,36 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
     const uint32_t write_hist = hist_parity_ ^ 1u;
     const uint32_t read_hist = hist_parity_;
 
-    // 1. Primary raymarch
+    // 1. Which texels have anything to show: scenery nearer than any cloud hides them.
+    pass_timing_->Mark(list, "clouds cover");
+    edram_->Transition(list, *depth_target, Layout::SHADER_READ);
+    transition(Stage::COMPUTE, {{&mask_tex_, Layout::GENERAL}, {&cur_tex_, Layout::GENERAL}});
+    list->setComputeDescriptorSet(cover_uav_.get(), 4);
+    list->setPipeline(cover_pipelines_[colour_target->host_samples > 1 ? 1 : 0].get());
+    ComputePush cover_push{};
+    cover_push.dim_slots[0] = march_w;
+    cover_push.dim_slots[1] = march_h;
+    cover_push.dim_slots[2] = depth_slot;
+    cover_push.extra[0] = render_w;
+    cover_push.extra[1] = render_h;
+    cover_push.extra[2] = colour_target->host_samples;
+    list->setComputePushConstants(0, &cover_push, 0, sizeof(cover_push));
+    list->dispatch((march_w + 7u) / 8u, (march_h + 7u) / 8u, 1u);
+
+    // 2. Primary raymarch
     pass_timing_->Mark(list, "clouds march");
-    transition(Stage::COMPUTE, {{&cur_tex_, Layout::GENERAL}, {&depth_tex_, Layout::GENERAL}});
+    transition(Stage::COMPUTE, {{&mask_tex_, Layout::SHADER_READ}, {&cur_tex_, Layout::GENERAL}, {&depth_tex_, Layout::GENERAL}});
     list->setComputeDescriptorSet(march_uav_.get(), 4);
     list->setPipeline(march_pipeline_.get());
     ComputePush push{};
     push.dim_slots[0] = march_w;
     push.dim_slots[1] = march_h;
+    push.dim_slots[2] = mask_tex_.slot;
     push.extra[3] = noise_frame;
     list->setComputePushConstants(0, &push, 0, sizeof(push));
     list->dispatch((march_w + 7u) / 8u, (march_h + 7u) / 8u, 1u);
 
-    // 2. Temporal resolve
+    // 3. Temporal resolve
     pass_timing_->Mark(list, "clouds resolve");
     transition(Stage::COMPUTE, {{&cur_tex_, Layout::SHADER_READ},
                                 {&depth_tex_, Layout::SHADER_READ},
@@ -1210,7 +1254,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
     hist_parity_ = write_hist;
     hist_valid_ = true;
 
-    // 3. 512x128 upper-hemisphere panorama (for reflections & sun-shaft occlusion)
+    // 4. 512x128 upper-hemisphere panorama (for reflections & sun-shaft occlusion)
     if (want_pano && pano_[0].texture && pano_[1].texture) {
       const uint32_t write_pano = pano_parity_ ^ 1u;
       const uint32_t read_pano = pano_parity_;
@@ -1238,7 +1282,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
                {{&hist_[hist_parity_], Layout::SHADER_READ}, {&depth_tex_, Layout::SHADER_READ}});
   }
 
-  // 4. Composite PBR Sky + Volumetric Clouds onto main HDR colour target BEFORE SunShafts::RecordSky()
+  // 5. Composite PBR Sky + Volumetric Clouds onto main HDR colour target BEFORE SunShafts::RecordSky()
   edram_->Transition(list, *depth_target, Layout::SHADER_READ);
   edram_->Transition(list, *colour_target, Layout::COLOR_WRITE);
 
