@@ -214,6 +214,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/camera.cpp
     src/mc_engine/hooks/vehicle.cpp
     src/mc_engine/hooks/vehicle_records.cpp
+    src/mc_engine/hooks/car_damage_texture.cpp
     src/mc_engine/hooks/showroom.cpp
     src/mc_engine/hooks/part_menu.cpp
     src/mc_engine/hooks/rim_index.cpp
@@ -604,6 +605,11 @@ add_executable(larecomp_vinyl_prefetch_gate_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/vinyl_prefetch_gate_test.cpp src/mc_engine/hooks/vinyl_prefetch_policy.cpp)
 target_include_directories(larecomp_vinyl_prefetch_gate_test PRIVATE src/mc_engine/hooks)
 target_compile_features(larecomp_vinyl_prefetch_gate_test PRIVATE cxx_std_20)
+# The car damage texture's registry (src/mc_engine/hooks/car_damage_texture.h): no game, no SDK.
+add_executable(larecomp_car_damage_texture_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/car_damage_texture_test.cpp)
+target_include_directories(larecomp_car_damage_texture_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_car_damage_texture_test PRIVATE cxx_std_20)
 add_executable(larecomp_vinyl_finalize_guard_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/vinyl_finalize_guard_test.cpp)
 target_include_directories(larecomp_vinyl_finalize_guard_test PRIVATE src/mc_engine/hooks)
