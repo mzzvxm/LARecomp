@@ -12,6 +12,7 @@
 
 #include "../rate_my_ride/rmr_net.h"
 #include "../relay_info.h"
+#include "../server_alias.h"
 #include "../socket_safety.h"
 
 #ifdef _WIN32
@@ -31,6 +32,8 @@ using SocketHandle = int;
 constexpr SocketHandle kNoSocket = -1;
 static void CloseSocket(SocketHandle s) { close(s); }
 #endif
+
+#include "../server_alias_lookup.h"
 
 namespace larecomp::browser {
 namespace {
@@ -54,7 +57,7 @@ SocketHandle Open(const std::string& host, uint16_t port) {
     hints.ai_socktype = SOCK_DGRAM;
     addrinfo* res = nullptr;
     const std::string service = std::to_string(port);
-    if (getaddrinfo(host.c_str(), service.c_str(), &hints, &res) != 0 || !res) return kNoSocket;
+    if (getaddrinfo(larecomp::server_alias::ConnectHost(host).c_str(), service.c_str(), &hints, &res) != 0 || !res) return kNoSocket;
     SocketHandle s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s != kNoSocket) larecomp::online::NoSigpipe(s);
     if (s != kNoSocket && connect(s, res->ai_addr, int(res->ai_addrlen)) != 0) {
@@ -224,6 +227,7 @@ void AddTarget(std::vector<Target>& list, std::set<std::string>& seen, const std
     if (t.host.empty() || t.host.size() > 253) return;
     for (char c : t.host)
         if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-')) return;
+    t.host = larecomp::server_alias::ShownHost(t.host);  // the official server is one row however it is spelled
     t.address = t.host + ":" + std::to_string(t.port);
     for (auto& existing : list) {
         if (existing.address == t.address) {
@@ -373,6 +377,7 @@ MasterAnswer FetchMaster(const std::string& address, const Options& opts) {
     std::string host;
     uint16_t port = kMasterPort;
     SplitHostPort(address, host, port);
+    host = larecomp::server_alias::ShownHost(host);
     const auto res = rmr::net::Post(host, port, "/servers", {}, opts.master_connect_timeout_ms,
                                     opts.master_io_timeout_ms);
     out.transport_ok = res.transport_ok;

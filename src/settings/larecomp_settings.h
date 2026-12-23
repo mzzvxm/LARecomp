@@ -186,6 +186,8 @@ void MarkDebugOnly(std::string_view name);
 // the setting goes back to its default first and the value is stored again at `source`'s layer, in one rex::SettingsBatch:
 // its change callbacks run once, with the restored value. False for an unknown or frozen setting.
 bool RestoreValue(std::string_view name, std::string_view value, Source source);
+// Writes `value` at the layer the setting has now: the value changes, where it came from does not.
+bool ReplaceValue(std::string_view name, std::string_view value);
 std::vector<std::string> ListModifiedFlags();
 bool HasNonDefaultValue(std::string_view name);
 void ResetToDefault(std::string_view name);

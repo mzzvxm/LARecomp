@@ -780,7 +780,10 @@ extern "C" REX_FUNC(rex_sub_82793360) {
     }
     const mc::guest_timing::Scope timing(mc::guest_timing::Section::kCascadeCarDraws,
                                         mc::guest_timing::active_frame && ts::CascadeIndex(ctx.r4.u32) != 0);
+    // The renderer leaves out the parts the cascades cannot place (traffic_shadow.h PartDrawnElsewhere).
+    mcla::gpu::cascade_schedule::capture_traffic = ts::CascadeIndex(ctx.r4.u32) != 0 ? 1 : 0;
     __imp__rex_sub_82793360(ctx, base);
+    mcla::gpu::cascade_schedule::capture_traffic = 0;
 }
 #endif
 

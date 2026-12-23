@@ -4,6 +4,7 @@
 //                                                 recorded frame and prints how far from the car's middle the OLD look's "zero" sat on them.
 // Or by hand: clang++ -std=c++20 -I src/mc_engine src/mc_engine/camera/camera_orbit_test.cpp -o camera_orbit_test
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -224,9 +225,16 @@ void TestGarageOrbitAimsAtTheMiddle() {
   }
 }
 
+// The game's car-view camera for the tests: it looks at its own target, not at the car's middle.
+GarageRaw GameCam(const V3& target, float dist, float yaw, float elevation) {
+  const AimedPose p = AimedOrbit(target, dist, yaw, elevation);
+  return {p.pos, p.back};
+}
+
 void TestGarageStep() {
   GarageOrbit g; const V3 pivot{0.0f, 0.8f, 0.0f}, cam{0.0f, 1.7f, -9.8f};
-  CHECK(LatchGarageOrbit(g, pivot, 0.0f, cam));
+  const GarageRaw seat{cam, {0.0f, 0.0f, -1.0f}};
+  CHECK(LatchGarageOrbit(g, pivot, 0.0f, seat));
   const V3 arm = Sub(cam, pivot);
   CHECK(Near(g.radius, Len(arm), 1e-5f) && Near(g.base_elevation, Elevation(arm), 1e-6f));
   CHECK(Near(GaragePose(g).pos.z, cam.z, 1e-4f) && Near(GaragePose(g).pos.y, cam.y, 1e-4f));
@@ -236,108 +244,219 @@ void TestGarageStep() {
   }
   StepGarageOrbit(g, 255, 127, 1.0f / 60.0f); CHECK(g.yaw > yaw0);
   g.yaw = 0.0f; StepGarageOrbit(g, 0, 127, 1.0f / 60.0f); CHECK(g.yaw < 0.0f);
-  CHECK(LatchGarageOrbit(g, pivot, 0.0f, cam));
+  CHECK(LatchGarageOrbit(g, pivot, 0.0f, seat));
   for (int i = 0; i < 240; ++i) StepGarageOrbit(g, 127, 255, 1.0f / 60.0f);
   CHECK(Near(g.elevation, g.base_elevation, 1e-5f));
   for (int i = 0; i < 240; ++i) StepGarageOrbit(g, 127, 0, 1.0f / 60.0f);
   CHECK(Near(g.elevation, 0.773f, 1e-5f));
   GarageOrbit h;
-  CHECK(LatchGarageOrbit(h, {5.0f, 1.2f, -3.0f}, -1.0f, {9.0f, 2.5f, 1.0f}));
+  CHECK(LatchGarageOrbit(h, {5.0f, 1.2f, -3.0f}, -1.0f, {{9.0f, 2.5f, 1.0f}, {0.7f, 0.1f, 0.7f}}));
   CHECK(h.yaw == 0.0f && Near(h.elevation, h.base_elevation, 1e-6f) &&
         Near(h.radius, Len(Sub({9.0f, 2.5f, 1.0f}, {5.0f, 1.2f, -3.0f})), 1e-5f));
+  // The mouse's drag turns by the angle given, with the stick's height limits.
+  CHECK(LatchGarageOrbit(g, pivot, 0.0f, seat));
+  TurnGarageOrbit(g, 0.25f, 0.1f);
+  CHECK(Near(g.yaw, 0.25f, 1e-6f) && Near(g.elevation, g.base_elevation + 0.1f, 1e-6f));
+  TurnGarageOrbit(g, 0.0f, 9.0f);
+  CHECK(Near(g.elevation, 0.773f, 1e-5f));
+  TurnGarageOrbit(g, -9.0f, -9.0f);
+  CHECK(Near(g.yaw, -8.75f, 1e-5f) && Near(g.elevation, g.base_elevation, 1e-5f));
   GarageOrbit low;
-  CHECK(LatchGarageOrbit(low, pivot, 0.0f, {0.0f, 0.05f, -6.4f}));
+  CHECK(LatchGarageOrbit(low, pivot, 0.0f, {{0.0f, 0.05f, -6.4f}, {0.0f, 0.0f, -1.0f}}));
   for (int i = 0; i < 240; ++i) StepGarageOrbit(low, 127, 255, 1.0f / 60.0f);
   CHECK(Near(GaragePose(low).pos.y, 0.15f, 1e-3f));
 }
 
 void TestGarageRelatch() {
   GarageOrbit g;
-  const V3 pivot{0.0f, 0.8f, 0.0f}, origin{0.0f, 0.0f, 0.0f}, up{0.0f, 1.0f, 0.0f};
-  const V3 cam = AimedOrbit(pivot, 6.4f, 0.40f, 0.10f).pos;
-  CHECK(LatchGarageOrbit(g, pivot, 0.0f, cam));
-  const V3 raw = cam;
+  const V3 pivot{0.0f, 0.8f, 0.0f}, origin{0.0f, 0.0f, 0.0f}, up{0.0f, 1.0f, 0.0f}, target{1.2f, 0.5f, 0.8f};
+  const GarageRaw raw = GameCam(target, 6.4f, 0.40f, 0.10f);
+  CHECK(LatchGarageOrbit(g, pivot, 0.0f, raw));
   CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &raw));
   CHECK(GarageNeedsRelatch(g, 7, origin, up, 8, origin, up, &raw));  // another car
   CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, {0.06f, 0.0f, 0.0f}, up, &raw));  // car moved
   CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, {0.2f, 0.9f, 0.0f}, &raw));  // car tilted
-  // The game changes its own framing (base angle or elevation) while the car stays put.
-  const V3 yawed = AimedOrbit(pivot, 6.4f, 0.65f, 0.10f).pos;
-  const V3 raised = AimedOrbit(pivot, 6.4f, 0.40f, 0.35f).pos;
-  CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &yawed));
-  CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &raised));
-  // Our own drag moves the game's raw pose too; syncing it is not a re-frame (and wrap across pi works).
-  g.yaw = 0.25f; g.elevation = 0.30f;
-  const V3 dragged = AimedOrbit(pivot, 6.4f, g.base_angle + g.yaw, g.elevation).pos;
-  GarageSyncRaw(g, dragged);
-  CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &dragged));
-  g.game_angle = kPi - 0.02f; g.game_elevation = 0.30f;
-  const V3 wrapped = AimedOrbit(pivot, 6.4f, -kPi + 0.04f, g.elevation).pos;
-  CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &wrapped));
-  const V3 framed = AimedOrbit(pivot, 6.4f, -kPi + 0.20f, 0.10f).pos;
-  CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &framed));
   CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, nullptr) == false);
-  // A slow game re-frame (30 eased steps) through the real call order crosses the held reference.
+  // The game changes its own framing while the car stays put: it turns, raises, or moves its target sideways.
+  const GarageRaw yawed = GameCam(target, 6.4f, 0.65f, 0.10f), raised = GameCam(target, 6.4f, 0.40f, 0.35f),
+                  panned = GameCam({1.6f, 0.5f, 0.8f}, 6.4f, 0.40f, 0.10f), lifted = GameCam({1.2f, 0.9f, 0.8f}, 6.4f, 0.40f, 0.10f);
+  for (const GarageRaw* framing : {&yawed, &raised, &panned, &lifted})
+    CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, framing));
+  // Every zoom stays on the line, however far.
+  for (float dist = 2.5f; dist <= 9.0f; dist += 0.5f) {
+    const GarageRaw zoomed = GameCam(target, dist, 0.40f, 0.10f);
+    CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &zoomed));
+  }
+  // Our own drag moves the game's pose too; syncing it is not a re-frame.
+  GarageSyncRaw(g, yawed);
+  CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &yawed));
+  // A slow game re-frame (30 eased steps) through the real call order crosses the held line.
   GarageOrbit h;
-  const V3 base = AimedOrbit(pivot, 6.4f, 0.40f, 0.10f).pos;
-  CHECK(LatchGarageOrbit(h, pivot, 0.0f, base));
+  CHECK(LatchGarageOrbit(h, pivot, 0.0f, raw));
   bool relatched = false;
   for (int i = 1; i <= 30 && !relatched; ++i) {
-    const V3 raw = AimedOrbit(pivot, 6.4f, 0.40f, 0.10f + 0.25f * float(i) / 30.0f).pos;
-    relatched = GarageNeedsRelatch(h, 7, origin, up, 7, origin, up, &raw);
-    if (relatched) CHECK(LatchGarageOrbit(h, pivot, 0.0f, raw));
-    else GarageObserveRaw(h, raw, false, 1.0f / 60.0f);
+    const GarageRaw eased = GameCam(target, 6.4f, 0.40f, 0.10f + 0.25f * float(i) / 30.0f);
+    relatched = GarageNeedsRelatch(h, 7, origin, up, 7, origin, up, &eased);
+    if (!relatched) GarageObserveRaw(h, eased, false, 1.0f / 60.0f);
   }
   CHECK(relatched);
+  // A real re-latch from a higher framing keeps the seated angle as the lowest one.
+  const float seated = h.base_elevation;
+  CHECK(LatchGarageOrbit(h, pivot, 0.0f, GameCam(target, 6.4f, 1.20f, 0.60f)));
+  CHECK(h.elevation > seated + 0.3f && h.base_elevation == seated);
+  for (int i = 0; i < 240; ++i) StepGarageOrbit(h, 127, 255, 1.0f / 60.0f);
+  CHECK(Near(h.elevation, seated, 1e-5f));
   // The settle window is time based (~0.15 s of clamped dt), not a frame count.
-  GarageOrbit w;
-  CHECK(LatchGarageOrbit(w, pivot, 0.0f, base));
-  GarageObserveRaw(w, base, true, 1.0f / 60.0f);
-  const V3 jumped = AimedOrbit(pivot, 6.4f, 0.40f, 0.45f).pos;
-  CHECK(GarageNeedsRelatch(w, 7, origin, up, 7, origin, up, &jumped));  // big enough without the window
+  const GarageRaw jumped = GameCam(target, 6.4f, 0.40f, 0.45f);
   int frames = 0;
   for (const float fps : {30.0f, 144.0f}) {
-    GarageOrbit g;
-    CHECK(LatchGarageOrbit(g, pivot, 0.0f, base));
-    GarageObserveRaw(g, base, true, 1.0f / fps);
+    GarageOrbit w;
+    CHECK(LatchGarageOrbit(w, pivot, 0.0f, raw));
+    GarageObserveRaw(w, raw, true, 1.0f / fps);
     int step = 0;
-    while (g.idle_sync_time < kGarageSettleSeconds && step < 1000) {
-      CHECK(GarageRawForRelatch(g, true, jumped) == nullptr);  // deleting the window offers raw here
-      GarageObserveRaw(g, jumped, false, 1.0f / fps);
+    while (w.idle_sync_time < kGarageSettleSeconds && step < 1000) {
+      CHECK(GarageRawForRelatch(w, true, jumped) == nullptr);  // deleting the window offers raw here
+      GarageObserveRaw(w, jumped, false, 1.0f / fps);
       ++step;
-      if (g.idle_sync_time < kGarageSettleSeconds)
-        CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, GarageRawForRelatch(g, true, jumped)));
     }
-    CHECK(GarageRawForRelatch(g, true, jumped) == &jumped);
-    CHECK(GarageRawForRelatch(g, false, jumped) == nullptr);
-    CHECK(!GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &jumped));  // absorbed, reference synced
-    const V3 later = AimedOrbit(pivot, 6.4f, 0.40f, 0.70f).pos;
-    CHECK(GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, &later));  // after the window it holds
+    CHECK(GarageRawForRelatch(w, true, jumped) == &jumped);
+    CHECK(GarageRawForRelatch(w, false, jumped) == nullptr);
+    CHECK(!GarageNeedsRelatch(w, 7, origin, up, 7, origin, up, &jumped));  // absorbed, reference synced
+    const GarageRaw later = GameCam(target, 6.4f, 0.40f, 0.70f);
+    CHECK(GarageNeedsRelatch(w, 7, origin, up, 7, origin, up, &later));  // after the window it holds
     frames = frames * 1000 + step;
   }
   CHECK(frames == 5022);  // 5 frames at 30 fps, 22 at 144 fps
 }
 
-void TestGarageRadiusState() {
-  float r = 4.298f, prev = 4.3f;
-  CHECK(GarageTrackRadius(4.3f, true, false, r, prev) && Near(r, 4.298f, 1e-6f));
-  CHECK(GarageTrackRadius(2.637f, true, false, r, prev) && Near(r, 4.298f, 1e-6f));
-  CHECK(GarageTrackRadius(2.637f, false, false, r, prev) && Near(r, 4.298f, 1e-6f));
-  CHECK(GarageTrackRadius(2.237f, false, false, r, prev) && Near(r, 3.898f, 1e-5f));  // zoom delta only
-  CHECK(!GarageTrackRadius(NAN, false, false, r, prev) && Near(r, 3.898f, 1e-5f));
-  CHECK(GarageTrackRadius(1.8f, true, false, r, prev) && Near(r, 3.898f, 1e-5f));
-  CHECK(GarageTrackRadius(1.8f, false, false, r, prev) && Near(r, 3.898f, 1e-5f));
-  // One active frame, then one idle frame with a raw step: the radius stays put, prev updates.
-  GarageOrbit o;
-  const V3 pivot{0.0f, 0.8f, 0.0f};
-  const V3 rest = AimedOrbit(pivot, 6.4f, 0.40f, 0.10f).pos;
-  CHECK(LatchGarageOrbit(o, pivot, 0.0f, rest));
-  GarageObserveRaw(o, rest, true, 1.0f / 60.0f);
-  const V3 step = AimedOrbit(pivot, 6.6f, 0.40f, 0.10f).pos;
-  GarageObserveRaw(o, step, false, 1.0f / 60.0f);
-  CHECK(o.skip_idle_delta);
-  CHECK(GarageTrackRadius(Len(Sub(step, o.pivot)), false, o.skip_idle_delta, o.radius, o.prev_raw_radius) &&
-        Near(o.radius, 6.4f, 1e-5f) && Near(o.prev_raw_radius, 6.6f, 1e-5f));
+// The reported steps: turn to the highest point, zoom in as close as it goes, and keep turning. The calls are made in the order
+// ApplyGarageOrbit makes them. The game's camera turns with the same stick, about its own target.
+struct GarageRun {
+  const V3 pivot{0.0f, 0.8f, 0.0f}, origin{0.0f, 0.0f, 0.0f}, up{0.0f, 1.0f, 0.0f}, target{1.2f, 0.3f, 0.8f};
+  GarageOrbit orbit;
+  float dist = 6.4f, yaw = 0.40f, elevation = 0.10f, dt = 0.0f;
+  int relatches = 0;
+  void Tick(uint8_t rx, uint8_t ry) {
+    yaw += GarageAxis(rx) * 2.0f * dt;
+    elevation = std::clamp(elevation - GarageAxis(ry) * 2.0f * dt, -0.05f, 0.75f);
+    const GarageRaw raw = GameCam(target, dist, yaw, elevation);
+    const bool idle = !GarageAxis(rx) && !GarageAxis(ry);
+    if (orbit.ready && GarageNeedsRelatch(orbit, 7, origin, up, 7, origin, up, GarageRawForRelatch(orbit, idle, raw))) {
+      orbit.ready = false;
+      ++relatches;
+    }
+    if (!orbit.ready) LatchGarageOrbit(orbit, pivot, 0.0f, raw);
+    GarageObserveRaw(orbit, raw, !idle, dt);
+    GarageTrackRadius(orbit, raw, !idle, zoom_held);
+    StepGarageOrbit(orbit, rx, ry, dt);
+  }
+  bool zoom_held = false;
+  // A trigger or the wheel zooming while the stick is where the caller has it.
+  void ZoomHeld(float to, float per_frame, uint8_t rx, uint8_t ry) {
+    zoom_held = true;
+    while (dist != to) {
+      dist = to < dist ? std::max(to, dist - per_frame) : std::min(to, dist + per_frame);
+      Tick(rx, ry);
+    }
+    zoom_held = false;
+    Tick(rx, ry);
+  }
+  void Hold(uint8_t rx, uint8_t ry, float seconds) {
+    for (int i = 0; i < int(seconds / dt); ++i) Tick(rx, ry);
+  }
+  void Zoom(float to, float per_frame) {
+    while (dist != to) {
+      dist = to < dist ? std::max(to, dist - per_frame) : std::min(to, dist + per_frame);
+      Tick(127, 127);
+    }
+    Hold(127, 127, 0.5f);
+  }
+};
+
+void TestGarageZoom() {
+  for (const float fps : {30.0f, 60.0f, 144.0f}) {
+    for (const bool fast : {false, true}) {
+      GarageRun run;
+      run.dt = 1.0f / fps;
+      run.Hold(127, 127, 0.5f);
+      const float low = run.orbit.elevation, far_radius = run.orbit.radius;
+      run.Hold(255, 127, 0.3f);
+      for (const uint8_t ry : {uint8_t(0), uint8_t(255)}) run.Hold(127, ry, 2.0f);
+      run.Hold(127, 127, 0.5f);
+      CHECK(Near(run.orbit.elevation, low, 1e-5f));
+      run.Hold(127, 0, 2.0f);
+      run.Hold(127, 127, 0.5f);
+      const float top = run.orbit.elevation, turned = run.orbit.yaw, per_frame = fast ? 0.2f : 2.0f / fps;
+      CHECK(Near(top, 0.773f, 1e-5f));
+      for (int round = 0; round < 3; ++round) {
+        run.Zoom(3.2f, per_frame);
+        CHECK(run.orbit.yaw == turned && run.orbit.elevation == top && run.orbit.base_elevation == low);
+        CHECK(Near(run.orbit.radius, far_radius - 3.2f, 1e-3f));
+        // Close in, the range is the same as far out.
+        run.Hold(127, 255, 2.0f);
+        run.Hold(127, 127, 0.5f);
+        CHECK(Near(run.orbit.elevation, low, 1e-5f));
+        run.Zoom(6.4f, per_frame);
+        CHECK(Near(run.orbit.radius, far_radius, 1e-3f));  // zoomed in high up, out low down
+        run.Hold(127, 0, 2.0f);
+        run.Hold(127, 127, 0.5f);
+        CHECK(Near(run.orbit.elevation, top, 1e-5f) && run.orbit.yaw == turned);
+      }
+      CHECK(run.relatches == 0);
+    }
+  }
+}
+
+// Zooming while the stick turns is followed, and turning alone leaves the distance where it is.
+void TestGarageZoomWhileTurning() {
+  for (const float fps : {30.0f, 60.0f, 144.0f}) {
+    GarageRun run;
+    run.dt = 1.0f / fps;
+    run.Hold(127, 127, 0.5f);
+    const float far_radius = run.orbit.radius, per_frame = 4.0f / fps;
+    for (const uint8_t rx : {uint8_t(255), uint8_t(0)}) run.Hold(rx, 0, 1.0f);
+    run.Hold(127, 127, 0.5f);
+    CHECK(Near(run.orbit.radius, far_radius, 0.01f));  // turning alone
+    for (const uint8_t rx : {uint8_t(255), uint8_t(0)}) {
+      run.ZoomHeld(3.2f, per_frame, rx, 127);
+      run.Hold(127, 127, 0.5f);
+      CHECK(Near(run.orbit.radius, far_radius - 3.2f, 0.1f));
+      run.ZoomHeld(6.4f, per_frame, rx, 127);
+      run.Hold(127, 127, 0.5f);
+      CHECK(Near(run.orbit.radius, far_radius, 0.1f));
+      // The reported review sequence: in at rest, out while turning, in again at rest.
+      for (int round = 0; round < 3; ++round) {
+        run.Zoom(3.2f, per_frame);
+        CHECK(Near(run.orbit.radius, far_radius - 3.2f, 0.1f));
+        run.ZoomHeld(6.4f, per_frame, rx, 0);
+        run.Hold(127, 127, 0.5f);
+        CHECK(Near(run.orbit.radius, far_radius, 0.1f));
+      }
+    }
+    // Any mix, a few thousand ticks.
+    uint32_t seed = 12345 + uint32_t(fps);
+    const auto next = [&seed] { return seed = seed * 1103515245u + 12345u; };
+    for (int step = 0; step < 4000;) {
+      const uint8_t rx = uint8_t((next() >> 16) % 3 == 0 ? 127 : (next() >> 16) % 2 ? 255 : 0);
+      const uint8_t ry = uint8_t((next() >> 16) % 3 == 0 ? 0 : (next() >> 16) % 2 ? 255 : 127);
+      const int ticks = 1 + int((next() >> 16) % 30);
+      run.zoom_held = (next() >> 16) % 2;
+      const float toward = (next() >> 16) % 2 ? 3.2f : 6.4f;
+      for (int i = 0; i < ticks; ++i, ++step) {
+        if (run.zoom_held)
+          run.dist = toward < run.dist ? std::max(toward, run.dist - per_frame) : std::min(toward, run.dist + per_frame);
+        run.Tick(rx, ry);
+        CHECK(run.orbit.radius >= kGarageMinRadius);
+      }
+    }
+    run.zoom_held = false;
+    run.Hold(127, 127, 0.5f);
+    run.Zoom(3.2f, per_frame);
+    CHECK(Near(run.orbit.radius, far_radius - 3.2f, 0.35f));
+    run.Zoom(6.4f, per_frame);
+    CHECK(Near(run.orbit.radius, far_radius, 0.35f));
+    CHECK(run.relatches == 0);
+  }
 }
 
 void TestGaragePivotBounds() {
@@ -356,7 +475,7 @@ void TestGarageFloorClamp() {
   GarageOrbit g;
   const V3 pivot{0.0f, 0.8f, 0.0f};
   const float floor = 0.0f;
-  CHECK(LatchGarageOrbit(g, pivot, floor, {0.0f, 0.645f + 6.4f * std::sin(0.004f), -6.4f * std::cos(0.004f)}));
+  CHECK(LatchGarageOrbit(g, pivot, floor, {{0.0f, 0.645f + 6.4f * std::sin(0.004f), -6.4f * std::cos(0.004f)}, {0.0f, 0.0f, -1.0f}}));
   for (int i = 0; i < 400; ++i) {
     StepGarageOrbit(g, 127, 255, 1.0f / 60.0f);
     const AimedPose pose = GaragePose(g);
@@ -391,14 +510,70 @@ void TestPlayerAdjust() {
   Check(std::fabs(target.z - eye.z - 5.0f) < 1e-4f && std::fabs(target.y - eye.y) < 1e-4f, "cockpit: the view direction stands", __LINE__);
   ApplyCockpitAdjust(eye, target, {0.0f, 0.0f, 0.0f, 0.1f});
   Check(target.y > eye.y, "cockpit: positive tilt looks up", __LINE__);
+  eye = {0.0f, 1.0f, 0.0f};
+  target = {0.0f, 1.0f, 5.0f};
+  ApplyCockpitAdjust(eye, target, {-0.2f, 0.0f, 0.0f, 0.0f});
+  Check(std::fabs(eye.y - 1.0f) < 1e-4f && std::fabs(target.y - eye.y) < 1e-4f, "cockpit: a height below the floor counts as the floor", __LINE__);
+}
+
+// The camera view decides, not the length of the arm: a chase view pulled close still orbits the car.
+void TestShortBoomRig() {
+  using namespace larecomp::camorbit;
+  Params p;
+  In in;
+  in.pivot = {0.0f, 0.645f, 0.0f};
+  in.pos = {0.0f, 1.6f, 1.5f};  // 1.5 m flat, inside inplace_dist
+  in.look = {0.0f, 1.0f, -3.0f};
+  for (int rig : {2, 3, 4}) {
+    in.rig = rig;
+    Check(Classify(in, p) == Mode::Orbit, "short chase boom orbits", __LINE__);
+    const Out o = Apply(in, 3.14159265f, 0.0f, p);
+    Check(std::fabs(o.pos.z + 1.5f) < 1e-3f && std::fabs(o.look.z - 3.0f) < 1e-3f, "short chase boom: in front, facing the car", __LINE__);
+    float raise = 0.0f, lower = 0.0f;
+    PitchRoom(in, p, 0.7f, raise, lower);
+    Check(raise == 0.7f && lower > 0.6f && lower < 0.7f, "short chase boom: room from the elevation", __LINE__);
+  }
+  for (int rig : {0, 1}) {
+    in.rig = rig;
+    Check(Classify(in, p) == Mode::InPlace, "bumper and cockpit turn in place", __LINE__);
+  }
+  in.rig = -1;
+  Check(Classify(in, p) == Mode::InPlace, "unknown view goes by the distance", __LINE__);
 }
 
 void TestFovScale() {
   using namespace larecomp::camorbit;
-  Check(FovScaleForCamera(1, false, 1.2, 1.5) == 1.2, "fov: cockpit takes the cockpit scale", __LINE__);
-  for (int chase : {2, 3, 4}) Check(FovScaleForCamera(chase, false, 1.2, 1.5) == 1.5, "fov: chase views take the chase scale", __LINE__);
-  for (int other : {-1, 0, 5, 6}) Check(FovScaleForCamera(other, false, 1.2, 1.5) == 1.0, "fov: bumper, cutscene and menus keep the game's", __LINE__);
-  for (int view : {1, 2, 3, 4}) Check(FovScaleForCamera(view, true, 1.2, 1.5) == 1.0, "fov: the pause screen keeps the game's", __LINE__);
+  Check(FovScaleForCamera(1, 1.2, 1.5) == 1.2, "fov: cockpit takes the cockpit scale", __LINE__);
+  for (int chase : {2, 3, 4}) Check(FovScaleForCamera(chase, 1.2, 1.5) == 1.5, "fov: chase views take the chase scale", __LINE__);
+  for (int other : {-1, 0, 5, 6}) Check(FovScaleForCamera(other, 1.2, 1.5) == 1.0, "fov: bumper, cutscene and menus keep the game's", __LINE__);
+}
+
+// The pause screen: the game blends the field of view from the driving angle to the shot's. The scale follows that blend, so no frame
+// may step further than the two ends of the blend do between the same weights.
+void TestFovPauseBlend() {
+  using larecomp::camorbit::FovForView;
+  const float driving = 40.0f, shot = 25.0f;
+  for (int frames : {38, 91}) {  // the blend's length at 60 and at 144 frames a second
+    for (double scale : {0.7, 1.0, 1.2, 1.6}) {
+      for (bool closing : {false, true}) {
+        double last = 0.0;
+        for (int i = 0; i <= frames + 4; ++i) {
+          const int step = std::clamp(i - 2, 0, frames);
+          const float weight = static_cast<float>(closing ? frames - step : step) / static_cast<float>(frames);
+          const float game = driving + (shot - driving) * weight;
+          const double out = FovForView(game, scale, weight, shot);
+          if (scale == 1.0) Check(out == static_cast<double>(game), "fov blend: at 1.0 the game's value, bit for bit", __LINE__);
+          if (weight == 0.0f) Check(out == driving * scale, "fov blend: the driving view has the set angle", __LINE__);
+          if (weight == 1.0f) Check(out == shot, "fov blend: the pause shot has the game's angle", __LINE__);
+          const double own_step = std::fabs(shot - driving * scale) / frames;
+          if (i) Check(std::fabs(out - last) <= own_step + 1e-4, "fov blend: no step beyond the blend's own", __LINE__);
+          last = out;
+        }
+      }
+    }
+  }
+  // Where the game has no shot (driving, and a pause that leaves the driving camera in view) the set angle stays.
+  Check(FovForView(driving, 1.6, 0.0, shot) == driving * 1.6, "fov blend: no shot keeps the set angle", __LINE__);
 }
 
 void TestLegacyGate() {
@@ -494,12 +669,15 @@ int main(int argc, char** argv) {
   TestGarageOrbitAimsAtTheMiddle();
   TestGarageStep();
   TestGarageRelatch();
-  TestGarageRadiusState();
+  TestGarageZoom();
+  TestGarageZoomWhileTurning();
   TestGaragePivotBounds();
   TestGarageFloorClamp();
   TestLegacyGate();
   TestPlayerAdjust();
+  TestShortBoomRig();
   TestFovScale();
+  TestFovPauseBlend();
   for (int i = 1; i < argc; ++i) {
     const int r = Replay(argv[i]);
     if (r != 0) return r;

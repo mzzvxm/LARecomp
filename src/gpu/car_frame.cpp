@@ -868,6 +868,11 @@ void CarFrame::FillDraw(const MainDraw& d, uint32_t order, uint32_t id, const Re
     out->material = MaterialOf(d);  // ray-hit shading: the shader's class, colours and diffuse fetch (the opponents' reflections of this car's hits)
     NoteLight(d, out->material, frame_.light);
   }
+  if (!skinned && d.shared) {
+    out->damage = car_shadow_map::ReadDamage(r.vs_identity, d.shared->booleans, d.banks->vs.data(),
+                                             d.shared->texture_2d[car_shadow_map::kDamageFetchSlot],
+                                             d.shared->sampler[car_shadow_map::kDamageFetchSlot], kNullTexture2DSlot);
+  }
   out->position_slot = layout.position_slot;
   out->position_offset = layout.position_offset;
   out->position_stride = layout.position_stride;

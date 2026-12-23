@@ -214,6 +214,8 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/camera.cpp
     src/mc_engine/hooks/vehicle.cpp
     src/mc_engine/hooks/vehicle_records.cpp
+    src/mc_engine/hooks/car_damage_texture.cpp
+    src/mc_engine/hooks/freed_textures.cpp
     src/mc_engine/hooks/showroom.cpp
     src/mc_engine/hooks/part_menu.cpp
     src/mc_engine/hooks/rim_index.cpp
@@ -434,6 +436,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/system_link.cpp
     src/mc_engine/online/relay_info.cpp
     src/mc_engine/online/relay_info_config.cpp
+    src/mc_engine/online/server_alias_game.cpp
     src/mc_engine/online/online_toast.cpp
     src/mc_engine/online/chat/chat.cpp
     src/mc_engine/online/xbox_live.cpp
@@ -603,6 +606,16 @@ add_executable(larecomp_vinyl_prefetch_gate_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/vinyl_prefetch_gate_test.cpp src/mc_engine/hooks/vinyl_prefetch_policy.cpp)
 target_include_directories(larecomp_vinyl_prefetch_gate_test PRIVATE src/mc_engine/hooks)
 target_compile_features(larecomp_vinyl_prefetch_gate_test PRIVATE cxx_std_20)
+# The car damage texture's registry (src/mc_engine/hooks/car_damage_texture.h): no game, no SDK.
+add_executable(larecomp_car_damage_texture_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/car_damage_texture_test.cpp)
+target_include_directories(larecomp_car_damage_texture_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_car_damage_texture_test PRIVATE cxx_std_20)
+# Emptying the effect slots that hold a destroyed texture (src/mc_engine/hooks/freed_textures.h): no game, no SDK.
+add_executable(larecomp_freed_textures_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/freed_textures_test.cpp)
+target_include_directories(larecomp_freed_textures_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_freed_textures_test PRIVATE cxx_std_20)
 add_executable(larecomp_vinyl_finalize_guard_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/vinyl_finalize_guard_test.cpp)
 target_include_directories(larecomp_vinyl_finalize_guard_test PRIVATE src/mc_engine/hooks)
@@ -1088,6 +1101,20 @@ add_executable(larecomp_rmr_target_test EXCLUDE_FROM_ALL
     src/mc_engine/online/rate_my_ride/rmr_net.cpp)
 if(WIN32)
     target_link_libraries(larecomp_rmr_target_test PRIVATE ws2_32)
+endif()
+
+# A player's server without Rate My Ride (rate_my_ride/rmr_fallback.h): which server is chosen, and what the
+# online tool remembers of it. Loopback only.
+add_executable(larecomp_rmr_fallback_test EXCLUDE_FROM_ALL
+    src/mc_engine/online/server_browser/rmr_fallback_test.cpp
+    src/mc_engine/online/rate_my_ride/rmr_net.cpp
+    src/mc_engine/online/rate_my_ride/rmr_protocol.cpp)
+if(WIN32)
+    target_link_libraries(larecomp_rmr_fallback_test PRIVATE ws2_32)
+    target_compile_definitions(larecomp_rmr_fallback_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+if(Threads_FOUND)
+    target_link_libraries(larecomp_rmr_fallback_test PRIVATE Threads::Threads)
 endif()
 
 # A socket write whose peer has closed reports failure instead of raising SIGPIPE (online/socket_safety.h):
@@ -1759,6 +1786,18 @@ else()
     target_include_directories(larecomp_preset_roundtrip_test PRIVATE src)
     target_link_libraries(larecomp_preset_roundtrip_test PRIVATE rex::base larecomp_tomlplusplus)
     rexglue_link_host_allocator(larecomp_preset_roundtrip_test)
+
+    # The official server's address at every layer of the real registry (server_alias_game.cpp), with a made-up look-up.
+    add_executable(larecomp_server_alias_settings_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/server_alias_settings_test.cpp src/mc_engine/online/server_alias_game.cpp
+        src/mc_engine/core/config_save.cpp src/profile/larecomp_profile_store.cpp
+        src/settings/larecomp_settings.cpp)
+    target_include_directories(larecomp_server_alias_settings_test PRIVATE src)
+    target_link_libraries(larecomp_server_alias_settings_test PRIVATE rex::base larecomp_tomlplusplus)
+    if(WIN32)
+        target_link_libraries(larecomp_server_alias_settings_test PRIVATE ws2_32)
+    endif()
+    rexglue_link_host_allocator(larecomp_server_alias_settings_test)
 
     # Embed the same rule overlays the settings UI exporter reads.
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/settings/ui_rules.toml)
@@ -2855,6 +2894,12 @@ else()
     add_executable(larecomp_pause_parity_test EXCLUDE_FROM_ALL src/mc_engine/menus/pause_parity_rows_test.cpp)
     add_executable(larecomp_pause_tab_rows_test EXCLUDE_FROM_ALL src/mc_engine/menus/pause_tab_rows_test.cpp)
     add_executable(larecomp_system_link_rows_test EXCLUDE_FROM_ALL src/mc_engine/menus/system_link_rows_test.cpp)
+    # The official server's name and number are one server, and its look-up makes nobody wait (server_alias.h).
+    add_executable(larecomp_server_alias_test EXCLUDE_FROM_ALL src/mc_engine/online/server_alias_test.cpp
+        src/mc_engine/online/rate_my_ride/rmr_net.cpp)
+    if(WIN32)
+        target_link_libraries(larecomp_server_alias_test PRIVATE ws2_32)
+    endif()
     add_executable(larecomp_online_version_test EXCLUDE_FROM_ALL src/mc_engine/online/online_version_test.cpp)
     # Which tournament replies may still be written into the game, and the server browser's refresh pace and master-list reuse:
     # pure logic, no SDK. cmake --build <build dir> --target <name>, then run it (exit 0 = passed).
@@ -3258,6 +3303,8 @@ function(larecomp_tests_include_src dir)
       get_target_property(_type ${_t} TYPE)
       if(_type STREQUAL "EXECUTABLE")
         target_include_directories(${_t} PRIVATE "${CMAKE_SOURCE_DIR}/src")
+        # A test must not reach the official server (mc_engine/online/server_alias_lookup.h).
+        target_compile_definitions(${_t} PRIVATE LARECOMP_TEST_BUILD)
       endif()
     endif()
   endforeach()

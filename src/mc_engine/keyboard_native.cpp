@@ -1,6 +1,7 @@
 // See keyboard_native.h for the design and what every address below is.
 #include "keyboard_native.h"
 #include "settings/immortal.h"
+#include "mc_engine/camera/menu_camera.h"
 #include "mc_engine/display/ultrawide.h"
 #include "mc_engine/hooks/run_ready.h"
 #include "larecomp_guest.h"
@@ -27,6 +28,7 @@
 #include <unordered_map>
 #include <vector>
 #include "mc_engine/input/map_mouse_core.h"
+#include "mc_engine/input/map_mouse.h"
 
 #include "settings/larecomp_settings.h"
 #include <rex/platform/file.h>
@@ -46,7 +48,6 @@
 #include "hooks/hooks_internal.h"
 #include "mc_engine/input/input_state.h"
 #include "mc_engine/input/camera_prompt_core.h"
-#include "mc_engine/input/camera_prompt_art.h"
 #include "mc_engine/input/input_state_core.h"
 #include "mc_engine/input/kbm_input.h"
 #include "mc_engine/input/key_bindings.h"
@@ -581,6 +582,8 @@ uint32_t g_drive_gen_applied = 0;  // the bindings generation the live driving m
 // sign-in screens come before it and need keys the game itself never has.
 bool g_game_entered = false;
 bool g_reapplying = false;
+// Where the player's control mapper puts LOOKBACK, whichever button or key it comes from; 0 until the mapper is built.
+std::atomic<uint32_t> g_look_back_output{0};
 
 void AppendDriveEntries(uint8_t* b, DriveStruct& d) {
     LoadActionIds(b);
@@ -658,7 +661,6 @@ void Hook_ControlMapRebuilt(PPCRegister& r30) {
     // The game proper has started: the ultrawide title prompt goes back to the middle (ultrawide.h).
     mc::ultrawide::NoteGameEntered();
     const bool keyboard = larecomp::settings::keyboard_native.Get();
-    if (!keyboard && !ExtrasEnabled()) return;
     uint8_t* b = GuestBase();
     const uint32_t ea = static_cast<uint32_t>(r30.u64);
     if (!b || !HeapPtr(ea)) return;
@@ -666,6 +668,10 @@ void Hook_ControlMapRebuilt(PPCRegister& r30) {
     const uint32_t mapper = ReadGuestU32(b, ea + 8);
     const uint32_t outs = ReadGuestU32(b, ea + 12);
     if (!HeapPtr(mapper) || !HeapPtr(outs)) return;
+    LoadActionIds(b);
+    if (const auto it = g_action_ids.find("LOOKBACK"); it != g_action_ids.end() && it->second <= 73)
+        g_look_back_output.store(outs + 12 * it->second, std::memory_order_relaxed);
+    if (!keyboard && !ExtrasEnabled()) return;
     if (!keyboard) {
         // Extra pad buttons only: the game's own rebuild made the mapper; just report which
         // of its sources are keys, to see whether a bound extra button reached it.
@@ -746,13 +752,32 @@ struct NavKey {
     bool start;        // a Start key (title screen only)
     uint32_t value;    // what the entry currently holds: sc, or 0 = off
     uint8_t photo_action;  // 0 none, 1..4 pan up/down/left/right, 5 zoom-in key, 6 zoom-out key
-    bool photo_latch;  // held while photo mode suppressed this key; off until released
+    bool photo_latch;  // held while photo mode or the map's pan suppressed this key; off until released
+    bool map_pan;      // a letter that pans the full map (map_mouse_core.h: MapPanLetters): no menu key while the map listens
 };
 std::vector<NavKey>& g_nav_keys = larecomp::Leak<std::vector<NavKey>>();
 bool g_menu_was_open = false;
 bool g_pause_page = false;  // prompts::PausePageUp as of this poll (PollPrompts runs before UpdateNavEntries)
 std::vector<uint8_t>& g_disarmed = larecomp::Leak<std::vector<uint8_t>>();  // scancodes held when a menu opened, off until released
 larecomp::prompts::PhotoKeyRouting g_photo_routing;
+
+// Which of W, S, A and D pan the full map with the player's bindings: map_mouse_core.h has the rule.
+std::array<bool, 4> MapPanKeysNow() {
+    const std::string directions[4] = {larecomp::settings::kb_ui_up.Get(), larecomp::settings::kb_ui_down.Get(),
+                                       larecomp::settings::kb_ui_left.Get(), larecomp::settings::kb_ui_right.Get()};
+    const std::string others[] = {
+        larecomp::settings::kb_ui_accept.Get(), larecomp::settings::kb_ui_back.Get(), larecomp::settings::kb_ui_x.Get(),
+        larecomp::settings::kb_ui_y.Get(), larecomp::settings::kb_ui_lb.Get(), larecomp::settings::kb_ui_rb.Get(),
+        larecomp::settings::kb_ui_lt.Get(), larecomp::settings::kb_ui_rt.Get(), larecomp::settings::kb_ui_select.Get(),
+        larecomp::settings::kb_ui_start.Get(), larecomp::settings::kb_drive_map.Get()};
+    std::array<std::vector<uint8_t>, 4> dir_keys;
+    std::vector<uint8_t> other_keys;
+    for (int i = 0; i < 4; ++i)
+        for (const KeyRef& k : ParseKeyList(directions[i])) dir_keys[i].push_back(k.vk);
+    for (const std::string& list : others)
+        for (const KeyRef& k : ParseKeyList(list)) other_keys.push_back(k.vk);
+    return larecomp::mapmouse::MapPanLetters(dir_keys, other_keys);
+}
 
 // The movie registered under `name` in mcUIManager's movie map (+60), 0 if none.
 uint32_t FindMovie(const uint8_t* b, const char* name) {
@@ -822,7 +847,7 @@ void UpdateNavEntries(uint8_t* b, uint64_t camera_clicks) {
             k.photo_action == 0 ? larecomp::prompts::PhotoNavKey::None
             : k.photo_action <= 4 ? larecomp::prompts::PhotoNavKey::Pan
                                   : larecomp::prompts::PhotoNavKey::ZoomTrigger;
-        if (larecomp::prompts::PhotoSuppressesNav(photo_front, kind, g_photo_routing)) {
+        if (larecomp::prompts::PhotoSuppressesNav(photo_front, kind, g_photo_routing) || (k.map_pan && MapScreenTakesInput())) {
             if (KeyDown(b, k.sc)) k.photo_latch = true;
             live = false;
         } else if (k.photo_latch) {
@@ -868,13 +893,14 @@ void EnsureNavKeys(uint8_t* b) {
     g_nav_keys.clear();
 
     int added = 0;
+    const std::array<bool, 4> pans = MapPanKeysNow();
     for (const VirtualUiBind& v : kVirtualUiBinds) {
         const uint32_t out = UiOutputFor(b, mapper, v.button);
         const larecomp::kbm::MenuKeyDef& def = larecomp::kbm::kMenuKeys[int(v.key)];
         const uint32_t idx = ReadGuestU32(b, mapper);
         if (out && MapperAppend(b, mapper, kTypeKey, def.scancode, out)) {
             ++added;
-            g_nav_keys.push_back({idx, def.scancode, false, def.scancode, 0, false});
+            g_nav_keys.push_back({idx, def.scancode, false, def.scancode, 0, false, false});
         }
     }
     for (const UiBind& bind : kUiBinds) {
@@ -893,7 +919,10 @@ void EnsureNavKeys(uint8_t* b) {
                 else if (bind.button == kBtnRight) photo = 4;
                 else if (bind.button == kBtnLT) photo = 5;
                 else if (bind.button == kBtnRT) photo = 6;
-                g_nav_keys.push_back({idx, sc, bind.button == kBtnStart, sc, photo, false});
+                bool map_pan = false;
+                for (size_t i = 0; i < pans.size(); ++i)
+                    map_pan = map_pan || (pans[i] && photo >= 1 && photo <= 4 && k.vk == larecomp::mapmouse::kMapPanKeys[i]);
+                g_nav_keys.push_back({idx, sc, bind.button == kBtnStart, sc, photo, false, map_pan});
                 if (larecomp::kbm::FindMouseKeyByScancode(sc))
                     MC_INFO("[kbnative] menu button 0x{:X} <- {} (scancode 0x{:02X})", bind.button, k.name, sc);
             }
@@ -1251,7 +1280,9 @@ uint32_t g_photo_pan_icon = 0;
 std::atomic<int16_t> g_photo_pan_x{0}, g_photo_pan_y{0};
 std::atomic<int> g_photo_key_zoom{0};
 std::atomic<bool> g_map_nav_held{false};
-std::atomic<uint64_t> g_road_look{0};  // see SetRoadMouseLookStickY: high 16 bits Y, low 48 bits steady-clock ms
+std::atomic<int16_t> g_map_pan_x{0}, g_map_pan_y{0};
+std::atomic<bool> g_look_back_held{false};
+
 
 struct GlyphTexture {
     uint32_t base = 0;                 // guest address of the pixel data
@@ -1591,9 +1622,6 @@ bool HaveBitmap(const uint8_t* b, const std::string& name) {
 // originals kept at the scan (never the live pixels). Empty when it cannot be made.
 larecomp::prompts::Bitmap SourceBitmap(const larecomp::prompts::Art& art, uint32_t width, uint32_t height) {
     using larecomp::prompts::ArtKind;
-    if (art.kind == ArtKind::File && art.id == "mouse_drag") return larecomp::prompts::CameraMouseArt(false);
-    if (art.kind == ArtKind::File && art.id == "mouse_wheel") return larecomp::prompts::CameraMouseArt(true);
-    if (art.kind == ArtKind::File && art.id == "camera_keys") return larecomp::prompts::CameraKeyClusterArt();
     if (art.kind == ArtKind::File && art.id.rfind("arrow_keys:", 0) == 0) {
         larecomp::prompts::Bitmap cluster = larecomp::prompts::MakeBitmap(width, height);
         std::vector<std::string> names;
@@ -1801,6 +1829,7 @@ larecomp::prompts::UiSignals UiSignalsOf(const uint8_t* b) {
         g_movie_name_copy = g_ui_movie_name;
     }
     s.movie = entry != 0 && !larecomp::prompts::IsRoadMovieName(g_ui_movie_name);
+    s.view = GarageSpinInFront(b);
     return s;
 }
 
@@ -1897,7 +1926,10 @@ void PollPrompts(uint8_t* b) {
     const GuestMenuView menu = ReadGuestMenuView(b);
     g_pause_page = larecomp::prompts::PausePageUp(menu.paused, g_ui_movie_name);
     g_menu_state.store(mcla::gpu::gbuffer::MenuStateOf(g_ui_movie_name, menu.paused, menu.photo), std::memory_order_relaxed);
-    g_screen_menu.store(larecomp::prompts::ContextForScreen(g_game_entered, ui, g_ui_movie_name) != larecomp::prompts::Context::Drive, std::memory_order_relaxed);
+    // The mouse has its own test for the car view: MenuScreenUp stays about movies, forms and boxes.
+    larecomp::prompts::UiSignals pointer_ui = ui;
+    pointer_ui.view = false;
+    g_screen_menu.store(larecomp::prompts::ContextForScreen(g_game_entered, pointer_ui, g_ui_movie_name) != larecomp::prompts::Context::Drive, std::memory_order_relaxed);
     g_screen_phone.store(g_ui_movie_name.compare(0, 8, "SIDEKICK") == 0, std::memory_order_relaxed);
     g_entered_flag.store(g_game_entered, std::memory_order_relaxed);
     if (g_glyph_tex.empty()) return;  // no dictionary yet: stays dirty
@@ -2256,6 +2288,7 @@ void PublishMapNavKeys(const larecomp::kbm::KeySnapshot& keys, bool enabled) {
     struct Lists {
         uint32_t gen = 0;
         std::vector<uint8_t> dir[4];
+        std::array<bool, 4> pans{};
     };
     static Lists lists;
     const uint32_t gen = BindingsGen();
@@ -2263,16 +2296,63 @@ void PublishMapNavKeys(const larecomp::kbm::KeySnapshot& keys, bool enabled) {
         lists.gen = gen;
         const std::string names[4] = {larecomp::settings::kb_ui_up.Get(), larecomp::settings::kb_ui_down.Get(),
                                       larecomp::settings::kb_ui_left.Get(), larecomp::settings::kb_ui_right.Get()};
+        lists.pans = MapPanKeysNow();
         for (int i = 0; i < 4; ++i) {
             lists.dir[i].clear();
             for (const KeyRef& k : ParseKeyList(names[i])) lists.dir[i].push_back(k.vk);
         }
     }
+    const bool map = enabled && MapScreenTakesInput();
+    std::array<bool, 4> letters{};
+    for (size_t i = 0; i < letters.size(); ++i)
+        letters[i] = lists.pans[i] && enabled && keys.Test(larecomp::mapmouse::kMapPanKeys[i]);
+    static larecomp::mapmouse::MapPanArm arm;
+    const std::array<bool, 4> pan = arm.Step(map, letters);
+    const larecomp::mapmouse::MapPanStick stick = larecomp::mapmouse::MapPanStickFor(pan[0], pan[1], pan[2], pan[3]);
+    g_map_pan_x.store(stick.x, std::memory_order_relaxed);
+    g_map_pan_y.store(stick.y, std::memory_order_relaxed);
+
     bool held = false;
     if (enabled)
         for (const auto& list : lists.dir)
-            for (uint8_t vk : list) held = held || keys.Test(vk);
+            for (uint8_t vk : list) {
+                bool panning_key = false;
+                for (size_t i = 0; i < lists.pans.size(); ++i)
+                    panning_key = panning_key || (map && lists.pans[i] && vk == larecomp::mapmouse::kMapPanKeys[i]);
+                held = held || (!panning_key && keys.Test(vk));
+            }
     g_map_nav_held.store(held, std::memory_order_relaxed);
+}
+
+// The keys that zoom a camera view: the wheel, and whatever stands for the triggers.
+void PublishZoomKeys(const larecomp::kbm::KeySnapshot& keys, bool enabled) {
+    static uint32_t gen = 0;
+    static std::vector<uint8_t> list;
+    if (gen != BindingsGen()) {
+        gen = BindingsGen();
+        list = {uint8_t(larecomp::kbm::kKeyWheelUp), uint8_t(larecomp::kbm::kKeyWheelDown)};
+        for (const std::string& names : {std::string(larecomp::settings::kb_ui_lt.Get()), std::string(larecomp::settings::kb_ui_rt.Get())})
+            for (const KeyRef& key : ParseKeyList(names)) list.push_back(key.vk);
+    }
+    bool held = false;
+    if (enabled)
+        for (uint8_t vk : list) held = held || keys.Test(vk);
+    MenuCam_NoteZoomKeys(held);
+}
+
+// The Look Back keys: while one is held the camera shows the game's own look back, without the angle the mouse left.
+void PublishLookBackKey(const larecomp::kbm::KeySnapshot& keys, bool enabled) {
+    static uint32_t gen = 0;
+    static std::vector<uint8_t> list;
+    if (gen != BindingsGen()) {
+        gen = BindingsGen();
+        list.clear();
+        for (const KeyRef& key : ParseKeyList(std::string(larecomp::settings::kb_drive_lookback.Get()))) list.push_back(key.vk);
+    }
+    bool held = false;
+    if (enabled)
+        for (uint8_t vk : list) held = held || keys.Test(vk);
+    g_look_back_held.store(held, std::memory_order_relaxed);
 }
 
 }  // namespace
@@ -2308,6 +2388,8 @@ void Hook_KeyboardFeed() {
     lat::OnPoll(keys);
 
     const bool keyboard = larecomp::settings::keyboard_native.Get();
+    PublishZoomKeys(keys, keyboard && !overlay);
+    PublishLookBackKey(keys, keyboard && !overlay);
     if (keyboard) FeedKeys(b, keys);
     PublishPhotoKeys(keys, keyboard && !overlay && PhotoSnapShotInFront(b));
     PublishMapNavKeys(keys, keyboard && !overlay);
@@ -2343,7 +2425,7 @@ uint32_t PhotoCameraIcon(uint8_t* b, bool photo) {
     auto paint = [&](bool orbit) {
         const larecomp::prompts::Art drag_art{larecomp::prompts::ArtKind::File, "mouse_drag"};
         const larecomp::prompts::Art wheel_art{larecomp::prompts::ArtKind::File, "mouse_wheel"};
-        const larecomp::prompts::Art pan_art{larecomp::prompts::ArtKind::File, "camera_keys"};
+        const larecomp::prompts::Art pan_art{larecomp::prompts::ArtKind::File, "arrow_keys:w,a,s,d"};
         for (const char* texture : wheel) PaintGlyph(b, texture, wheel_art);
         for (const char* texture : pan) PaintGlyph(b, texture, pan_art);
         if (orbit) for (const char* texture : drag) PaintGlyph(b, texture, drag_art);
@@ -2373,6 +2455,13 @@ void RequestCameraRig(int rig) {
 bool MenuScreenUp() { return g_screen_menu.load(std::memory_order_relaxed); }
 bool PhoneScreenUp() { return g_screen_phone.load(std::memory_order_relaxed); }
 bool MapNavigationKeyHeld() { return g_map_nav_held.load(std::memory_order_relaxed); }
+bool MapKeyPanHeld() { return g_map_pan_x.load(std::memory_order_relaxed) != 0 || g_map_pan_y.load(std::memory_order_relaxed) != 0; }
+bool LookBackHeld() {
+    if (g_look_back_held.load(std::memory_order_relaxed)) return true;
+    const uint8_t* b = GuestBase();
+    const uint32_t at = g_look_back_output.load(std::memory_order_relaxed);
+    return b && at && larecomp::mouselook::ActionDown(b[at], b[at + 2]);
+}
 bool MouseDragButtonHeld() { return g_keys.Held(0x01) || g_keys.Held(0x02); }  // LMB, RMB (kbm_input.h kMouseKeys)
 
 static larecomp::keyboard_steering::SteeringSnapshot SteeringRateSnapshot(
@@ -2497,17 +2586,26 @@ KeySteerScope::~KeySteerScope() {
         py = g_photo_pan_y.load(std::memory_order_relaxed);
         key_zoom = g_photo_key_zoom.load(std::memory_order_relaxed);
     }
+    int16_t mx = 0, my = 0;
+    if (MapScreenTakesInput()) {
+        mx = g_map_pan_x.load(std::memory_order_relaxed);
+        my = g_map_pan_y.load(std::memory_order_relaxed);
+    }
     if (!base_ || state_ == 0) return;
     const uint32_t u = user_ & 0xFF;
     if (u != 0 && u != 0xFF) return;
     if ((result_ & 0xFFFFFFFFull) != 0) return;  // no pad answered (a lost controller's "not connected", a failed call)
     uint8_t* p = base_ + state_ + 8;              // X_INPUT_STATE: be32 packet, be16 buttons, u8 LT, u8 RT, then be16 LX, LY, RX, RY
-    if (key == 0 && !drag && !zoom && !px && !py && key_zoom == 0) return;
+    if (key == 0 && !drag && !zoom && !px && !py && !mx && !my && key_zoom == 0) return;
     if (zoom > 0 || key_zoom > 0) p[-1] = 255;  // RT: zoom in
     if (zoom < 0 || key_zoom < 0) p[-2] = 255;  // LT: zoom out
     if (px || py) {
         MergeStateAxis(p, px);
         MergeStateAxis(p + 2, py);
+    }
+    if (mx || my) {  // the right stick pans the full map's view; the left one moves its cursor
+        MergeStateAxis(p + 4, mx);
+        MergeStateAxis(p + 6, my);
     }
     if (drag) {
         MergeStateAxis(p + 4, rx);
@@ -2519,30 +2617,16 @@ KeySteerScope::~KeySteerScope() {
     }
 }
 
-void SetRoadMouseLookStickY(int16_t y) {
-    if (!y) {
-        g_road_look.store(0, std::memory_order_relaxed);
-        return;
-    }
-    const int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                           std::chrono::steady_clock::now().time_since_epoch()).count();
-    const uint64_t stamp = uint64_t(ms) & ((uint64_t(1) << 48) - 1);
-    g_road_look.store((uint64_t(uint16_t(y)) << 48) | stamp, std::memory_order_relaxed);
-}
-
 void ApplyRoadMouseLookStick(uint8_t* base, uint32_t user, uint32_t state, uint64_t& result) {
-    const uint64_t v = g_road_look.load(std::memory_order_relaxed);
-    if (!v || !base || !state || (result & 0xFFFFFFFFull) != 0) return;
+    if (!base || !state) return;
     const uint32_t u = user & 0xFF;
     if (u != 0 && u != 0xFF) return;
-    const int16_t raw = int16_t(uint16_t(v >> 48));
-    const int64_t stamp = int64_t(v & ((uint64_t(1) << 48) - 1));
-    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
-                            std::chrono::steady_clock::now().time_since_epoch()).count() &
-                        int64_t((uint64_t(1) << 48) - 1);
-    const int16_t y = larecomp::mouselook::LiveRoadLookStickY(raw, stamp, now);
-    if (!y) return;
-    MergeStateAxis(base + state + 14, y);  // X_INPUT_STATE RY at +14
+    if ((result & 0xFFFFFFFFull) != 0) {
+        MenuCam_NoteZoomTrigger(false);  // no controller to read: a trigger held when it went away is not held now
+        return;
+    }
+    // This runs after everything else that writes the pad state, so these are the triggers the game reads.
+    MenuCam_NoteZoomTrigger(base[state + 6] > 30 || base[state + 7] > 30);  // X_INPUT_STATE LT at +6, RT at +7
 }
 
 }  // namespace larecomp::keyboard
@@ -2626,7 +2710,8 @@ uint32_t PhotoZoomIcon() { return 0; }
 uint32_t PhotoPanIcon() { return 0; }
 bool PhoneScreenUp() { return false; }
 bool MapNavigationKeyHeld() { return false; }
-void SetRoadMouseLookStickY(int16_t) {}
+bool MapKeyPanHeld() { return false; }
+bool LookBackHeld() { return false; }
 void ApplyRoadMouseLookStick(uint8_t*, uint32_t, uint32_t, uint64_t&) {}
 bool MouseDragButtonHeld() { return false; }
 

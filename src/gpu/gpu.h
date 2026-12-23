@@ -525,7 +525,7 @@ UpscalerAvailability GetUpscalerAvailability();
 // when an FSR is first asked for, NVIDIA's Streamline when DLSS is. The one thing that can be
 // ready ahead of the player is DLSS's warm-up (Streamline's start and NGX's first features, about
 // ten seconds of a worker thread), which begins once something says a live switch to DLSS may come:
-// the pause menu shows its UPSCALING row, or DLSS frame generation is chosen. Any thread, cheap
+// the player is at the UPSCALING or FRAME GENERATION row, or DLSS frame generation is chosen. Any thread, cheap
 // after the first call; `why` is for the log, once. Nothing happens without an RTX card on D3D12.
 void NoteUpscalerInterest(const char* why);
 bool UpscalerInterestNoted();

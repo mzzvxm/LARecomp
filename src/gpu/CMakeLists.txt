@@ -372,7 +372,7 @@ add_executable(larecomp_shadow_filter_rules_test EXCLUDE_FROM_ALL shadow_filter_
 #   cmake --build <dir> --target larecomp_shafts_anchor_test, then run src/gpu/larecomp_shafts_anchor_test.
 add_executable(larecomp_shafts_anchor_test EXCLUDE_FROM_ALL shafts_anchor_test.cpp)
 # Where the sun is in the picture (shafts_sun.h: the sky's sun constant against the light, the placement and the fades) likewise:
-#   cmake --build <dir> --target larecomp_shafts_sun_test, then run src/gpu/larecomp_shafts_sun_test.
+#   cmake --build <dir> --target larecomp_shafts_sun_test, then run src/gpu/larecomp_shafts_sun_test [<src/gpu dir>].
 add_executable(larecomp_shafts_sun_test EXCLUDE_FROM_ALL shafts_sun_test.cpp)
 # The sun shafts' strength levels (shafts_level.h: the setting's words, the multipliers, auto per class, the old values, the ray steps) likewise:
 #   cmake --build <dir> --target larecomp_shafts_level_test, then run src/gpu/larecomp_shafts_level_test.
@@ -450,6 +450,9 @@ if(WIN32)
     add_executable(larecomp_rtao_temporal_warp_test EXCLUDE_FROM_ALL rtao_temporal_warp_test.cpp)
     target_compile_definitions(larecomp_rtao_temporal_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
     target_link_libraries(larecomp_rtao_temporal_warp_test PRIVATE d3d12 dxgi)
+    add_executable(larecomp_car_shadow_map_damage_warp_test EXCLUDE_FROM_ALL car_shadow_map_damage_warp_test.cpp)
+    target_compile_definitions(larecomp_car_shadow_map_damage_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
+    target_link_libraries(larecomp_car_shadow_map_damage_warp_test PRIVATE d3d12 dxgi)
     add_executable(larecomp_car_shadow_map_warp_test EXCLUDE_FROM_ALL car_shadow_map_warp_test.cpp)
     target_compile_definitions(larecomp_car_shadow_map_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
     target_link_libraries(larecomp_car_shadow_map_warp_test PRIVATE d3d12 dxgi)
@@ -1706,7 +1709,7 @@ file(GLOB LARECOMP_GPU_THIRDPARTY_SHADER_SOURCES CONFIGURE_DEPENDS
 
 # These passes include their own generated arrays.
 set(LARECOMP_GPU_LOCAL_HOST_SHADERS
-    cabin_mask_ps car_shadow_map_vs car_shadow_matrix_ps car_shadow_view_ps
+    cabin_mask_ps car_shadow_map_damage_vs car_shadow_map_vs car_shadow_matrix_ps car_shadow_view_ps
     denoiser_bounce_guides_cs denoiser_bounce_live_guides_cs denoiser_city_sun_guides_cs denoiser_world_ao_guides_cs local_shadow_view_ps mirror_overlay_vs
     mirror_overlay_ps mirror_overlay_coverage_ps mirror_view_resolve_ps
     mirror_view_stamp_ps vehicle_fx_vs vehicle_fx_ps)
@@ -2169,6 +2172,7 @@ larecomp_gpu_host_shader(car_history_tiles_ms_shared_cs cs_6_0 SOURCE car_histor
 # The player car's sun shadow map (car_shadow_map.h): the depth-only vertex shader of the car's own draws, the 4x1 matrix texture's pass,
 # and the debug view's square.
 larecomp_gpu_host_shader(car_shadow_map_vs vs_6_0)
+larecomp_gpu_host_shader(car_shadow_map_damage_vs vs_6_0)
 larecomp_gpu_host_shader(cabin_mask_ps ps_6_0)
 larecomp_gpu_host_shader(car_shadow_matrix_ps ps_6_0)
 larecomp_gpu_host_shader(car_shadow_view_ps ps_6_0)

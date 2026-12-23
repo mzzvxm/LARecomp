@@ -501,6 +501,19 @@ size_t Count(const std::string& text, const std::string& what) {
   return n;
 }
 
+// Which vertex word a reflection draw takes (shaderpack/variants/reflect_marker.h).
+void TestReflectMarkerWord() {
+  const uint32_t marker = chain::Word(chain::FeatureBit(sp::kFeatureReflectMarker));
+  const auto has = [](uint32_t) { return true; };
+  const auto none = [](uint32_t) { return false; };
+  Check(vw::ReflectMarkerDrawWord(0, true, has) == marker, "a reflection vertex shader takes the marker's word");
+  Check(vw::ReflectMarkerDrawWord(1, true, has) == (marker | 1u), "and keeps its packed normal spec variant");
+  Check(vw::ReflectMarkerDrawWord(1, false, has) == 1u, "the switch off keeps the game's own vertex shader");
+  Check(vw::ReflectMarkerDrawWord(1, true, none) == 1u, "a pack without the variant keeps the game's own vertex shader");
+  const uint32_t other = chain::Word(chain::FeatureBit(sp::kFeatureGBufferVs));
+  Check(vw::ReflectMarkerDrawWord(other, true, has) == other, "a word that has another vertex stage is left as it is");
+}
+
 // Scene::Prepare walks the ladder by hand (three lookups of the pipeline, each asking through variant_wait::AskFor): a fourth lookup that asks the game's rule alone, or a
 // rung moved, would bring the render thread's builds back without any check above noticing.
 void SourceChecks(const std::string& gpu) {
@@ -514,13 +527,17 @@ void SourceChecks(const std::string& gpu) {
   }
   const std::string lookup = scene.substr(begin, end - begin);
   Check(scene.find("#include \"variant_wait.h\"") != std::string::npos, "scene.cpp includes variant_wait.h");
-  Check(Count(lookup, "pipelines_->Get(") == 4, "the ladder has four lookups including the road blur fallback");
-  Check(Count(lookup, "pipelines_->Get(pipeline_key, inputs, ask_for(pipeline_key), &pending)") == 4, "every lookup uses ask_for");
+  Check(Count(lookup, "pipelines_->Get(") == 5, "the ladder has five lookups including the road blur and reflection vertex fallbacks");
+  Check(Count(lookup, "pipelines_->Get(pipeline_key, inputs, ask_for(pipeline_key), &pending)") == 5, "every lookup uses ask_for");
   // A lookup that ended with no pipeline takes the rung below when it was being made OR when its build failed: the rungs' conditions go through NextStep, none looks at `pending` alone.
   Check(lookup.find("const auto falls_back = [&]() { return variant_wait::NextStep(extras_of(pipeline_key), d.pipeline != nullptr, pending) == variant_wait::Next::kFallBack; };") != std::string::npos,
         "the rungs ask variant_wait::NextStep whether the lookup that just ended falls back (being made, or a failed build)");
   Check(Count(lookup, "falls_back()") == 3 && Count(lookup, "!d.pipeline && pending") == 0, "the fallback rungs handle pending and failed pipelines");
-  Check(Count(lookup, "pipelines_->NoteVariantFailedDraw();") == 3, "a draw that fell back because the build failed is counted at every rung");
+  Check(Count(lookup, "pipelines_->NoteVariantFailedDraw();") == 4, "a draw that fell back because the build failed is counted at every rung");
+  Check(lookup.find("if (!d.pipeline && chain::HasFeature(pipeline_key.vs_variant, marker_feature)) {") != std::string::npos &&
+            lookup.find("pipeline_key.vs_variant = chain::SpecOf(pipeline_key.vs_variant);") != std::string::npos &&
+            lookup.find("if (chain::HasFeature(key.vs_variant, marker_feature)) {") != std::string::npos,
+        "a reflection vertex word without a pipeline yet draws with the game's own vertex shader, and never makes the render thread wait");
   Check(scene.find("pipeline_memo_ = d.pipeline;\n    } else if (pending) {", begin) != std::string::npos,
         "after the last rung only a build under way leaves the draw out for now (a failure of the game's own key is Skip::kPipeline)");
   Check(Count(lookup, "&deferral") == 1 && lookup.find("? &waits : &deferral;") != std::string::npos, "the game's rule is used in one place: ask_for's answer for a key with no extra");
@@ -561,6 +578,11 @@ void SourceChecks(const std::string& gpu) {
     Check(false, "the reflected glow word is selected before the pipeline lookup");
   }
   Check(lookup.find("variant_wait::WordWithoutHeadlight(pipeline_key.ps_variant,") != std::string::npos, "the headlight's fallback takes the word the header names");
+  // Without this a pack with the variant is never drawn with it, and only a picture would show it.
+  const size_t marker = scene.find("pipeline_key.vs_variant = variant_wait::ReflectMarkerDrawWord(pipeline_key.vs_variant, larecomp::settings::mcla_gpu_reflection_marker.Get(),");
+  Check(marker != std::string::npos && marker < begin, "a draw is given the reflection marker's vertex word before the pipeline lookup");
+  const std::string variants = ReadFile(gpu + "/../shaderpack/variant_pack.cpp");
+  Check(variants.find("\n  variants.push_back(MakeReflectMarkerVariant());") != std::string::npos, "the build's variants include the reflection marker");
   Check(scene.find("variant pipelines failed {} (draws that fell back {})") != std::string::npos && scene.find("ps.variant_failed, ps.variant_fallback_draws") != std::string::npos,
         "the scene interval line counts the variant builds that failed and the draws that took the game's own pipeline");
 
@@ -607,6 +629,7 @@ int main(int argc, char** argv) {
   TestTheStencilWritingLitDraw();
   TestLadders();
   TestWordWithoutHeadlight();
+  TestReflectMarkerWord();
   TestNextStep();
   SourceChecks(gpu);
   std::printf("variant_wait_test: %d checks, %d failed\n", g_checks, g_failed);

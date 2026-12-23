@@ -9,8 +9,8 @@
 //                is on the road (no menu, overlay, map or phone) and mouse look is wanted. It lets go at once on every hard reason (a controller
 //                took over, focus lost, a menu or overlay opened, the setting turned off) and waits a moment before it takes hold or lets go on
 //                a soft one (a HUD that skipped a beat), so that the pointer does not flap.
-//  LookState     the view angles the mouse has built up, and how they come back behind the car after a short idle (the game's own lookaround:
-//                LookaroundDelayTime, then LookaroundDecayRate, camera_look.h).
+//  LookState     the view angles the mouse has built up, and how they come back behind the car: they stay while the car is parked, and swing
+//                back a moment after the mouse stops while it moves. The mouse never reaches the game as a stick on the road.
 //  Steer ramp    full lock builds up while a steering key is held and returns to centre when it is let go. Rise time can also be set to zero.
 //
 // ---------------------------------------------------------------------------------------------------------------------------------------
@@ -177,14 +177,11 @@ struct LookParams {
   float sens = float(kLookRadiansPerCount);  // radians per raw count
   bool invert_x = false;
   bool invert_y = false;
-  float return_delay = 0.35f;  // seconds without motion before the view starts easing back (the game's LookaroundDelayTime)
-  float return_rate = 4.0f;    // 1 / seconds: the fraction of the remaining angle that comes back per second (LookaroundDecayRate)
-  // On the driving boom the game's own lookaround returns the view (same lerp and limit as the pad), so StepLook holds the
-  // target after the idle delay and the camera hook stops writing and lets the producer swing it back.
-  bool game_returns = false;
-  // The old finished-matrix look's limits. The driving boom path replaces these with the pad's
-  // pan limits only while that path is active; cinematics, replays and the boom-off fallback keep
-  // these defaults and the cam_freelook_yaw_limit / cam_freelook_pitch_limit cvars.
+  float return_delay = 1.5f;  // seconds the car moves with the mouse still before the view swings back
+  float return_rate = 4.0f;   // the swing's speed: 4 is the calm one, higher is faster, 0 never returns
+  bool parked = false;        // the car stands: the view stays where it was left
+  bool keep = false;          // not engaged (a menu, the map, lost focus), yet a parked view stays; not for a controller or a cutscene
+  // How far the view may turn; cam_freelook_yaw_limit / cam_freelook_pitch_limit only ever tighten these.
   float yaw_limit_left = float(kPiD);
   float yaw_limit_right = float(kPiD);
   float pitch_limit_up = 0.70f;
@@ -209,7 +206,7 @@ inline PadLookLimits ResolvePadLookLimits(bool has_pans, float pan_left, float p
   return out;
 }
 
-inline void ApplyPadLookLimits(LookParams& p, const PadLookLimits& l) {
+inline void ApplyLookLimits(LookParams& p, const PadLookLimits& l) {
   p.yaw_limit_left = l.yaw_limit_left; p.yaw_limit_right = l.yaw_limit_right;
   p.pitch_limit_up = l.pitch_limit_up; p.pitch_limit_down = l.pitch_limit_down;
 }
@@ -240,38 +237,83 @@ inline PadLookTune ResolveNewestPadTune(const PadTuneFields* tunes, int count) {
   }
   return {};
 }
-// The camera's own pad limits: orbiting rigs 2-4 pan with LookaroundPanLeft/Right; rig 1 (cockpit) turns in place within
-// LookaroundLimitLeft/Right; rig 0 (bumper) caps its head turn at 45 degrees.
+// The mouse's limits for a camera view. The chase cameras (rigs 2 to 4) turn all the way round; bumper (0) and cockpit (1) turn like a
+// head, sideways as far as the controller does (the bumper 45 degrees each way).
 constexpr float kBumperYawLimit = 0.785398163f;
-inline PadLookLimits PadLookLimitsForRig(const PadLookTune& tune, int32_t rig) {
-  if (rig == 0) {
-    PadLookLimits out = tune.inplace_limits;
-    out.yaw_limit_left = out.yaw_limit_right = kBumperYawLimit;
-    return out;
+constexpr float kChasePitchLimit = 0.70f;
+constexpr float kMountedPitchLimit = 0.40f;
+constexpr float kCockpitUpLimit = 0.20f;  // higher than this the cockpit shows little but the roof lining
+inline PadLookLimits MouseLookLimitsForRig(const PadLookTune& tune, int32_t rig) {
+  PadLookLimits out;
+  if (rig == 0 || rig == 1) {
+    out = tune.inplace_limits;
+    if (rig == 0) out.yaw_limit_left = out.yaw_limit_right = kBumperYawLimit;
+    out.pitch_limit_up = out.pitch_limit_down = kMountedPitchLimit;
+    if (rig == 1) out.pitch_limit_up = kCockpitUpLimit;
+  } else {
+    out.yaw_limit_left = out.yaw_limit_right = float(kPiD);
+    out.pitch_limit_up = out.pitch_limit_down = kChasePitchLimit;
   }
-  return rig == 1 ? tune.inplace_limits : tune.limits;
+  return out;
 }
-inline float PadLookYaw(float yaw, const PadLookLimits& l) {
-  return std::clamp(yaw, -l.yaw_limit_right, l.yaw_limit_left);
-}
-// The right stick's Y the game sees for mouse pitch: full deflection at the pad's own pitch limit and the same sign as
-// the pad (mouse up is negative pitch and positive stick Y, which raises the pad camera). The game's lookaround then
-// applies its own limits, boom-distance lift, speed scaling and return.
-inline int16_t PadLookStickY(float pitch, const PadLookLimits& l, float full = 32767.0f) {
-  const float limit = pitch < 0.0f ? l.pitch_limit_up : l.pitch_limit_down;
-  if (!(limit > 0.0f)) return 0;
-  const float n = std::clamp(-pitch / limit, -1.0f, 1.0f);
-  return static_cast<int16_t>(std::lround(n * full));
-}
-// The inverse of the game's lookaround lift (cs+460, full stick 0.75 m): the mouse pitch a producer-returned lift stands for.
-inline float PadLookPitchFromLift(float lift, const PadLookLimits& l, float lift_range = 0.75f) {
-  if (!(lift_range > 0.0f)) return 0.0f;
-  return lift >= 0.0f ? -lift / lift_range * l.pitch_limit_up : -lift / lift_range * l.pitch_limit_down;
-}
+
+// Whether one of the game's button actions is down, from the two bytes of its output the game itself compares (sub_822A4BB8).
+inline bool ActionDown(uint8_t value, uint8_t rest) { return uint8_t(value ^ rest) > 127; }
+
+// Whether the car stands, from its position: below 4 km/h it does, above 6 km/h it does not. The speed is measured over at least a tenth
+// of a second, so it does not depend on the frame rate.
+constexpr float kParkBelow = 4.0f / 3.6f;
+constexpr float kMoveAbove = 6.0f / 3.6f;
+struct CarMotion {
+  bool have = false;
+  bool parked = true;
+  // A car that is somewhere else at once was put there (a race start, a respawn, another car): the view goes straight.
+  static constexpr float kJumpSpeed = 150.0f;  // m/s
+  static constexpr float kJumpAfterGap = 10.0f;  // m moved, beyond what the last speed explains, while nothing was sampled
+  float speed = 0.0f;  // the last one measured, m/s
+  double t = 0.0;
+  float x = 0.0f, y = 0.0f, z = 0.0f;
+  uint32_t from = 0;  // the camera the samples come from
+  double seen = 0.0;
+  // True when the car has jumped. `camera` names who reports: each camera view has its own idea of the car's frame (half a metre apart),
+  // so one is followed, and another only once that one has been silent for a quarter of a second.
+  bool Sample(double now, uint32_t camera, float px, float py, float pz) {
+    if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pz)) return false;
+    if (have && camera != from && now - seen < 0.25 && now >= seen) return false;
+    const bool other = camera != from;
+    from = camera;
+    seen = now;
+    if (!have || other || now < t || now - t > 0.5) {
+      const float gx = px - x, gy = py - y, gz = pz - z;
+      // A car still driving has gone on in the meantime: allow for that, with some to spare.
+      const float may = kJumpAfterGap + 1.5f * speed * float(std::max(0.0, now - t));
+      const bool jumped = have && std::sqrt(gx * gx + gy * gy + gz * gz) > may;
+      have = true;
+      if (jumped) parked = true, speed = 0.0f;
+      t = now; x = px; y = py; z = pz;
+      return jumped;
+    }
+    if (now - t < 0.1) return false;
+    const float dx = px - x, dy = py - y, dz = pz - z;
+    speed = float(std::sqrt(dx * dx + dy * dy + dz * dz) / (now - t));
+    const bool jumped = speed > kJumpSpeed;
+    if (speed < kParkBelow || jumped) parked = true;
+    else if (speed > kMoveAbove) parked = false;
+    if (jumped) speed = 0.0f;
+    t = now; x = px; y = py; z = pz;
+    return jumped;
+  }
+};
+
 struct LookState {
   float yaw = 0.0f;
   float pitch = 0.0f;
-  float idle = 0.0f;  // seconds since the mouse last moved
+  float idle = 0.0f;  // seconds the car has moved with the mouse still
+  // The swing back: a path fixed when it starts, so it is the same at any frame rate.
+  bool swinging = false;
+  float swing_t = 0.0f, swing_time = 0.0f;  // where on the path, and its whole length, in seconds
+  float swing_run = 1.0f;                   // 1 while the car moves; runs down to 0 when it stops, so the swing brakes
+  float from_yaw = 0.0f, from_pitch = 0.0f;
 };
 
 // A yaw limit this close to pi means no limit at all: the view spins freely instead of stopping behind the car.
@@ -286,33 +328,68 @@ constexpr float kMoveCounts = 0.5f;
 inline float LookCountsX(float mouse_dx) { return -mouse_dx; }
 inline float LookCountsY(float mouse_dy) { return mouse_dy; }
 
+// The swing back behind the car. A swing from angle A takes 0.65 + 0.35 A seconds at the calm speed (45 degrees 0.9 s, from the front 1.75 s),
+// never turning faster than kSwingMaxSpeed there. It starts and ends at rest.
+constexpr float kSwingBaseSeconds = 0.65f;
+constexpr float kSwingSecondsPerRadian = 0.35f;
+constexpr float kSwingMaxSpeed = 2.8f;   // radians per second at the calm speed
+constexpr float kSwingCalmRate = 4.0f;   // RECENTER SPEED's default step
+constexpr float kSwingBrakeSeconds = 0.4f;  // how long a swing takes to stop when the car stops
+inline float SwingSeconds(float angle, float rate) {
+  const float a = std::fabs(angle);
+  const float calm = std::max(kSwingBaseSeconds + kSwingSecondsPerRadian * a, 1.5f * a / kSwingMaxSpeed);
+  return calm / std::sqrt(std::max(rate, 0.01f) / kSwingCalmRate);
+}
+
 // One camera tick. `engaged` = relative mode is on and the mouse is steering. dx / dy are the raw counts since the last tick, dt the seconds.
 inline void StepLook(LookState& s, bool engaged, float dx, float dy, float dt, const LookParams& p) {
-  const float ease = 1.0f - std::exp(-p.return_rate * dt);  // frame-rate independent
-  if (!engaged) {
-    // Whatever took the mouse away (an overlay, lost focus, a controller, the setting) should not leave the view parked to one side.
-    s.yaw -= s.yaw * ease;
-    s.pitch -= s.pitch * ease;
-    s.idle = 0.0f;
-    return;
-  }
   if (p.invert_x) dx = -dx;
   if (p.invert_y) dy = -dy;
-  const bool moving = (std::fabs(dx) + std::fabs(dy)) >= kMoveCounts;
+  const bool moving = engaged && (std::fabs(dx) + std::fabs(dy)) >= kMoveCounts;
+  if (s.yaw == 0.0f && s.pitch == 0.0f) s.swinging = false;  // the view was put straight from outside
   if (moving) {
     s.idle = 0.0f;
+    s.swinging = false;
     // Displacement, not a rate: the counts are already per tick, scaling them by dt would make one movement mean different amounts at different frame rates.
     s.yaw += float(RadiansFor(dx, p.sens));
     s.pitch += float(RadiansFor(dy, p.sens));
   } else {
-    s.idle += dt;
-    if (s.idle >= p.return_delay && !p.game_returns) {
-      s.yaw -= s.yaw * ease;
-      s.pitch -= s.pitch * ease;
-      // Below a twentieth of a degree there is nothing left to see, and an exponential never quite arrives on its own.
-      if (std::fabs(s.yaw) < 0.001f) s.yaw = 0.0f;
-      if (std::fabs(s.pitch) < 0.001f) s.pitch = 0.0f;
+    // Whatever takes the view from the mouse (a controller, the setting, a cutscene, or a menu while driving) starts the swing at once; the
+    // mouse itself waits for the car to move and then for the delay. While parked, a menu, the map or lost focus change nothing.
+    const bool stands = p.parked && (engaged || p.keep);
+    const bool start_now = !engaged && !stands;
+    float before = s.idle;
+    if (!engaged) s.idle = 0.0f;
+    else if (!stands) s.idle += dt;
+    if (!s.swinging && (s.yaw != 0.0f || s.pitch != 0.0f) && p.return_rate > 0.0f && !stands && (start_now || s.idle >= p.return_delay)) {
+      s.swinging = true;
+      s.swing_t = 0.0f;
+      s.swing_run = 1.0f;
+      s.from_yaw = s.yaw;
+      s.from_pitch = s.pitch;
+      s.swing_time = SwingSeconds(std::max(std::fabs(s.yaw), std::fabs(s.pitch)), p.return_rate);
+      // Only the part of this tick past the delay has run.
+      before = start_now ? 0.0f : std::max(0.0f, s.idle - std::max(before, p.return_delay));
+      dt = start_now ? dt : before;
     }
+    if (s.swinging) {
+      // The swing's own clock: `run` moves linearly to 0 or 1, and the clock advances by the area under it.
+      const float target = stands ? 0.0f : 1.0f;
+      const float to_target = std::fabs(target - s.swing_run) * kSwingBrakeSeconds;
+      const float ramp = std::min(dt, to_target);
+      const float end = s.swing_run + (target > s.swing_run ? ramp : -ramp) / kSwingBrakeSeconds;
+      s.swing_t += 0.5f * (s.swing_run + end) * ramp + target * (dt - ramp);
+      s.swing_run = ramp < dt ? target : end;
+      const float u = s.swing_time > 0.0f ? std::min(s.swing_t / s.swing_time, 1.0f) : 1.0f;
+      const float left = 1.0f - u * u * (3.0f - 2.0f * u);
+      s.yaw = s.from_yaw * left;
+      s.pitch = s.from_pitch * left;
+      if (u >= 1.0f || (stands && s.swing_run <= 0.0f)) {
+        s.swinging = false;
+        s.idle = 0.0f;
+      }
+    }
+    if (stands && !s.swinging) s.idle = 0.0f;
   }
   if (p.yaw_limit_left >= kYawAllRound && p.yaw_limit_right >= kYawAllRound) {
     // All the way round: keep turning, past the back and on; the angle stays in [-pi, pi] so the return eases back the short way.
@@ -321,153 +398,6 @@ inline void StepLook(LookState& s, bool engaged, float dx, float dy, float dt, c
     s.yaw = std::clamp(s.yaw, -p.yaw_limit_right, p.yaw_limit_left);
   }
   s.pitch = std::clamp(s.pitch, -p.pitch_limit_up, p.pitch_limit_down);
-}
-
-inline bool LookReturnsThroughGame(const LookState& s, const LookParams& p) {
-  return p.game_returns && s.idle >= p.return_delay;
-}
-
-// The boom draw: whether the producer owns the return, and what right-stick Y (if any) to merge into the pad state.
-struct BoomLookWrite {
-  bool released = false;
-  int16_t stick_y = 0;
-};
-inline BoomLookWrite DecideBoomLookWrite(bool active, bool boom_path, const LookState& s, const LookParams& p,
-                                          float pitch, const PadLookLimits& limits) {
-  BoomLookWrite out;
-  out.released = active && boom_path && LookReturnsThroughGame(s, p);
-  if (active && boom_path && !out.released) out.stick_y = PadLookStickY(pitch, limits);
-  return out;
-}
-
-// A stale right-stick Y is dangerous: the camera may have stopped ticking while a menu or map is up, and the pad poll would keep
-// injecting the last look. TickCameraLook clears it when the gate/map/boom/active conditions fail; the keyboard layer also
-// refuses a value stamped older than this.
-constexpr int64_t kRoadLookStickMaxAgeMs = 100;
-inline bool RoadLookStickAllowed(bool engaged, bool map_wants_pointer, bool boom_recent, bool look_active) {
-  return engaged && !map_wants_pointer && boom_recent && look_active;
-}
-inline int16_t LiveRoadLookStickY(int16_t y, int64_t stamp_ms, int64_t now_ms) {
-  if (!y || stamp_ms <= 0 || now_ms < stamp_ms || now_ms - stamp_ms > kRoadLookStickMaxAgeMs) return 0;
-  return y;
-}
-
-// One camBoomCS's lookaround fields, as seen on successive hook calls. Only the boom whose fields the game producer moves is
-// ours to write/read; a second boom can stay frozen at our pre-lerp write unless it is zeroed explicitly.
-struct BoomLookTrack {
-  bool have = false;
-  float last_yaw = 0.0f;
-  float last_lift = 0.0f;
-  float wrote_yaw = 0.0f;  // raw cs+452 value we wrote (before the producer's lerp)
-};
-inline bool BoomLookObserve(BoomLookTrack& t, float yaw, float lift) {
-  const bool moved = t.have && std::isfinite(yaw) && std::isfinite(lift) &&
-                     (std::fabs(yaw - t.last_yaw) > 1e-4f || std::fabs(lift - t.last_lift) > 1e-4f);
-  if (std::isfinite(yaw)) t.last_yaw = yaw;
-  if (std::isfinite(lift)) t.last_lift = lift;
-  t.have = true;
-  return moved;
-}
-inline bool BoomLookHoldsWrite(const BoomLookTrack& t, float yaw) {
-  return t.wrote_yaw != 0.0f && std::isfinite(yaw) &&
-         std::fabs(yaw - t.wrote_yaw) <= 1e-4f * std::max(1.0f, std::fabs(t.wrote_yaw));
-}
-inline void BoomLookNoteWrite(BoomLookTrack& t, float raw_yaw) {
-  t.wrote_yaw = raw_yaw;
-  t.last_yaw = raw_yaw;
-}
-inline void BoomLookNoteCleared(BoomLookTrack& t) {
-  t.wrote_yaw = 0.0f;
-  t.last_yaw = 0.0f;
-}
-
-constexpr int kBoomLookSlots = 8;
-struct BoomLookEntry {
-  uint32_t id = 0;
-  BoomLookTrack track;
-  int64_t last_seen = 0;
-  int64_t last_moved = 0;
-};
-
-// The camBoomCS objects in play. The boom whose lookaround fields moved most recently is live; a camera-view change moves a
-// new boom, which hands the live role over. The table keeps the eight most recently seen booms and evicts the least recently
-// seen non-live one when a new address arrives.
-struct BoomLookTable {
-  BoomLookEntry entries[kBoomLookSlots] = {};
-  uint32_t live_id = 0;
-
-  BoomLookEntry* Find(uint32_t id) {
-    if (!id) return nullptr;
-    for (auto& e : entries) if (e.id == id) return &e;
-    return nullptr;
-  }
-  const BoomLookEntry* Find(uint32_t id) const {
-    if (!id) return nullptr;
-    for (const auto& e : entries) if (e.id == id) return &e;
-    return nullptr;
-  }
-
-  BoomLookEntry* FindOrInsert(uint32_t id, int64_t now, uint32_t* evicted_id = nullptr,
-                              BoomLookTrack* evicted = nullptr) {
-    if (!id) return nullptr;
-    if (auto* e = Find(id)) {
-      e->last_seen = now;
-      return e;
-    }
-    BoomLookEntry* pick = nullptr;
-    for (auto& e : entries) if (!e.id) { pick = &e; break; }
-    if (!pick) {
-      for (auto& e : entries) {
-        if (e.id == live_id) continue;
-        if (!pick || e.last_seen < pick->last_seen) pick = &e;
-      }
-      if (!pick) for (auto& e : entries) if (!pick || e.last_seen < pick->last_seen) pick = &e;
-    }
-    if (!pick) return nullptr;
-    if (pick->id) {
-      if (evicted_id) *evicted_id = pick->id;
-      if (evicted) *evicted = pick->track;
-      if (pick->id == live_id) live_id = 0;
-    }
-    *pick = BoomLookEntry{};
-    pick->id = id;
-    pick->last_seen = now;
-    return pick;
-  }
-
-  bool Observe(uint32_t id, float yaw, float lift, int64_t now, uint32_t* evicted_id = nullptr,
-               BoomLookTrack* evicted = nullptr) {
-    BoomLookEntry* e = FindOrInsert(id, now, evicted_id, evicted);
-    if (!e) return false;
-    const bool moved = BoomLookObserve(e->track, yaw, lift);
-    if (moved) {
-      e->last_moved = now;
-      live_id = id;
-    }
-    return moved;
-  }
-
-  void ResetLive() { live_id = 0; }
-  // A live boom that stops being hooked (car change, respawn at a new address) must not block the next one.
-  bool ExpireLive(int64_t now, int64_t max_age_ns = 250'000'000) {
-    if (!live_id) return false;
-    const BoomLookEntry* e = Find(live_id);
-    if (e && now - e->last_seen <= max_age_ns) return false;
-    live_id = 0;
-    return true;
-  }
-  bool IsLive(uint32_t id) const { return live_id != 0 && live_id == id; }
-  bool ShouldDrive(uint32_t id) const { return live_id == 0 || live_id == id; }
-  int Size() const {
-    int n = 0;
-    for (const auto& e : entries) if (e.id) ++n;
-    return n;
-  }
-};
-
-enum class BoomLookReleaseAction { Leave, Zero };
-inline BoomLookReleaseAction DecideBoomLookRelease(bool live, bool holds_write) {
-  return (!live && holds_write) ? BoomLookReleaseAction::Zero : BoomLookReleaseAction::Leave;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------
@@ -533,6 +463,69 @@ inline void StepDrag(DragStick& s, bool held, float dx, float dy, float dt, cons
   s.y += (s.ty - s.y) * a;
   if (std::fabs(s.x) < 0.02f) s.x = 0.0f;
   if (std::fabs(s.y) < 0.02f) s.y = 0.0f;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// The drag where the view turns by as far as the mouse moved (photo mode, the garage's car view)
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// Those cameras' angles are written directly, `sens` radians a count, so the stick above is not used for them: it turns speed into a
+// deflection, jumps at the slightest motion and has a top speed. A mouse's events do not arrive evenly against the frames (125 Hz against 144),
+// so a frame applies a share of what has arrived and the rest follows within a few hundredths of a second. Nothing is added or lost.
+struct DragTurn {
+  float x = 0.0f;  // counts that have arrived and are not applied yet
+  float y = 0.0f;
+};
+constexpr float kDragTurnSmoothS = 0.02f;
+
+inline void StepDragTurn(DragTurn& s, float dx, float dy, float dt, float& out_x, float& out_y) {
+  s.x += dx;
+  s.y += dy;
+  const float a = dt > 0.0f ? 1.0f - std::exp(-std::min(dt, 0.1f) / kDragTurnSmoothS) : 0.0f;
+  out_x = s.x * a;
+  out_y = s.y * a;
+  if (std::fabs(s.x - out_x) < 0.5f) out_x = s.x;  // under half a count left: all of it, so the view comes to rest
+  if (std::fabs(s.y - out_y) < 0.5f) out_y = s.y;
+  s.x -= out_x;
+  s.y -= out_y;
+}
+
+// Photo mode's camera reads each stick axis as a number, takes the dead zone off, (|v| - zone) / (1 - zone), and turns by that times its own
+// rate times the frame's time, then applies its limits. This is the number to hand it so that it turns by `turn` radians in this frame. It is
+// not held to 1, so there is no top speed. 0 for no turn, or when there is no rate or time to turn with.
+constexpr float kPhotoStickDeadZone = 0.3f;
+inline float PhotoStickValue(float turn, float rate, float dt, float zone = kPhotoStickDeadZone) {
+  if (turn == 0.0f || !(rate > 0.0f) || !(dt > 0.0f)) return 0.0f;
+  const float v = zone + (1.0f - zone) * std::fabs(turn) / (rate * dt);
+  return turn > 0.0f ? v : -v;
+}
+
+// What the camera touches it finds only after a step, where the step ends, and it takes back a step that ends inside something. A step far
+// bigger than a stick's ends beyond what it should have touched (a quick drag down came to rest under the ground), so a frame's turn is taken in
+// steps no bigger than the stick's own at 60 frames a second, all within that frame. Nothing is left over for later frames.
+constexpr float kPhotoStepYaw = 2.0f / 60.0f;     // radians
+constexpr float kPhotoStepPitch = 1.25f / 60.0f;  // radians
+constexpr int kPhotoMaxSteps = 128;               // more than the whole range up and down; a turn beyond it in one frame is cut there
+struct PhotoSteps {
+  int count = 1;
+  float yaw = 0.0f;  // radians in each step
+  float pitch = 0.0f;
+};
+inline PhotoSteps SplitPhotoTurn(float yaw, float pitch) {
+  const float need = std::max(std::fabs(yaw) / kPhotoStepYaw, std::fabs(pitch) / kPhotoStepPitch);
+  PhotoSteps s;
+  if (need > 1.0f) s.count = need < float(kPhotoMaxSteps) ? int(std::ceil(need)) : kPhotoMaxSteps;
+  const float share = need > float(kPhotoMaxSteps) ? float(kPhotoMaxSteps) / need : 1.0f;
+  s.yaw = yaw * share / float(s.count);
+  s.pitch = pitch * share / float(s.count);
+  return s;
+}
+
+// How much slower a zoomed picture turns: in the proportion the picture is magnified. Fields of view in degrees; `unzoomed` is the camera's
+// own before any zoom. 1 when either is not a field of view.
+inline float DragZoomScale(float fov, float unzoomed) {
+  if (!(fov > 1.0f && fov < 170.0f && unzoomed > 1.0f && unzoomed < 170.0f)) return 1.0f;
+  constexpr float kHalfDegree = 3.14159265f / 360.0f;
+  return std::tan(fov * kHalfDegree) / std::tan(unzoomed * kHalfDegree);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------

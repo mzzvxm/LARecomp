@@ -32,6 +32,7 @@
 #include "../online_preflight.h"
 #include "../online_version.h"
 #include "../relay_info.h"
+#include "../server_alias.h"
 #include "../system_link.h"
 #include "browser_client.h"
 #include "browser_join.h"
@@ -571,6 +572,8 @@ private:
             a.erase(std::remove_if(a.begin(), a.end(), [](char c) { return std::isspace(static_cast<unsigned char>(c)); }),
                     a.end());
             if (a.find(':') == std::string::npos) a += ":31000";
+            a = larecomp::server_alias::ShownAddress(a);
+            for (std::string& f : favs) f = larecomp::server_alias::ShownAddress(f);
             if (std::find(favs.begin(), favs.end(), a) == favs.end()) favs.push_back(a);
             SaveString("server_browser_servers", JoinList(favs));
             add_[0] = 0;
@@ -648,6 +651,8 @@ private:
 
     void DrawSavedToggle(const br::ServerView& s) {
         auto favs = SplitList(larecomp::cvar::GetFlagByName("server_browser_servers"));
+        // A saved entry may spell the official server either way.
+        for (std::string& f : favs) f = larecomp::server_alias::ShownAddress(f);
         const bool fav = std::find(favs.begin(), favs.end(), s.address) != favs.end();
         if (ImGui::Button(fav ? "Remove from my servers" : "Save to my servers")) {
             if (fav)

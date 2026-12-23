@@ -342,7 +342,7 @@ help = "Raise or lower the chase camera."
 help = "Raise or lower the point the chase camera looks at."
 
 [rows.PM_RxCockpitHeight]
-help = "Raise or lower the view from the driver seat."
+help = "Raise the view from the driver seat."
 
 [rows.PM_RxCockpitForward]
 help = "Move the view from the driver seat forward or back."
@@ -629,10 +629,10 @@ help = "Mirror the horizontal axis."
 help = "Mirror the vertical axis."
 
 [rows.PM_RxFlDelay]
-help = "Seconds the mouse has to sit still before the view starts easing back behind the car."
+help = "How long the view waits after your last turn before it swings back behind the car. INSTANT starts right away."
 
 [rows.PM_RxFlRate]
-help = "How quickly the view eases back once the delay is up, as a fraction of the remaining angle per second."
+help = "How fast the view swings back behind the car once the delay is up. Higher is faster."
 
 [rows.PM_RxGpuCarAoRt]
 help = "Adds traced creases and short sun shadows around cars."

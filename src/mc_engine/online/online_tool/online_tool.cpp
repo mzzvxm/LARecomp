@@ -22,6 +22,7 @@
 #include "../tournament_schedule.h"
 #include "identity_commands.h"
 #include "json_writer.h"
+#include "../server_alias.h"
 
 namespace larecomp::online_tool {
 namespace {
@@ -525,7 +526,7 @@ std::string RenderServers(const ServersReport& r, bool pretty) {
 ServersReport GatherServers(const Args& a) {
     const auto started = std::chrono::steady_clock::now();
     ServersReport rep;
-    rep.master_address = browser::TrimAddress(a.master);  // blank = no list: the document says null, as for no --master
+    rep.master_address = larecomp::server_alias::ShownAddress(browser::TrimAddress(a.master));  // blank = no list: the document says null, as for no --master
 
     const bool want_icons = !a.icons_dir.empty();
     fs::path dir;

@@ -5,6 +5,8 @@
 //   cmake --build <build dir> --target larecomp_volumetrics_rules_test     (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_volumetrics_rules_test [<src/gpu dir>]
 
+#include <iterator>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -14,6 +16,7 @@
 #include <sstream>
 #include <string>
 
+#include "ao_light_rules.h"
 #include "volumetrics_camera.h"
 #include "volumetrics_headlights.h"
 #include "volumetrics_rules.h"
@@ -962,6 +965,38 @@ void CheckShaders(const std::string& folder) {
   }
 }
 
+// The frame's sun from a high camera: the cars' draws outnumber the world's and their c16 is no sun (ao_light_rules.h).
+void CheckFrameSun(const std::string& gpu_dir) {
+  namespace al = mcla::gpu::ao_light;
+  using Raw = std::array<uint32_t, 7>;
+  const Raw world{1, 2, 3, 4, 5, 6, 7}, car{8, 9, 10, 4, 5, 6, 7};
+  const float sun[3] = {0.0f, -1.0f, 0.0f}, none[3] = {0.1f, 0.0f, 0.0f};
+  al::Votes<Raw> high, cars;
+  for (int i = 0; i < 9; ++i) high.Note(world, 0, sun);
+  for (int i = 0; i < 40; ++i) high.Note(car, 2, none);
+  for (int i = 0; i < 40; ++i) cars.Note(car, 0, none);
+  Raw pick{};
+  uint32_t draws = 0;
+  al::Held<Raw> held;
+  Check(al::Pick(high, held, al::SceneOf(0, false), false, &pick, &draws) && pick == world, "cars outnumbering the world do not take the sun");
+  Check(al::Pick(high, held, al::SceneOf(0, false), true, &pick, &draws) && pick == car, "the garage votes over all draws");
+  held.Keep(high, al::SceneOf(0, false), false);
+  Check(al::Pick(cars, held, al::SceneOf(0, false), false, &pick, &draws) && pick == world, "a frame of cars alone keeps the last sun");
+  Check(al::Pick(cars, held, al::SceneOf(1, false), false, &pick, &draws) && pick == car, "not across a jump of the hour");
+  Check(al::Pick(cars, held, al::SceneOf(0, true), false, &pick, &draws) && pick == car, "nor into the pause view");
+
+  if (gpu_dir.empty()) return;
+  std::ifstream file(gpu_dir + "/volumetrics.cpp", std::ios::binary);
+  const std::string cpp((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  const auto has = [&](const char* text) { return cpp.find(text) != std::string::npos; };
+  Check(has("light_votes_.Note(now, stencil_ids, c16);"), "volumetrics.cpp counts each draw with its stencil IDs and c16");
+  Check(has("ao_light::Pick(light_votes_, light_held_, LightScene(), GarageLit()"), "volumetrics.cpp picks the sun by the rule");
+  const size_t keep = cpp.find("light_held_.Keep(light_votes_, LightScene(), GarageLit());");
+  const size_t clear = cpp.find("light_votes_.Clear();");
+  const size_t forget = cpp.find("pause_view_ = false;", keep);
+  Check(keep != std::string::npos && clear > keep && forget != std::string::npos, "volumetrics.cpp holds the world's sun before the frame's flags are forgotten");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -978,6 +1013,7 @@ int main(int argc, char** argv) {
   CheckRainScatter();
   CheckConstants();
   CheckAdaptors();
+  CheckFrameSun(argc > 1 ? argv[1] : "");
   if (argc > 1) {
     CheckShaders(argv[1]);
   }

@@ -968,7 +968,17 @@ void YawRules() {
 
 }  // namespace
 
+// The wheels' bones move them 1.6 m from the origin; the body's bone only turns.
+void CheckParts() {
+  Check(!PartDrawnElsewhere(true, 0.0, 0.0, 0.0), "the body's bone does not move it: the body casts");
+  Check(PartDrawnElsewhere(true, -1.51, 0.33, 0.70) && PartDrawnElsewhere(true, 1.50, 0.38, -0.76), "a wheel's bone moves it: left out");
+  Check(!PartDrawnElsewhere(true, 0.0, 0.2, 0.0), "a small offset stays");
+  Check(!PartDrawnElsewhere(false, 1.5, 0.3, 0.7), "a draw with no bone is where its vertices are");
+  Check(PartDrawnElsewhere(true, std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0), "a bone that is no number places nothing");
+}
+
 int main() {
+  CheckParts();
   SettingAndClasses();
   Phases();
   Reach();

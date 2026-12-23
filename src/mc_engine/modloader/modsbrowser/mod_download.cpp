@@ -42,6 +42,8 @@ constexpr SocketHandle kNoSocket = -1;
 static void CloseSocket(SocketHandle s) { close(s); }
 #endif
 
+#include "../../online/server_alias_lookup.h"
+
 #include "mod_download_publish_rules.h"
 
 namespace fs = std::filesystem;
@@ -141,7 +143,7 @@ bool HttpGet(const std::string& host, uint16_t port, const std::string& path,
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
     addrinfo* res = nullptr;
-    if (getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &res) != 0 || !res) {
+    if (getaddrinfo(larecomp::server_alias::ConnectHost(host).c_str(), std::to_string(port).c_str(), &hints, &res) != 0 || !res) {
         *error = "cannot resolve " + host;
         return false;
     }

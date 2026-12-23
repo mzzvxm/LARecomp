@@ -153,6 +153,8 @@ class LocalLights {
   void Initialize(Device& device, FrameRing& frames, BindlessHeap& heap, HostPasses& passes, EdramTargets& edram, PassTiming& pass_timing);
   // GPU idle and the FrameRing drained, before HostPasses and the BindlessHeap shut down.
   void Shutdown();
+  // At the renderer's start: the pass's pipeline for the sample counts the start draws at, and for the one sample of an upscaler, made on the builder's thread while the game loads.
+  void Prewarm(const std::vector<uint32_t>& sample_counts, plume::RenderFormat format);
 
   // The owners of what it reads (not owned; null: that part is missing and the pass does not run).
   void SetGBuffer(GBuffer* gbuffer) { gbuffer_ = gbuffer; }
@@ -208,6 +210,8 @@ class LocalLights {
   bool EnsureResources();
   bool EnsureSlot(uint32_t frame_slot);
   plume::RenderPipeline* PipelineFor(plume::RenderFormat format, uint32_t samples);
+  // Called on the builder's thread or on the render thread: the layout and the shaders live until Shutdown has stopped the builder.
+  std::unique_ptr<plume::RenderPipeline> MakePipeline(plume::RenderFormat format, uint32_t samples);
   void Count(Skip why) { ++counts_[size_t(why)]; }
   void LogInterval(bool say);
 
