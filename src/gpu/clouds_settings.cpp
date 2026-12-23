@@ -103,19 +103,19 @@ class CloudSettingsOwner final : public rex::SettingOwner {
               "Physically Based Sky: tints MCLA's sky gradient with Hillaire 2020 Rayleigh, aerosol (Mie) and ozone scattering calibrated to MCLA's timecycle. Live.");
   REX_SETTING(rex::f64, mcla_gpu_pbr_sky_strength, 0.65,
               "PBR Sky blend strength between stock gradient (0.0) and physical sky (1.0). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_exposure, 0.72,
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_exposure, 0.80,
               "PBR Sky HDR brightness / dimming multiplier (0.1 to 2.0; lower values tame MCLA's bright HDR sky). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_blue_depth, 0.45,
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_blue_depth, 0.95,
               "PBR Sky cyan-to-deep-blue hue shift (0.0 = stock cyan-blue, 1.0 = deep cobalt/sapphire blue; leaves warm sunsets intact). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_palette, 0.20,
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_palette, 0.50,
               "PBR Sky timecycle colour match (1.0 = exact MCLA zenith/horizon tint, 0.0 = pure physical colours at MCLA brightness). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_turbidity, 1.00,
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_turbidity, 10.00,
               "PBR Sky aerosol/haze density (0.0 to 10.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_pbr_sky_rayleigh, 1.25,
               "PBR Sky air density / Rayleigh scattering (0.0 to 4.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_pbr_sky_ozone, 2.00,
               "PBR Sky ozone absorption for deep twilight blues (0.0 to 4.0). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_multiscatter, 1.00,
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_multiscatter, 2.00,
               "PBR Sky multiple scattering horizon lift (0.0 to 4.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_pbr_sky_sun_glow, 0.85,
               "PBR Sky aerosol Mie forward-scattering tightness (0.0 to 0.95). Live.");
@@ -126,7 +126,7 @@ class CloudSettingsOwner final : public rex::SettingOwner {
 
   // --- Per-Weather Presets matching MCLA's 4 engine weathers (Nice, Cloudy, Stormy, Foggy) ---
   //                      tag     label     l0min l0max l0alt  l0thk   l0ext l1min l1max  l1alt  l1thk  l1ext  sun  sky  amb  lum  wind  evo   sat  air  hgt
-  DEFINE_WEATHER_SETTINGS(nice,   "Nice",   0.30, 0.25, 650.0,  750.0, 10.0, 0.00, 0.00, 1700.0, 1300.0,  3.0, 1.5, 1.0, 0.9, 1.1, 55.0, 0.40, 1.00, 3.0,   0.0)
+  DEFINE_WEATHER_SETTINGS(nice,   "Nice",   0.24, 0.24, 650.0,  600.0, 10.0, 0.00, 0.00,  700.0, 1300.0,  3.0, 1.6, 1.0, 0.9, 1.1, 55.0, 0.40, 1.00, 3.0,   0.0)
   DEFINE_WEATHER_SETTINGS(cloudy, "Cloudy", 0.00, 0.00, 800.0, 1100.0,  6.0, 0.50, 0.30,  400.0, 1500.0,  8.0, 1.3, 1.0, 1.0, 0.4, 55.0, 0.55, 2.00, 5.0, 250.0)
   DEFINE_WEATHER_SETTINGS(stormy, "Stormy", 0.00, 0.00, 500.0, 1000.0,  6.0, 0.89, 0.52,  500.0, 1700.0, 10.0, 1.5, 1.2, 1.0, 1.0, 55.0, 0.85, 2.00, 3.0,   0.0)
   DEFINE_WEATHER_SETTINGS(foggy,  "Foggy",  0.30, 0.42, 700.0, 1000.0, 10.0, 0.00, 0.00, 1650.0, 1300.0,  8.0, 1.0, 1.0, 1.0, 1.0, 50.0, 0.55, 2.00, 3.0,   0.0)
