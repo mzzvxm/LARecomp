@@ -259,7 +259,9 @@ struct PipelineInputs {
 struct DepthBias {
   int32_t constant = 0;
   float slope = 0.0f;
-  bool operator==(const DepthBias& o) const { return constant == o.constant && slope == o.slope; }
+  // A large guest offset, as the share of the viewport's depth range it takes instead of a host bias (depth_offset_rules.h).
+  float range_shift = 0.0f;
+  bool operator==(const DepthBias& o) const { return constant == o.constant && slope == o.slope && range_shift == o.range_shift; }
 };
 
 // The inputs BuildKey reads from the draw. Shader entries and layouts are
