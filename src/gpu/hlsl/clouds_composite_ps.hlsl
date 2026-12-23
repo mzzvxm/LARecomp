@@ -54,12 +54,12 @@ float4 main(float4 position : SV_Position) : SV_Target {
   if (debug_view == 4u) {
     // Full-screen panorama debug view
     const float4 pano = g_textures[BindlessTexture2DIndex(g_push.slots.z)].SampleLevel(
-        g_samplers[kSamplerLinearClamp], uv, 0.0f);
+        g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], uv, 0.0f);
     return float4(pano.rgb, 0.0f);
   }
 
   const float4 cloud = g_textures[BindlessTexture2DIndex(g_push.slots.y)].SampleLevel(
-      g_samplers[kSamplerLinearClamp], uv, 0.0f);
+      g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], uv, 0.0f);
 
   if (debug_view == 1u || debug_view == 2u) {
     return float4(cloud.rgb, 0.0f);
