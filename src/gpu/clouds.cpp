@@ -180,10 +180,15 @@ void VolumetricClouds::Shutdown() {
 }
 
 void VolumetricClouds::ReleaseTargets() {
-  march_uav_.reset();
-  for (auto& s : resolve_uav_) s.reset();
-  for (auto& s : pano_uav_) s.reset();
-  pbrsky_uav_.reset();
+  // Frames still in flight use these sets as they use the images: both go through the frame ring.
+  auto retire = [&](std::unique_ptr<plume::RenderDescriptorSet>& set) {
+    if (set && frames_) frames_->Retire(std::move(set));
+    set.reset();
+  };
+  retire(march_uav_);
+  for (auto& s : resolve_uav_) retire(s);
+  for (auto& s : pano_uav_) retire(s);
+  retire(pbrsky_uav_);
   auto drop = [&](HostImage& img) {
     if (img.slot != kInvalidBindlessSlot && heap_) {
       heap_->ReleaseTexture(img.slot, TextureDimension::k2D);
@@ -250,6 +255,16 @@ void VolumetricClouds::BeginFrame() {
   env_composited_this_frame_ = false;
   sky_ps_id_ = 0;
   sky_vs_id_ = 0;
+  // No view took clouds in the frame before (the garage, a menu, a loading screen): the panorama and the sky table are not this
+  // view's, so nothing reads them until a view makes them again.
+  if (!resolve_seen_this_frame_) {
+    pano_ready_ = false;
+    pbrsky_ready_ = false;
+  }
+  // A part switched off gives its images back.
+  if ((!clouds_on && cur_tex_.texture) || (!settings_.pbr_sky_enable && sky_lut_.texture)) {
+    ReleaseTargets();
+  }
   pre_copy_color_only_draws_ = 0;
   pre_copy_fog_draws_ = 0;
   post_copy_fog_draws_ = 0;
@@ -667,7 +682,8 @@ bool VolumetricClouds::EnsureTargets(uint32_t march_w, uint32_t march_h, bool wa
     hist_valid_ = false;
   }
 
-  if (want_clouds && want_pano && !pano_[0].texture) {
+  // A set is the last thing made: a partial failure is tried again.
+  if (want_clouds && want_pano && !pano_uav_[1]) {
     for (uint32_t p = 0; p < 2; ++p) {
       if (!passes_->EnsureImage(pano_[p], kPanoWidth, kPanoHeight,
                                 plume::RenderFormat::R16G16B16A16_FLOAT, "clouds pano",
@@ -682,7 +698,7 @@ bool VolumetricClouds::EnsureTargets(uint32_t march_w, uint32_t march_h, bool wa
     pano_ready_ = false;
   }
 
-  if (want_pbr && !sky_lut_.texture) {
+  if (want_pbr && !pbrsky_uav_) {
     if (!make_img(sky_lut_, kSkyLutWidth, kSkyLutHeight,
                   plume::RenderFormat::R16G16B16A16_FLOAT, "clouds pbrsky lut") ||
         !make_img(sky_delta_lut_, kSkyLutWidth, kSkyLutHeight,
