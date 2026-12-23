@@ -817,9 +817,15 @@ void ApplyGarageOrbit(uint8_t* base, uint32_t sp) {
     if (!GarageCarPose(base, origin, up, right, back, entity, middle, fallback, pivot_read)) return;
     const uint8_t rx_byte = base[kPadRecord0 + kPadRightX], ry_byte = base[kPadRecord0 + kPadRightY];
     const bool idle = !larecomp::camorbit::GarageAxis(rx_byte) && !larecomp::camorbit::GarageAxis(ry_byte);
-    const larecomp::camorbit::V3 raw{ReadF32(base, sp + kSlotPos + 0), ReadF32(base, sp + kSlotPos + 4),
-                                     ReadF32(base, sp + kSlotPos + 8)};
+    const larecomp::camorbit::GarageRaw raw{
+        {ReadF32(base, sp + kSlotPos + 0), ReadF32(base, sp + kSlotPos + 4), ReadF32(base, sp + kSlotPos + 8)},
+        {ReadF32(base, sp + kSlotRow2 + 0), ReadF32(base, sp + kSlotRow2 + 4), ReadF32(base, sp + kSlotRow2 + 8)}};
     const float raw_w = ReadF32(base, sp + kSlotPos + 12);
+    if (larecomp::settings::cam_freelook_diag.Get()) {
+        LARECOMP_APP_INFO("[cam-garage] raw pos=({:.4f}, {:.4f}, {:.4f}) back=({:.5f}, {:.5f}, {:.5f}) fov={:.2f} ready={} rx={} ry={}",
+                          raw.pos.x, raw.pos.y, raw.pos.z, raw.back.x, raw.back.y, raw.back.z, fov, int(g.ready), int(rx_byte),
+                          int(ry_byte));
+    }
     if (g.ready && GarageNeedsRelatch(g.orbit, g.entity, g.origin, g.up, entity, origin, up,
                                       larecomp::camorbit::GarageRawForRelatch(g.orbit, idle, raw))) {
         g.ready = false;
@@ -835,10 +841,7 @@ void ApplyGarageOrbit(uint8_t* base, uint32_t sp) {
         const bool fov_settled = fov <= 36.5f && g.stable_fov >= 2;
         const bool timed_out = std::chrono::duration<float>(now - g.active_since).count() > 1.5f;
         if (!fov_settled && !timed_out) return;
-        const float ox = ReadF32(base, sp + kSlotPos + 0), oy = ReadF32(base, sp + kSlotPos + 4),
-                    oz = ReadF32(base, sp + kSlotPos + 8);
-        if (!std::isfinite(ox) || !std::isfinite(oy) || !std::isfinite(oz)) return;
-        if (!larecomp::camorbit::LatchGarageOrbit(g.orbit, middle, origin.y, {ox, oy, oz})) return;
+        if (!larecomp::camorbit::LatchGarageOrbit(g.orbit, middle, origin.y, raw)) return;
         g.entity = entity;
         g.origin = origin;
         g.up = up;
@@ -858,9 +861,8 @@ void ApplyGarageOrbit(uint8_t* base, uint32_t sp) {
     g.last_tick = now;
     // Sync the raw pose while the stick moves and for ~0.15 s after; the reference then holds.
     if (g.ready) larecomp::camorbit::GarageObserveRaw(g.orbit, raw, !idle, dt);
-    const float raw_r = larecomp::camorbit::Len(larecomp::camorbit::Sub(raw, g.orbit.pivot));
-    const bool tracked = larecomp::camorbit::GarageTrackRadius(raw_r, !idle, g.orbit.skip_idle_delta,
-                                                               g.orbit.radius, g.orbit.prev_raw_radius);
+    const float raw_r = larecomp::camorbit::Len(larecomp::camorbit::Sub(raw.pos, g.orbit.pivot));
+    const bool tracked = larecomp::camorbit::GarageTrackRadius(g.orbit, raw, !idle);
     larecomp::camorbit::StepGarageOrbit(g.orbit, rx_byte, ry_byte, dt);
     const larecomp::camorbit::AimedPose pose = larecomp::camorbit::GaragePose(g.orbit);
     WriteF32(base, sp + kSlotRow0 + 0, pose.right.x);
