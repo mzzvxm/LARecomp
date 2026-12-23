@@ -94,9 +94,6 @@ struct SettingsSnapshot {
 // Reads all live F4 volumetric cloud settings into a plain POD snapshot.
 SettingsSnapshot ReadSettings();
 
-// Convenience: current effective native 2D cloud opacity (1.0 when volumetric clouds are off).
-float EffectiveNative2dOpacity();
-
 // Ensures the static SettingOwner is linked and registered at startup.
 void RegisterSettings();
 
