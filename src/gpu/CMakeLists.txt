@@ -190,6 +190,9 @@ add_library(larecomp_gpu OBJECT
     viewport.cpp
     volumetrics.cpp
     volumetrics_inputs.cpp
+    clouds_settings.cpp
+    clouds_textures.cpp
+    clouds_textures_data.cpp
     vram_budget.cpp
     vulkan_pipeline_cache.cpp
     watch.cpp

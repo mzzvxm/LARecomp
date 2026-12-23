@@ -179,6 +179,30 @@ int Weather_GetIndex() {
     return (idx >= 0 && idx < 4) ? idx : -1;
 }
 
+bool Weather_GetWeights(float out_weights[4]) {
+    out_weights[0] = out_weights[1] = out_weights[2] = out_weights[3] = 0.0f;
+    auto* base = larecomp::guest::Membase();
+    if (!base) return false;
+    float sum = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+        float w = ReadF32(base, kWeatherWeights + 4 * i);
+        if (!std::isfinite(w) || w < 0.0f) w = 0.0f;
+        out_weights[i] = w;
+        sum += w;
+    }
+    if (sum > 1e-4f) {
+        const float inv = 1.0f / sum;
+        for (int i = 0; i < 4; ++i) out_weights[i] *= inv;
+        return true;
+    }
+    const int idx = Weather_GetIndex();
+    if (idx >= 0 && idx < 4) {
+        out_weights[idx] = 1.0f;
+        return true;
+    }
+    return false;
+}
+
 void Weather_RequestIndex(int index) {
     g_shot_weather.store(index >= 0 && index < 4 ? index : -1,
                          std::memory_order_relaxed);
