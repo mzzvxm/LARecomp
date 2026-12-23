@@ -138,6 +138,24 @@ int main() {
     Check(!got.ok && got.status == 429 && got.body.empty(), "a 429 is a failure with its status and no body");
     Check(got.why.find("429") != std::string::npos, "the reason names the status: " + got.why);
   }
+  // A POST sends the text as text/plain, and an error status is an answer with its body.
+  {
+    OneShotServer server(Http(429, "Too Many Requests", "status=slow_down\n"));
+    const auto got = larecomp::os::HttpPostText(server.url("/code"), "a=1\nb=2\n", milliseconds(5000));
+    Check(got.ok && got.status == 429 && got.body == "status=slow_down\n", "a 429 to a POST is an answer: " + got.why);
+    const std::string request = server.request();
+    Check(request.rfind("POST /code HTTP/1.1", 0) == 0, "the request line is POST /code, got '" + request.substr(0, 40) + "'");
+    Check(request.find("Content-Type: text/plain") != std::string::npos, "the text is sent as text/plain");
+    Check(request.find("Content-Length: 8\r\n") != std::string::npos, "with its length");
+  }
+  // Nor is a redirect of a POST followed, and a server that is not there is no answer.
+  {
+    OneShotServer server("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    const auto got = larecomp::os::HttpPostText(server.url("/code"), "a=1\n", milliseconds(5000));
+    Check(got.status == 302 && got.body.empty(), "a POST's redirect is reported, not followed");
+    const auto none = larecomp::os::HttpPostText("http://127.0.0.1:1/", "a=1\n", milliseconds(3000));
+    Check(!none.ok && none.status == 0 && !none.why.empty(), "a POST nobody answers fails with a reason");
+  }
   // A redirect is not followed: the 302 is reported and is not an answer (nothing is fetched from where it points).
   {
     OneShotServer server("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
