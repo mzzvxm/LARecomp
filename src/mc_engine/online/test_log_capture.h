@@ -7,6 +7,8 @@
 #include <string>
 #include <utility>
 
+#include "log_writer.h"
+
 #ifdef _WIN32
 #include <io.h>
 #else
@@ -17,6 +19,7 @@
 class TestLogCapture {
  public:
   explicit TestLogCapture(std::filesystem::path path) : path_(std::move(path)) {
+    larecomp::online::FlushLog(std::chrono::seconds(1));
     std::fflush(stdout);
     std::FILE* capture = std::fopen(path_.string().c_str(), "wb");
     if (!capture) return;
@@ -44,6 +47,7 @@ class TestLogCapture {
  private:
   void Restore() {
     if (saved_ < 0) return;
+    larecomp::online::FlushLog(std::chrono::seconds(1));
     std::fflush(stdout);
 #ifdef _WIN32
     _dup2(saved_, _fileno(stdout));
