@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -663,7 +664,8 @@ constexpr uint32_t VariantKey(PositionKind kind, uint32_t topology, uint32_t str
 }
 constexpr PositionKind VariantKind(uint32_t key) { return PositionKind(key & 3u); }
 constexpr uint32_t VariantTopology(uint32_t key) { return (key >> 2) & 0x3Fu; }
-constexpr uint32_t VariantStride(uint32_t key) { return key >> 8; }
+constexpr uint32_t VariantStride(uint32_t key) { return (key >> 8) & 0xFFFFFu; }
+inline constexpr uint32_t kDamagedVariant = 0x80000000u;  // or-ed in: the dented vertex shader
 
 // A vertex view that can be drawn from: the element fits in the stride, the offset in the view.
 constexpr bool PositionUsable(PositionKind kind, uint32_t offset, uint32_t stride, uint64_t view_bytes) {
@@ -673,6 +675,114 @@ constexpr bool PositionUsable(PositionKind kind, uint32_t offset, uint32_t strid
 
 // The strides of the player's car meshes the census saw (28 most, 12, 24, 32, 36): pipelines for these are made at the start.
 inline constexpr uint32_t kKnownStrides[] = {12, 24, 28, 32, 36};
+
+// ---------------------------------------------------------------------------
+// the dents
+// ---------------------------------------------------------------------------
+
+// The game dents a car in its vertex shaders: under bool b0 a damage texture, looked up by the direction from the car's origin
+// to the vertex (in its rest pose, c188-c191), pushes the vertex towards a centre (c205 or c208, its w the depth). A map drawn
+// without that casts the undamaged shape, which shades the dented surface under it. The map's own dented vertex shader
+// (hlsl/car_shadow_map_damage_vs.hlsl) does the same move from the same inputs, taken from the main view's draw.
+//
+// The shaders of the player's car that dent, by identity: where each keeps the centre, and the share of the depth it applies.
+struct DamageShader {
+  uint64_t vs;
+  uint32_t centre_register;
+  float scale;
+};
+inline constexpr DamageShader kDamageShaders[] = {
+    {0xB2A1E0EFF0D806F7ull, 208, 1.0f},  // xBlackOpaqueGlass VS_Glass
+    {0xBDA4A445AFB89451ull, 208, 1.0f},  // xblackmatte VS_BlackMatte
+    {0xC4476703882CE051ull, 208, 0.5f},  // xLicensePlate VS_Plate
+    {0xC5962D5A06EB43D1ull, 208, 1.0f},  // xBumpSpecAlpha VS_BumpSpec
+    {0xD1F802D99C6DF209ull, 208, 1.0f},  // xCarGlass VS_InteriorGlass
+    {0xD7E8321983CC8D76ull, 208, 1.0f},  // xBumpedBrushedMetal VS_BumpedBrushedmetal
+    {0xE14BCDCC0D1A5964ull, 208, 1.0f},  // xBumpedAlphaChrome VS_BumpedChrome
+    {0xE19DA6378B393CAEull, 208, 1.0f},  // xBumpSpec VS_BumpSpec
+    {0xE8574BE93D8F90A3ull, 208, 1.0f},  // xPowerupIceCube VS_Stealth
+    {0xF32D34C70D38A5C0ull, 208, 1.0f},  // xbrakecaliper VS_BumpSpec
+    {0xFF027CBE9F755E9Full, 208, 1.0f},  // xbumpedglass VS_Light
+    {0x2127FA1951C03539ull, 205, 1.0f},  // xCarPaintCustomizable VS_CarbonFiber
+    {0x23FB35FC659D4A67ull, 205, 1.0f},  // xCarPaintCustomizable VS_CarPaint
+    {0x258EB85CA1084620ull, 208, 1.0f},  // xCarbonFiber VS_CarbonFiber
+    {0x25D6FBAF9B912E51ull, 208, 1.0f},  // xPowerupIceCube VS_IceBlock
+    {0x3B4E4762B73D5239ull, 208, 1.0f},  // xCarGlass VS_Glass
+    {0x3B61C222FF707972ull, 205, 1.0f},  // xCarLight VS_Light
+    {0x61900201733A061Dull, 208, 1.0f},  // xEngineBay VS
+    {0x64A6EC7E5B484A46ull, 208, 1.0f},  // xBrushedMetal VS_BrakeRotor
+    {0x6D9170FE7307F1B2ull, 208, 1.0f},  // xBumperSubframe VS
+};
+inline constexpr uint32_t kDamageRestRegister = 188;
+inline constexpr uint32_t kDamageFetchSlot = 16;  // the damage texture's fetch constant, a vertex one
+
+// What a dented draw of the map takes. The push block's layout after the clip matrix.
+struct Damage {
+  bool valid = false;
+  float rest[3][4] = {};  // columns: the rest position's x, y, z are dot((p, 1), rest[k])
+  float centre[4] = {};   // w: the depth, times the shader's share
+  uint32_t slots = 0;     // the damage texture's bindless slot | its sampler's << 16
+};
+
+// From the draw's own vertex shader, constants and bindings, or not valid (the part then casts its undamaged shape, as
+// before): the bool off, a shader that is not listed, no texture, a texture read through the gamma curve, a number that is not
+// finite. `bank` is the draw's vertex constant file (256 registers, big-endian).
+inline Damage ReadDamage(uint64_t vs, uint32_t booleans, const uint8_t* bank, uint32_t texture, uint32_t sampler,
+                         uint32_t null_texture) {
+  Damage out;
+  if (!(booleans & 1u) || !bank || texture == null_texture || texture >= (1u << 15) || sampler >= (1u << 16)) {
+    return out;
+  }
+  const DamageShader* shader = nullptr;
+  for (const DamageShader& s : kDamageShaders) {
+    if (s.vs == vs) shader = &s;
+  }
+  if (!shader) {
+    return out;
+  }
+  const auto value = [bank](uint32_t reg, uint32_t c) {
+    const uint8_t* b = bank + reg * 16 + c * 4;
+    return std::bit_cast<float>(uint32_t(b[0]) << 24 | uint32_t(b[1]) << 16 | uint32_t(b[2]) << 8 | uint32_t(b[3]));
+  };
+  bool finite = true;
+  for (uint32_t row = 0; row < 4; ++row) {
+    for (uint32_t c = 0; c < 3; ++c) {
+      out.rest[c][row] = value(kDamageRestRegister + row, c);
+      finite &= std::isfinite(out.rest[c][row]);
+    }
+  }
+  for (uint32_t c = 0; c < 4; ++c) {
+    out.centre[c] = value(shader->centre_register, c);
+    finite &= std::isfinite(out.centre[c]);
+  }
+  out.centre[3] *= shader->scale;
+  out.slots = texture | (sampler << 16);
+  out.valid = finite;
+  return out;
+}
+
+// hlsl/car_shadow_map_damage_vs.hlsl's push block: the clip matrix (ModelToClip's rows; its w column is 0, 0, 0, 1) and the
+// rest matrix by columns.
+struct DamagedPush {
+  float clip[3][4];
+  float rest[3][4];
+  float centre[4];
+  uint32_t slots;
+};
+static_assert(sizeof(DamagedPush) == 116);
+
+inline DamagedPush MakeDamagedPush(const float clip[16], const Damage& damage) {
+  DamagedPush out{};
+  for (int c = 0; c < 3; ++c) {
+    for (int r = 0; r < 4; ++r) {
+      out.clip[c][r] = clip[r * 4 + c];
+      out.rest[c][r] = damage.rest[c][r];
+    }
+  }
+  for (int c = 0; c < 4; ++c) out.centre[c] = damage.centre[c];
+  out.slots = damage.slots;
+  return out;
+}
 
 // ---------------------------------------------------------------------------
 // the depth state
