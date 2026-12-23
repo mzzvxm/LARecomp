@@ -75,6 +75,7 @@
 #include "cascade_schedule.h"
 #include "post.h"
 #include "resolve.h"
+#include "clouds.h"
 #include "resolve_memory.h"
 #include "samplers.h"
 #include "scene_noise.h"
@@ -880,6 +881,7 @@ void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
     if (local_lights_) local_lights_->ResetPresetHistory();
     if (shafts_) shafts_->ResetPresetHistory();
     if (vol_) vol_->ResetPresetHistory();
+    if (clouds_) clouds_->ResetHistory();
     if (gi_integration_) gi_integration_->NoteRequestedCut();
   }
   if (frame_serial_ == 0) rendered_preset_ = gfx_preset::Current();
@@ -968,6 +970,9 @@ void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
   const auto atmosphere_view = gbuffer::PauseFxViewOf(menu_atmosphere, menu, garage_lighting, menu_atmosphere);
   if (shafts_) {
     shafts_->BeginFrame(atmosphere_view, (visual_mask_ & vis::Bit(vis::kShafts)) != 0);
+  }
+  if (clouds_) {
+    clouds_->BeginFrame();
   }
   if (vol_) {
     vol_->BeginFrame(atmosphere_view, (visual_mask_ & vis::Bit(vis::kVol)) != 0);
@@ -1639,6 +1644,9 @@ void Scene::OnDraw(const uint8_t* payload, plume::RenderCommandList* list, bool 
     if (shafts_ && shafts_->wants_draws()) {
       shafts_->OnAnchor(banks);  // ... and the next frame's sun shafts place the sun by it
     }
+    if (clouds_ && clouds_->wants_draws()) {
+      clouds_->OnAnchor(banks);
+    }
     if (vol_ && vol_->wants_draws()) {
       vol_->OnAnchor(banks);  // ... and the next frame's volumetric light has its lens and its pose by it
     }
@@ -1747,6 +1755,7 @@ void Scene::OnDraw(const uint8_t* payload, plume::RenderCommandList* list, bool 
         ++window_.mirror_class_skips;
       }
       if (consumers && ((ao_ && ao_->wants_draws()) || (shafts_ && shafts_->wants_draws()) || (vol_ && vol_->wants_draws()) ||
+                        (clouds_ && clouds_->wants_draws()) ||
                         (screen_ && screen_->tracking()) || (ssr_ && ssr_->wants_draws()) || (local_lights_ && local_lights_->wants_draws()) ||
                         (car_refl_ && car_refl_->wants_draws()) || (car_dump_ && car_dump_->wants_draws()) ||
                         (car_frame_ && car_frame_->wants_draws()) || (headlights_ && headlights_->wants_draws()))) {
@@ -2608,7 +2617,7 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
   if (temporal_ && temporal_->active()) {
     NoteTemporal(view, banks, d, shared);
   }
-  if (!UploadConstants(r.device, banks, shared, d)) {
+  if (!UploadConstants(r.device, r.ps_identity, banks, shared, d)) {
     return Skip::kUpload;
   }
   if (cut_blur_pending_ && r.ps_identity == temporal::kAnchorPs && r.vs_identity == temporal::kAnchorVs) {
@@ -2841,6 +2850,9 @@ void Scene::NoteAmbientOcclusion(const ConstantBanks::Banks& banks, const Prepar
   }
   if (shafts_ && shafts_->wants_draws()) {
     shafts_->OnMainDraw(draw.match, banks, vs_identity, ps_identity, draw.stencil_ids);
+  }
+  if (clouds_ && clouds_->wants_draws()) {
+    clouds_->OnMainDraw(draw.match, banks, vs_identity, ps_identity, d.state.color[0].exp_bias);
   }
   if (vol_ && vol_->wants_draws()) {
     vol_->OnMainDraw(draw.match, banks, vs_identity, ps_identity, draw.stencil_ids);
@@ -3210,7 +3222,7 @@ void Scene::FillTextureTables(const DrawView& view, uint32_t fetch_mask, uint32_
   }
 }
 
-bool Scene::UploadConstants(uint32_t device, const ConstantBanks::Banks& banks,
+bool Scene::UploadConstants(uint32_t device, uint64_t ps_identity, const ConstantBanks::Banks& banks,
                             const SharedConstants& shared, PreparedDraw& d) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kConstantsUpload);
   if (!upload_) {
@@ -3266,6 +3278,15 @@ bool Scene::UploadConstants(uint32_t device, const ConstantBanks::Banks& banks,
   }
   d.vs_constants = u.vs;
   d.ps_constants = u.ps;
+  if (clouds_ && clouds_->NeedsSkyConstantPatch(ps_identity)) {
+    const UploadSpan patched = upload_->Allocate(slot_, kBankBytes, kConstantAlignment);
+    if (patched) {
+      SwapBankToHost(banks.ps.data(), patched.cpu);
+      clouds_->PatchSkyConstants(ps_identity, patched.cpu);
+      d.ps_constants = patched;
+      window_.upload_bytes += guest::kConstantBankBytes;
+    }
+  }
   d.shared_constants = last_shared_span_;
   return true;
 }
@@ -5004,6 +5025,10 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
   }
   const bool vol_at_copy = vol_ && vol_->wants_draws() && vol_->BeforeResolve(record, list);
   const bool shafts_at_copy = shafts_ && shafts_->wants_draws() && shafts_->BeforeResolve(record, list);
+  if (clouds_ && clouds_->wants_draws() && list && clouds_->BeforeResolve(record, list)) {
+    ResetListState();
+    marked_framebuffer_ = nullptr;
+  }
   const bool atmosphere_at_copy = CompositeAtmosphere(list, vol_at_copy, shafts_at_copy);
   order_.Note(frame_order::Step::kAtmosphereComposite, atmosphere_at_copy);
   if (mirror_view_ && mirror_view_->StampArmed() && list && RecordMirrorStamp(record, list)) {
@@ -5231,6 +5256,14 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
   }
   bool shafts_ran = false;
   bool vol_ran = false;
+  if (clouds_ && clouds_->wants_draws() && upload_) {
+    // Volumetric clouds composite onto the main colour target BEFORE SunShafts::RecordSky()
+    // so dense clouds naturally occlude sun shafts and cloud breaks cast crepuscular rays.
+    if (clouds_->OnResolve(record, summary, list, slot_, *upload_)) {
+      ResetListState();
+      marked_framebuffer_ = nullptr;
+    }
+  }
   if (shafts_ && shafts_->wants_draws()) {
     // At the same mid-scene depth copy the sun shafts take the sky's brightness (their own passes and
     // targets: the reset below forgets them too).
@@ -5621,6 +5654,9 @@ void Scene::OnPresent() {
   }
   if (shafts_) {
     shafts_->OnPresent();
+  }
+  if (clouds_) {
+    clouds_->OnPresent();
   }
   if (vol_) {
     vol_->OnPresent();

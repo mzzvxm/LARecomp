@@ -113,6 +113,7 @@
 namespace mcla::gpu {
 
 class PassTiming;
+class VolumetricClouds;
 
 class SunShafts {
  public:
@@ -132,6 +133,7 @@ class SunShafts {
   // Makes the shaders and lists the pipelines with the host precache (before the Renderer starts
   // it). Never fails the renderer: without them there are no shafts (logged).
   void Initialize(HostPasses& passes, EdramTargets& edram, PassTiming& pass_timing);
+  void SetClouds(const VolumetricClouds* clouds) { clouds_ = clouds; }
   // GPU idle and the FrameRing drained, before HostPasses shuts down.
   void Shutdown();
 
@@ -408,6 +410,7 @@ class SunShafts {
   HostPasses* passes_ = nullptr;
   EdramTargets* edram_ = nullptr;
   PassTiming* pass_timing_ = nullptr;
+  const VolumetricClouds* clouds_ = nullptr;
   bool ready_ = false;  // the shaders exist (made only when the sun shafts are on: MakeShaders)
   bool shaders_failed_ = false;
   std::array<std::unique_ptr<plume::RenderShader>, kPassCount> shaders_;
