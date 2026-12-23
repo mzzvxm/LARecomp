@@ -3,9 +3,9 @@
 Usage: python package.py --platform windows|linux --version 1.0.0
            --source CHECKOUT --bin-dir BUILD_DIR --out-dir DIR
 
-CHECKOUT is the checkout the programs were built from (licences and the example
-settings come from it). README.txt is taken from the folder of this script. The
-script refuses programs that need more than a clean system has, then writes the
+CHECKOUT is the checkout the programs were built from (the licences come from
+it). README.txt and the example settings are taken from the checkout of this
+script. The script refuses programs that need more than a clean system has, then writes the
 archive and its .sha256 file. The same inputs give the same archive bytes.
 """
 
@@ -88,7 +88,7 @@ def collect(args: argparse.Namespace, commit: str) -> list[tuple[str, bytes, int
             f"Source code: https://github.com/mzzvxm/LARecomp/tree/{commit}\n"
             "Build steps: servers/README.md there.\n", windows), 0o644),
         ("server.toml.example",
-         text(source / "src/mc_engine/online/relay_server/server.toml.example"), 0o644),
+         text(here.parents[1] / "src/mc_engine/online/relay_server/server.toml.example"), 0o644),
         ("LICENSE", text(source / "LICENSE"), 0o644),
         ("LICENSE-ADDITIONAL-TERMS.md", text(source / "LICENSE-ADDITIONAL-TERMS.md"), 0o644),
         ("NOTICE", text(source / "NOTICE"), 0o644),

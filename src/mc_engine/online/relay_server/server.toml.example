@@ -6,10 +6,10 @@
 # tunnel: http://127.0.0.1:<relay port + 1>/?key=<contents of relay_admin.key>.
 
 # Shown in the server browser (UTF-8).
-name = "Meu Servidor"
-description = "Corridas toda noite.\nRegras: sem bater de propósito."
-region = "BR"
-tags = "Tokyo, drift, JDM"
+name = "My Server"
+description = "Races every night.\nHouse rule: no ramming on purpose."
+region = ""
+tags = "cruise, races, drift"
 
 # Square PNG next to the exe, 64 KB and 512x512 at most.
 icon = "relay_icon.png"
