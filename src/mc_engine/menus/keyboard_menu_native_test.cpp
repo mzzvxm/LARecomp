@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <set>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -36,6 +37,10 @@ int ParseVirtualKey(std::string_view s) {
 static int unmappable_key = 0;
 static int shortcut_key = 0;
 static std::map<uint32_t, uint32_t> guest_words;
+static std::set<std::string> kept_cvars;
+namespace larecomp {
+void NoteKeptCvar(std::string_view name) { kept_cvars.emplace(name); }
+}
 namespace larecomp::keyboard {
 void ReleaseKeysForCapture() {}
 static int radio_step_backs = 0;
@@ -773,5 +778,20 @@ int main() {
     std::printf("100 host binding callbacks, longest: %.3f ms (fake storage)\n",
                 std::chrono::duration<double, std::milli>(longest).count());
     CHECK(larecomp::keyboard::radio_step_backs > 0);  // opening the page asks again
+    // Horn takes P and keeps the radio row on it: the row's line is asked for although its value is its default.
+    g_keyboard_menu.reset();
+    for (const auto& action : kb::actions()) cvars[std::string(action.setting)] = action.defaults;
+    larecomp::ui::opened[g_keyboard_page.form] = false;
+    kept_cvars.clear();
+    CHECK(KeyboardPageOpen(42));
+    size_t horn = 0;
+    for (size_t i = 0; i < kb::actions().size(); ++i)
+        if (kb::actions()[i].id == "drive.horn") horn = i;
+    g_keyboard_menu->begin_capture(horn, 1);
+    KeyboardCaptured("P", false);
+    CHECK(g_keyboard_menu->screen() == km::Screen::Conflict && kept_cvars.empty());
+    CHECK(KeyboardDialogAccept(g_keyboard_dialog.form, 2));
+    CHECK(cvars["kb_drive_horn"] == "G,P" && cvars["kb_drive_music_pause"] == "P");
+    CHECK(kept_cvars == std::set<std::string>{"kb_drive_music_pause"});
     std::printf("keyboard native forms: %d checks passed\n", checks);
 }
