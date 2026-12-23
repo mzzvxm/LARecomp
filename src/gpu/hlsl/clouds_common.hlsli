@@ -620,9 +620,9 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
   const float sky_exposure = max(rfx_rdr_hdr_exposure(), 0.001f);
   const float cloud_sun_limit = lerp(7.0f, 1.35f, grazing);
   // MCLA's xSkyhat HDRSunExposure sits at ~0.10 even at midday (vs ~1.5-2.5 in RDR1).
-  // Provide a sun-elevation-scaled floor so daytime cumulus clouds get crisp sunlit crests
-  // while dawn/dusk/night stay gentle and unclipped.
-  const float mcla_sun_floor = lerp(0.35f, 1.25f, smoothstep(0.05f, 0.45f, sun_height));
+  // Provide a gentle sun-elevation-scaled floor so daytime cumulus clouds get crisp 3D
+  // billow shading without blowing out sunlit tops to flat white.
+  const float mcla_sun_floor = lerp(0.25f, 0.55f, smoothstep(0.08f, 0.45f, sun_height));
   const float sun_exposure = rfx_sky_shoulder(max(rfx_sky_g(25u).z, mcla_sun_floor) * sky_exposure,
                                               cloud_sun_limit).x / sky_exposure;
   const float3 cloud_col_raw = max(rfx_sky_g(15u).xyz, 0.0f);
@@ -754,7 +754,7 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
   const float top_shape = lerp(smoothstep(0.10f, 1.0f, top), 1.0f, look_down);
   const float top_vis = lerp(key_sqrt_vis, smoothstep(0.35f, 1.0f, key_vis), look_down);
   const float top_luma = dot(top_col_raw, luma_w);
-  const float day_top_lift = lerp(1.0f, 1.45f, smoothstep(0.08f, 0.45f, sun_height));
+  const float day_top_lift = lerp(1.0f, 1.15f, smoothstep(0.08f, 0.45f, sun_height));
   float3 top_col = lerp(float3(top_luma, top_luma, top_luma), top_col_raw, sat_k) * lerp(1.0f, 1.15f, look_down) * day_top_lift;
   top_col = lerp(top_col, top_col * sun_key_tint, has_sun_col * grazing * 0.55f);
   const float top_effective_w = lerp(top_w, max(top_w, 0.72f), grazing * sun_vis);
