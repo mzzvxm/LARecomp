@@ -24,7 +24,7 @@ static int resolve(std::string_view name) {
         {"1", 21}, {"2", 22}, {"3", 23}, {"4", 24}, {"5", 25},
         {"R", 26}, {"RMB", 27}, {"Tab", 28}, {"T", 29}, {"M", 30},
         {"Y", 31}, {"V", 32}, {"G", 33}, {"H", 34}, {"PageUp", 35}, {"PageDown", 36},
-        {"F", 37}
+        {"F", 37}, {"P", 38}, {"Period", 39}
     };
     const auto it = keys.find(std::string(name));
     return it == keys.end() ? 0 : it->second;
@@ -40,7 +40,7 @@ static size_t action(std::string_view id) {
 
 int main() {
     const auto& list = actions();
-    check(list.size() == 41, "complete action catalog");
+    check(list.size() == 43, "complete action catalog");
     for (size_t i = 0; i < list.size(); ++i) {
         check(!list[i].id.empty() && !list[i].name.empty() && !list[i].setting.empty(), "catalog fields");
         for (size_t j = 0; j < i; ++j) {
@@ -60,6 +60,15 @@ int main() {
     check(action("drive.special") + 1 == action("menu.up") &&
           action("drive.popup_back") + 1 == action("drive.special"),
           "special ability is the last driving row");
+    // The radio's keys press the game's own music actions: on the road only, on keys no other row has.
+    for (const auto& [id, key] : {std::pair{"drive.music_next", "Period"},
+                                  std::pair{"drive.music_pause", "P"}}) {
+        const auto& row = list[action(id)];
+        check(row.defaults == key && row.group == Group::Driving && row.contexts == Road && !row.required, "music row");
+        for (const auto& other : list)
+            if (other.id != row.id)
+                for (const auto& used : split(other.defaults)) check(used != key, "music key is free");
+    }
     check(list[action("menu.accept")].required, "accept required");
     check(!list[action("drive.nitro")].required, "driving action not required");
     constexpr std::array<std::string_view, 14> mapper_settings = {
@@ -68,7 +77,7 @@ int main() {
         "kb_ui_select", "kb_ui_start"};
     check(menu_mapper_order_matches(mapper_settings), "mapper settings match binding order");
     check(kMenuMapperKeyCapacity == 34, "mapper has 34 keyboard slots");
-    constexpr std::array<size_t, 14> expected_order = {27, 28, 29, 30, 31, 32, 33, 34, 23, 24, 25, 26, 35, 36};
+    constexpr std::array<size_t, 14> expected_order = {29, 30, 31, 32, 33, 34, 35, 36, 25, 26, 27, 28, 37, 38};
     for (size_t boundary = 0; boundary < expected_order.size(); ++boundary) {
         auto at_boundary = defaults();
         for (size_t i : expected_order) at_boundary[i].clear();
@@ -195,5 +204,49 @@ int main() {
     check(capture("Escape", false) == Capture::Cancel && capture("Backspace", false) == Capture::Clear, "capture controls");
     check(capture("Escape", true) == Capture::Bind && capture("Backspace", true) == Capture::Bind, "explicit special-key choice");
     check(capture("F1", false) == Capture::Bind, "ordinary key captured");
+    {
+        // A radio row nobody has set gives way to a key the player already uses.
+        const size_t next = action("drive.music_next"), pause = action("drive.music_pause");
+        const size_t horn = action("drive.horn"), r4 = action("extra.r4");
+        std::vector<bool> never_set(actions().size(), false);
+        never_set[next] = never_set[pause] = true;
+        auto apply = [&](Values& v) {
+            const auto changes = radio_default_changes(v, never_set, resolve);
+            for (const auto& [i, value] : changes) v[i] = value;
+            return changes.size();
+        };
+        Values v = defaults();
+        check(apply(v) == 0, "free radio keys keep their defaults");
+        v[horn] = "G,P";
+        check(apply(v) == 1 && v[pause].empty() && v[next] == "Period" && v[horn] == "G,P", "another driving row holds the key");
+        check(apply(v) == 0, "stepping back settles");
+        v[horn] = "G";
+        check(apply(v) == 1 && v[pause] == "P", "the default comes back once the other row is cleared");
+        v[r4] = "Period";
+        check(apply(v) == 1 && v[next].empty() && v[pause] == "P" && v[r4] == "Period", "an extra button holds the key");
+        v = defaults();
+        v[action("menu.accept")] = "Return,P";
+        check(apply(v) == 0, "a menu key does not take a road key");
+        v = defaults();
+        v[horn] = "P";
+        never_set[pause] = false;
+        check(apply(v) == 0 && v[pause] == "P", "a saved radio row stays as it is");
+        v[pause].clear();
+        v[horn] = "G";
+        check(apply(v) == 0 && v[pause].empty(), "a radio row the player cleared stays empty");
+    }
+    {
+        // Which radio rows a keyboard page save has to write.
+        const size_t next = action("drive.music_next"), pause = action("drive.music_pause"), horn = action("drive.horn");
+        std::vector<bool> edited(actions().size(), false);
+        Values v = defaults();
+        check(radio_rows_to_keep(v, edited, resolve).empty(), "untouched radio rows are not written");
+        check(edit(v, horn, 1, "P", Choice::KeepBoth, resolve).status == Status::Applied && v[pause] == "P", "keep both");
+        check(radio_rows_to_keep(v, edited, resolve) == std::vector<size_t>{pause}, "a shared default is written");
+        v = defaults();
+        edited[next] = true;
+        v[next].clear();
+        check(radio_rows_to_keep(v, edited, resolve) == std::vector<size_t>{next}, "an edited radio row is written");
+    }
     std::cout << checks << " checks passed\n";
 }

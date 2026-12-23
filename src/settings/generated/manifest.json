@@ -6656,6 +6656,24 @@
   "comments": [],
   "pp_depth": 0
  },
+ "kb_drive_music_next": {
+  "type": "std::string",
+  "default": "\"Period\"",
+  "category": "MCLA/Input/Keyboard - driving",
+  "help": "\"Driving: next song on the radio (the pad's D-pad right)\"",
+  "traits": [],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "kb_drive_music_pause": {
+  "type": "std::string",
+  "default": "\"P\"",
+  "category": "MCLA/Input/Keyboard - driving",
+  "help": "\"Driving: turn the music off, or back on\"",
+  "traits": [],
+  "comments": [],
+  "pp_depth": 0
+ },
  "kb_drive_popup_back": {
   "type": "std::string",
   "default": "\"\"",
@@ -6704,6 +6722,17 @@
   "default": "true",
   "category": "MCLA/Input/Keyboard - driving",
   "help": "\"Debug: the steering ramp above. Off = the old key pair, full lock at once and centre at once (it rebuilds the driving mapper).\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "kb_radio_log": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/Input/Keyboard - driving",
+  "help": "\"Log the radio: its station, song and state each time one of them changes.\"",
   "traits": [
    "rex::kDebugOnly"
   ],

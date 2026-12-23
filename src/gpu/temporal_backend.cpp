@@ -211,7 +211,7 @@ bool UpscalerLazyLoad() {
 
 void NoteUpscalerInterest(const char* why) {
   if (g_interest.Noted()) {
-    return;  // the common case: the pause menu asks on every draw of its row
+    return;  // the common case: noted before
   }
   if (g_interest.Note()) {
     REXLOG_INFO("[gpu] upscalers: {}: the DLSS warm-up (Streamline's start and one feature per mode, "

@@ -43,6 +43,9 @@
 #include "scene_noise.h"
 #include "screen_shared.h"
 #include "car_shadow_map.h"
+#include "headlight_rig.h"
+#include "headlight_types.h"
+#include "light_convert.h"
 #include "city_rt_shadow.h"
 #include "contact_pass_rules.h"
 #include "contact_pass_settings.h"
@@ -2877,6 +2880,10 @@ ao_gbuffer::Why AmbientOcclusion::PlanNormals(const ResolveCache::Summary& summa
   out->occlusion = occlusion_normals;
   out->pause_fx = facts.pause_fx;
   out->plane_slot = frame->slot[gbuffer::kPlaneNormal];
+  // The material plane is used where something else asked for it (reflections, bounce light); it is not asked for here.
+  if (frame->Has(gbuffer::kPlaneMaterial) && frame->slot[gbuffer::kPlaneMaterial] < kBindlessTextureCount) {
+    out->material_code = frame->slot[gbuffer::kPlaneMaterial] + 1u;
+  }
   out->plane_samples = frame->host_samples;
   out->plane_sample0 = frame->sample0;
   out->plane_size[0] = frame->width;
@@ -2937,6 +2944,7 @@ void AmbientOcclusion::RecordNormals(plume::RenderCommandList* list, const Plan&
   push.slots[0] = normals.plane_slot;
   push.slots[1] = normals.plane_sample0;
   push.slots[2] = Depth(0).slot;
+  push.slots[3] = normals.material_code;
   push.sizes[0] = float(plan.ao[0]);
   push.sizes[1] = float(plan.ao[1]);
   push.sizes[2] = float(normals.plane_size[0]);
@@ -3269,6 +3277,10 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     std::copy_n(camera.motion, 12, visibility_motion.motion.begin());
   }
   rt_contact_slot_ = kNoSlot;
+  // A dented player car: its traced structure is undamaged, so its own pixels take their own shadow from the car's map.
+  const bool dent_skip = contact && !plan.contact.indoor && car_shadow_map_ &&
+                         car_shadow_map::SkipOwnCarRays(car_shadow_map_->View().valid, car_shadow_map_->View().world_caster,
+                                                        car_shadow_map_->View().dented);
   const auto record_car = [&](bool rtao_runs) {
     if (!rt_ao_ || !rt_ao_->wanted())
       return;
@@ -3284,6 +3296,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     in.compute_read = (rtao_runs && in.occlusion) || (contact && city_shadow_ && city_shadow_->wanted());
     in.contact = contact;
     in.cabin_sun = cabin_shadow::CabinTraceCarSun(plan.cabin_shadow_mode);
+    in.dent_skip = dent_skip;
     in.ultra = plan.mode == Mode::kUltra;
     for (int i = 0; i < 3; ++i) {
       in.to_sun[i] = base.light[i];
@@ -3317,6 +3330,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     city_in.sun_frame = (noise_resolve::Varies(plan.upscaler, plan.contact_history || denoise_visibility) ? uint32_t(scene_noise::NoiseIndex(frame_) & 1023) : 0u) | (larecomp::settings::mcla_gpu_ao_blue_noise.Get() ? ao_stable::kBlueNoiseFlag : 0u);
     city_in.car_slot = (rt.recorded && rt.contact) ? rt.raw_slot : CityRtShadow::kNoSlot;
     city_in.cabin_sun = plan.cabin_shadow_mode == cabin_shadow::kCabinOwnCar;
+    city_in.dent_skip = dent_skip;
     city_in.frame = frame_;
     city_in.denoise = visibility_motion;
     city_in.camera = trigger_camera_valid_ ? &trigger_camera_ : nullptr;
@@ -3866,8 +3880,13 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
   // The direct read shares the car sun lookup's camera axes, which come from the trigger camera: without a valid one they are not the normal pass's.
   const bool direct = ao_gbuffer::DirectApply(contact_applied, normals_.on, normals_.pause_fx, ao_gbuffer::ApplyReads(plan.SplitContact(), plan.low)) &&
                       (car_sun_slot == kNoSlot || trigger_camera_valid_);
-  if (direct || car_sun_slot != kNoSlot) {
-    lookup_columns[8] = float(material_code);
+  contact_lamps::Set lamps;
+  if (plan.apply && contact_applied && plan.contact.strength > 0.0f && !plan.contact.indoor && trigger_camera_valid_) {
+    lamps = GatherContactLamps();
+  }
+  if (direct || car_sun_slot != kNoSlot || lamps.count != 0) {
+    // The bounce light reads this only under kApplyMaterialFlag; the direct normal read takes it for a character's blend.
+    lookup_columns[8] = float(material_code != 0u || !direct ? material_code : normals_.material_code);
     if (direct) {
       // The car sun lookup already carries the camera's world X and Z axes in view space.
       // Without the sun image, supply them from the normal pass instead.
@@ -3888,8 +3907,11 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
                          (a[0]*b[1] - a[1]*b[0])*rows.z[1];
       lookup_columns[11] = sign < 0 ? -1.0f : 1.0f;
     }
-    car_sun_lookup_slot = RecordCarSunLookup(list, lookup_columns);
-    if (car_sun_lookup_slot == kNoSlot) car_sun_slot = kNoSlot;
+    car_sun_lookup_slot = RecordCarSunLookup(list, lookup_columns, lamps);
+    if (car_sun_lookup_slot == kNoSlot) {
+      car_sun_slot = kNoSlot;
+      lamps.count = 0;
+    }
   }
   bool applied = false;
   if (plan.apply) {
@@ -3913,6 +3935,8 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
       push.slots[1] |= ao_gbuffer::kApplyMaterialFlag;
       if (car_sun_slot == kNoSlot) push.slots[1] = ao_gbuffer::PackHigh(push.slots[1], material_code);
     }
+    // With lamps the high half is the lookup's slot whatever else it is for; the material code is in its texel (2, 0).
+    if (lamps.count != 0 && car_sun_slot == kNoSlot) push.slots[1] = ao_gbuffer::PackHigh(push.slots[1] & 0xFFFFu, car_sun_lookup_slot);
     push.sizes[0] = float(plan.render[0]);
     push.sizes[1] = float(plan.render[1]);
     push.sizes[2] = float(plan.ao[0]);
@@ -3942,7 +3966,8 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     push.lens[2] = plan.contact.fade_start;
     push.lens[3] = plan.contact.fade_end;
     // shape.w of the apply is the lights' colours (hlsl/ao_apply_ps.hlsl SunShareRgb; the distance fade's start is half of extra.y): grey where the contact shadows are not planned.
-    push.shape[3] = std::bit_cast<float>((contact_applied && plan.contact.light_chroma != 0u) ? plan.contact.light_chroma : contact_trace::kNeutralChroma);
+    push.shape[3] = std::bit_cast<float>(((contact_applied && plan.contact.light_chroma != 0u) ? plan.contact.light_chroma : contact_trace::kNeutralChroma) |
+                                         (lamps.count != 0 ? contact_lamps::kApplyLampsBit : 0u));
     push.shape[0] = plan.contact.mask_gain;
     push.extra[3] = plan.contact.strength;
     // The active apply packs the box visibility slot and the AO's direct-light share in one lane.
@@ -4663,12 +4688,27 @@ bool AmbientOcclusion::CarSunLookupColumns(float columns[12]) const {
   return true;
 }
 
-uint32_t AmbientOcclusion::RecordCarSunLookup(plume::RenderCommandList* list, const float columns[12]) {
+contact_lamps::Set AmbientOcclusion::GatherContactLamps() {
+  contact_lamps::Set set;
+  const auto& world = trigger_camera_.view_inverse;
+  if (!PoseSane(world)) return set;
+  float anchor[3] = {};
+  for (int i = 0; i < 3; ++i) anchor[i] = float(world.m[3][i] - contact_lamps::kAnchorAhead * world.m[2][i]);
+  const auto beam = headlight_rig::CurrentBeam();
+  const HeadlightSet& heads = CurrentHeadlights();
+  for (uint32_t i = 0; i < heads.count && i < heads.lights.size(); ++i) {
+    const larecomp::gpu::Light light = larecomp::gpu::LightFromHeadlight(heads.lights[i]);
+    set.Add(beam.Pack(light), contact_lamps::Score(light, anchor));
+  }
+  return set;
+}
+
+uint32_t AmbientOcclusion::RecordCarSunLookup(plume::RenderCommandList* list, const float columns[12], const contact_lamps::Set& lamps) {
   // The vehicle table's pass (hlsl/temporal_vehicle_table_ps.hlsl: texels 0 to 2 the three push columns, texel 3 a flag) into an image of its own, one
   // draw over the four texels; the same sequence as RecordVehicleTable (host pass layout, a 4 x 1 viewport and scissor, a clear every frame).
   plume::RenderPipeline* pipeline = Pipeline(kVVehicleTable);
   if (!pipeline ||
-      !passes_->EnsureImage(car_sun_lookup_, kVehicleTableWidth, 1, kVehicleTableFormat, "ao car sun lookup")) {
+      !passes_->EnsureImage(car_sun_lookup_, kVehicleTableWidth, contact_lamps::kRows, kVehicleTableFormat, "ao car sun lookup")) {
     return kNoSlot;
   }
   HostImage& image = car_sun_lookup_;
@@ -4688,6 +4728,29 @@ uint32_t AmbientOcclusion::RecordCarSunLookup(plume::RenderCommandList* list, co
   list->setScissors(&scissor, 1);
   list->setGraphicsPushConstants(0, columns, 0, 12 * sizeof(float));
   list->drawInstanced(3, 1, 0, 0);
+  // The lamps under it (contact_lamps.h): the camera's axes, then two rows a lamp.
+  if (lamps.count != 0) {
+    const auto& world = trigger_camera_.view_inverse;
+    const auto row = [&](uint32_t y, const contact_lamps::Row& values) {
+      const plume::RenderViewport at{0.0f, float(y), float(kVehicleTableWidth), 1.0f};
+      list->setViewports(&at, 1);
+      const plume::RenderRect only(0, int32_t(y), int32_t(kVehicleTableWidth), int32_t(y) + 1);
+      list->setScissors(&only, 1);
+      list->setGraphicsPushConstants(0, values.data(), 0, uint32_t(sizeof(values)));
+      list->drawInstanced(3, 1, 0, 0);
+    };
+    // right = row 0, up = row 1, forward = minus row 2 (temporal_camera.h).
+    row(contact_lamps::kBasisRow, {float(world.m[0][0]), float(world.m[0][1]), float(world.m[0][2]), 0.0f,
+                                   float(world.m[1][0]), float(world.m[1][1]), float(world.m[1][2]), 0.0f,
+                                   float(-world.m[2][0]), float(-world.m[2][1]), float(-world.m[2][2]), 0.0f});
+    const float camera[3] = {float(world.m[3][0]), float(world.m[3][1]), float(world.m[3][2])};
+    for (uint32_t i = 0; i < lamps.count; ++i) {
+      contact_lamps::Row first, second;
+      contact_lamps::LampRows(lamps.entries[i].light, camera, &first, &second);
+      row(contact_lamps::kFirstLampRow + 2 * i, first);
+      row(contact_lamps::kFirstLampRow + 2 * i + 1, second);
+    }
+  }
   list->setFramebuffer(nullptr);
   list->barriers(plume::RenderBarrierStage::GRAPHICS,
                  plume::RenderTextureBarrier(image.texture.get(),
@@ -5485,6 +5548,7 @@ bool AmbientOcclusion::Extracting() const {
 screen::extract::NormalRecipe AmbientOcclusion::NormalRecipeFor(const NormalPlan& normals) const {
   screen::extract::NormalRecipe recipe;
   recipe.plane_slot = normals.plane_slot;
+  recipe.material_code = normals.material_code;
   recipe.plane_samples = normals.plane_samples;
   recipe.plane_sample0 = normals.plane_sample0;
   recipe.plane_size[0] = normals.plane_size[0];

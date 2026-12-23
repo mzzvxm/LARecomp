@@ -389,7 +389,7 @@ int main(int argc, char** argv) {
     Check(Has(selfrefl, "car_rt_instances::PaintKindOf(ps_identity) == car_rt_instances::PaintKind::kTraffic") && Has(selfrefl, "traffic_no_id_ += traffic_paint ? 1u : 0u;") && Has(selfrefl, "traffic_with_id_ += traffic_paint ? 1u : 0u;") &&
               Has(selfrefl, "traffic paint draws since the start: {} with a stencil ID, {} without ({})") && Has(selfrefl, "car_rt_instances::NoStencilNote(traffic_with_id_, traffic_no_id_)"),
           "the paint variant counts the traffic paint's draws with and without a stencil ID and the census line says so");
-    Check(Has(selfrefl_h, "uint64_t ps_identity, car_selfrefl::CarSelfReflConstants* out);") && Has(main_scene, "car_refl_->FillConstants(d.state, UpscalerRunning(), d.ps ? d.ps->key : 0, &block);"),
+    Check(Has(selfrefl_h, "uint64_t ps_identity, car_selfrefl::CarSelfReflConstants* out,") && Has(main_scene, "car_refl_->FillConstants(d.state, UpscalerRunning(), d.ps ? d.ps->key : 0, &block, main_view ? banks.vs.data() : nullptr);"),
           "the scene gives the draw's pixel shader to the paint variant's constants");
   }
 

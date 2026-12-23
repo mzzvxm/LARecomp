@@ -55,6 +55,11 @@ class InputKeyboardDrivingSettings final : public rex::SettingOwner {
   // does on the road (KBM-DESIGN 1.3 item 8); the prompts now show the driving key on the road (prompt_glyphs.h, Context), so the first key with a cap, Shift, is what shows there.
   REX_SETTING(std::string, kb_drive_nitro, "Shift,X,LMB", "Driving: nitro (the pad's X). On the road the X prompt shows the first of these keys that has a cap. LMB is the left mouse button.");
 
+  REX_SETTING(std::string, kb_drive_music_next, "Period", "Driving: next song on the radio (the pad's D-pad right)");
+
+  REX_SETTING(std::string, kb_drive_music_pause, "P", "Driving: turn the music off, or back on");
+
+
   REX_SETTING(std::string, kb_drive_popup_back, "", "Driving: answer a pop-up with B (empty = pad only)");
 
   REX_SETTING(std::string, kb_drive_popup_select, "", "Driving: answer a pop-up with A (empty = pad only; Enter would also be Pause)");
@@ -79,6 +84,7 @@ class InputKeyboardDrivingSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, kb_drive_weight, "Control", "Driving: weight transfer, the 'turn in' of the pad's B (either Ctrl key)");
 
   REX_SETTING(bool, kb_steer_log, false, "Log the steering ramp: one line per input poll while a steering key is held or the wheel is coming back (at most 3000 lines).", rex::kDebugOnly);
+  REX_SETTING(bool, kb_radio_log, false, "Log the radio: its station, song and state each time one of them changes.", rex::kDebugOnly);
 
   REX_SETTING(bool, kb_steer_ramp, true, "Debug: the steering ramp above. Off = the old key pair, full lock at once and centre at once (it rebuilds the driving mapper).", rex::kDebugOnly);
 
@@ -114,6 +120,8 @@ constinit inline auto& kb_drive_headlights = g_input_keyboard_driving.kb_drive_h
 constinit inline auto& kb_drive_horn = g_input_keyboard_driving.kb_drive_horn;
 constinit inline auto& kb_drive_lookback = g_input_keyboard_driving.kb_drive_lookback;
 constinit inline auto& kb_drive_map = g_input_keyboard_driving.kb_drive_map;
+constinit inline auto& kb_drive_music_next = g_input_keyboard_driving.kb_drive_music_next;
+constinit inline auto& kb_drive_music_pause = g_input_keyboard_driving.kb_drive_music_pause;
 constinit inline auto& kb_drive_nitro = g_input_keyboard_driving.kb_drive_nitro;
 constinit inline auto& kb_drive_popup_back = g_input_keyboard_driving.kb_drive_popup_back;
 constinit inline auto& kb_drive_popup_select = g_input_keyboard_driving.kb_drive_popup_select;
@@ -125,6 +133,7 @@ constinit inline auto& kb_drive_steer_right = g_input_keyboard_driving.kb_drive_
 constinit inline auto& kb_drive_talk = g_input_keyboard_driving.kb_drive_talk;
 constinit inline auto& kb_drive_weight = g_input_keyboard_driving.kb_drive_weight;
 constinit inline auto& kb_steer_log = g_input_keyboard_driving.kb_steer_log;
+constinit inline auto& kb_radio_log = g_input_keyboard_driving.kb_radio_log;
 constinit inline auto& kb_steer_ramp = g_input_keyboard_driving.kb_steer_ramp;
 constinit inline auto& kb_steer_return = g_input_keyboard_driving.kb_steer_return;
 constinit inline auto& kb_steer_rise = g_input_keyboard_driving.kb_steer_rise;

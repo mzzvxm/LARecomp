@@ -207,6 +207,10 @@ add_executable(larecomp_ao_paint_test EXCLUDE_FROM_ALL ao_paint_test.cpp)
 # the src/gpu folder it also checks that the shaders' and ao.cpp's constants are the header's) likewise:
 #   cmake --build <dir> --target larecomp_ao_stable_test, then run src/gpu/larecomp_ao_stable_test <src/gpu dir> (exit 0 = passed).
 add_executable(larecomp_ao_stable_test EXCLUDE_FROM_ALL ao_stable_test.cpp)
+# The lamps the contact shadows know about (contact_lamps.h, hlsl/contact_lamps.hlsli: the sun's share with lamps, which lamps, the rows; given the
+# src/gpu folder also the apply's wiring) likewise:
+#   cmake --build <dir> --target larecomp_contact_lamps_test, then run src/gpu/larecomp_contact_lamps_test <src/gpu dir> (exit 0 = passed).
+add_executable(larecomp_contact_lamps_test EXCLUDE_FROM_ALL contact_lamps_test.cpp)
 add_executable(larecomp_ao_bitmask_test EXCLUDE_FROM_ALL ao_bitmask_test.cpp)
 # The bounce light's clip box and a-trous passes (ssgi_stable.h; given the src/gpu folder it also checks that the shaders' and ao.cpp's
 # constants are the header's) likewise:
@@ -462,6 +466,10 @@ if(WIN32)
     add_executable(larecomp_contact_trace_bend_warp_test EXCLUDE_FROM_ALL contact_trace_bend_warp_test.cpp)
     target_compile_definitions(larecomp_contact_trace_bend_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
     target_link_libraries(larecomp_contact_trace_bend_warp_test PRIVATE d3d12 dxgi)
+    # The game's large depth offset (depth_offset_rules.h) on WARP: a surface behind another stays behind it on both sides of a power of two of depth,
+    # where the host's constant depth bias puts it in front; clipping at the near plane is unchanged.
+    add_executable(larecomp_depth_offset_warp_test EXCLUDE_FROM_ALL depth_offset_warp_test.cpp)
+    target_link_libraries(larecomp_depth_offset_warp_test PRIVATE d3d12 dxgi d3dcompiler)
     add_executable(larecomp_resolve_range_warp_test EXCLUDE_FROM_ALL resolve_range_warp_test.cpp)
     target_link_libraries(larecomp_resolve_range_warp_test PRIVATE d3d12 dxgi)
     add_executable(larecomp_resolve_scale_warp_test EXCLUDE_FROM_ALL resolve_scale_warp_test.cpp)
@@ -538,7 +546,7 @@ add_executable(larecomp_temporal_menu_test EXCLUDE_FROM_ALL temporal_menu_test.c
 add_executable(larecomp_view_context_test EXCLUDE_FROM_ALL view_context_test.cpp)
 # The car self-reflection's rules (car_selfrefl_rules.h: the modes, the matrix, the constants, the depth linearisation) likewise:
 #   cmake --build <dir> --target larecomp_car_selfrefl_rules_test, then run src/gpu/larecomp_car_selfrefl_rules_test.
-add_executable(larecomp_car_selfrefl_rules_test EXCLUDE_FROM_ALL car_selfrefl_rules_test.cpp)
+add_executable(larecomp_car_selfrefl_rules_test EXCLUDE_FROM_ALL car_selfrefl_rules_test.cpp temporal_cut.cpp)
 # The ray traced car self-reflection's rules (car_rt_refl_rules.h: the image's codes, the places in it, the tolerances, the fallback colour of a hit
 # the camera cannot see, the paint's edge-aware read) likewise:
 #   cmake --build <dir> --target larecomp_car_rt_refl_rules_test, then run src/gpu/larecomp_car_rt_refl_rules_test (exit 0 = passed).

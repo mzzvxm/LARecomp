@@ -113,6 +113,7 @@ static const float kCheckTMin = 0.01;
 static const uint kFlagCarImage = 1u << 8;
 static const uint kFlagVehicleReceivers = 1u << 9;
 static const uint kFlagPaneBox = 1u << 21;
+static const uint kFlagDentSkip = 1u << 22;
 static const uint kFlagSelective = 1u << 11;
 static const uint kFlagBounds = 1u << 10;
 static const uint kFlagAlphaRefShift = 12;
@@ -537,7 +538,15 @@ void main(uint3 id : SV_DispatchThreadID)
     if (!sky && (!vehicle || (flags & kFlagVehicleReceivers) != 0u) && t < g_push.lens.w && !(vehicle && SeenThroughPane(id.xy, size, t)))
     {
         const float3 p = ViewPos(float2(id.xy) + 0.5, float2(size), t);
-        const uint ray_mask = CabinCitySunMask(flags, asuint(raw), g_push.noise.y, CAR_RT_MASK_BODY | CAR_RT_MASK_TYRES);
+        bool own_car = false;
+        if ((flags & kFlagDentSkip) != 0u && vehicle)
+        {
+            const PaneFrame box = PaneFrameFromWords(g_push.car_centre, g_push.car_frame);
+            own_car = all(abs(PaneToCar(box, p)) <= box.half_size + kPaneBoxPad);
+        }
+        const uint ray_mask = DentSunMask((flags & kFlagDentSkip) != 0u, own_car,
+                                          CabinCitySunMask(flags, asuint(raw), g_push.noise.y, CAR_RT_MASK_BODY | CAR_RT_MASK_TYRES),
+                                          CAR_RT_MASK_BODY | CAR_RT_MASK_TYRES);
         const float4 traced = TraceSun(id.xy, size, t, p, car_g, ray_mask);
         result = float4(1.0, distance_view ? traced.y : min(traced.y, car_g), traced.z, traced.w);
     }

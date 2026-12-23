@@ -677,6 +677,14 @@ void MetalFxChoice() {
 
 }  // namespace
 
+void ApplyingWords() {
+  Check(um::SwitchingShown(true, false) && !um::SwitchingShown(false, false), "a change being made says so");
+  Check(!um::SwitchingShown(true, true) && !um::SwitchingShown(false, true), "a retry after a failure says nothing");
+  Check(um::PanelSaysApplying(true, false), "the panel says a change is being applied");
+  Check(!um::PanelSaysApplying(true, true) && !um::PanelSaysApplying(false, false),
+        "no word without a change, or while there is no video memory room for it");
+}
+
 int main(int argc, char** argv) {
   TheTables();
   TheXeSSTable();
@@ -693,6 +701,7 @@ int main(int argc, char** argv) {
   SceneSizeCallSites(argc > 1 ? std::filesystem::path(argv[1])
                               : std::filesystem::path(__FILE__).parent_path());
   XeSSStubStartup();
+  ApplyingWords();
 #if defined(__APPLE__)
   MetalFxChoice();
 #endif

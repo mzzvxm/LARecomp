@@ -185,6 +185,7 @@ inline constexpr uint32_t kFlagSelective = 1u << 11;
 inline constexpr uint32_t kFlagBounds = 1u << 10;
 inline constexpr uint32_t kFlagCarImage = 1u << 8;   // the car ray traced image's slot is in noise.w: the result is the darker of the two
 inline constexpr uint32_t kFlagAlphaRefShift = 12;   // bits 12-19: the alpha reference of the exact mode, unorm8
+inline constexpr uint32_t kFlagDentSkip = 1u << 22;  // the rays from the player's own car leave its parts out; its box is in the push
 inline constexpr uint32_t kFlagPaneBox = 1u << 21;   // the camera is outside the player's car and its box is in the push (its own box: city_rt_pane_rules.h FillPush): its cabin behind a window is not traced
 inline constexpr uint32_t kFlagAlphaStats = 1u << 28;  // the exact alpha's statistics into the counters, and its picture as the g channel (mcla_gpu_city_rt_alpha_view)
 inline constexpr uint32_t kFlagCheck = 1u << 30;     // the check: primary rays against the depth image, statistics into the counters (mcla_gpu_city_rt_check)

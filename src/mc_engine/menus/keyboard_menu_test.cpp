@@ -100,8 +100,8 @@ int main() {
     for (auto& value : values) value.clear();
     values[0] = "W,Up,Odd Token,,X";
     values[1] = "S";
-    values[23] = "Up,W";
-    values[27] = "Escape,Backspace";
+    values[25] = "Up,W";
+    values[29] = "Escape,Backspace";
     std::array<std::string, 5> views{"4", "0", "3", "2", "1"};
     Controller c(values, views, resolve);
 
@@ -241,14 +241,14 @@ int main() {
     CHECK(c.resolve_conflict(Choice::Replace) == Status::Applied);
     CHECK(c.values()[0] == ",Up,P,,X");
     CHECK(c.values()[1] == "W");
-    CHECK(c.values()[23] == "Up,W"); // road and menu cannot fire together
+    CHECK(c.values()[25] == "Up,W"); // road and menu cannot fire together
 
-    c.begin_capture(27, 0);
+    c.begin_capture(29, 0);
     CHECK(c.input("Backspace", false) == Status::Applied);
-    c.begin_capture(27, 1);
+    c.begin_capture(29, 1);
     CHECK(c.input("Backspace", false) == Status::Required);
     CHECK(c.screen() == Screen::Required);
-    CHECK(c.values()[27] == ",Backspace");
+    CHECK(c.values()[29] == ",Backspace");
     c.dismiss();
     c.begin_capture(1, 1);
     c.choose_special();
@@ -264,14 +264,14 @@ int main() {
     CHECK(c.confirm_reset(true) == Status::Applied);
     CHECK(c.values()[0] == ",Up,P,,X");
     auto intercepted = defaults();
-    intercepted[37] = "W";
+    intercepted[39] = "W";
     Controller warning(intercepted, views, resolve);
     warning.ask_reset_keyboard();
     CHECK(warning.confirm_reset(true) == Status::Conflict);
     CHECK(warning.screen() == Screen::ResetWarning);
     CHECK(warning.reset_warning() == std::make_pair(std::string("W"), std::string("L4")));
     CHECK(warning.confirm_reset(false) == Status::Cancelled);
-    CHECK(warning.values()[37] == "W");
+    CHECK(warning.values()[39] == "W");
     warning.begin_capture(0, 0);
     CHECK(warning.input("W", false) == Status::Conflict);
     CHECK(warning.intercepted());
@@ -279,19 +279,19 @@ int main() {
     CHECK(warning.resolve_conflict(Choice::KeepBoth) == Status::Intercepted);
     CHECK(warning.screen() == Screen::Conflict);
     CHECK(warning.resolve_conflict(Choice::Replace) == Status::Applied);
-    CHECK(warning.values()[37].empty());
+    CHECK(warning.values()[39].empty());
 
     auto full = defaults();
-    for (size_t i = 23; i <= 36; ++i) full[i].clear();
-    for (int i = 0; i < 28; ++i) full[27] += (i ? ",P" : "P");
-    full[28] = "Escape";
-    full[23] = "Up";
-    full[24] = "S";
-    full[25] = "W";
-    full[26] = "X";
-    full[36] = "Backspace";
+    for (size_t i = 25; i <= 38; ++i) full[i].clear();
+    for (int i = 0; i < 28; ++i) full[29] += (i ? ",P" : "P");
+    full[30] = "Escape";
+    full[25] = "Up";
+    full[26] = "S";
+    full[27] = "W";
+    full[28] = "X";
+    full[38] = "Backspace";
     Controller capacity(full, views, resolve);
-    capacity.begin_capture(27, 28);
+    capacity.begin_capture(29, 28);
     CHECK(capacity.input("P", false) == Status::Required);
     CHECK(capacity.values() == full);
     CHECK(capacity.screen() == Screen::Required);

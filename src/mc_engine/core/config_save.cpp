@@ -216,6 +216,22 @@ bool Write(const std::filesystem::path& path, const Edits& edits) {
 
 }  // namespace
 
+// The cvars whose line a save writes whatever their value is (NoteKeptCvar).
+std::unordered_set<std::string>& Kept() {
+  static std::unordered_set<std::string>& names = larecomp::Leak<std::unordered_set<std::string>>();
+  return names;
+}
+
+void NoteKeptCvar(std::string_view name) {
+  std::lock_guard<std::mutex> lock(g_startup_mutex);
+  Kept().insert(std::string(name));
+}
+
+bool IsKeptCvar(std::string_view name) {
+  std::lock_guard<std::mutex> lock(g_startup_mutex);
+  return Kept().count(std::string(name)) != 0;
+}
+
 void NoteSessionOnlyCvar(std::string_view name) {
   std::lock_guard<std::mutex> lock(g_startup_mutex);
   SessionOnly().insert(std::string(name));
@@ -337,6 +353,7 @@ bool SaveCvarsToConfig(const std::filesystem::path& path, const HeldCvars& held,
     facts.debug_only = info->is_debug_only && name != gp::kFromSetting && name != "extra_vinyl_layers";
     facts.held_by_scene = hold != scene_holds.end();
     facts.changed_before_scene = facts.held_by_scene && hold->second.source == larecomp::cvar::Source::kRuntime;
+    facts.kept = IsKeptCvar(name);
     const CvarSaveAction action = DecideCvarSave(facts);
     if (action == CvarSaveAction::kSkip) {
       continue;
@@ -355,7 +372,7 @@ bool SaveCvarsToConfig(const std::filesystem::path& path, const HeldCvars& held,
     // A covered row changed back to its registered default can still override CUSTOM's base.
     const std::string_view inherited = gp::CellOf(name, custom_base);
     const bool overrides_base = !inherited.empty() && value != inherited;
-    const bool unchanged = name != "mcla_gpu_vendor_denoiser" && name != gp::kPresetSetting && !overrides_base &&
+    const bool unchanged = name != "mcla_gpu_vendor_denoiser" && name != gp::kPresetSetting && !facts.kept && !overrides_base &&
                            (value == info->default_value || AtStartupValue(name, value));
     Put(edits, name, CvarTomlValue(name, value), unchanged);
   }

@@ -66,6 +66,7 @@ struct Draw;
 struct CarShadowMapView {
   bool valid = false;           // the recorded map is usable with this frame's receiver transform
   bool world_caster = false;    // the guest omitted the player from this frame's cascades
+  bool dented = false;          // the map recorded this frame draws at least one part with its dent
   uint32_t slot = 0xFFFFFFFFu;  // bindless texture slot of the map: one float channel, depth from the sun (0 nearest the sun,
                                 // 1 farthest), 1 where no part of the car is. A reader treats a stored 1 as "no car here" BEFORE it
                                 // compares: a point behind the car's far plane has a depth above 1, and (1 < depth - bias) would
@@ -174,7 +175,6 @@ class CarShadowMap {
   // The pipeline of `variant` if it is made; else null with *pending set (it is listed, or being made), or null (it failed).
   plume::RenderPipeline* Pipeline(uint32_t variant, bool* pending);
   // Hands the variants asked for this frame that nobody had listed to the precache's background builder.
-  void FlushListing();
 
   bool EnsureMap(uint32_t size);
   bool EnsureMatrix();
@@ -231,7 +231,6 @@ class CarShadowMap {
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> pipelines_;
   std::unordered_set<uint32_t> listed_;
   std::unordered_set<uint32_t> failed_;
-  std::vector<uint32_t> to_list_;  // variants asked for this frame that nobody had listed
   Map map_;
   HostImage matrix_;  // R32G32B32A32_FLOAT, 4x1
   std::vector<Item> items_;

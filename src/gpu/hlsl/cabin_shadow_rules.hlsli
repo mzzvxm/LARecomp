@@ -82,6 +82,13 @@ CABIN_RULE uint CabinCitySunMask(uint flags, uint depth, uint rays, uint player_
   return (flags & kCabinCityRtFlag) != 0u && CabinMarkedDepth(depth) ? rays & ~player_parts : rays;
 }
 
+// A dented car's traced rays. The structure of the player's car holds its undamaged shape, so a ray from a dented surface
+// starts inside it and the car shadows its own dents. While the car's shadow map (which follows the dents) is there, the rays
+// from the car's own pixels leave the player's parts out; the map gives that shadow (car_shadow_map_rules.h SkipOwnCarRays).
+CABIN_RULE uint DentSunMask(bool skip, bool own_pixel, uint rays, uint player_parts) {
+  return skip && own_pixel ? rays & ~player_parts : rays;
+}
+
 CABIN_RULE uint CabinApplyId(uint sample_and_lookup) {
   return (sample_and_lookup >> kCabinApplyIdShift) & 31u;
 }

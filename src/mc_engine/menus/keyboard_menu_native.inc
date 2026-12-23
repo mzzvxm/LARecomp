@@ -36,7 +36,7 @@ size_t g_keyboard_inspect_page = 0;
 size_t g_keyboard_conflict_page = 0;
 int g_keyboard_pending_mouse = 0;
 int g_keyboard_mouse_delay = 0;
-std::array<bool, 42> g_keyboard_pending_settings{};
+std::array<bool, kb::actions().size()> g_keyboard_pending_settings{};
 std::array<bool, 5> g_keyboard_pending_views{};
 kb::Values g_keyboard_saved_values;
 std::array<std::string, 5> g_keyboard_saved_views{};
@@ -317,6 +317,11 @@ void KeyboardRefreshDialog(bool first = false) {
 }
 
 bool KeyboardSave(const std::filesystem::path* path = nullptr) {
+    // A radio row's line has to be written when the player edited it or chose to share its default key, even though its value
+    // is the default: with no line the next start would take it for a row nobody has set and empty it.
+    for (size_t i : kb::radio_rows_to_keep(g_keyboard_menu->values(),
+             std::vector<bool>(g_keyboard_pending_settings.begin(), g_keyboard_pending_settings.end()), KeyboardResolve))
+        larecomp::NoteKeptCvar(kb::actions()[i].setting);
     bool accepted = true;
     for (size_t i = 0; i < g_keyboard_pending_settings.size(); ++i) {
         if (!g_keyboard_pending_settings[i]) continue;
@@ -648,6 +653,7 @@ bool KeyboardPageOpen(uint32_t from) {
     if (!KeyboardBuildForm(g_keyboard_page, "RxKeyboardMenu", "KEYBOARD AND MOUSE", "Select an action to change its keys.", page_handler) ||
         !KeyboardBuildForm(g_keyboard_dialog, "RxKeyboardDialog", "KEYBOARD AND MOUSE", "Choose an option.", dialog_handler)) return false;
     if (!g_keyboard_menu || !g_keyboard_menu->dirty()) {
+        larecomp::keyboard::StepBackRadioKeys();  // a key freed since the start gives its radio row the default again
         kb::Values values;
         for (const auto& action : kb::actions()) values.push_back(CvarGet(action.setting.data()));
         std::array<std::string, 5> views;
