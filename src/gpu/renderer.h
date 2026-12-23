@@ -476,6 +476,8 @@ class Renderer final : public RenderThread::Executor {
   UiFadeFollower ui_fade_;
   bool ui_fade_layers_ = false;
   bool ui_fade_composing_ = false;
+  // When the game's first present was seen, for HideBootUi (SecondsNow); 0 before it.
+  double first_present_seconds_ = 0.0;
   // Inside ExecutePresent: OpenFrameList then must not switch the output (the back buffer is
   // acquired).
   bool presenting_ = false;
