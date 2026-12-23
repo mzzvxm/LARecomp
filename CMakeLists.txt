@@ -474,6 +474,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/identity/identity_store.cpp
     src/mc_engine/online/identity/identity_client.cpp
     src/mc_engine/online/identity/identity_ui.cpp
+    src/mc_engine/online/identity/site_link.cpp
     thirdparty/monocypher/monocypher.c
     # Mod browser and the mod check/download the server browser uses too.
     src/mc_engine/modloader/modsbrowser/mod_download.cpp
@@ -2854,6 +2855,23 @@ else()
     endif()
     if(Threads_FOUND)
         target_link_libraries(larecomp_identity_adapter_test PRIVATE Threads::Threads)
+    endif()
+    # The request for a website code (identity/site_link.cpp) with a made-up player and master: no game, no SDK.
+    #   cmake --build <dir> --target larecomp_site_link_test, then run it (exit 0 = passed).
+    add_executable(larecomp_site_link_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/identity/test/site_link_test.cpp
+        src/mc_engine/online/identity/site_link.cpp
+        src/os/curl_get.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    target_include_directories(larecomp_site_link_test BEFORE PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/mc_engine/online/identity/test/stubs")
+    target_include_directories(larecomp_site_link_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_features(larecomp_site_link_test PRIVATE cxx_std_23)
+    target_link_libraries(larecomp_site_link_test PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+    if(WIN32)
+        target_link_libraries(larecomp_site_link_test PRIVATE winhttp ws2_32)
+        target_compile_definitions(larecomp_site_link_test PRIVATE _CRT_SECURE_NO_WARNINGS)
     endif()
     # The check of the rmr, lb and tournament commands: answers recorded from the real stores, hostile answers, and a
     # loopback server made of the real larecomp_rmr_server's own store code (rmr_store, lb_store, tournament_awards;
