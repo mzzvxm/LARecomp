@@ -510,6 +510,9 @@ inline HostShaderBlob CloudsPanoShader() { return MCLA_GPU_HOST_SHADER_BLOB(clou
 inline HostShaderBlob CloudsCompositeShader(bool multisampled) {
   return multisampled ? MCLA_GPU_HOST_SHADER_BLOB(clouds_composite_ms_ps) : MCLA_GPU_HOST_SHADER_BLOB(clouds_composite_ps);
 }
+inline HostShaderBlob CloudsEnvCompositeShader(bool multisampled) {
+  return multisampled ? MCLA_GPU_HOST_SHADER_BLOB(clouds_env_composite_ms_ps) : MCLA_GPU_HOST_SHADER_BLOB(clouds_env_composite_ps);
+}
 
 // The sun shafts' passes (shafts.h, hlsl/shafts_*_ps.hlsl), numbered as SunShafts::Pass: 0 the sky's
 // brightness from the depth and colour planes, 1 the same from multisampled planes, 2 the radial

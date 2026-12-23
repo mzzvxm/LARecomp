@@ -16,6 +16,7 @@
 #include "bindless_slots.hlsli"
 
 #include "shafts_common.hlsli"
+#include "host_pass_samplers.hlsli"
 
 #ifndef SHAFTS_MS
 #define SHAFTS_MS 0
@@ -62,5 +63,20 @@ float4 main(float4 position : SV_Position) : SV_Target {
       }
     }
   }
-  return float4(sum / float(4u * samples), 0.0f, 0.0f, 0.0f);
+  // Optional 5-tap solar-cone cloud transmittance from volumetric clouds panorama (g_push.slots.w).
+  float cloud_vis = 1.0f;
+  if (g_push.slots.w != 0u && g_push.tint.z > 0.001f) {
+    const Texture2D<float4> pano = g_textures[BindlessTexture2DIndex(g_push.slots.w)];
+    const float2 suv = g_push.sun.zw;
+    const float du = 0.0055f;
+    const float dv = 0.012f;
+    const float t0 = pano.SampleLevel(g_samplers[kSamplerLinearClamp], suv, 0.0f).a;
+    const float t1 = pano.SampleLevel(g_samplers[kSamplerLinearClamp], float2(frac(suv.x + du), suv.y), 0.0f).a;
+    const float t2 = pano.SampleLevel(g_samplers[kSamplerLinearClamp], float2(frac(suv.x - du), suv.y), 0.0f).a;
+    const float t3 = pano.SampleLevel(g_samplers[kSamplerLinearClamp], float2(suv.x, saturate(suv.y + dv)), 0.0f).a;
+    const float t4 = pano.SampleLevel(g_samplers[kSamplerLinearClamp], float2(suv.x, saturate(suv.y - dv)), 0.0f).a;
+    const float trans = 0.36f * t0 + 0.16f * (t1 + t2 + t3 + t4);
+    cloud_vis = pow(saturate(trans), 1.35f * g_push.tint.z);
+  }
+  return float4((sum / float(4u * samples)) * cloud_vis, 0.0f, 0.0f, 0.0f);
 }
