@@ -45,6 +45,7 @@
 // read by gamer can name them again.
 //
 
+#include "../known_players.h"
 #include "../online_common.h"
 #include "settings/immortal.h"
 #include "lb_client.h"
@@ -271,7 +272,9 @@ void WriteResults(uint8_t* b, const Pending& p) {
     const lb::Row& r = p.resp.rows[i];
     const uint32_t row = row0 + i * kRowSize;
     const uint32_t cols = col0 + i * static_cast<uint32_t>(p.attrs.size()) * kColumnSize;
-    W64(b, row + 0, XuidForOwner(r.owner));
+    const uint64_t xuid = XuidForOwner(r.owner);
+    larecomp::online::RememberPlayer(xuid, r.gamertag);
+    W64(b, row + 0, xuid);
     W32(b, row + 8, r.rank);
     W64(b, row + 16, static_cast<uint64_t>(r.rating));
     std::memset(b + row + 24, 0, 16);

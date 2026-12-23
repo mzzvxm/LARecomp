@@ -1,0 +1,120 @@
+#pragma once
+//
+// The request that asks the website for a code to register this player's name there,
+// and the reading of its answer. No SDK, no network: site_link.cpp sends it.
+//
+//   POST <site>/api/game/v1/code, text/plain, one key=value per line
+//     op=link  nick  pubkey  time  salt  ticket (the master's, in hex)
+//     sig = the player's signature over
+//           LRID-site-v1|<site host>|link|<nick>|<pubkey>|<time>|<salt>|<ticket>
+//   status=ok, code=XXXX-XXXX, expires_in=<seconds>; or another status.
+//
+// The site's name is signed, so the request is worth nothing on another site.
+//
+
+#include <cstdint>
+#include <cstdlib>
+#include <map>
+#include <string>
+
+#include "../protocol/identity_protocol.h"
+
+namespace larecomp::identity {
+
+struct SiteAddress {
+    bool secure = true;
+    std::string host;       // to connect to
+    uint16_t port = 443;
+    std::string authority;  // as signed: the host, with the port of a local site
+    std::string origin;     // scheme://authority
+};
+
+// "https://name", or "http://localhost:port" (127.0.0.1 too) for a site on this PC.
+// Anything else is refused: the request never leaves this PC in the clear.
+inline bool ParseSite(const std::string& text, SiteAddress& out) {
+    SiteAddress a;
+    std::string rest;
+    if (text.rfind("https://", 0) == 0) {
+        rest = text.substr(8);
+        if (rest.empty() || rest.size() > 253) return false;
+        for (char c : rest)
+            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-')) return false;
+        a.host = rest;
+    } else if (text.rfind("http://", 0) == 0) {
+        rest = text.substr(7);
+        const size_t colon = rest.find(':');
+        if (colon == std::string::npos) return false;
+        a.secure = false;
+        a.host = rest.substr(0, colon);
+        const std::string port = rest.substr(colon + 1);
+        if (a.host != "localhost" && a.host != "127.0.0.1") return false;
+        if (port.empty() || port.size() > 5 || port.find_first_not_of("0123456789") != std::string::npos) return false;
+        const int n = std::atoi(port.c_str());
+        if (n < 1 || n > 65535) return false;
+        a.port = uint16_t(n);
+    } else {
+        return false;
+    }
+    a.authority = rest;
+    a.origin = text;
+    out = a;
+    return true;
+}
+
+inline std::string SiteLinkBody(const SiteAddress& site, const KeyPair& keys, const Ticket& ticket, int64_t time,
+                                const std::string& salt) {
+    const std::string nick = TicketNick(ticket);
+    const std::string pub = ToHex(keys.pub, sizeof(keys.pub));
+    const std::string when = std::to_string(time);
+    const std::string ticket_hex = ToHex(reinterpret_cast<const uint8_t*>(&ticket), sizeof(ticket));
+    uint8_t sig[64];
+    Sign(sig, keys, "LRID-site-v1|" + site.authority + "|link|" + nick + "|" + pub + "|" + when + "|" + salt + "|" +
+                        ticket_hex);
+    return "op=link\nnick=" + nick + "\npubkey=" + pub + "\ntime=" + when + "\nsalt=" + salt + "\nticket=" +
+           ticket_hex + "\nsig=" + ToHex(sig, sizeof(sig)) + "\n";
+}
+
+struct SiteLinkAnswer {
+    std::string code;      // empty when there is none
+    int seconds = 0;       // how long the code works
+    std::string problem;   // what to tell the player when there is no code
+};
+
+inline bool PlausibleSiteCode(const std::string& code) {
+    if (code.size() != 9 || code[4] != '-') return false;
+    for (size_t i = 0; i < code.size(); ++i) {
+        const char c = code[i];
+        if (i != 4 && !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z'))) return false;
+    }
+    return true;
+}
+
+// `http` = 0 when the site did not answer. No text of the site's own reaches the screen
+// but a code of the right shape.
+inline SiteLinkAnswer ReadSiteLinkAnswer(long http, const std::string& body) {
+    SiteLinkAnswer out;
+    std::map<std::string, std::string> f;
+    ParseFields(body, f);
+    const std::string status = f["status"];
+    if (http == 0) {
+        out.problem = "The website did not answer. Check your internet connection and try again.";
+    } else if (http == 429) {
+        out.problem = "Too many codes asked for. Wait ten minutes and try again.";
+    } else if (http == 404) {
+        out.problem = "The website does not register names yet.";
+    } else if (status == "bad_clock") {
+        out.problem = "The clock of this PC is wrong. Set the date and time, then try again.";
+    } else if (status == "not_owner") {
+        out.problem = "The website could not confirm that this name is yours. Join an official server and try again.";
+    } else if (http == 200 && status == "ok" && PlausibleSiteCode(f["code"])) {
+        const int seconds = std::atoi(f["expires_in"].c_str());
+        if (seconds > 0 && seconds <= 3600) {
+            out.code = f["code"];
+            out.seconds = seconds;
+        }
+    }
+    if (out.code.empty() && out.problem.empty()) out.problem = "The website refused the request. Try again later.";
+    return out;
+}
+
+}  // namespace larecomp::identity
