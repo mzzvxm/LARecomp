@@ -14,8 +14,6 @@
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#include "../server_alias_lookup.h"
-
 using socket_t = SOCKET;
 #define ID_CLOSESOCK closesocket
 #else
@@ -28,6 +26,8 @@ using socket_t = int;
 #define INVALID_SOCKET (-1)
 #define ID_CLOSESOCK ::close
 #endif
+
+#include "../server_alias_lookup.h"
 
 namespace larecomp::identity::net {
 

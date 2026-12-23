@@ -18,8 +18,6 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#include "../server_alias_lookup.h"
-
 using SocketHandle = SOCKET;
 constexpr SocketHandle kNoSocket = INVALID_SOCKET;
 static void CloseSocket(SocketHandle s) { closesocket(s); }
@@ -34,6 +32,8 @@ using SocketHandle = int;
 constexpr SocketHandle kNoSocket = -1;
 static void CloseSocket(SocketHandle s) { close(s); }
 #endif
+
+#include "../server_alias_lookup.h"
 
 namespace larecomp::browser {
 namespace {
