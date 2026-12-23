@@ -172,10 +172,10 @@ int main() {
     CHECK(!km::capture_gate().event(27, false, false));
     larecomp::ui::opened[g_keyboard_page.form] = false;
     CHECK(KeyboardPageOpen(42));
-    CHECK(g_keyboard_page.rows.size() == 47);
+    CHECK(g_keyboard_page.rows.size() == 49);
     const uint32_t source = larecomp::ui::table_source[g_keyboard_page.form];
     CHECK(source && guest_words[source] == kStrListVtable);
-    CHECK(guest_words[source + 8] == 47 && guest_words[source + 12] == 3);
+    CHECK(guest_words[source + 8] == 49 && guest_words[source + 12] == 3);
     CHECK(saves == 0);
     CHECK(cvars["kb_drive_camera_keys"] == "Unknown,3,,1");
     size_t accelerate = 0, nitro = 0, brake = 0, legacy = 0, back = 0, extra = 0, popup = 0, reset = 0, menu_x = 0,
@@ -185,10 +185,10 @@ int main() {
         if (r.kind == KeyboardRow::Kind::Action && r.action == 0) accelerate = i;
         if (r.kind == KeyboardRow::Kind::Action && r.action == 6) nitro = i;
         if (r.kind == KeyboardRow::Kind::Action && r.action == 1) brake = i;
-        if (r.kind == KeyboardRow::Kind::Action && r.action == 28) back = i;
-        if (r.kind == KeyboardRow::Kind::Action && r.action == 29) menu_x = i;
-        if (r.kind == KeyboardRow::Kind::Action && r.action == 37) extra = i;
-        if (r.kind == KeyboardRow::Kind::Action && r.action == 20) popup = i;
+        if (r.kind == KeyboardRow::Kind::Action && r.action == 30) back = i;
+        if (r.kind == KeyboardRow::Kind::Action && r.action == 31) menu_x = i;
+        if (r.kind == KeyboardRow::Kind::Action && r.action == 39) extra = i;
+        if (r.kind == KeyboardRow::Kind::Action && r.action == 22) popup = i;
         if (r.kind == KeyboardRow::Kind::Action && kb::actions()[r.action].id == "drive.special") special = i;
         if (r.kind == KeyboardRow::Kind::Legacy) legacy = i;
         if (r.kind == KeyboardRow::Kind::Reset) reset = i;
@@ -263,7 +263,7 @@ int main() {
     CHECK(KeyboardDialogCancel(g_keyboard_dialog.form));
     CHECK(KeyboardDialogCancel(g_keyboard_dialog.form));
     CHECK(KeyboardPageAccept(g_keyboard_page.form, int(extra)));
-    CHECK(g_keyboard_menu->values()[37].empty());
+    CHECK(g_keyboard_menu->values()[39].empty());
     CHECK(KeyboardDialogAccept(g_keyboard_dialog.form, 3));
     CHECK(g_keyboard_menu->position() == 0);
     KeyboardCaptured("J", false);
@@ -318,7 +318,7 @@ int main() {
     CHECK(cvars["kb_drive_camera_keys"] == "Unknown,3,,1");
     refused_setting = "kb_drive_brake";
     CHECK(KeyboardDialogAccept(g_keyboard_dialog.form, 2));
-    KeyboardCaptured("P", false);
+    KeyboardCaptured("O", false);
     CHECK(g_keyboard_menu->screen() == km::Screen::SaveError);
     CHECK(cvars["kb_drive_brake"] == "W,Down");
     CHECK(g_keyboard_pending_settings[1]);
@@ -329,7 +329,7 @@ int main() {
     CHECK(g_keyboard_menu->screen() == km::Screen::SaveError);
     refused_setting.clear();
     CHECK(KeyboardDialogAccept(g_keyboard_dialog.form, 0));
-    CHECK(cvars["kb_drive_brake"] == "W,P");
+    CHECK(cvars["kb_drive_brake"] == "W,O");
     CHECK(!g_keyboard_pending_settings[1]);
 
     CHECK(KeyboardPageAccept(g_keyboard_page.form, int(back)));
@@ -362,6 +362,36 @@ int main() {
     CHECK(cvars["kb_drive_gas"] == "W,Up");
     CHECK(cvars["kb_ui_back"] == "Escape,Backspace");
     CHECK(cvars["extra_button_l4"] == "W");
+
+    // The last row of the list saves like any other: an edit, a replaced key and a reset.
+    size_t last = 0, before_last = 0, reset_extra = 0;
+    for (size_t i = 0; i < g_keyboard_page.rows.size(); ++i) {
+        const auto& r = g_keyboard_page.rows[i];
+        if (r.kind == KeyboardRow::Kind::Action && r.action == kb::actions().size() - 1) last = i;
+        if (r.kind == KeyboardRow::Kind::Action && r.action == kb::actions().size() - 2) before_last = i;
+        if (r.kind == KeyboardRow::Kind::ResetExtra) reset_extra = i;
+    }
+    const auto edit_row = [&](size_t row, const char* key) {
+        CHECK(KeyboardPageAccept(g_keyboard_page.form, int(row)));
+        CHECK(KeyboardDialogAccept(g_keyboard_dialog.form, 1));
+        KeyboardCaptured(key, false);
+    };
+    const std::string last_setting(kb::actions().back().setting);
+    const std::string before_last_setting(kb::actions()[kb::actions().size() - 2].setting);
+    edit_row(before_last, "K");
+    CHECK(cvars[before_last_setting] == "K");
+    CHECK(KeyboardDialogCancel(g_keyboard_dialog.form));
+    edit_row(last, "K");
+    CHECK(g_keyboard_menu->screen() == km::Screen::Conflict);
+    CHECK(KeyboardDialogAccept(g_keyboard_dialog.form, 1));
+    CHECK(cvars[last_setting] == "K");
+    CHECK(cvars[before_last_setting].empty());
+    CHECK(KeyboardDialogCancel(g_keyboard_dialog.form));
+    CHECK(KeyboardPageAccept(g_keyboard_page.form, int(reset_extra)));
+    CHECK(KeyboardDialogAccept(g_keyboard_dialog.form, 1));
+    CHECK(cvars[last_setting].empty());
+    CHECK(cvars["extra_button_l4"].empty());
+
     // A failed disk write must roll back the live change before the parent closes.
     const auto old_brake = cvars["kb_drive_brake"];
     can_save = false;
@@ -493,7 +523,7 @@ int main() {
     CHECK(km::capture_gate().event('J', false, false));
     CHECK(KeyboardDialogCancel(g_keyboard_dialog.form));
     auto many = kb::defaults();
-    for (size_t i = 23; i <= 28; ++i) many[i] = "Return";
+    for (size_t i = 25; i <= 30; ++i) many[i] = "Return";
     const auto views = g_keyboard_menu->views();
     g_keyboard_menu = std::make_unique<km::Controller>(std::move(many), views, KeyboardResolve);
     CHECK(KeyboardPageAccept(g_keyboard_page.form, int(menu_x)));

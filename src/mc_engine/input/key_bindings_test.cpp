@@ -40,7 +40,7 @@ static size_t action(std::string_view id) {
 
 int main() {
     const auto& list = actions();
-    check(list.size() == 41, "complete action catalog");
+    check(list.size() == 43, "complete action catalog");
     for (size_t i = 0; i < list.size(); ++i) {
         check(!list[i].id.empty() && !list[i].name.empty() && !list[i].setting.empty(), "catalog fields");
         for (size_t j = 0; j < i; ++j) {
@@ -60,6 +60,15 @@ int main() {
     check(action("drive.special") + 1 == action("menu.up") &&
           action("drive.popup_back") + 1 == action("drive.special"),
           "special ability is the last driving row");
+    // The radio's keys press the game's own music actions: on the road only, on keys no other row has.
+    for (const auto& [id, key] : {std::pair{"drive.music_next", "Period"},
+                                  std::pair{"drive.music_pause", "P"}}) {
+        const auto& row = list[action(id)];
+        check(row.defaults == key && row.group == Group::Driving && row.contexts == Road && !row.required, "music row");
+        for (const auto& other : list)
+            if (other.id != row.id)
+                for (const auto& used : split(other.defaults)) check(used != key, "music key is free");
+    }
     check(list[action("menu.accept")].required, "accept required");
     check(!list[action("drive.nitro")].required, "driving action not required");
     constexpr std::array<std::string_view, 14> mapper_settings = {
@@ -68,7 +77,7 @@ int main() {
         "kb_ui_select", "kb_ui_start"};
     check(menu_mapper_order_matches(mapper_settings), "mapper settings match binding order");
     check(kMenuMapperKeyCapacity == 34, "mapper has 34 keyboard slots");
-    constexpr std::array<size_t, 14> expected_order = {27, 28, 29, 30, 31, 32, 33, 34, 23, 24, 25, 26, 35, 36};
+    constexpr std::array<size_t, 14> expected_order = {29, 30, 31, 32, 33, 34, 35, 36, 25, 26, 27, 28, 37, 38};
     for (size_t boundary = 0; boundary < expected_order.size(); ++boundary) {
         auto at_boundary = defaults();
         for (size_t i : expected_order) at_boundary[i].clear();
