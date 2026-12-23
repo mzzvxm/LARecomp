@@ -90,6 +90,7 @@
 #include "mc_engine/hooks/hooks_internal.h"
 #include "mc_engine/input/map_mouse.h"
 #include "mc_engine/input/menu_mouse.h"
+#include "mc_engine/input/mouse_look.h"
 #include "mc_engine/keyboard_native.h"
 #include "larecomp_guest.h"
 #include "native_gfx/guest/guest_resources.h"
@@ -870,6 +871,11 @@ void ApplyGarageOrbit(uint8_t* base, uint32_t sp) {
     const bool zoom_input = g_zoom_trigger.load(std::memory_order_relaxed) || g_zoom_keys.load(std::memory_order_relaxed);
     const bool tracked = larecomp::camorbit::GarageTrackRadius(g.orbit, raw, !idle, zoom_input);
     larecomp::camorbit::StepGarageOrbit(g.orbit, rx_byte, ry_byte, dt);
+    // A held mouse button turns the view by as far as the mouse moved: right turns as the stick pushed right does, up raises the camera.
+    float drag_x = 0.0f, drag_y = 0.0f;
+    larecomp::mouselook::TakeDragTurn(dt, drag_x, drag_y);
+    const float per_count = float(larecomp::settings::cam_freelook_sens.Get());
+    larecomp::camorbit::TurnGarageOrbit(g.orbit, drag_x * per_count, -drag_y * per_count);
     const larecomp::camorbit::AimedPose pose = larecomp::camorbit::GaragePose(g.orbit);
     WriteF32(base, sp + kSlotRow0 + 0, pose.right.x);
     WriteF32(base, sp + kSlotRow0 + 4, pose.right.y);
