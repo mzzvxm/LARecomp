@@ -505,6 +505,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     vpl_.Initialize(device_, frames_, heap_, passes_, edram_, pass_timing_, light_manager_,
                     car_rt_, car_frame_, screen_, ao_, gbuffer_, rt_world_, rt_scene_);
     vpl_.Prewarm(Pipelines::StartSampleCounts(device_), plume::RenderFormat::R16G16B16A16_FLOAT);  // the main colour's host format (format.cpp: k_2_10_10_10_FLOAT)
+    local_lights_.Prewarm(Pipelines::StartSampleCounts(device_), plume::RenderFormat::R16G16B16A16_FLOAT);
     scene_.SetVirtualBounce(&vpl_);
     scene_.SetGiApply(&gi_apply_);
     scene_.SetGiIntegration(&gi_integration_);
