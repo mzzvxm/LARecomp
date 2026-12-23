@@ -284,6 +284,12 @@ inline float GarageAxis(uint8_t byte) {
   const float past = std::fabs(v) - kGarageStickDeadZone;
   return past > 0.0f ? std::copysign(past / (1.0f - kGarageStickDeadZone), v) : 0.0f;
 }
+// Any of the four pad records (64 bytes each; the right stick's two bytes at +18 and +19) has its right stick past the dead zone.
+inline bool AnyPadRightStick(const uint8_t* records) {
+    for (int pad = 0; pad < 4; ++pad)
+        if (GarageAxis(records[64 * pad + 18]) != 0.0f || GarageAxis(records[64 * pad + 19]) != 0.0f) return true;
+    return false;
+}
 inline void GarageSyncRaw(GarageOrbit& g, const GarageRaw& raw) {
   const float len = Len(raw.back);
   if (!Finite(raw.pos) || !Finite(raw.back) || !(len > 0.5f)) return;
