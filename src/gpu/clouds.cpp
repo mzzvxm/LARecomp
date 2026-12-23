@@ -465,13 +465,12 @@ void VolumetricClouds::ComputeWeatherWeights(float out_w[6]) const {
   float mw[4] = {0.0f, 0.0f, 0.0f, 0.0f};
   if (Weather_GetWeights(mw)) {
     // Map MCLA weathers to RDR1's 6 cloud presets (Clear, Fair, Cloudy, Rainy, Stormy, Overcast):
-    //   Nice   -> 35% Clear + 65% Fair (light sunny California cumulus)
+    //   Nice   -> 100% Fair (single clean L0 cumulus deck; avoids overlapping Clear L1 + Fair L0)
     //   Cloudy -> 100% Cloudy
     //   Stormy -> blend Rainy & Stormy by live wetness (VS c43.x)
     //   Foggy  -> 100% Overcast (soft coastal marine layer)
     const float wet_t = std::clamp((wetness_ - 0.15f) / 0.85f, 0.0f, 1.0f);
-    out_w[0] += mw[0] * 0.35f;                 // Clear
-    out_w[1] += mw[0] * 0.65f;                 // Fair
+    out_w[1] += mw[0];                         // Fair
     out_w[2] += mw[1];                         // Cloudy
     out_w[3] += mw[2] * (1.0f - wet_t * 0.6f); // Rainy
     out_w[4] += mw[2] * (wet_t * 0.6f);        // Stormy
