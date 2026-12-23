@@ -30,6 +30,7 @@
 
 #include "../admin_ui.h"
 #include "../durable_file.h"
+#include "../log_writer.h"
 #include "../protocol/browser_protocol.h"
 #include "../rate_my_ride/rmr_net.h"
 #include "../relay_server/relay_admin_key.h"
@@ -204,7 +205,8 @@ class Admin {
       };
       if (!rmr::net::Serve(port_, handler, stop_, &err, 0x7F000001u, 8, rmr::net::kServerReadTimeoutMs, 1024,
                            1024 * 1024)) {
-        std::printf("[master] admin panel cannot listen on 127.0.0.1:%u: %s\n", unsigned(port_), err.c_str());
+        larecomp::online::WriteLogf("[master] admin panel cannot listen on 127.0.0.1:%u: %s\n", unsigned(port_),
+                                    err.c_str());
         failed_.store(true);
       }
     });

@@ -3,6 +3,7 @@
 #include "identity_key_file.h"
 #include "../log_address.h"
 #include "../durable_file.h"
+#include "../log_writer.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -321,7 +322,7 @@ bool Registry::Open(const RegistryConfig& config, std::string* error) {
         if (!larecomp::online::DurableWrite(path, bytes, false, false)) {
             return refuse("cannot restore " + path.string() + " from " + backup.string());
         }
-        std::printf("identity: restored %s from %s\n", path.string().c_str(), backup.string().c_str());
+        online::WriteLogf("identity: restored %s from %s\n", path.string().c_str(), backup.string().c_str());
         db_ = std::move(records);
         return true;
     };
@@ -349,7 +350,7 @@ bool Registry::Open(const RegistryConfig& config, std::string* error) {
             }
             return false;
         }
-        std::printf("identity: moved damaged %s to %s\n", path.string().c_str(), damaged.string().c_str());
+        online::WriteLogf("identity: moved damaged %s to %s\n", path.string().c_str(), damaged.string().c_str());
         return true;
     };
 
@@ -410,12 +411,12 @@ bool Registry::Save() const {
     }
     const std::string text = out.str();
     if (static_cast<uint64_t>(text.size()) > kMaxDbFileBytes) {
-        std::printf("identity: cannot save %s (database would exceed %llu bytes)\n", path.c_str(),
+        online::WriteLogf("identity: cannot save %s (database would exceed %llu bytes)\n", path.c_str(),
                     static_cast<unsigned long long>(kMaxDbFileBytes));
         return false;
     }
     if (larecomp::online::DurableWrite(path, text)) return true;
-    std::printf("identity: cannot save %s\n", path.c_str());
+    online::WriteLogf("identity: cannot save %s\n", path.c_str());
     return false;
 }
 
@@ -513,13 +514,13 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
             const int64_t window = day == register_day_rate_.end() ? now : day->second.first;
             if (global_cap_logged_window_ != window) {
                 global_cap_logged_window_ = window;
-                std::printf("identity: global new-nick cap (%d per day) reached; refusing new nicks until the window resets\n",
+                online::WriteLogf("identity: global new-nick cap (%d per day) reached; refusing new nicks until the window resets\n",
                             config_.registrations_per_day);
             }
             return Reply({{"status", "rate_limited"}});
         }
         if (it != db_.end())
-            std::printf("identity: \"%s\" expired (unused %lld days), now \"%s\"\n",
+            online::WriteLogf("identity: \"%s\" expired (unused %lld days), now \"%s\"\n",
                         it->second.display.c_str(),
                         static_cast<long long>((now - it->second.last_seen) / 86400), nick.c_str());
         Record r;
@@ -539,7 +540,7 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
         }
         CountRate(register_ip_rate_, peer_ip, 86400, now);
         CountRate(register_day_rate_, "all", 86400, now);
-        std::printf("identity: registered \"%s\" key %s\n", nick.c_str(), Fingerprint(pub).c_str());
+        online::WriteLogf("identity: registered \"%s\" key %s\n", nick.c_str(), Fingerprint(pub).c_str());
         return Reply({{"status", "ok"}, {"ticket", IssueTicket(r, now)}, {"recovery", code}});
     }
 
@@ -565,7 +566,7 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
         if (now < r.pending_until)
             return Reply({{"status", "pending"}, {"until", std::to_string(r.pending_until)}});
         // The hold ran out and the owner never cancelled: the nick moves.
-        std::printf("identity: \"%s\" moved to key %s (recovery code, hold over)\n", nick.c_str(),
+        online::WriteLogf("identity: \"%s\" moved to key %s (recovery code, hold over)\n", nick.c_str(),
                     Fingerprint(pub).c_str());
         const Record old = r;
         std::memcpy(r.pub, pub, 32);
@@ -599,7 +600,7 @@ std::string Registry::Recover(const std::map<std::string, std::string>& f, int64
     Record& r = it->second;
     if (std::memcmp(r.pub, pub, 32) == 0) return Reply({{"status", "already_yours"}});
     if (r.recovery_hash != RecoveryHash(norm, code)) {
-        std::printf("identity: wrong recovery code for \"%s\" from %s\n", r.display.c_str(),
+        online::WriteLogf("identity: wrong recovery code for \"%s\" from %s\n", r.display.c_str(),
                     larecomp::online::LogAddress(peer_ip, config_.log_full_addresses).c_str());
         return Reply({{"status", "bad_code"}});
     }
@@ -607,7 +608,7 @@ std::string Registry::Recover(const std::map<std::string, std::string>& f, int64
     std::memcpy(r.pending_pub, pub, 32);
     r.pending_until = now + config_.transfer_hold_sec;
     if (!Save()) { r = old; return Reply({{"status", "storage_error"}}); }
-    std::printf("identity: transfer of \"%s\" to key %s pending until %lld\n", r.display.c_str(),
+    online::WriteLogf("identity: transfer of \"%s\" to key %s pending until %lld\n", r.display.c_str(),
                 Fingerprint(pub).c_str(), static_cast<long long>(r.pending_until));
     return Reply({{"status", "pending"}, {"until", std::to_string(r.pending_until)}});
 }
@@ -629,7 +630,7 @@ std::string Registry::Cancel(const std::map<std::string, std::string>& f, int64_
     const std::string code = NewRecoveryCode();
     r.recovery_hash = RecoveryHash(it->first, code);
     if (!Save()) { r = old; return Reply({{"status", "storage_error"}}); }
-    std::printf("identity: owner of \"%s\" cancelled a transfer\n", r.display.c_str());
+    online::WriteLogf("identity: owner of \"%s\" cancelled a transfer\n", r.display.c_str());
     return Reply({{"status", "ok"}, {"recovery", code}});
 }
 
