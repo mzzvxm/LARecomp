@@ -4,6 +4,7 @@
 //   u in [0..1] -> azimuth angle around Y-up
 //   v in [0..1] -> elevation via y = (1 - v)^2 (higher resolution near horizon)
 
+#define RFX_CLOUD_PANORAMA 1
 #include "clouds_common.hlsli"
 
 [numthreads(8, 8, 1)]
@@ -20,8 +21,8 @@ void main(uint3 tid : SV_DispatchThreadID) {
   const float3 ray_yup = float3(sin(az) * r_xz, elev_y, -cos(az) * r_xz);
 
   float dummy_dist = kCloudFar;
-  // Panorama uses 24 steps without fine detail for ultra-fast reflection updates
-  const float4 cur = MarchVolumetricClouds(ray_yup, float2(tid.xy), g_push.extra.w, 24, false, dummy_dist);
+  // Uses RDR1's adaptive RFX_CLOUD_PANORAMA budget (step_override = 0) with full HDR exposure + exp_bias
+  const float4 cur = MarchVolumetricClouds(ray_yup, float2(tid.xy), g_push.extra.w, 0, false, true, dummy_dist);
 
   const bool reset = (g_push.extra.z & 1u) != 0u;
   if (reset) {
@@ -31,5 +32,5 @@ void main(uint3 tid : SV_DispatchThreadID) {
 
   const Texture2D<float4> prev_tex = g_textures[BindlessTexture2DIndex(g_push.dim_slots.z)];
   const float4 prev = prev_tex.Load(int3(tid.xy, 0));
-  g_out0[tid.xy] = lerp(prev, cur, 0.20f);
+  g_out0[tid.xy] = lerp(prev, cur, 0.12f);
 }

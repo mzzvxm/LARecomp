@@ -81,16 +81,16 @@ class CloudSettingsOwner final : public rex::SettingOwner {
               "Volumetric cloud layer bottom altitude in metres (400 to 6000). Live.");
   REX_SETTING(rex::f64, mcla_gpu_clouds_thickness, 2200.0,
               "Volumetric cloud layer vertical thickness in metres (400 to 8000). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_clouds_detail, 1.00,
-              "Volumetric cloud high-frequency Worley/curl erosion detail (0.0 to 2.0). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_clouds_detail, 0.80,
+              "Volumetric cloud high-frequency Worley/curl erosion detail (0.2 to 3.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_clouds_wind_speed, 1.00,
               "Volumetric cloud wind drift speed multiplier (0.0 to 5.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_clouds_evolution, 1.00,
               "Volumetric cloud morph/billow evolution speed multiplier (0.0 to 3.0). Live.");
 
-  REX_SETTING(rex::f64, mcla_gpu_clouds_sun_intensity, 1.00,
+  REX_SETTING(rex::f64, mcla_gpu_clouds_sun_intensity, 1.20,
               "Volumetric cloud direct sun/moon scattering brightness (0.0 to 3.0). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_clouds_ambient_intensity, 1.00,
+  REX_SETTING(rex::f64, mcla_gpu_clouds_ambient_intensity, 1.20,
               "Volumetric cloud sky/ambient fill light multiplier (0.0 to 3.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_clouds_silver_lining, 1.00,
               "Volumetric cloud forward-scattering silver lining intensity (0.0 to 3.0). Live.");

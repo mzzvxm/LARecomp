@@ -26,7 +26,7 @@ struct CloudCompositePush {
   float4 sizes;
   // MCLA projection depth rows (P22, P23, P32, P33) for reverse-Z linear depth (matches ao_common.hlsli)
   float4 lin;
-  // x: tan_half_fov_x, y: tan_half_fov_y, z: exp_factor (for debug), w: sky_eps (1e-5)
+  // x: tan_half_fov_x, y: tan_half_fov_y, z: hdr_exposure, w: exp_factor (2^exp_bias)
   float4 lens;
 };
 
@@ -37,6 +37,18 @@ ConstantBuffer<CloudCompositePush> g_push : register(b0, space4);
 #endif
 
 static const float kCloudSkyDist = 1.0e8f;
+static const float kCloudSkyEps  = 1.0e-5f;
+
+float3 ApplyCloudExposure(float3 pre_exp_rgb) {
+  float3 out_rgb = max(pre_exp_rgb, 0.0f) * max(g_push.lens.z, 0.001f);
+  const float lum = dot(out_rgb, float3(0.2126f, 0.7152f, 0.0722f));
+  if (lum > 0.95f) {
+    const float over = lum - 0.95f;
+    const float knee = 0.95f + (over * 0.35f) / (over + 0.35f);
+    out_rgb *= knee / lum;
+  }
+  return out_rgb * max(g_push.lens.w, 0.001f);
+}
 
 float CloudLinearDepth(float stored, float sky_eps) {
   if (stored <= sky_eps) return kCloudSkyDist;
@@ -86,11 +98,11 @@ float4 main(float4 position : SV_Position) : SV_Target {
 
   if (debug_view == 1u || debug_view == 2u) {
     const float4 dbg = cloud_tex.SampleLevel(g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], uv, 0.0f);
-    return float4(dbg.rgb, 0.0f);
+    return float4(ApplyCloudExposure(dbg.rgb), 0.0f);
   }
   if (debug_view == 3u) {
     const float4 dbg = cloud_tex.SampleLevel(g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], uv, 0.0f);
-    const float t = saturate(dbg.a) * max(g_push.lens.z, 1.0f);
+    const float t = saturate(dbg.a) * max(g_push.lens.w, 1.0f);
     return float4(t, t, t, 0.0f);
   }
 
@@ -132,13 +144,13 @@ float4 main(float4 position : SV_Position) : SV_Target {
                                    + ndc.y * ndc.y * g_push.lens.y * g_push.lens.y);
   const float cloud_z = cloud_dist * cos_fwd;
 
-  const float vis = CloudDepthVisibility(pixel, g_push.lens.w, cloud_z);
+  const float vis = CloudDepthVisibility(pixel, kCloudSkyEps, cloud_z);
   if (vis <= 0.001f) {
     return float4(0.0f, 0.0f, 0.0f, 1.0f);
   }
 
-  // Premultiplied blend scaled by MSAA depth visibility
-  const float3 rgb = cloud.rgb * vis;
+  // Apply RDR1 native HDR exposure + 0.95 safety shoulder + MCLA target exp_bias AFTER temporal resolve
+  const float3 rgb = ApplyCloudExposure(cloud.rgb) * vis;
   const float trans = lerp(1.0f, cloud.a, vis);
   return float4(rgb, trans);
 }
