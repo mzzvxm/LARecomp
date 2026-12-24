@@ -365,6 +365,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/cinematic/director/handlers_panel.cpp
 
     src/mc_engine/gameplay/achievement_awards.cpp
+    src/mc_engine/gameplay/achievement_test.cpp
     src/mc_engine/gameplay/map_warp.cpp
     src/mc_engine/gameplay/real_weather.cpp
     src/mc_engine/gameplay/squash_stretch.cpp

@@ -911,6 +911,7 @@
 {"mcla_scene_pause_world", "MCLA/Cinematic"},
 {"mcla_state_log", "MCLA/Cinematic"},
 {"mcla_test_player_model", "MCLA/Cinematic"},
+{"mcla_test_achievement", "MCLA/Debug"},
 {"mcla_test_crash", "MCLA/Debug"},
 {"mcla_pin_driver_helper", "MCLA/Debug"},
 {"mcla_guest_timing", "MCLA/Diagnostics"},

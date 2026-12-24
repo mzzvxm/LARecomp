@@ -28,6 +28,7 @@
 #include "mc_engine/gameplay/hud_units.h"
 #include "mc_engine/input/map_mouse.h"
 #include "mc_engine/gameplay/map_warp.h"
+#include "mc_engine/gameplay/achievement_test.h"
 #include "../online/server_browser/browser_join.h"
 #include "../modloader/features/mod_breakables.h"
 #include "../modloader/features/mod_glows.h"
@@ -154,6 +155,7 @@ void Patch_DeltaTimePre() {
     TickMapMouse();             // full map: notices the screen closed, frees the cursor
     TickCursorHide();           // mouse pointer: hidden on pad use or after 3 s still, live
     TickMapWarp();              // warp console command / F9: a mod's warp point <-> back
+    larecomp::achievement_test::Tick();  // mcla_test_achievement (debug): one earned achievement through the game's own queue
     larecomp::triggers::Tick(); // DualSense triggers: spring, brake and slip vibration while a car is driven
     larecomp::impulse::Tick();  // Xbox triggers: starts the worker that shakes them on wheelspin and lock-up
     larecomp::browser::TickServerBrowserJoin();  // server browser: drive the picked join
