@@ -3,9 +3,9 @@
 
 #include "wheel_multi_core.h"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
-#include <functional>
 #include <string>
 #include <vector>
 
@@ -35,17 +35,6 @@ struct Fake : Input {
     int Axis(int i) const override { return axis[size_t(i)]; }
     bool Button(int i) const override { return button[size_t(i)]; }
     int Hat(int i) const override { return hat[size_t(i)]; }
-};
-
-// A clock that moves only when the setup sleeps, with something happening to the devices as it does.
-struct Script : Env {
-    int64_t now = 0;
-    std::function<void(int64_t)> at;
-    void Update() override {
-        if (at) at(now);
-    }
-    void Sleep(int ms) override { now += ms; }
-    int64_t NowMs() override { return now; }
 };
 
 const Id kPedals{0x30b7, 0x1001};
@@ -148,82 +137,28 @@ void Pedals() {
     CHECK(t == 0.0f && b == 0.0f);
 }
 
-// The setup with a wheel base, a pedal set and a rim.
-void Setup() {
-    Fake base(2, 0), pedals(3, 4), rim(0, 12, 1);
-    const std::vector<const Input*> devs{&base, &pedals, &rim};
-    const std::vector<Control> steering{{0, 0}};
-    Script env;
-
-    // The pedals have sent nothing; the first press makes all three axes report at once.
-    env.at = [&](int64_t t) {
-        if (t >= 1000) pedals.axis = {-32768, -32768, -32768};
-        if (t >= 1010) pedals.axis[1] = -1000;
-        if (t >= 1100) pedals.axis[1] = 32767;
-    };
-    Travels moved = Watch(devs, 5000, env);
+// Which axis of which device moved most.
+void Moved() {
+    Travels t(3);
     Control at;
-    CHECK(Best(moved, steering, 12000, at) == Found::kOne);
-    CHECK(at.device == 1 && at.index == 1);
-    CHECK(RestUnknown(moved[1][1]));
-    int rest = 0, full = 0;
-    RestAndFull(moved[1][1], -32768, rest, full);
-    CHECK(rest == -32768 && full == 32767);
+    CHECK(Best(t, {}, kMoved, at) == Found::kNothing);
+    t[1][1].delta = 40000;
+    t[0][0].delta = 60000;
+    CHECK(Best(t, {{0, 0}}, kMoved, at) == Found::kOne && at.device == 1 && at.index == 1);
+    t[2][0].delta = 39000;
+    CHECK(Best(t, {{0, 0}}, kMoved, at) == Found::kTwoAlike);
 
-    // The same the other way round (a pedal that counts down).
-    pedals.axis = {0, 0, 0};
-    env.now = 0;
-    env.at = [&](int64_t t) {
-        if (t >= 1000) pedals.axis = {32767, 32767, 32767};
-        if (t >= 1100) pedals.axis[0] = -32768;
-    };
-    moved = Watch(devs, 5000, env);
-    CHECK(Best(moved, steering, 12000, at) == Found::kOne && at.device == 1 && at.index == 0);
-    RestAndFull(moved[1][0], 32767, rest, full);
-    CHECK(rest == 32767 && full == -32768);
-
-    // Brake, with the pedals reporting by now; the steering being turned meanwhile is not a pedal.
-    pedals.axis = {-32768, -32768, -32768};
-    env.now = 0;
-    env.at = [&](int64_t t) {
-        if (t >= 500) base.axis[0] = 20000;
-        if (t >= 1000) pedals.axis[2] = 30000;
-    };
-    moved = Watch(devs, 5000, env);
-    CHECK(Best(moved, {{0, 0}, {1, 0}}, 12000, at) == Found::kOne && at.device == 1 && at.index == 2);
-    CHECK(!RestUnknown(moved[1][2]));
-    RestAndFull(moved[1][2], 0, rest, full);
-    CHECK(rest == -32768 && full == 30000);
-
-    // Nothing moves; two move alike.
-    base.axis = {0, 0};
-    pedals.axis = {-32768, -32768, -32768};
-    env.at = nullptr;
-    CHECK(Best(Watch(devs, 200, env), steering, 12000, at) == Found::kNothing);
-    env.now = 0;
-    env.at = [&](int64_t t) {
-        if (t >= 50) {
-            pedals.axis[0] = 100;
-            base.axis[1] = 30000;
-        }
-    };
-    CHECK(Best(Watch(devs, 200, env), steering, 12000, at) == Found::kTwoAlike);
-
-    // A button on the rim, then one on the pedal set (a handbrake); one already taken or held does not count.
-    env.now = 0;
-    pedals.button[0] = true;  // held from before
-    env.at = [&](int64_t t) {
-        rim.button[5] = t >= 100 && t < 200;
-        rim.button[6] = t >= 400 && t < 500;
-    };
-    CHECK(WaitButton(devs, 7000, {}, env, at) && at.device == 2 && at.index == 5);
-    CHECK(WaitButton(devs, 7000, {{2, 5}}, env, at) && at.device == 2 && at.index == 6);
-    pedals.button[0] = false;
-    env.now = 0;
-    env.at = [&](int64_t t) { pedals.button[3] = t >= 100 && t < 200; };
-    CHECK(WaitButton(devs, 7000, {}, env, at) && at.device == 1 && at.index == 3);
-    env.at = nullptr;
-    CHECK(!WaitButton(devs, 100, {}, env, at));
+    // A device that had sent nothing: its axes jump to where they rest at its first report, and only the pressed
+    // one has a range. A single axis that jumps in one step still counts.
+    std::array<Travel, kAxes> axes;
+    for (int a = 0; a < 3; ++a) axes[size_t(a)] = {0, -32768, 0, -32768, -32768};
+    axes[1] = {0, 32767, 0, -32768, 32767};
+    SetDeltas(axes, 3, true);
+    CHECK(axes[0].delta == 0 && axes[1].delta == 65535 && axes[2].delta == 0);
+    std::array<Travel, kAxes> one;
+    one[0] = {0, 30000, 0, 30000, 30000};
+    SetDeltas(one, 1, true);
+    CHECK(one[0].delta == 30000);
 }
 
 void Centre() {
@@ -241,7 +176,7 @@ void Centre() {
 int main() {
     Profile();
     Pedals();
-    Setup();
+    Moved();
     Centre();
     std::printf(g_failed ? "%d check(s) failed\n" : "all passed\n", g_failed);
     return g_failed ? 1 : 0;

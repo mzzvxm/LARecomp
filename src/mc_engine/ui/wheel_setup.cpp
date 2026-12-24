@@ -1,0 +1,223 @@
+#include "wheel_setup.h"
+
+#include <algorithm>
+#include <cfloat>
+#include <chrono>
+#include <cstdio>
+#include <memory>
+
+#include <imgui.h>
+
+#include <rex/ui/ui_system.h>
+
+#include "mc_engine/modloader/modsbrowser/mod_browser_ui.h"
+#include "mc_engine/ui/imgui_theme.h"
+#include "mc_engine/ui/overlay_support.h"
+#include "mc_engine/wheel/wheel_setup_view.h"
+
+namespace larecomp {
+
+namespace {
+
+using wheel::SetupCommand;
+using wheel::setup::Step;
+
+constexpr float kTextSize = 20.0f;
+
+class WheelSetupDialog final : public mcla::ui::PanelDialog {
+public:
+    explicit WheelSetupDialog(rex::ui::IUISystem& ui) : ui_(&ui) {}
+
+protected:
+    void OnDraw(ImGuiIO& io) override {
+        if (!wheel::SetupIsOpen()) {
+            if (shown_) Leave();
+            return;
+        }
+        const wheel::SetupView v = wheel::ReadSetup();
+        if (v.step == Step::kClosed) return;  // the wheel thread has not drawn the first page yet
+        const auto now = std::chrono::steady_clock::now();
+        if (!shown_) {
+            shown_ = true;
+            pad_block_.Set(true);
+            opened_ = now;
+            step_ = Step::kClosed;
+        }
+        bool b_pressed = false;
+        if (FeedBrowserGamepad(io, &b_pressed)) io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard;
+        // The press that opened the window (a pause menu row) is not a press on it.
+        const bool ready = now - opened_ > std::chrono::milliseconds(300);
+        const bool turned = v.step != step_ || v.text != text_;
+        step_ = v.step;
+        text_ = v.text;
+
+        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
+                                ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(
+            ImVec2(std::min(io.DisplaySize.x - 40.0f, 860.0f), std::min(io.DisplaySize.y - 40.0f, 640.0f)),
+            ImGuiCond_Always);
+        const mcla::ui::Prompt prompts[] = {
+            {v.can.back ? "BACK" : "CLOSE", mcla::ui::CloseKeyLabel("wheel setup"), mcla::ui::kPromptBack}};
+        ImGui::PushFont(nullptr, kTextSize);
+        const bool panel = mcla::ui::BeginPanel("###wheel_setup", "STEERING WHEEL SETUP", mcla::ui::PanelIcon::kGamepad,
+                                                ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+                                                    ImGuiWindowFlags_NoScrollWithMouse,
+                                                prompts);
+        if (panel) {
+            if (turned) ImGui::SetWindowFocus();
+            const float footer = mcla::ui::PanelBottomReserve();
+            const float buttons = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
+            if (ImGui::BeginChild("##wheel_body", ImVec2(0.0f, ImGui::GetContentRegionAvail().y - footer - buttons),
+                                  ImGuiChildFlags_NavFlattened)) {
+                Body(v, turned, ready);
+            }
+            ImGui::EndChild();
+            Buttons(v, turned, ready);
+        }
+        const bool close_clicked = mcla::ui::EndPanel() == 0;
+        ImGui::PopFont();
+        const bool back = b_pressed || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+        if (ready && (close_clicked || (back && !ImGui::GetIO().WantTextInput))) {
+            wheel::SendSetup(v.can.back ? SetupCommand::kBack : SetupCommand::kCancel);
+        }
+    }
+
+private:
+    void Body(const wheel::SetupView& v, bool turned, bool ready) {
+        if (!v.wheel.empty()) ImGui::TextDisabled("%s", v.wheel.c_str());
+        ImGui::TextWrapped("%s", v.text.c_str());
+        if (!v.note.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, mcla::ui::kColorWarn);
+            ImGui::TextWrapped("%s", v.note.c_str());
+            ImGui::PopStyleColor();
+        }
+        ImGui::Spacing();
+        if (v.step == Step::kStart) Start(turned, ready);
+        if (v.step == Step::kRotation) Rotation(v, ready);
+        if (v.step == Step::kTest) {
+            Test(v);
+        } else if (v.step != Step::kStart && v.step != Step::kAsk && v.step != Step::kNoWheel) {
+            for (const wheel::SetupBar& bar : v.bars) Bar(bar.label.c_str(), bar.value, bar.centred);
+            if (!v.pressed.empty()) ImGui::TextWrapped("Held: %s", v.pressed.c_str());
+        }
+    }
+
+    void Start(bool turned, bool ready) {
+        const struct { const char* label; SetupCommand command; } rows[] = {
+            {"Set up everything", SetupCommand::kEverything},
+            {"Only the centre", SetupCommand::kCentre},
+            {"Only the pedals", SetupCommand::kPedals},
+            {"Only the buttons and shifter", SetupCommand::kButtons},
+            {"Test the saved setup", SetupCommand::kTest},
+        };
+        bool first = true;
+        for (const auto& row : rows) {
+            if (first && turned) ImGui::SetKeyboardFocusHere();
+            first = false;
+            if (ImGui::Button(row.label, ImVec2(-1.0f, 0.0f)) && ready) wheel::SendSetup(row.command);
+        }
+    }
+
+    void Rotation(const wheel::SetupView& v, bool ready) {
+        const int chosen = v.rotation > 0 ? v.rotation : v.default_rotation;
+        for (const int deg : {270, 360, 540, 900, 1080}) {
+            char label[16];
+            std::snprintf(label, sizeof(label), "%d", deg);
+            if (deg != 270) ImGui::SameLine();
+            const bool on = deg == chosen;
+            if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            if (ImGui::Button(label, ImVec2(80.0f, 0.0f)) && ready) wheel::SendSetup(SetupCommand::kRotation, deg);
+            if (on) ImGui::PopStyleColor();
+        }
+        int typed = chosen;
+        ImGui::SetNextItemWidth(160.0f);
+        if (ImGui::InputInt("degrees", &typed, 0, 0, ImGuiInputTextFlags_EnterReturnsTrue) && ready) {
+            wheel::SendSetup(SetupCommand::kRotation, typed);
+        }
+        ImGui::Spacing();
+    }
+
+    void Test(const wheel::SetupView& v) {
+        if (!v.test_ready) {
+            ImGui::TextDisabled("Waiting for the wheel...");
+            return;
+        }
+        Bar("Steering", v.steer, true);
+        Bar("Accelerator", v.throttle, false);
+        Bar("Brake", v.brake, false);
+        ImGui::TextWrapped("Buttons: %s", v.test_buttons.empty() ? "none" : v.test_buttons.c_str());
+    }
+
+    // A name and a bar. A centred bar fills from the middle; the others from the left.
+    static void Bar(const char* label, float value, bool centred) {
+        const float width = ImGui::GetContentRegionAvail().x;
+        const float name = width * 0.4f;
+        const float x = ImGui::GetCursorPosX();
+        ImGui::PushTextWrapPos(x + name - 8.0f);
+        ImGui::TextUnformatted(label);
+        ImGui::PopTextWrapPos();
+        ImGui::SameLine(x + name);
+        const ImVec2 low = ImGui::GetCursorScreenPos();
+        const ImVec2 size(width - name - 4.0f, ImGui::GetTextLineHeight());
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilled(low, ImVec2(low.x + size.x, low.y + size.y), ImGui::GetColorU32(ImGuiCol_FrameBg));
+        const float from = centred ? 0.5f : 0.0f;
+        const float to = std::clamp(centred ? 0.5f + value * 0.5f : value, 0.0f, 1.0f);
+        draw->AddRectFilled(ImVec2(low.x + size.x * std::min(from, to), low.y),
+                            ImVec2(low.x + size.x * std::max(from, to), low.y + size.y),
+                            ImGui::GetColorU32(mcla::ui::kColorCyan));
+        if (centred) {
+            draw->AddLine(ImVec2(low.x + size.x * 0.5f, low.y), ImVec2(low.x + size.x * 0.5f, low.y + size.y),
+                          ImGui::GetColorU32(ImGuiCol_Text));
+        }
+        draw->AddRect(low, ImVec2(low.x + size.x, low.y + size.y), ImGui::GetColorU32(ImGuiCol_Border));
+        ImGui::Dummy(size);
+    }
+
+    void Buttons(const wheel::SetupView& v, bool turned, bool ready) {
+        const char* next = v.step == Step::kDone   ? "Save"
+                           : v.step == Step::kAsk  ? "Set it up"
+                           : v.step == Step::kTest ? "Done"
+                                                   : "Next";
+        const char* skip = v.step == Step::kAsk ? "Not now" : "Skip";
+        const ImVec2 size(150.0f, 0.0f);
+        ImGui::Separator();
+        const auto button = [&](const char* label, bool enabled, SetupCommand command, bool focus) {
+            ImGui::BeginDisabled(!enabled);
+            if (focus && turned) ImGui::SetKeyboardFocusHere();
+            if (ImGui::Button(label, size) && ready) wheel::SendSetup(command);
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+        };
+        const bool has_next = v.step != Step::kStart && v.step != Step::kNoWheel && v.step != Step::kLeft &&
+                              v.step != Step::kRight && v.step != Step::kButton && v.step != Step::kGear;
+        if (v.can.back) button("Back", true, SetupCommand::kBack, false);
+        if (v.can.skip) button(skip, true, SetupCommand::kSkip, !has_next);
+        if (has_next) button(next, v.can.next, SetupCommand::kNext, true);
+        button("Cancel", true, SetupCommand::kCancel, !has_next && !v.can.skip && v.step != Step::kStart);
+        ImGui::NewLine();
+    }
+
+    void Leave() {
+        shown_ = false;
+        pad_block_.Set(false);
+        auto& io = ui_->GetImGuiIO();
+        io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard);
+        io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
+        ReleaseBrowserGamepad();
+    }
+
+    rex::ui::IUISystem* ui_;
+    mcla::ui::InputBlock pad_block_;
+    bool shown_ = false;
+    Step step_ = Step::kClosed;
+    std::string text_;
+    std::chrono::steady_clock::time_point opened_{};
+};
+
+}  // namespace
+
+void StartWheelSetupWindow(rex::ui::IUISystem& ui) { ui.AddDialog(std::make_unique<WheelSetupDialog>(ui)); }
+
+}  // namespace larecomp

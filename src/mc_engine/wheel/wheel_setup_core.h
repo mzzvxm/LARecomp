@@ -20,6 +20,7 @@ namespace larecomp::wheel::setup {
 enum class Mode { kEverything, kCentre, kPedals, kButtons };
 
 enum class Step {
+    kAsk,       // a wheel with no profile was found: set it up now?
     kNoWheel,   // nothing is connected
     kStart,     // a profile exists: what to redo
     kCentre,    // hold the wheel straight
@@ -217,6 +218,19 @@ public:
         Fresh();
     }
 
+    // Opens on the question a new wheel gets.
+    void Ask() {
+        Open(false);
+        step_ = Step::kAsk;
+    }
+
+    // Debug: shows a page without going through the ones before it, for pictures. Do not Update() it.
+    void Preview(Step step) {
+        Open(true);
+        step_ = step;
+        index_ = step == Step::kGear ? 0 : 2;
+    }
+
     void Choose(Mode mode) {
         if (step_ != Step::kStart) return;
         mode_ = mode;
@@ -271,6 +285,7 @@ public:
     void Next() {
         if (!Can().next) return;
         switch (step_) {
+            case Step::kAsk: Enter(Step::kCentre, 0); break;
             case Step::kCentre: TakeCentre(); break;
             case Step::kRotation: Enter(Step::kThrottle, 0); break;
             case Step::kThrottle: TakePedal(0); break;
@@ -288,6 +303,10 @@ public:
     void Skip() {
         if (!Can().skip) return;
         switch (step_) {
+            case Step::kAsk:  // "not now": remembered, so it is not asked again
+                declined_ = true;
+                step_ = Step::kClosed;
+                break;
             case Step::kRotation:
                 draft_.rotation = 0;
                 Enter(Step::kThrottle, 0);
@@ -326,9 +345,10 @@ public:
 
     Choices Can() const {
         Choices c;
-        const bool learning = step_ != Step::kStart && step_ != Step::kNoWheel && step_ != Step::kClosed;
+        const bool learning = step_ != Step::kAsk && step_ != Step::kStart && step_ != Step::kNoWheel && step_ != Step::kClosed;
         c.back = learning && (step_ == Step::kTest || has_profile_ || !history_.empty());
         switch (step_) {
+            case Step::kAsk: c.next = c.skip = true; break;
             case Step::kCentre:
             case Step::kDone:
             case Step::kTest: c.next = true; break;
@@ -350,12 +370,15 @@ public:
     Mode mode() const { return mode_; }
     bool closed() const { return step_ == Step::kClosed; }
     bool saved() const { return saved_; }
+    bool declined() const { return declined_; }
     const Draft& draft() const { return draft_; }
     const std::vector<Device>& devices() const { return devices_; }
 
     // The one sentence of the page.
     std::string Text() const {
         switch (step_) {
+            case Step::kAsk:
+                return "A steering wheel was found. Set it up now? It takes about two minutes.";
             case Step::kNoWheel:
                 return "No wheel found. Plug it in, with its pedals, and check that its own driver is installed.";
             case Step::kStart: return "What do you want to set up?";
@@ -692,7 +715,7 @@ private:
     Step step_ = Step::kClosed, resume_ = Step::kCentre;
     Mode mode_ = Mode::kEverything;
     int index_ = 0;  // within kButton and kGear
-    bool has_profile_ = false, saved_ = false, fresh_ = true, combined_now_ = false;
+    bool has_profile_ = false, saved_ = false, declined_ = false, fresh_ = true, combined_now_ = false;
     multi::Id wheel_;
     int steer_axis_ = -1;
     int left_ = 0;

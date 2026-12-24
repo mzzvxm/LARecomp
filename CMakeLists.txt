@@ -586,6 +586,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/ui/debug_overlay.cpp
     src/gpu/performance_card.cpp
     src/mc_engine/ui/controller_toast.cpp
+    src/mc_engine/ui/wheel_setup.cpp
     src/mc_engine/ui/mod_file_toast.cpp
     src/mc_engine/ui/pad_vendor.cpp
     src/mc_engine/core/restart.cpp
