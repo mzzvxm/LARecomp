@@ -750,6 +750,7 @@ class Scene {
   // had its blur constants made neutral yet.
   bool anchor_cut_ = false;
   bool cut_blur_pending_ = false;
+  bool still_vehicles_pending_ = false;  // this anchor's draw takes no vehicle motion (the game is paused)
   uint32_t cut_frames_ = 0;
   uint32_t cut_blur_refused_ = 0;
   // SceneBias's value for the frame it was worked out in.

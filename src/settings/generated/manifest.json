@@ -5143,6 +5143,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_pause_car_blur_fix": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/GPU",
+  "help": "\"In a menu that stops the game (pause, map, photo mode, offline) the vehicles get no motion blur: the game's own matrices for them change from frame to frame there and smear a car that stands still. Off, for A/B pictures: the game's own matrices. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_pause_vehicle_vectors": {
   "type": "bool",
   "default": "false",

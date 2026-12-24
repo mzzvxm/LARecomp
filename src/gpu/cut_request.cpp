@@ -145,7 +145,7 @@ bool CameraFromGuestBank(const uint8_t* ps_bank, CameraPose* out) {
   return true;
 }
 
-bool NeutralizeMotionBlur(float* host_bank) {
+bool NeutralizeMotionBlur(float* host_bank, uint32_t first_slot) {
   const float width = host_bank[62 * 4 + 0];
   const float height = host_bank[62 * 4 + 1];
   if (!(width >= 16.0f && width <= 16384.0f && height >= 16.0f && height <= 16384.0f)) {
@@ -170,7 +170,7 @@ bool NeutralizeMotionBlur(float* host_bank) {
     out[r][2] = float(m[r][2]);
     out[r][3] = float(m[r][3]);
   }
-  for (uint32_t k = 0; k < kBlurSlots; ++k) {
+  for (uint32_t k = first_slot; k < kBlurSlots; ++k) {
     for (uint32_t r = 0; r < 4; ++r) {
       std::memcpy(host_bank + (kBlurFirstRegister + 4 * k + r) * 4, out[r], sizeof(out[r]));
     }
