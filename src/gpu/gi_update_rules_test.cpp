@@ -1015,17 +1015,17 @@ void TestCensus() {
         "the report's fields: escaped, back faces, probes inside geometry, converged, changed, hit");
   Check(Has(line, "probes updated over the last 120 frames (122880 in cascade 0, 61440 in cascade 1, 30720 in cascade 2)") && Has(line, "100000 rays") && Has(line, "(7 relit)") && Has(line, "2 cuts") &&
             Has(line, "finest cascade 1.0% dirty") && Has(line, "irradiance mean 0.250 (p5 ") && Has(line, "sky visibility mean 0.50, budget scale 1.00"),
-        "the interval line's words and order are the README's");
+        "the interval line's words and order");
   const std::string first = gu::FirstLine(1, gi::Layout::kStandard, 3, 64, 1200, 90, 400, 0.5f, 0.97f, 1.0f);
   Check(Has(first, "frame 1: first update: layout standard (3 cascades), 64 rays a probe, hit shading GI mode, 1200 instances in the top level (90 hi detail and 400 lod sectors), bounce weight 0.50, hysteresis 0.97, strength 1.00"),
-        "the first line is the README's");
+        "the first line's words");
   const std::string cut = gu::CutLine(900, gu::CutReason(false, false, 398.0), 49152, 1.0f * gi::kCutWarmupBudgetScale, gi::kCutWarmupFrames);
   std::smatch cm;
   Check(std::regex_match(cut, cm, std::regex("cut at frame (\\d+): (.*?): (\\d+) probes re-addressed, budget x(.*) for (\\d+) frames, fade from 0")) && cm[2].str() == "camera step 398 m" && cm[3].str() == "49152",
         "the cut line matches the report's RT_CUT regex");
   Check(gu::CutReason(true, false, 0) == "hour jump" && gu::CutReason(false, true, 0) == "warp", "the cut reasons");
   const std::string rate = gu::RateLine(240, 458752.0, 0.5, 0.12);
-  Check(Has(rate, "frame 240: rays 917.5 M/s, trace 0.500 ms, blend 0.120 ms"), "the rate line is the README's (rays a second of trace time)");
+  Check(Has(rate, "frame 240: rays 917.5 M/s, trace 0.500 ms, blend 0.120 ms"), "the rate line's words (rays a second of trace time)");
 }
 
 // ---------------------------------------------------------------------------

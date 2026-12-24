@@ -1,13 +1,9 @@
 # Comment guard
 
-`.github/workflows/comment-guard.yml` runs `comment_guard.py` on `issue_comment` (created, edited) and
-`issues` (opened, edited). It skips `OWNER`, `MEMBER` and `COLLABORATOR` authors and bots. A matching
-comment is deleted through the GitHub API; a matching issue body is replaced with a short note and the
-issue is closed as not planned, keeping its title. Logs hold only the event kind, author login, comment
-or issue number and rule name, never the text.
+A GitHub workflow (`.github/workflows/comment-guard.yml`) that removes harmful comments and issues. When someone outside the team posts or edits one that matches a rule, a comment is deleted, and an issue has its text replaced with a short note and is closed. The workflow's log records who and which rule, never the text.
 
-The checker uses only the Python 3 standard library. Rules are readable regular expressions near the
-top of `comment_guard.py`, collected in `RULES`; before matching, backticks are removed, quoted string
-concatenation is joined and PowerShell `-f` format strings are expanded. To add a pattern, add a named
-regular expression and `RULES` entry, add matching and (if noisy) innocent samples to
-`test_comment_guard.py`, and run `python3 -B -m unittest discover -s tools/comment_guard -p 'test_*.py'`.
+The rules are regular expressions in `RULES` at the top of `comment_guard.py`. When you add one, add a sample it should catch to `test_comment_guard.py`, and an innocent one if it might catch too much. Then run:
+
+```sh
+python3 -B -m unittest discover -s tools/comment_guard -p 'test_*.py'
+```

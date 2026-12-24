@@ -102,8 +102,8 @@ class CinematicSettings final : public rex::SettingOwner {
     "keep apart from the picture (loading, movies) show it whole. Plume renderer only. Live; a scene's hud keys write it.", rex::Range{0.0, 1.0}, rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_director, false, "TRAILER TOOLKIT DIRECTOR (debug): the game listens on 127.0.0.1 (loopback only, a token in "
-    "the info file) for commands from external tools and runs the same commands as the Director panel "
-    "(documentation/DIRECTOR-PROTOCOL.md). Live: on starts the listener, off stops it. A scene cannot set it.", rex::kDebugOnly);
+    "the info file) for commands from external tools and runs the same commands as the Director panel"
+    ". Live: on starts the listener, off stops it. A scene cannot set it.", rex::kDebugOnly);
 
   REX_SETTING(std::string, mcla_director_info, "", "TRAILER TOOLKIT DIRECTOR: a file name; while the listener is up the game writes director.json there (port, token, pid, slot, scene) so a tool can find it, "
     "and removes it at exit. Empty: no file.", rex::kDebugOnly);

@@ -24,7 +24,7 @@
 //                disk) is not a stall to them. Wall time at any other moment.
 //
 // Nothing here does anything unless a scene's capture key or one of the debug settings asks: the hooks cost a few atomic loads.
-// capture_mode.cpp lists the settings; documentation/DEBUG.md describes the whole.
+// capture_mode.cpp lists the settings.
 //
 
 #include <array>

@@ -1,6 +1,6 @@
 """Loopback Director protocol client and offline mock server.
 
-See documentation/DIRECTOR-PROTOCOL.md for the command and event formats.
+The commands and events are declared in src/mc_engine/cinematic/director/director.h.
 """
 import argparse
 import json

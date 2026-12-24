@@ -452,7 +452,6 @@ void TextChecks(const std::string& dir) {
   const size_t at_row = At(menu, "NativeOnly(Bool(\"PM_RxDbgGiCabin\", \"mcla_gpu_gi_cabin\", \"CABIN BOUNCE SHIELD: \")),");
   const size_t at_end = at_table == std::string::npos ? std::string::npos : At(menu, "};", at_table);
   Check(at_table != std::string::npos && at_row != std::string::npos && at_table < at_row && at_row < at_end, "SETTING: the debug menu's PICTURE FIXES page has the row (the A/B of the rule)");
-  Check(Has(ReadFile(dir + "/../../documentation/DEBUG.md"), "`mcla_gpu_gi_cabin` (debug-only, live, on by default)"), "SETTING: documentation/DEBUG.md describes it");
   Check(Has(cmake, "\nadd_executable(larecomp_gi_cabin_test EXCLUDE_FROM_ALL gi_cabin_test.cpp)\n"), "CMake: this test is listed (not commented out)");
   // the screen-space bounce light is not touched: it gathers what is on the picture, and a roof never is
   Check(!Has(ReadFile(dir + "/hlsl/ao_apply_ps.hlsl"), "gi_cabin") && !Has(ReadFile(dir + "/hlsl/ao_main_ps.hlsl"), "gi_cabin"), "the screen-space bounce light's passes have no cabin term (the header says why)");
