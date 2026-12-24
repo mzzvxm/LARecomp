@@ -14,8 +14,9 @@
 // comes back forever and the tournament cannot be entered.
 //
 // The per-song count is only ever written: no other code of the game and none of its
-// scripts asks for it by name. So it is not recorded any more. The total over all songs
-// ('tMTC', one entry) stays.
+// scripts asks for it by name. So it is not recorded any more, and the entries a save
+// already has are taken out when it is loaded, which makes room in a full list. The
+// total over all songs ('tMTC', one entry) stays.
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include <rex/ppc/recompiled_code.h>
@@ -24,9 +25,11 @@
 #include <cstdint>
 
 #include "hooks_internal.h"
+#include "larecomp_log.h"
 #include "song_stats.h"
 
 REX_EXTERN(__imp__rex_sub_822D1D88);  // mcStatsManagerGame: apply one stat change (r4)
+REX_EXTERN(__imp__rex_sub_822D1A78);  // mcStatsManagerGame: load from the save buffer (r4, room r5)
 
 namespace song_stats = larecomp::song_stats;
 
@@ -39,5 +42,21 @@ extern "C" REX_FUNC(rex_sub_822D1D88) {
         return;
     }
     __imp__rex_sub_822D1D88(ctx, base);
+}
+
+// The song entries go out of the buffer before the game reads it. The file is not
+// touched here: the next save of the game writes the shorter list.
+extern "C" REX_FUNC(rex_sub_822D1A78) {
+    const uint32_t buffer = ctx.r4.u32;
+    const uint32_t room = ctx.r5.u32;
+    if (buffer) {
+        const uint32_t dropped = song_stats::DropSongEntries(base + buffer, room);
+        if (dropped) {
+            const uint32_t left = ReadGuestU32(base, buffer + song_stats::kCountOffset);
+            LARECOMP_APP_INFO("[song-stats] {} song entries taken out of the save's stats: {} of {} in use, was {}",
+                              dropped, left, song_stats::kMaxEntries, left + dropped);
+        }
+    }
+    __imp__rex_sub_822D1A78(ctx, base);
 }
 #endif  // REXGLUE_HAS_XEO3_TARGET
