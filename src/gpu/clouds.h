@@ -236,8 +236,6 @@ class VolumetricClouds {
   temporal::Mat4 prev_vp_{};
   bool have_prev_vp_ = false;
   std::optional<volumetrics::DrawCamera> draw_camera_;
-  std::optional<volumetrics::DrawCamera> sky_camera_;
-  uint8_t sky_camera_samples_ = 0;
   uint32_t draw_camera_reads_ = 0;
   uint64_t draw_camera_bank_ = 0;
   uint8_t draw_camera_samples_ = 0;
