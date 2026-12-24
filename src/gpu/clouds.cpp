@@ -707,6 +707,12 @@ bool VolumetricClouds::IsMainSkyDraw(uint64_t ps_identity) const {
   return m && m->is_main_view;
 }
 
+bool VolumetricClouds::IsSkyFamilyDraw(uint64_t ps_identity) const {
+  if (IsMainSkyDraw(ps_identity)) return true;
+  // xSkyhat ps_sunonly (0x347BAEE87E5AE632) and xGroundHat (0x5F6C293FBD9AE1B8)
+  return ps_identity == 0x347BAEE87E5AE632ull || ps_identity == 0x5F6C293FBD9AE1B8ull || ps_identity == 0ull;
+}
+
 bool VolumetricClouds::OnAfterMainSky(plume::RenderCommandList* list, EdramTargets::Target* colour_target,
                                       EdramTargets::Target* depth_target, uint32_t depth_samples,
                                       uint32_t frame_slot, UploadRing& upload) {

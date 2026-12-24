@@ -612,6 +612,10 @@ class Scene {
   SunShafts* shafts_ = nullptr;
   VolumetricClouds* clouds_ = nullptr;
   CarPaintState car_paint_;
+  bool clouds_after_sky_pending_ = false;
+  EdramTargets::Target* clouds_sky_color_ = nullptr;
+  EdramTargets::Target* clouds_sky_depth_ = nullptr;
+  uint32_t clouds_sky_samples_ = 0;
   PomState pom_;
   Volumetrics* vol_ = nullptr;
   menu_world::Announcer menu_world_;  // the one line per change of world

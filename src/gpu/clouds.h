@@ -67,6 +67,8 @@ class VolumetricClouds {
 
   // Returns true when ps_identity is one of MCLA's main-view xSkyhat pixel shaders.
   bool IsMainSkyDraw(uint64_t ps_identity) const;
+  // Returns true for any sky-dome batch pixel shader (main xSkyhat + ps_sunonly + xGroundHat).
+  bool IsSkyFamilyDraw(uint64_t ps_identity) const;
 
   // Composites PBR Sky + Volumetric Clouds immediately after MCLA's main-view xSkyhat draw,
   // BEFORE any additive street-lamp cones, coronas, glows, particles, or transparents are drawn.
