@@ -75,11 +75,11 @@ Art For(Family f, Context c, Slot s, bool bitmaps = true, bool files = true, con
 }
 
 void TestSlotTables() {
-    CHECK(kSlotCount == 13);
+    CHECK(kSlotCount == 14);
     for (int i = 0; i < kSlotCount; ++i) {
         CHECK(int(kSlots[i].slot) == i);
         CHECK(kSlots[i].width == (i >= 11 ? 128 : 64));
-        CHECK(kSlots[i].height == (i >= 11 ? 128 : (kSlots[i].height == 32 ? 32 : 64)));
+        CHECK(kSlots[i].height == (i == 11 || i == 12 ? 128 : (kSlots[i].height == 32 ? 32 : 64)));
         CHECK(!kMenuCvar[i].empty());
         CHECK(kMenuCvar[i].substr(0, 6) == "kb_ui_");
         CHECK(kRoadCvar[i].empty() || kRoadCvar[i].substr(0, 9) == "kb_drive_");
@@ -183,6 +183,17 @@ void TestKeyboardContexts() {
     CHECK((For(Family::Keyboard, Context::Drive, Slot::Phone) == Art{ArtKind::KeyCap, "Tab"}));      // the phone answers through the menu's Back key on the road too
     CHECK((For(Family::Keyboard, Context::Map, Slot::Dpad) == Art{ArtKind::File, "arrow_keys:Up,Down,Left,Right"}));
     CHECK((For(Family::Keyboard, Context::Map, Slot::Stick) == Art{ArtKind::File, "arrow_keys:Up,Down,Left,Right"}));
+    // The vinyl editor: the stick is the menu direction keys, the d-pad (the camera's height) is the wheel.
+    CHECK((For(Family::Keyboard, Context::VinylEdit, Slot::StickCap) == Art{ArtKind::File, "stick_keys"}));
+    CHECK((VinylStickCapArt("Up,W", "Left,A", "Down,S", "Right,D") == Art{ArtKind::File, "stick_keys:W,A,S,D"}));
+    CHECK((VinylStickCapArt("I", "J", "K", "L") == Art{ArtKind::File, "stick_keys:I,J,K,L"}));
+    CHECK((VinylStickCapArt("Up", "", "Down", "Right") == Art{}));
+    CHECK((For(Family::Keyboard, Context::Menu, Slot::StickCap) == Art{}));
+    CHECK((For(Family::Keyboard, Context::Map, Slot::StickCap) == Art{}));
+    for (Slot pad : {Slot::Dpad, Slot::Stick})
+      CHECK((Decide(Family::Keyboard, Context::VinylEdit, pad, {}, [](const std::string&) { return true; },
+                    [](const std::string&) { return true; }, [](std::string_view) { return std::string(); }) == Art{ArtKind::File, "mouse_wheel"}));
+    CHECK((For(Family::PlayStation, Context::VinylEdit, Slot::StickCap) == Art{}));
     CHECK((For(Family::Keyboard, Context::Menu, Slot::Dpad) == Art{}));   // only the map's CHANGE TARGET gets arrow caps
     CHECK((For(Family::Keyboard, Context::Menu, Slot::Stick) == Art{}));
     CHECK((For(Family::Keyboard, Context::Drive, Slot::Dpad) == Art{}));
@@ -887,6 +898,43 @@ void TestPhotoMousePrompt() {
     CHECK(choose(false, true, true, true).zoom == 0);
 }
 
+void TestVinylStickAxes() {
+    int16_t x = 0, y = 0;
+    VinylStickAxes(false, false, false, false, 0.0f, x, y); CHECK(x == 0 && y == 0);
+    // A new press is part of the way, a held one reaches the end, and stays there.
+    VinylStickAxes(false, true, false, false, 0.0f, x, y); CHECK(x == 19660 && y == 0);
+    VinylStickAxes(false, true, false, false, kVinylFullPushSeconds, x, y); CHECK(x == 32767 && y == 0);
+    VinylStickAxes(true, false, true, false, 5.0f, x, y); CHECK(x == -32767 && y == 32767);
+    VinylStickAxes(false, false, false, true, 0.0f, x, y); CHECK(x == 0 && y == -19660);
+    VinylStickAxes(true, true, true, false, 0.0f, x, y); CHECK(x == 0 && y == 19660);
+}
+
+void TestFreshHold() {
+    FreshHold h;
+    CHECK(h.Step(8, false) == 8);
+    // A new page: what is down does nothing until it is let go, a new direction works.
+    CHECK(h.Step(8, true) == 0);
+    CHECK(h.Step(9, false) == 1);
+    CHECK(h.Step(1, false) == 1);
+    CHECK(h.Step(9, false) == 9);
+}
+
+void TestCameraHeightHold() {
+    CameraHeightHold h;
+    CHECK(h.At(false, false, 1000) == 0);
+    CHECK(h.At(true, false, 1000) == 1 && h.At(false, true, 1000) == -1 && h.At(true, true, 1000) == 0);
+    h.Notch(1, 1000);
+    CHECK(h.At(false, false, 1000 + kCameraNotchMs - 1) == 1 && h.At(false, false, 1000 + kCameraNotchMs) == 0);
+    h.Notch(1, 2000);
+    h.Notch(1, 2010);
+    CHECK(h.At(false, false, 2000 + 2 * kCameraNotchMs - 1) == 1 && h.At(false, false, 2000 + 2 * kCameraNotchMs) == 0);
+    for (int i = 0; i < 20; ++i) h.Notch(1, 3000);
+    CHECK(h.At(false, false, 3000 + kCameraNotchCapMs - 1) == 1 && h.At(false, false, 3000 + kCameraNotchCapMs) == 0);
+    h.Notch(1, 4000);
+    h.Notch(-1, 4010);
+    CHECK(h.At(false, false, 4010 + kCameraNotchMs - 1) == -1 && h.At(false, false, 4010 + kCameraNotchMs) == 0);
+}
+
 void TestPhotoKeyRouting() {
     const std::vector<uint8_t> up{0x21}, down{0x22}, z{0x5A}, x{0x58};
     const PhotoKeyRouting v = PhotoKeyRoutingForLists(up, down);
@@ -1090,6 +1138,9 @@ int main() {
     TestCheckFitCatchesTheFirstRun();
     TestSlotBackdrops();
     TestPhotoKeyRouting();
+    TestVinylStickAxes();
+    TestFreshHold();
+    TestCameraHeightHold();
     TestMapMouseOwnership();
     TestMapMouseEdgesAndTargets();
     TestMapMouseSinceOpen();

@@ -1,4 +1,15 @@
 {
+ "kb_vinyl_keys": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Input/Keyboard - menus",
+  "help": "\"While a vinyl is edited the menu direction keys are the left stick and the page keys and the wheel raise and lower the camera. Off = the keys as in any menu.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_dbg_capture_at": {
   "type": "std::string",
   "default": "\"0,30\"",
