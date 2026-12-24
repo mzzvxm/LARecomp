@@ -1668,7 +1668,11 @@ void WheelThread() {
         // thread wakes once a second (it used to wake 20 times a second for every player, wheel or not). A
         // wheel plugged in is found by that scan, as before; a setting changed in the menu waits at most a
         // second to be noticed.
-        std::this_thread::sleep_for(std::chrono::milliseconds(sh.have_dev || sh.virtual_js ? 4 : 1000));
+        if (sh.have_dev || sh.virtual_js) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(4));
+        } else {
+            for (int i = 0; i < 20 && !sh.setup_open.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
     }
 }
 

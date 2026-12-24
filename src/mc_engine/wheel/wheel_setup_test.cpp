@@ -291,6 +291,21 @@ void NoWheelAndPlugging() {
     CHECK(r.m.step() == Step::kBrake && !r.m.draft().pedal[1].Set() && r.m.draft().pedal[0].Set());
 }
 
+// The question a new wheel gets.
+void Question() {
+    Rig r;
+    r.m.Ask();
+    r.Run(100);
+    CHECK(r.m.step() == Step::kAsk && r.m.Can().next && r.m.Can().skip && !r.m.Can().back);
+    r.m.Skip();
+    CHECK(r.m.closed() && r.m.declined() && !r.m.saved());
+    r.m.Ask();
+    r.m.Next();
+    CHECK(r.m.step() == Step::kCentre && !r.m.declined() && r.m.Can().back);
+    r.m.Cancel();
+    CHECK(r.m.closed() && !r.m.declined() && !r.m.saved());
+}
+
 }  // namespace
 
 int main() {
@@ -299,6 +314,7 @@ int main() {
     Combined();
     PartsAndStartPage();
     NoWheelAndPlugging();
+    Question();
     std::printf(g_failed ? "%d check(s) failed\n" : "wheel_setup_test: passed\n", g_failed);
     return g_failed ? 1 : 0;
 }
