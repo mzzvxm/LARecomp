@@ -1234,8 +1234,8 @@ void ScanSticks(Shared& sh, Clock::time_point now) {
         bool have = false;
         for (const Extra& x : sh.sticks) have = have || x.ids == own;
         if (have) continue;
-        if (!virt && SDL_IsGamepad(id) && SDL_GetJoystickTypeForID(id) != SDL_JOYSTICK_TYPE_WHEEL &&
-            !KnownWheel(own.vid, own.pid) && !LoadProfile(own.vid, own.pid).has_steering) {
+        if (!virt && SDL_IsGamepad(id) &&
+            !MatchesWheelDevice(id, larecomp::settings::wheel_device.Get(), own.vid, own.pid, SDL_GetJoystickNameForID(id))) {
             continue;
         }
         Extra x = OpenExtra(virt ? id : PickTwin(sh, ids, n, id));
