@@ -3,6 +3,7 @@
 #include "temporal.h"
 #include "mirror_view.h"
 
+#include "car_frame.h"
 #include "cpu_timing.h"
 
 #include <algorithm>
@@ -324,6 +325,13 @@ bool TemporalSystem::RecordAnchorPasses(plume::RenderCommandList* list) {
   const bool upscaling = frame_.upscaler != Upscaler::kOff && frame_.backend_ready;
   const bool lean = upscaling && larecomp::settings::mcla_gpu_upscaler_inputs_lean.Get();
   const bool verify = lean && larecomp::settings::mcla_gpu_upscaler_inputs_verify.Get();
+  // The player's car for FSR frame generation's depth. Asked in every frame it is wanted: the IDs are
+  // those a draw of this frame confirmed, none while the car is not found.
+  pending_.own_car_ids = 0;
+  if (car_frame_ && larecomp::settings::mcla_gpu_frame_generation.Get() == "fsr31") {
+    car_frame_->RequestPlayerIdentity();
+    pending_.own_car_ids = car_frame_->PlayerDepthStencilMask();
+  }
   if (!motion_.Record(list, pending_, upscaling, lean, verify)) {
     if (frame_.upscaler != Upscaler::kOff && frame_.backend_ready) {
       // The upscaler cannot be fed this session: the passes themselves could not be made.
