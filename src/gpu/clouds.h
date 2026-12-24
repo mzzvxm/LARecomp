@@ -65,7 +65,16 @@ class VolumetricClouds {
   void OnFogDraw(const ConstantBanks::Banks& banks, uint64_t ps_identity);
   void OnAnchor(const ConstantBanks::Banks& banks);
 
-  // Runs at the mid-scene depth copy (0x078B0000) BEFORE SunShafts::RecordSky().
+  // Returns true when ps_identity is one of MCLA's main-view xSkyhat pixel shaders.
+  bool IsMainSkyDraw(uint64_t ps_identity) const;
+
+  // Composites PBR Sky + Volumetric Clouds immediately after MCLA's main-view xSkyhat draw,
+  // BEFORE any additive street-lamp cones, coronas, glows, particles, or transparents are drawn.
+  bool OnAfterMainSky(plume::RenderCommandList* list, EdramTargets::Target* colour_target,
+                      EdramTargets::Target* depth_target, uint32_t depth_samples,
+                      uint32_t frame_slot, UploadRing& upload);
+
+  // Fallback at the mid-scene depth copy (0x078B0000) BEFORE SunShafts::RecordSky() if OnAfterMainSky did not run.
   bool OnResolve(const ResolveRecord& record, const ResolveCache::Summary& summary,
                  plume::RenderCommandList* list, uint32_t frame_slot, UploadRing& upload);
 
@@ -145,6 +154,9 @@ class VolumetricClouds {
   bool EnsurePipelines(uint32_t host_samples);
   bool EnsureBuffers(uint32_t frame_slot);
   bool EnsureTargets(uint32_t march_w, uint32_t march_h, bool want_pano, bool want_clouds, bool want_pbr);
+  bool RenderAndComposite(plume::RenderCommandList* list, EdramTargets::Target* colour_target,
+                          EdramTargets::Target* depth_target, uint32_t depth_samples,
+                          uint32_t frame_slot, UploadRing& upload);
   void ReleaseTargets();
   void NoteSkyDraw(const ConstantBanks::Banks& banks, uint64_t ps_identity);
   void ComputeWeatherWeights(float out_w[6]) const;
@@ -258,6 +270,7 @@ class VolumetricClouds {
   uint32_t pre_copy_fog_draws_ = 0;
   uint32_t post_copy_fog_draws_ = 0;
   bool resolve_seen_this_frame_ = false;
+  bool composited_this_frame_ = false;
   uint64_t probe_last_frame_ = 0;
   uint64_t probe_last_sky_ps_ = 0;
 };

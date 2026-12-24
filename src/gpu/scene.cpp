@@ -4418,6 +4418,23 @@ Scene::Skip Scene::Record(PreparedDraw& d, const DrawRecord& r, plume::RenderCom
   if (coverage_check != EdramTargets::kNoCheck) {
     edram_->EndCoverageCheck(list, coverage_check);
   }
+  if (clouds_ && clouds_->wants_draws() && upload_ && list &&
+      clouds_->IsMainSkyDraw(r.ps_identity) &&
+      d.key.color_count >= 1 && colors[0] && depth &&
+      !(mirror_view_ && mirror_view_->redirecting()) &&
+      temporal::MainColorSamples(ColorEdramKey(d.state, 0)) != 0) {
+    // Composite PBR Sky + Volumetric Clouds right after MCLA's main-view xSkyhat draw so
+    // clouds sit strictly in the sky behind all street-lamp cones, coronas, volumetric lights,
+    // particles, and transparents while still occluding SunShafts at the mid-scene depth copy.
+    if (bound_.framebuffer) {
+      list->setFramebuffer(nullptr);
+      bound_.framebuffer = nullptr;
+    }
+    if (clouds_->OnAfterMainSky(list, colors[0], depth, MsaaSampleCount(s.msaa), slot_, *upload_)) {
+      ResetListState();
+      marked_framebuffer_ = nullptr;
+    }
+  }
   Lap(Stage::kDraw);
   return Skip::kCount;
 }
