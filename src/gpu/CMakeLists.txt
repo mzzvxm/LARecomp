@@ -37,6 +37,7 @@ add_library(larecomp_gpu OBJECT
     cabin_mask.cpp
     mirror_view.cpp
     mirror_overlay.cpp
+    glass_rain.cpp
     vehicle_fx_pass.cpp
     local_shadow.cpp
     car_rt_refl.cpp
@@ -1732,7 +1733,7 @@ set(LARECOMP_GPU_LOCAL_HOST_SHADERS
     cabin_mask_ps car_shadow_map_damage_vs car_shadow_map_vs car_shadow_matrix_ps car_shadow_view_ps
     denoiser_bounce_guides_cs denoiser_bounce_live_guides_cs denoiser_city_sun_guides_cs denoiser_world_ao_guides_cs local_shadow_view_ps mirror_overlay_vs
     mirror_overlay_ps mirror_overlay_coverage_ps mirror_view_resolve_ps
-    mirror_view_stamp_ps mirror_view_sharp_ps vehicle_fx_vs vehicle_fx_ps)
+    mirror_view_stamp_ps mirror_view_sharp_ps vehicle_fx_vs vehicle_fx_ps glass_rain_vs glass_rain_ps)
 file(GENERATE OUTPUT "${LARECOMP_GPU_SHADER_DIR}/host_shader_stems.inc"
     CONTENT "$<TARGET_PROPERTY:larecomp_gpu,HOST_SHADER_STEMS>")
 target_include_directories(larecomp_host_output_image_failure_test PRIVATE "${LARECOMP_GPU_SHADER_DIR}")
@@ -2220,6 +2221,9 @@ larecomp_gpu_host_shader(mirror_overlay_coverage_ps ps_6_0 SOURCE mirror_overlay
 # A car's light effects (vehicle_fx_pass.h): triangles projected on the CPU, added to the HDR scene.
 larecomp_gpu_host_shader(vehicle_fx_vs vs_6_0)
 larecomp_gpu_host_shader(vehicle_fx_ps ps_6_0)
+# Post-cloud / post-mirror window raindrop replay (glass_rain.h): replays xCarGlass after clouds and side mirrors.
+larecomp_gpu_host_shader(glass_rain_vs vs_6_0)
+larecomp_gpu_host_shader(glass_rain_ps ps_6_0)
 # The headlight shadow atlas's debug view (local_shadow.h): the atlas in a rectangle of the picture. The replay itself uses the game's own shaders.
 larecomp_gpu_host_shader(local_shadow_view_ps ps_6_0)
 # The player's car as ray tracing structures (car_rt_scene.h): the check pass (inline ray queries, Shader Model 6.5; SPIR-V 1.5 on Vulkan) and

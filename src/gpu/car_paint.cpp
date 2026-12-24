@@ -43,16 +43,18 @@ class CarPaintSettingsOwner final : public rex::SettingOwner {
               "Manual vehicle raindrop amount when rain_auto is off, or minimum rain floor when > 0 (0.0 to 1.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_body_density, 1.00,
               "Car body paint raindrop density multiplier (0.0 to 2.5). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_window_density, 0.60,
+  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_window_density, 0.80,
               "Car windshield and window raindrop density multiplier (0.0 to 2.5). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_running, 1.00,
               "Running raindrop streak intensity on side panels, bumpers, hood, and windows (0.0 to 2.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_speed, 0.20,
               "Raindrop animation speed multiplier (synced to MCLA game clock; 0.05 to 3.0). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_size, 0.60,
+  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_size, 1.00,
               "Raindrop physical size scale on vehicle panels and windows (0.15 to 2.5). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_bump, 0.85,
-              "Raindrop surface-gradient normal perturbation strength (0.0 to 2.0). Live.");
+              "Car body paint raindrop surface-gradient normal perturbation strength (0.0 to 2.0). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_window_bump, 1.20,
+              "Car window raindrop emboss, refraction, and reflection bump strength (0.0 to 3.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_wet_gloss, 1.00,
               "Wet clearcoat darkening and roughness sharpening during rain (0.0 to 2.0). Live.");
 
@@ -90,6 +92,7 @@ SettingsSnapshot ReadSettings() {
   s.rain_speed = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_speed.Get()), 0.05f, 3.0f);
   s.rain_size = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_size.Get()), 0.15f, 2.5f);
   s.rain_bump = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_bump.Get()), 0.0f, 2.0f);
+  s.rain_window_bump = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_window_bump.Get()), 0.0f, 3.0f);
   s.wet_gloss = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_wet_gloss.Get()), 0.0f, 2.0f);
 
   s.debug_view = std::clamp(o.mcla_gpu_car_paint_debug.Get(), 0, 3);
@@ -475,10 +478,13 @@ void CarPaintState::FillConstants(const ConstantBanks::Banks& banks, uint64_t ps
   out->light[2] = light_col[2];
   out->light[3] = settings_.gtr_gamma;
 
+  const bool is_glass_shader =
+      (ps_identity == sp::kCarGlass.key || ps_identity == sp::kInteriorGlass.key ||
+       ps_identity == sp::kTrafficGlass.key || ps_identity == sp::kOpaqueGlass.key);
   out->rain0[0] = settings_.rain_enable ? smooth_rain_ : 0.0f;
   out->rain0[1] = rain_time_s_;
   out->rain0[2] = settings_.rain_running;
-  out->rain0[3] = settings_.rain_bump;
+  out->rain0[3] = is_glass_shader ? settings_.rain_window_bump : settings_.rain_bump;
 
   out->rain1[0] = settings_.rain_size;
   out->rain1[1] = settings_.flake_spec;
