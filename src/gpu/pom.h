@@ -69,6 +69,7 @@ struct SettingsSnapshot {
   float shadow_fade_end = 24.0f;
 
   int32_t debug_view = 0;
+  bool diagnostic_log = false;
 };
 
 void RegisterSettings();
@@ -90,11 +91,20 @@ class PomState {
                      const float pos_offset[3], pom::PomConstants* out);
 
  private:
+  void LogDiagnostics();
+
   pom::SettingsSnapshot settings_{};
 
   float sun_dir_[3] = {0.32f, 0.72f, 0.62f};
   float moon_dir_[3] = {-0.32f, 0.55f, -0.62f};
   float moon_vis_ = 0.0f;
+
+  // Diagnostic telemetry
+  bool logged_first_ = false;
+  uint32_t frames_since_log_ = 0;
+  uint32_t draws_valid_ = 0;
+  uint32_t draws_invalid_ = 0;
+  float last_cam_[3] = {};
 };
 
 }  // namespace mcla::gpu
