@@ -23,6 +23,7 @@ struct Update {
     uint32_t scale = 0;   // float bits
     int32_t race_ms = 0;  // the race clock
     bool quick_steer = false;  // the steering took the keyboard's quick rate in this update
+    uint8_t bit = 0;           // the game's bit from the positions, the one it records
     std::vector<Car> cars;
 };
 
@@ -50,14 +51,19 @@ public:
     // The replay starts from the beginning.
     void Restart() {
         next_ = 0;
+        other_ = false;
         found_ = {};
     }
     void Add(Update update) {
         if (updates_.size() < kMaxUpdates) updates_.push_back(std::move(update));
     }
-    void Compare(const Update& now) {
+    // `recorded_bit` is the bit the replay itself holds for this update. When it is not the one
+    // kept here, the replay is of another race (a saved one, loaded from the menu).
+    void Compare(const Update& now, uint8_t recorded_bit) {
         const size_t i = next_++;
         if (i >= updates_.size()) return;
+        if (recorded_bit != updates_[i].bit) other_ = true;
+        if (other_) return;
         const Update& then = updates_[i];
         // The first two updates still hold what was there before the race or the replay started.
         if (!found_.time && i >= 2) {
@@ -69,12 +75,23 @@ public:
         if (!found_.cars) found_.cars = CarDifference(i, then, now);
     }
 
+    // The bit of the update being recorded, known after the positions have been read.
+    void SetBit(uint8_t bit) {
+        if (!updates_.empty() && updates_.size() < kMaxUpdates) updates_.back().bit = bit;
+    }
     // Marks the update being recorded.
     void NoteQuickSteer() {
         if (!updates_.empty() && updates_.size() < kMaxUpdates) updates_.back().quick_steer = true;
     }
     // Whether the update the replay is in took the quick rate.
-    bool QuickSteer() const { return next_ > 0 && next_ <= updates_.size() && updates_[next_ - 1].quick_steer; }
+    bool QuickSteer() const { return !other_ && next_ > 0 && next_ <= updates_.size() && updates_[next_ - 1].quick_steer; }
+    size_t quick_steers() const {
+        size_t n = 0;
+        for (const Update& u : updates_) n += u.quick_steer;
+        return n;
+    }
+    // Whether the replay turned out to be of another race than the one kept.
+    bool other_race() const { return other_; }
 
     bool empty() const { return updates_.empty(); }
     size_t size() const { return updates_.size(); }
@@ -100,6 +117,7 @@ private:
 
     std::vector<Update> updates_;
     size_t next_ = 0;
+    bool other_ = false;
     Differences found_;
 };
 
