@@ -31,6 +31,7 @@
 #include "mc_engine/camera/final_camera.h"
 #include "mc_engine/camera/menu_camera.h"
 #include "mc_engine/input/menu_mouse.h"
+#include "mc_engine/input/pad_response.h"
 #include "mc_engine/input/mouse_look.h"
 #include "mc_engine/input/mouse_look_core.h"
 #include "mc_engine/keyboard_native.h"
@@ -643,7 +644,9 @@ extern "C" REX_FUNC(rex_sub_822B0660) {
 
 extern "C" REX_FUNC(rex_sub_822A4BB8) {
     const uint32_t input = ctx.r4.u32;
+    mc::pad_response::ReadScope response(static_cast<uint32_t>(ctx.lr));  // STEERING and TRIGGER RESPONSE: the vehicle control's reads
     __imp__rex_sub_822A4BB8(ctx, base);
+    response.Done(ctx.f1.f64);
     if (!g_photo_drag.on) return;
     const bool turns = input >= 64 && input <= 67;
     const float drag = !turns ? 0.0f : input >= 66 ? g_photo_drag.x : g_photo_drag.y;
