@@ -133,8 +133,8 @@ inline constexpr FeatureInfo kFeatures[] = {
     {kFeatureReflectMarker, "reflect_marker", Stage::kVertex, 0, 0, true, 0},
     // Paint-aware GTR/GGX sun, moon & dynamic local-light specular + procedural vehicle raindrops on paint & glass (variants/car_paint.h; 176 bytes with CPU-inverted gWorld + 2 point lights): composes with car_selfrefl and gbuffer.
     {kFeatureCarPaint, "car_paint", Stage::kPixel, 176, FeatureBit(kFeatureCarSelfRefl) | FeatureBit(kFeatureGBuffer), false, 0},
-    // Parallax Occlusion Mapping (POM) for roads, sidewalks, ground, and terrain (variants/pom.h; 176 bytes): composes with headlight, gbuffer, and road_mirror_blur.
-    {kFeaturePom, "pom", Stage::kPixel, 176, FeatureBit(kFeatureHeadlight) | FeatureBit(kFeatureGBuffer) | FeatureBit(kFeatureRoadMirrorBlur), false, 0},
+    // Parallax Occlusion Mapping (POM) for roads, sidewalks, ground, and terrain (variants/pom.h; 176 bytes): composes with headlight, gbuffer, and road_mirror_blur (with ALPHA_TEST spec twin).
+    {kFeaturePom, "pom", Stage::kPixel, 176, FeatureBit(kFeatureHeadlight) | FeatureBit(kFeatureGBuffer) | FeatureBit(kFeatureRoadMirrorBlur), true, 0},
 };
 
 constexpr size_t kFeatureCount = sizeof(kFeatures) / sizeof(kFeatures[0]);
