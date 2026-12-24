@@ -480,7 +480,7 @@ int main(int argc, char** argv) {
     t.Add(words);
     t.Add(words);
     Check(t.frames == 2 && t.texels == 2000 && t.rays == 8000 && t.city == 5000 && t.car == 600 && t.miss == 2400 && t.screen == 3000 && t.shaded == 1800 && t.lamps == 80 && t.samples == 300, "the window sums the stats frames");
-    Check(t.city + t.car + t.miss == t.rays, "city + car + miss = rays (the README's identity)");
+    Check(t.city + t.car + t.miss == t.rays, "city + car + miss = rays");
     // The lamp term's eight counters follow the census, inside the buffer, and sum over a window
     Check(cr::kStatLampCensus == 64 && cr::kStatLampCensus == cr::kStatFlat + 1 && cr::kLampCensusWords == 8 && cr::kStatsWords == cr::kStatLampCensus + cr::kLampCensusWords && cr::kStatsWords == 72 &&
               cr::kStatsBytes == 288 && cr::kStatsBytes % 16 == 0,
@@ -569,7 +569,7 @@ int main(int argc, char** argv) {
       }
     }
     const std::set<std::string> want = {"reach", "texels", "rays", "city", "car", "miss", "screen", "shaded", "lamps"};
-    Check(level == "high" && names == want, "the census line has level and the nine names of the README (reach texels rays city car miss screen shaded lamps)");
+    Check(level == "high" && names == want, "the census line has level and the nine names (reach texels rays city car miss screen shaded lamps)");
     Check(rays == 4000 && city == 2500 && car == 300 && miss == 1200, "the numbers are the mean of a stats frame of the window");
     const std::string census_ultra = cr::CensusText(3, cm::Level::kUltra, 1000.0f, t);
     Check(Has(census_ultra, "level ultra, reach 1000 m, texels 1000,"), "an ultra line: " + census_ultra);
@@ -591,7 +591,7 @@ int main(int argc, char** argv) {
       }
     }
     Check(pairs == 5 && Has(gain, "solid 1.20,") && Has(gain, "ground 0.95,") && Has(gain, "glass 1.00,") && Has(gain, "emissive 1.00,") && Has(gain, "samples 5120"), "the gain line: solid, ground, glass, emissive, samples");
-    Check(cr::kLogEveryFrames == 120, "the census line is every 120 frames (the README)");
+    Check(cr::kLogEveryFrames == 120, "the census line is every 120 frames");
   }
 
   // ---- the files hold the header's numbers -----------------------------------------------------------------------------------------------------------

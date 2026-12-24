@@ -1,6 +1,6 @@
 #pragma once
 //
-// The error codes of the Director's wire format (documentation/DIRECTOR-PROTOCOL.md). Frozen: the names are
+// The error codes of the Director's wire format. Frozen: the names are
 // the wire's.
 //
 

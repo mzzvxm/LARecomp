@@ -7802,7 +7802,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Cinematic",
-  "help": "\"TRAILER TOOLKIT DIRECTOR (debug): the game listens on 127.0.0.1 (loopback only, a token in \"\n    \"the info file) for commands from external tools and runs the same commands as the Director panel \"\n    \"(documentation/DIRECTOR-PROTOCOL.md). Live: on starts the listener, off stops it. A scene cannot set it.\"",
+  "help": "\"TRAILER TOOLKIT DIRECTOR (debug): the game listens on 127.0.0.1 (loopback only, a token in \"\n    \"the info file) for commands from external tools and runs the same commands as the Director panel\"\n    \". Live: on starts the listener, off stops it. A scene cannot set it.\"",
   "traits": [
    "rex::kDebugOnly"
   ],

@@ -19,7 +19,7 @@
 //                                  for every frame (frames/f000000.png ...) or a raw file of frames (video.bgra, rows packed, B8G8R8A8 as
 //                                  the swap chain has them). A scene's `sink` wins. Read when a take starts.
 //   mcla_capture_luma <crop>      for a PNG take, store a lossless luma stream instead (full or x,y,width,height). Empty: PNG.
-//   mcla_capture_buffers         optional raw visual comparison streams (documentation/VISUAL-CAPTURE.md).
+//   mcla_capture_buffers         optional raw visual comparison streams.
 //   mcla_capture_buffer_every, mcla_capture_buffer_region   take-relative sampling interval and full/scene rectangle mode.
 //   mcla_capture_statelog          state.csv and cars.csv in the take (the scene's `statelog on` does the same).
 //   mcla_capture_ffmpeg <path>, mcla_capture_ffmpeg_args <text>   the program and its output options (the mkv sink's).

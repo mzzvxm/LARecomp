@@ -1,7 +1,7 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 //
 // Runtime for the free camera and flight recorder.
-// The flight, the pad and the file are in freecam.h; what is here is what touches the game. Controls: freecam.h (and documentation/DEBUG.md).
+// The flight, the pad and the file are in freecam.h; what is here is what touches the game. Controls: freecam.h.
 //
 // THE CAMERA. Hook_MenuCameraFinal (menu_camera.cpp, 0x822C0868) is the one place every camera mode's result passes, one instruction
 // before sub_822C0320 hands it to the renderer; camera_runtime.cpp puts a scene's camera there and this file puts the flight's.
