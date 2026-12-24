@@ -795,6 +795,12 @@ bool MCLA_MapCursorMagnetGuard() {
     return g_mouse_owns.load(std::memory_order_relaxed);
 }
 
+// Selecting an icon also flies the view to it (in sub_826290C0, and in sub_82626300 after a pan). A stick is at the
+// middle of the view anyway; a pointer is not, and the view would run away from under it. True = leave the view.
+bool MCLA_MapCursorCentreGuard() {
+    return larecomp::settings::map_mouse.Get() && g_mouse_owns.load(std::memory_order_relaxed);
+}
+
 bool MCLA_MapCursorSweepNullGuard(PPCRegister& r31, PPCRegister& r30,
                                   PPCRegister& r26) {
     //   0x82625418  bl   sub_82624EC8
@@ -838,6 +844,7 @@ bool MapMouseWantsPointer() { return false; }
 bool MapMouseHidesCursor() { return false; }
 void Hook_MapInputTick(PPCRegister&, PPCRegister&) {}
 bool MCLA_MapCursorMagnetGuard() { return false; }
+bool MCLA_MapCursorCentreGuard() { return false; }
 bool MCLA_MapCursorSweepNullGuard(PPCRegister&, PPCRegister&, PPCRegister&) {
     return false;
 }
