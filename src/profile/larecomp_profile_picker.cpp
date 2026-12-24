@@ -64,7 +64,8 @@ std::string SanitizeWith(std::string_view raw) {
 }
 
 std::string Sanitize(std::string_view raw) {
-  return SanitizeWith<rex::xam::UserProfile>(raw);
+  // The SDK cuts a name at a number of bytes, which can leave half a letter: no path can be made of that.
+  return pf::WholeCharacters(SanitizeWith<rex::xam::UserProfile>(raw));
 }
 
 // True when user_name came from the command line or the environment: someone
@@ -105,7 +106,12 @@ bool ShiftHeld() {
 
 bool DirExists(const fs::path& root, const std::string& name) {
   std::error_code ec;
-  return !name.empty() && fs::exists(root / pf::PathFromUtf8(name), ec);
+  try {
+    return !name.empty() && fs::exists(root / pf::PathFromUtf8(name), ec);
+  } catch (const std::exception& error) {  // a name that is not UTF-8 (a .profile written by hand)
+    REXLOG_WARN("Save picker: a save name cannot be used as a folder name: {}", error.what());
+    return false;
+  }
 }
 
 int IndexOf(const std::vector<pf::Profile>& choices, std::string_view name) {
@@ -500,7 +506,7 @@ class ProfilePickerDialog final : public ui::ImGuiDialog {
     // manager from overwriting the marker with a name it merely warned about.
     if (!pf::WriteMarker(plan_.root, name)) {
       REXLOG_WARN("Save picker: could not write {}; the SDK may rename a save",
-                  (plan_.root / ".profile").string());
+                  pf::DisplayPath(plan_.root / ".profile"));
     }
 
     // Only the two lines this dialog owns. SaveConfig would persist every cvar
@@ -515,7 +521,7 @@ class ProfilePickerDialog final : public ui::ImGuiDialog {
       edits.push_back({"profile_auto_select", std::nullopt});
     }
     if (!edits.empty() && !config_path_.empty() && !pf::EditConfig(config_path_, edits)) {
-      REXLOG_WARN("Save picker: could not update {}", config_path_.string());
+      REXLOG_WARN("Save picker: could not update {}", pf::DisplayPath(config_path_));
     }
 
     REXLOG_INFO("Save picker: playing '{}' ({}), always use: {}", name,
@@ -573,7 +579,11 @@ void PrepareProfileChoice(const fs::path& user_data_root) {
 
   const std::string configured = Sanitize(larecomp::cvar::GetFlagByName(kUserName));
   const std::string marker = pf::ReadMarker(root);
-  std::vector<pf::Profile> choices = pf::Enumerate(root, &Sanitize);
+  std::vector<std::string> problems;
+  std::vector<pf::Profile> choices = pf::Enumerate(root, &Sanitize, &problems);
+  for (const std::string& problem : problems) {
+    REXLOG_WARN("Save picker: {}", problem);
+  }
   const size_t saves = choices.size();
   const bool forced = ShiftHeld();
   const bool remember = larecomp::settings::profile_auto_select.Get();
@@ -628,7 +638,7 @@ void PrepareProfileChoice(const fs::path& user_data_root) {
     names += (names.empty() ? "" : ", ") + p.name + (p.has_save ? "" : " (no save yet)");
   }
   REXLOG_INFO("Save picker: {} save(s) under '{}' [{}], user_name='{}', .profile='{}': {} ({})",
-              saves, root.string(), names, configured, marker, ask ? "asking" : "not asking",
+              saves, pf::DisplayPath(root), names, configured, marker, ask ? "asking" : "not asking",
               reason);
   if (!ask) {
     return;

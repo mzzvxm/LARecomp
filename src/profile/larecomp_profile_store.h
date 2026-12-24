@@ -41,11 +41,19 @@ bool SameName(std::string_view a, std::string_view b);
 
 using Sanitizer = std::string (*)(std::string_view);
 
+// A path for a log line, as UTF-8. Never throws: a name that is no valid UTF-16 gives a placeholder.
+std::string DisplayPath(const fs::path& path);
+
+// Drops a character cut in half at the end of a UTF-8 string (a name is cut to a number of bytes).
+std::string WholeCharacters(std::string name);
+
 // Every save under `root`, newest first. A directory counts when it holds a
 // saved-game package and its name survives `sanitize` unchanged: user_name goes
 // through the sanitizer before it names the directory, so any other name could
 // never be reached by choosing it.
-std::vector<Profile> Enumerate(const fs::path& root, Sanitizer sanitize);
+// Never throws for anything found on disk: what cannot be read is left out, and said in `problems`.
+std::vector<Profile> Enumerate(const fs::path& root, Sanitizer sanitize,
+                               std::vector<std::string>* problems = nullptr);
 
 // <root>/.profile: the directory name the SDK's content manager last filed the
 // profile under. When user_name differs from it and the directory it names
