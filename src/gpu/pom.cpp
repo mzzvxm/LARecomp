@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstring>
 
+#include <rex/logging/log_category.h>
+
 #include "car_dump_rules.h"
 #include "draw_decode.h"
 #include "settings/larecomp_settings.h"
@@ -63,6 +65,8 @@ class PomSettingsOwner final : public rex::SettingOwner {
 
   REX_SETTING(rex::i32, mcla_gpu_pom_debug, 0,
               "POM debug view: 0=Off, 1=Height Field, 2=UV Offset, 3=Steps, 4=Dist Fade, 5=Shadow, 6=Split-Screen A/B. Live.");
+  REX_SETTING(bool, mcla_gpu_pom_log, false,
+              "Periodically log [pom] telemetry (valid/invalid draws, camera pos, sun/moon dir, active sources & depths). Live.");
 };
 
 PomSettingsOwner& Owner() {
@@ -102,6 +106,7 @@ SettingsSnapshot ReadSettings() {
   s.shadow_fade_end = std::clamp(static_cast<float>(o.mcla_gpu_pom_shadow_fade_end.Get()), 4.0f, 80.0f);
 
   s.debug_view = std::clamp(o.mcla_gpu_pom_debug.Get(), 0, 6);
+  s.diagnostic_log = o.mcla_gpu_pom_log.Get();
   return s;
 }
 
@@ -201,7 +206,27 @@ bool Invert4x4(const temporal::Mat4& src, temporal::Mat4* dst) {
 
 PomState::PomState() { pom::RegisterSettings(); }
 
-void PomState::BeginFrame() { settings_ = pom::ReadSettings(); }
+void PomState::BeginFrame() {
+  settings_ = pom::ReadSettings();
+  if (settings_.diagnostic_log && ++frames_since_log_ >= 300u) {
+    LogDiagnostics();
+  }
+}
+
+void PomState::LogDiagnostics() {
+  frames_since_log_ = 0;
+  REXLOG_INFO("[pom] enable={} draws(ok={}, fail={}) cam=({:.1f},{:.1f},{:.1f}) "
+              "depth(road={:.3f}, sw={:.3f}, ter={:.3f}) src(road={}, sw={}, ter={}) "
+              "sun=({:.2f},{:.2f},{:.2f}) moon=({:.2f},{:.2f},{:.2f}) dbg={}",
+              settings_.enable ? 1 : 0, draws_valid_, draws_invalid_,
+              last_cam_[0], last_cam_[1], last_cam_[2],
+              settings_.road_depth, settings_.sidewalk_depth, settings_.terrain_depth,
+              settings_.road_source, settings_.sidewalk_source, settings_.terrain_source,
+              sun_dir_[0], sun_dir_[1], sun_dir_[2],
+              moon_dir_[0], moon_dir_[1], moon_dir_[2], settings_.debug_view);
+  draws_valid_ = 0;
+  draws_invalid_ = 0;
+}
 
 void PomState::OnMainDraw(const ConstantBanks::Banks& banks, uint64_t ps_identity) {
   if (!settings_.enable) return;
@@ -248,27 +273,40 @@ void PomState::FillConstants(const ConstantBanks::Banks& banks,
                              const float pos_offset[3], pom::PomConstants* out) {
   if (!out) return;
   if (!settings_.enable || viewport.width <= 1.0f || viewport.height <= 1.0f ||
-      banks.vs.size() < 16 * 16) {
+      banks.vs.size() < 12 * 16) {
+    ++draws_invalid_;
     *out = pom::OffConstants();
     return;
   }
 
-  // Build camera-relative NDC->world inverse matrix in double precision:
-  //   gWorld = VS c0..c3, gWorldViewProj = VS c8..c11, gViewInverse(3) = VS c15.xyz.
-  const temporal::Mat4 world = car_dump::BankMatrix(banks.vs.data(), car_dump::kWorldRegister);
-  const temporal::Mat4 wvp = car_dump::BankMatrix(banks.vs.data(), car_dump::kWvpRegister);
-  float cam[3] = {};
-  if (!temporal::Finite(world) || !temporal::Finite(wvp) || !ReadF3(banks.vs.data(), 15, cam)) {
+  // City static geometry (xCityRoad, xCitySidewalk, xCityTerrain, etc.) is ALREADY in world space:
+  // VS c8..c11 is gWorldViewProj (= ViewProj directly; VS c0..c3 is unused / zero on city draws!).
+  const temporal::Mat4 vp = car_dump::BankMatrix(banks.vs.data(), car_dump::kWvpRegister);
+  if (!temporal::Finite(vp)) {
+    ++draws_invalid_;
     *out = pom::OffConstants();
     return;
   }
-  temporal::Mat4 inv_world;
-  if (!Invert4x4(world, &inv_world)) {
+
+  // Extract exact pinhole camera world position from inv(vp):
+  // At camera eye E, [E, 1] * vp = [0, 0, P32, 0] => [E, 1] is proportional to inv(vp).row[2].
+  temporal::Mat4 inv_vp_raw;
+  if (!Invert4x4(vp, &inv_vp_raw) || std::abs(inv_vp_raw.m[2][3]) < 1e-12) {
+    ++draws_invalid_;
     *out = pom::OffConstants();
     return;
   }
-  // Row-vector ViewProj: clip = [worldPos, 1] * vp
-  const temporal::Mat4 vp = temporal::Mul(inv_world, wvp);
+  const double inv_ew = 1.0 / inv_vp_raw.m[2][3];
+  const double cam_d[3] = {
+      inv_vp_raw.m[2][0] * inv_ew,
+      inv_vp_raw.m[2][1] * inv_ew,
+      inv_vp_raw.m[2][2] * inv_ew,
+  };
+  if (!std::isfinite(cam_d[0]) || !std::isfinite(cam_d[1]) || !std::isfinite(cam_d[2])) {
+    ++draws_invalid_;
+    *out = pom::OffConstants();
+    return;
+  }
 
   // Fold SharedConstants pos_scale / pos_offset (viewport NDC transform + ultrawide + TAA/DLSS jitter).
   temporal::Mat4 vp_ndc{};
@@ -283,12 +321,13 @@ void PomState::FillConstants(const ConstantBanks::Banks& banks,
   // Shift origin to camera position (worldRel = worldPos - camPos) for full float32 precision anywhere in LA.
   temporal::Mat4 vp_cam = vp_ndc;
   for (int c = 0; c < 4; ++c) {
-    vp_cam.m[3][c] = double(cam[0]) * vp_ndc.m[0][c] + double(cam[1]) * vp_ndc.m[1][c] +
-                     double(cam[2]) * vp_ndc.m[2][c] + vp_ndc.m[3][c];
+    vp_cam.m[3][c] = cam_d[0] * vp_ndc.m[0][c] + cam_d[1] * vp_ndc.m[1][c] +
+                     cam_d[2] * vp_ndc.m[2][c] + vp_ndc.m[3][c];
   }
 
   temporal::Mat4 inv_vp_cam;
   if (!Invert4x4(vp_cam, &inv_vp_cam)) {
+    ++draws_invalid_;
     *out = pom::OffConstants();
     return;
   }
@@ -306,10 +345,23 @@ void PomState::FillConstants(const ConstantBanks::Banks& banks,
   out->vp_inv[2] = 1.0f / viewport.width;
   out->vp_inv[3] = 1.0f / viewport.height;
 
-  out->cam_pos[0] = cam[0];
-  out->cam_pos[1] = cam[1];
-  out->cam_pos[2] = cam[2];
+  out->cam_pos[0] = float(cam_d[0]);
+  out->cam_pos[1] = float(cam_d[1]);
+  out->cam_pos[2] = float(cam_d[2]);
   out->cam_pos[3] = settings_.road_depth;
+
+  last_cam_[0] = out->cam_pos[0];
+  last_cam_[1] = out->cam_pos[1];
+  last_cam_[2] = out->cam_pos[2];
+  ++draws_valid_;
+  if (!logged_first_) {
+    logged_first_ = true;
+    REXLOG_INFO("[pom] active: cam=({:.1f},{:.1f},{:.1f}) vp=({:.0f}x{:.0f}) "
+                "depth(road={:.3f}, sw={:.3f}, ter={:.3f}) src(road={}, sw={}, ter={})",
+                last_cam_[0], last_cam_[1], last_cam_[2], viewport.width, viewport.height,
+                settings_.road_depth, settings_.sidewalk_depth, settings_.terrain_depth,
+                settings_.road_source, settings_.sidewalk_source, settings_.terrain_source);
+  }
 
   // Choose active celestial light: sun by day, moon at night so POM self-shadowing works 24/7.
   const bool use_moon = (sun_dir_[1] < 0.02f);
