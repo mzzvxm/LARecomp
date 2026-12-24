@@ -8820,7 +8820,7 @@
   "type": "std::string",
   "default": "\"\"",
   "category": "MCLA/PhotoMode",
-  "help": "\"Folder EXPORT ALBUM writes the photos to. Empty = Pictures\\\\LARecomp.\"",
+  "help": "\"Folder EXPORT PHOTO and EXPORT ALBUM write to. Empty = LARecomp in your Pictures folder. If that folder cannot be written, a photos folder beside your saves.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0
