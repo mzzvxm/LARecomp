@@ -1,6 +1,6 @@
 // A check that needs no game: which SDL the exe's own SDL code talks to (sdl_instance.h): the one-SDL
-// predicate, the wheel thread's two gates (wait for the SDK's gamepad layer, announce the pads present at
-// launch), and that the game leaves SDL_GAMECONTROLLER_IGNORE_DEVICES alone.
+// predicate, the wheel thread's wait for the SDK's gamepad layer, and that the game leaves
+// SDL_GAMECONTROLLER_IGNORE_DEVICES alone.
 // Build: cmake --build <build dir> --target larecomp_sdl_instance_test, then run it; exit 0 = passed.
 // What it cannot show: SDL itself with a wheel connected.
 
@@ -62,43 +62,6 @@ void TestGate() {
     CHECK(!MustWaitForSdkGamepadLayer(true, true));
 }
 
-void TestAnnounce() {
-    // Two SDLs: never due, not even with the layer reported up for a minute.
-    {
-        PadAnnounceTimer t(false);
-        CHECK(t.Finished());
-        for (int64_t ms = 0; ms < 60000; ms += 100) CHECK(!t.Due(true, ms));
-    }
-    // One SDL: not due while the SDK's gamepad layer is down.
-    {
-        PadAnnounceTimer t(true);
-        CHECK(!t.Finished());
-        for (int64_t ms = 0; ms < 10000; ms += 100) CHECK(!t.Due(false, ms));
-        CHECK(!t.Finished());
-        // The delay counts from the first pass that saw the layer up (10000 here), not from the start.
-        CHECK(!t.Due(true, 10000));
-        CHECK(!t.Due(true, 12999));
-        CHECK(t.Due(true, 13000));
-        // Once: never again.
-        CHECK(t.Finished());
-        CHECK(!t.Due(true, 13001));
-        CHECK(!t.Due(true, 60000));
-    }
-    // The layer dropping out and coming back does not restart the delay (the first sighting stays).
-    {
-        PadAnnounceTimer t(true, 1000);
-        CHECK(!t.Due(true, 500));
-        CHECK(!t.Due(false, 900));
-        CHECK(t.Due(true, 1500));
-        CHECK(!t.Due(true, 1600));
-    }
-    // A custom delay.
-    {
-        PadAnnounceTimer t(true, 0);
-        CHECK(t.Due(true, 42));
-    }
-}
-
 // SDL drops a device named in SDL_GAMECONTROLLER_IGNORE_DEVICES from the joystick list too, so a game that
 // lists wheels there never finds them. SDL offers no way to ask that rule without the device itself (a
 // virtual joystick is not filtered), so what is checked is that no source of the game names the variable
@@ -135,7 +98,6 @@ void TestNobodyWritesTheIgnoreList() {
 int main() {
     TestOneSdl();
     TestGate();
-    TestAnnounce();
     TestNobodyWritesTheIgnoreList();
     if (g_failed != 0) {
         std::printf("sdl_instance_test: %d of %d checks FAILED\n", g_failed, g_checks);

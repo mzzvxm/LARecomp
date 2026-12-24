@@ -1428,33 +1428,10 @@ void WheelThread() {
     sdlinst::ApplyOwnCopyHints(backend);
     LARECOMP_APP_INFO("[wheel] SDL: {}", sdlinst::DescribeOwnCopy(backend));
 
-    // SDL3 sends GAMEPAD_ADDED only for pads plugged in after its gamepad layer is up, and the SDK's SDL driver
-    // lists pads only from that event: a pad already connected at launch stays unseen until it is replugged.
-    // Once the driver has had time to start and drain its queue, hand it the event for each pad it has not
-    // opened (SDL_GetGamepadFromID is null until the driver opens it). One SDL only: with two, the event would
-    // go into this copy's own queue, where the driver cannot see it.
-    sdlinst::PadAnnounceTimer announce(one_sdl);
-    const auto now_ms = [] {
-        return int64_t(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
-    };
     // The SDK driver's gamepad layer, when it is this very SDL; with two SDLs there is nothing to ask.
     const auto sdk_gamepad_layer_up = [one_sdl] { return one_sdl && SDL_WasInit(SDL_INIT_GAMEPAD) != 0; };
 
     while (true) {
-        if (!announce.Finished() && announce.Due(sdk_gamepad_layer_up(), now_ms())) {
-            int n = 0;
-            SDL_JoystickID* ids = SDL_GetGamepads(&n);
-            for (int i = 0; ids && i < n; ++i) {
-                if (SDL_GetGamepadFromID(ids[i])) continue;
-                SDL_Event ev{};
-                ev.type = SDL_EVENT_GAMEPAD_ADDED;
-                ev.gdevice.which = ids[i];
-                SDL_PushEvent(&ev);
-                LARECOMP_APP_INFO("[input] pad '{}' was connected before the SDK driver started: announcing it",
-                                  SDL_GetGamepadNameForID(ids[i]) ? SDL_GetGamepadNameForID(ids[i]) : "?");
-            }
-            SDL_free(ids);
-        }
         if (!WantSdl()) {
             if (sh.sdl_up) {
                 if (sh.have_dev) CloseDevice(sh);
