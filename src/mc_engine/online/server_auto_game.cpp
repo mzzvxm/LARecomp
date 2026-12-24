@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstdlib>
+#include <sstream>
 #include <vector>
 
 #include <rex/platform/file.h>
@@ -24,6 +25,7 @@ namespace {
 constexpr const char* kServer = "mcla_online_server";
 constexpr const char* kAuto = "mcla_online_auto";
 constexpr const char* kLast = "mcla_online_auto_last";
+constexpr const char* kMine = "server_browser_servers";
 
 void Write(const std::vector<profiles::ConfigEdit>& edits) {
     if (!profiles::EditConfig(rex::platform::GetExecutableFolder() / "larecomp.toml", edits))
@@ -57,6 +59,15 @@ class GameHost final : public Host {
         // While online the game still says which server it is connected to; a save writes the new one.
         if (OnlineLive() && in_use != server) SetCvarForScene(kServer, server_alias::DialAddress(in_use));
         Write({{kAuto, std::string(is_auto ? "true" : "false")}, {kServer, profiles::QuoteTomlString(server)}});
+    }
+    void Keep(const std::string& address) override {
+        std::string list = larecomp::cvar::GetFlagByName(kMine);
+        std::stringstream entries(list);
+        for (std::string one; std::getline(entries, one, ',');)
+            if (server_alias::ShownAddress(one) == address) return;
+        list += (list.empty() ? "" : ",") + address;
+        larecomp::cvar::SetFlagByName(kMine, list);
+        Write({{kMine, profiles::QuoteTomlString(list)}});
     }
     void SavePick(Side side) override {
         const std::string value = side == Side::kEurope ? "europe" : "us";

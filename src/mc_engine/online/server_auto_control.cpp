@@ -278,6 +278,7 @@ void Control::SetAuto(bool on) {
     }
     auto_ = on;
     take_over_ = on;
+    if (on && !SideOf(host_.Server())) host_.Keep(host_.Server());
     // Switched on: the saved server goes back to the plain default, which older versions read as it is.
     // Switched off: the server AUTO had picked stays, as the player's own.
     host_.Save(on, on);

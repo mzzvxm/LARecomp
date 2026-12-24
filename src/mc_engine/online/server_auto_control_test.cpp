@@ -122,6 +122,8 @@ struct FakeHost : au::Host {
         writes.push_back(std::string(is_auto ? "auto " : "own ") + saved);
     }
     void SavePick(Side side) override { writes.push_back(side == Side::kEurope ? "pick europe" : "pick us"); }
+    std::vector<std::string> kept;
+    void Keep(const std::string& address) override { kept.push_back(address); }
 };
 
 struct Pair {
@@ -314,9 +316,12 @@ void Switches() {
     control.BeforeOnline();
     Check(host.writes.front() == "auto play.larecomp.com:443" && host.Server() == "eu.larecomp.com:443",
           "switched on: the default is saved and the pick used");
+    Check(host.kept == std::vector<std::string>{"my.server.test:31000"}, "and the player's own server is kept");
     control.SetAuto(false);
     Check(host.saved == "eu.larecomp.com:443" && host.writes.back() == "own eu.larecomp.com:443",
           "switched off: the server in use stays, as the player's own");
+    control.SetAuto(true);
+    Check(host.kept.size() == 1, "an official server is not added to my servers");
     Settle();
 }
 

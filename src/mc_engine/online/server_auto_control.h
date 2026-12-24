@@ -66,6 +66,8 @@ class Host {
     virtual void Release() = 0;                         // back to the player's own
     virtual void Save(bool is_auto, bool default_server) = 0;
     virtual void SavePick(Side side) = 0;
+    // A server of the player's own that the box is about to replace: it goes to "my servers".
+    virtual void Keep(const std::string& address) = 0;
 };
 
 class Control {
