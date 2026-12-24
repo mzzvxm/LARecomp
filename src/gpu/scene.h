@@ -65,6 +65,7 @@
 
 #include <plume_render_interface.h>
 
+#include "car_paint.h"
 #include "constants.h"
 #include "draw_census.h"
 #include "draw_target_memo.h"
@@ -606,6 +607,7 @@ class Scene {
   AmbientOcclusion* ao_ = nullptr;
   SunShafts* shafts_ = nullptr;
   VolumetricClouds* clouds_ = nullptr;
+  CarPaintState car_paint_;
   Volumetrics* vol_ = nullptr;
   menu_world::Announcer menu_world_;  // the one line per change of world
   CarSelfRefl* car_refl_ = nullptr;

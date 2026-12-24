@@ -195,6 +195,7 @@ add_library(larecomp_gpu OBJECT
     clouds_textures.cpp
     clouds_textures_data.cpp
     clouds.cpp
+    car_paint.cpp
     vram_budget.cpp
     vulkan_pipeline_cache.cpp
     watch.cpp
