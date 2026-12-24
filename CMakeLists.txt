@@ -259,6 +259,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/title_road_plane.cpp
     src/mc_engine/hooks/script_input.cpp
     src/mc_engine/hooks/checkpoint_sweep.cpp
+    src/mc_engine/hooks/state_watch.cpp
     src/mc_engine/hooks/checkpoint_effect_fade.cpp
     src/mc_engine/hooks/livery_input.cpp
     src/mc_engine/hooks/neon_pulse.cpp
@@ -743,6 +744,12 @@ add_executable(larecomp_statechart_table_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/statechart_table_test.cpp)
 target_include_directories(larecomp_statechart_table_test PRIVATE src/mc_engine/hooks)
 target_compile_features(larecomp_statechart_table_test PRIVATE cxx_std_23)
+# What the log lines of the state watch read and how often they speak (src/mc_engine/hooks/state_watch.h) have a check that needs no game:
+#   cmake --build <build dir> --target larecomp_state_watch_test, then run <build dir>/larecomp_state_watch_test (exit 0 = passed).
+add_executable(larecomp_state_watch_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/state_watch_test.cpp)
+target_include_directories(larecomp_state_watch_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_state_watch_test PRIVATE cxx_std_23)
 # The guard of the game's bound-node test (src/mc_engine/hooks/bound_node_guard.h: which nodes it must not read) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_bound_node_guard_test, then run <build dir>/larecomp_bound_node_guard_test (exit 0 = passed).
 add_executable(larecomp_bound_node_guard_test EXCLUDE_FROM_ALL
