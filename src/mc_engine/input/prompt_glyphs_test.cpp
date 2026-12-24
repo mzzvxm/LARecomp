@@ -945,8 +945,42 @@ void TestMapMouseOwnership() {
     CHECK(MapOwnershipAfter(true, false, false) && !MapOwnershipAfter(true, true, true));
 }
 
-void TestMapMouseTargets() {
+void TestMapMouseEdgesAndTargets() {
     using namespace larecomp::mapmouse;
+    // The cursor stays inside the picture, the same rim across and down, at every shape of frame.
+    for (const auto [w, h] : {std::pair<uint32_t, uint32_t>{1920, 1080}, {2560, 1080}, {3840, 1080}, {1920, 1200}, {1440, 1080}, {1280, 800}}) {
+        const int32_t rim = int32_t(float(h) * kMapCursorRim), band = int32_t(float(h) * kMapEdgeBand);
+        const MapPoint low = MapVisiblePointer(-500, -500, w, h), high = MapVisiblePointer(100000, 100000, w, h);
+        CHECK(low.x == rim && low.y == rim && high.x == int32_t(w) - 1 - rim && high.y == int32_t(h) - 1 - rim);
+        const MapPoint mid = MapVisiblePointer(int32_t(w) / 2, int32_t(h) / 3, w, h);
+        CHECK(mid.x == int32_t(w) / 2 && mid.y == int32_t(h) / 3);
+        // The edge bands: nothing just inside them, one direction at each edge, a unit diagonal in a corner.
+        const int32_t cx = int32_t(w) / 2, cy = int32_t(h) / 2, right = int32_t(w) - 1, bottom = int32_t(h) - 1;
+        CHECK(MapEdgePan(cx, cy, w, h).x == 0 && MapEdgePan(cx, cy, w, h).z == 0);
+        CHECK(MapEdgePan(band, band, w, h).x == 0 && MapEdgePan(band, band, w, h).z == 0);
+        CHECK(MapEdgePan(right - band, bottom - band, w, h).x == 0 && MapEdgePan(right - band, bottom - band, w, h).z == 0);
+        CHECK(MapEdgePan(band - 1, cy, w, h).x == -1 && MapEdgePan(band - 1, cy, w, h).z == 0);
+        CHECK(MapEdgePan(right - band + 1, cy, w, h).x == 1);
+        CHECK(MapEdgePan(cx, 0, w, h).z == -1 && MapEdgePan(cx, bottom, w, h).z == 1);
+        const MapPanDir corner = MapEdgePan(right, 0, w, h);
+        CHECK(corner.x > 0.70f && corner.x < 0.71f && corner.z < -0.70f && corner.z > -0.71f);
+    }
+    CHECK(MapEdgePanAllowed(true, true, true, false));
+    CHECK(!MapEdgePanAllowed(false, true, true, false));  // a pad or the keys drive the map
+    CHECK(!MapEdgePanAllowed(true, false, true, false));  // the window lost focus
+    CHECK(!MapEdgePanAllowed(true, true, false, false));  // the pointer left the window
+    CHECK(!MapEdgePanAllowed(true, true, true, true));
+    // By time, at the pace of a stick held all the way, whatever the map's zoom has made the cursor's speed.
+    for (const float speed : {2.0f, 40.0f, 300.0f}) {
+        const float slow = 30 * MapPanDistance(1.0f, speed, 1.0f / 30.0f), fast = 144 * MapPanDistance(1.0f, speed, 1.0f / 144.0f);
+        CHECK(slow > speed * 24.9f && slow < speed * 25.1f && fast > speed * 24.9f && fast < speed * 25.1f);
+    }
+    // The view goes as far as the stick takes it, and no further.
+    CHECK(MapPanAxis(0, 10, -100, 100) == 10 && MapPanAxis(95, 10, -100, 100) == 100 && MapPanAxis(-95, -10, -100, 100) == -100);
+    CHECK(MapPanAxis(120, 10, -100, 100) == 120 && MapPanAxis(120, -10, -100, 100) == 110);
+    CHECK(MapPanAxis(-120, -10, -100, 100) == -120 && MapPanAxis(-120, 10, -100, 100) == -110);
+    CHECK(MapPanAxis(5, 10, 100, -100) == 5);  // zoomed out so far that there is nowhere to pan
+
     MapHoverTick tick;
     CHECK(!tick.Step(0));
     CHECK(tick.Step(7));                   // comes onto a target
@@ -1000,7 +1034,7 @@ int main() {
     TestSlotBackdrops();
     TestPhotoKeyRouting();
     TestMapMouseOwnership();
-    TestMapMouseTargets();
+    TestMapMouseEdgesAndTargets();
     TestMapKeyPan();
     TestPhotoMousePrompt();
     std::printf("prompt_glyphs_test: %d checks, %d failed\n", g_checks, g_failed);

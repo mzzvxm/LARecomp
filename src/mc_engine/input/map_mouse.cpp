@@ -11,6 +11,15 @@
 #include <cstring>
 #include <functional>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+#else
+#include <SDL3/SDL_mouse.h>
+#endif
+
 #include "settings/larecomp_settings.h"
 #include "larecomp_guest.h"
 #include <rex/hid/input_system.h>
@@ -22,6 +31,10 @@
 
 #include "mc_engine/sdk_access.h"
 #include "mc_engine/ui_events.h"
+#include "mc_engine/ui/imgui_theme.h"
+#include "mc_engine/ui/settings.h"
+#include <rex/ui/ui_system.h>
+#include "mc_engine/input/menu_mouse.h"
 
 namespace {
 
@@ -45,6 +58,8 @@ constexpr uint32_t kFocusInRangeFn = 0x82620158;
 // Dropping it also clears screen+600.
 constexpr uint32_t kSetFocusFn = 0x8261F970;
 constexpr uint32_t kGuestMallocFn = 0x82130528;
+// Stops the map camera's own moves (a fly-to in flight), as both stick movers do before they move the view.
+constexpr uint32_t kStopCameraTweensFn = 0x8261FD58;
 
 // ── Map screen offsets (see map_mouse.h and the RE notes) ──────────────
 
@@ -69,6 +84,11 @@ constexpr uint32_t kCameraPos = 1104;      // float x3
 constexpr uint32_t kCameraHeightMin = 1124;
 constexpr uint32_t kCameraHeightMax = 1128;
 constexpr uint32_t kCameraDistance = 1132;  // float, camera -> map plane
+// The box sub_82623BF8 keeps: where the middle of the view may go with a stick (min x, min z, max x, max z).
+constexpr uint32_t kViewBoxMinX = 572;
+constexpr uint32_t kViewBoxMinZ = 576;
+constexpr uint32_t kViewBoxMaxX = 580;
+constexpr uint32_t kViewBoxMaxZ = 584;
 constexpr uint32_t kSelected = 600;          // the selected icon
 constexpr uint32_t kCursorSpeed = 1180;    // float, the stick's world units/sec
 constexpr uint32_t kInputEnabled = 1427;   // u8
@@ -390,6 +410,61 @@ void MoveCamera(uint32_t screen, uint32_t vec, float x, float y, float z) {
     // sub_82629BA0 raises this at the end of every move it makes and
     // sub_8262A9F8 turns it back into a vfunc184 call on the next tick.
     WriteGuestU8(screen + kNeedsRefresh, 1);
+}
+
+// An overlay in front of the map has the pointer.
+bool OverlayOverMap() {
+    return mcla::ui::SettingsOpen() || mcla::ui::PointerHeldByPanel() || mcla::ui::OverlayWantsMouse();
+}
+
+// The window has the keyboard and the pointer is inside it. The events stop when the pointer leaves, so the last one
+// stays at the edge for good: the edge must not go on panning from it.
+bool PointerInWindow() {
+#if defined(_WIN32)
+    // None of these sends the window a message, so the game thread cannot wait on the UI thread here.
+    HWND window = GetForegroundWindow();
+    DWORD process = 0;
+    if (!window || !GetWindowThreadProcessId(window, &process) || process != GetCurrentProcessId()) return false;
+    POINT p;
+    RECT r;
+    return GetCursorPos(&p) && ScreenToClient(window, &p) && GetClientRect(window, &r) && PtInRect(&r, p);
+#else
+    return SDL_GetMouseFocus() != nullptr;
+#endif
+}
+
+// A pointer at the frame's edge pans the view, by time, as far and as fast as a stick held that way would. The
+// direction on the map comes from the unprojection itself, so it follows the camera (and the flip settings).
+bool ApplyEdgePan(uint32_t screen, int32_t mx, int32_t my, uint32_t width, uint32_t height, float dt) {
+    const larecomp::mapmouse::MapPanDir dir = larecomp::mapmouse::MapEdgePan(mx, my, width, height);
+    if (dir.x == 0.0f && dir.z == 0.0f) return false;
+
+    const int32_t cx = int32_t(width / 2), cy = int32_t(height / 2), probe = int32_t(height / 4);
+    Vec3 centre, towards;
+    if (!UnprojectToMapPlane(screen, cx, cy, width, height, centre) ||
+        !UnprojectToMapPlane(screen, cx + (dir.x > 0.0f ? probe : dir.x < 0.0f ? -probe : 0),
+                             cy + (dir.z > 0.0f ? probe : dir.z < 0.0f ? -probe : 0), width, height, towards))
+        return false;
+    float dx = towards.x - centre.x, dz = towards.z - centre.z;
+    const float length = std::sqrt(dx * dx + dz * dz);
+    if (length <= 0.0f) return false;
+
+    const float distance = larecomp::mapmouse::MapPanDistance(1.0f, ReadGuestFloat(screen + kCursorSpeed), dt);
+    dx *= distance / length;
+    dz *= distance / length;
+    const float x = larecomp::mapmouse::MapPanAxis(centre.x, dx, ReadGuestFloat(screen + kViewBoxMinX),
+                                                   ReadGuestFloat(screen + kViewBoxMaxX));
+    const float z = larecomp::mapmouse::MapPanAxis(centre.z, dz, ReadGuestFloat(screen + kViewBoxMinZ),
+                                                   ReadGuestFloat(screen + kViewBoxMaxZ));
+    if (x == centre.x && z == centre.z) return false;
+
+    const uint32_t vec = ScratchVec4();
+    PPCFunc* stop = GuestFn(kStopCameraTweensFn);
+    if (!vec || !stop) return false;
+    larecomp::guest::Call<uint32_t>(stop, screen);
+    const Vec3 camera = ReadGuestVec3(screen + kCameraPos);
+    MoveCamera(screen, vec, camera.x + (x - centre.x), camera.y, camera.z + (z - centre.z));
+    return true;
 }
 
 // `anchor` is the unclamped world point the pointer is over, and mx/my/w/h are
@@ -731,6 +806,20 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
 
     SetOsCursorHidden(larecomp::settings::map_mouse_hide_cursor.Get());
 
+    float dt = float(f1.f64);
+    if (!(dt > 0.0f) || dt > 1.0f) dt = 1.0f / 60.0f;
+
+    // Where the cursor goes is kept on screen; where the pointer is decides whether the edge pans.
+    const larecomp::mapmouse::MapPoint held = larecomp::mapmouse::MapVisiblePointer(mx, my, width, height);
+    const bool overlay = OverlayOverMap();
+    rex::ui::IUISystem* ui = larecomp::sdk::UI();
+    const bool focused = ui && larecomp::MenuMouseCaptureFocus(ui->IsFocused());
+    bool panned = false;
+    if (larecomp::mapmouse::MapEdgePanAllowed(true, focused, focused && PointerInWindow(), overlay))
+        panned = ApplyEdgePan(screen, mx, my, width, height, dt);
+    mx = held.x;
+    my = held.y;
+
     // Unprojected every frame, not only on the frames the pointer moves: the
     // zoom anchors on this point, and a wheel turned while the mouse sits
     // still still needs to know where it is pointing. Unclamped, because the
@@ -742,9 +831,10 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
     bool zoomed = ApplyWheelZoom(screen, aim, mx, my, width, height);
 
     // A pointer that has not moved must not keep re-placing the cursor. A zoom
-    // in flight is the one thing that moves the world out from under a parked
-    // pointer, so it counts as motion.
-    if (!mouse_moved && !zoomed) return;
+    // in flight and an edge pan move the world out from under a parked
+    // pointer, so they count as motion.
+    if (!mouse_moved && !zoomed && !panned) return;
+    if (panned && !UnprojectToMapPlane(screen, mx, my, width, height, aim)) return;
 
     // The zoom holds `aim` under the same pixel, so it is still the right
     // target after the camera moved and does not need recomputing. It goes to
@@ -753,8 +843,6 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
     // the cursor at them was what fenced it into a box.
     const Vec3& world = aim;
 
-    float dt = float(f1.f64);
-    if (!(dt > 0.0f) || dt > 1.0f) dt = 1.0f / 60.0f;
     if (!StepCursorTowards(screen, world, dt)) return;
 
     // sub_8262A688 ends with `if (!stickMoved && screen[630]) sub_826281E8()`,

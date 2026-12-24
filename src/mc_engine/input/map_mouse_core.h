@@ -96,6 +96,52 @@ class MapKeyPanTail {
   int left_ = 0;
 };
 
+// The part of the picture the cursor is held in: the whole frame less a thin rim, so the cursor's picture stays on screen. The pointer is in the frame's own
+// pixels. The rim and the edge band below are parts of the frame's HEIGHT, the same in pixels across and down whatever the aspect ratio is.
+inline constexpr float kMapCursorRim = 0.02f;
+inline constexpr float kMapEdgeBand = 0.04f;
+
+struct MapPoint {
+  int32_t x = 0, y = 0;
+};
+inline MapPoint MapVisiblePointer(int32_t x, int32_t y, uint32_t width, uint32_t height) {
+  const int32_t w = int32_t(width), h = int32_t(height);
+  const int32_t rim = std::min(int32_t(float(h) * kMapCursorRim), std::max(0, (std::min(w, h) - 1) / 2));
+  return {std::clamp(x, rim, std::max(rim, w - 1 - rim)), std::clamp(y, rim, std::max(rim, h - 1 - rim))};
+}
+
+// Which way a pointer at the frame's edge pans the map, as a direction of length 1 (a corner is diagonal) or 0. +x is right, +z is down the screen.
+struct MapPanDir {
+  float x = 0.0f, z = 0.0f;
+};
+inline MapPanDir MapEdgePan(int32_t x, int32_t y, uint32_t width, uint32_t height) {
+  const int32_t w = int32_t(width), h = int32_t(height);
+  const int32_t band = std::max(1, int32_t(float(h) * kMapEdgeBand));
+  const float dx = float(int(x >= w - band) - int(x < band));
+  const float dz = float(int(y >= h - band) - int(y < band));
+  const float scale = dx != 0.0f && dz != 0.0f ? 0.70710678f : 1.0f;
+  return {dx * scale, dz * scale};
+}
+
+// The edge only pans while the mouse drives the map and is really there: a window without focus, a pointer that has left it, and an overlay in front all
+// leave the last position behind at the edge.
+inline bool MapEdgePanAllowed(bool mouse_drives, bool focused, bool pointer_in_window, bool overlay_up) {
+  return mouse_drives && focused && pointer_in_window && !overlay_up;
+}
+
+// How far one tick pans, on one axis: the game's own rule for a stick held all the way (25 times the map's cursor speed, per second), by the tick's time.
+inline float MapPanDistance(float direction, float cursor_speed, float seconds) {
+  return direction * cursor_speed * 25.0f * seconds;
+}
+
+// Where the middle of the view may go, on one axis. [lo, hi] is what a pad's stick can reach (the game's own box). A view already outside it (a zoom
+// changes the box) is not pulled back by a pan, only not taken further out.
+inline float MapPanAxis(float centre, float delta, float lo, float hi) {
+  if (lo > hi || delta == 0.0f) return centre;
+  if (delta > 0.0f) return centre >= hi ? centre : std::min(centre + delta, hi);
+  return centre <= lo ? centre : std::max(centre + delta, lo);
+}
+
 // The hover tick sounds when the cursor comes onto a target, not again while it stays on it. `target` is 0 for none.
 class MapHoverTick {
  public:
