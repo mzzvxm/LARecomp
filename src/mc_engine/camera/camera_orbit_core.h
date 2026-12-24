@@ -413,12 +413,46 @@ inline bool GaragePivotLocalValid(const V3& local) {
 // The player's own placement of the gameplay cameras (CHASE CAMERA and COCKPIT CAMERA in the pause menu). Same frame as above: the car's,
 // Y up, metres. All neutral values leave both points bit for bit as the game made them.
 // ---------------------------------------------------------------------------------------------------------------------------------------
+// The classes (vtable addresses) of the player camera's states that matter for the field of view. The game takes the field from the
+// active state.
+inline constexpr uint32_t kCamStatePolar = 0x820CA424;         // camPolarCS: the garage and the showroom, and the pre-race grid
+inline constexpr uint32_t kCamStatePolarCollide = 0x8204484C;  // camPolarCollideCS
+inline constexpr uint32_t kCamStateMcPolar = 0x820446D4;       // mcPolarCS
+inline constexpr uint32_t kCamStateBlend = 0x820CA3B4;         // camTransitionCS: the move from one state to another
+
+// The orbit cameras keep the game's field of view. The garage films the car with the same player camera, still numbered as the view
+// the player drove with, and only the state says so; scaled, its menu (a card inside that view) gets too small to read. Every other
+// state takes the player's setting.
+inline bool CameraStateKeepsGameFov(uint32_t state) {
+  return state == kCamStatePolar || state == kCamStatePolarCollide || state == kCamStateMcPolar;
+}
+
+// The active state. While it is a move between two others, `from`, `to` and `weight` are theirs: the game's field of view is
+// from + (to - from) * weight.
+struct CameraStateFacts {
+  uint32_t state = 0;
+  uint32_t from = 0;
+  uint32_t to = 0;
+  float weight = 0.0f;
+};
+
 // The field of view scale for the camera that is about to be drawn. The game numbers its cameras: 0 the bumper view, 1 the cockpit,
 // 2 to 4 the chase views, 5 cutscenes, 6 menus and photo mode. Only the cockpit and chase views take the player's settings.
-inline double FovScaleForCamera(int camera, double cockpit, double chase) {
+inline double FovScaleForNumber(int camera, double cockpit, double chase) {
   if (camera == 1) return cockpit;
   if (camera >= 2 && camera <= 4) return chase;
   return 1.0;
+}
+
+// The same, with the state: a move between two states goes from the one's scale to the other's by the weight the game moves the field
+// by, so that it starts and ends on exactly what those two draw by themselves.
+inline double FovScaleForCamera(int camera, const CameraStateFacts& facts, double cockpit, double chase) {
+  const double set = FovScaleForNumber(camera, cockpit, chase);
+  const auto of = [set](uint32_t state) { return CameraStateKeepsGameFov(state) ? 1.0 : set; };
+  if (facts.state != kCamStateBlend) return of(facts.state);
+  const double weight = facts.weight > 0.0f ? std::min(static_cast<double>(facts.weight), 1.0) : 0.0;
+  const double from = of(facts.from), to = of(facts.to);
+  return from == to ? from : from + (to - from) * weight;
 }
 
 // The field of view to draw. The pause screen's shot of the car keeps the number of the view it was opened from, and the game moves

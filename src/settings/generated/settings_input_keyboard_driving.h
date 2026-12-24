@@ -84,6 +84,7 @@ class InputKeyboardDrivingSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, kb_drive_weight, "Control", "Driving: weight transfer, the 'turn in' of the pad's B (either Ctrl key)");
 
   REX_SETTING(bool, kb_steer_log, false, "Log the steering ramp: one line per input poll while a steering key is held or the wheel is coming back (at most 3000 lines).", rex::kDebugOnly);
+  REX_SETTING(bool, kb_air_lean, true, "Weight transfer with the throttle or brake key leans the car in the air. Off = the keys never move the left stick up or down.", rex::kDebugOnly);
   REX_SETTING(bool, kb_radio_log, false, "Log the radio: its station, song and state each time one of them changes.", rex::kDebugOnly);
 
   REX_SETTING(bool, kb_steer_ramp, true, "Debug: the steering ramp above. Off = the old key pair, full lock at once and centre at once (it rebuilds the driving mapper).", rex::kDebugOnly);
@@ -133,6 +134,7 @@ constinit inline auto& kb_drive_steer_right = g_input_keyboard_driving.kb_drive_
 constinit inline auto& kb_drive_talk = g_input_keyboard_driving.kb_drive_talk;
 constinit inline auto& kb_drive_weight = g_input_keyboard_driving.kb_drive_weight;
 constinit inline auto& kb_steer_log = g_input_keyboard_driving.kb_steer_log;
+constinit inline auto& kb_air_lean = g_input_keyboard_driving.kb_air_lean;
 constinit inline auto& kb_radio_log = g_input_keyboard_driving.kb_radio_log;
 constinit inline auto& kb_steer_ramp = g_input_keyboard_driving.kb_steer_ramp;
 constinit inline auto& kb_steer_return = g_input_keyboard_driving.kb_steer_return;

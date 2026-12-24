@@ -2414,6 +2414,9 @@ else()
     # The shape of a photo taken in a window that is not 16:9 (src/mc_engine/display/picture_shape.h) has a check that needs no game:
     # cmake --build <dir> --target larecomp_picture_shape_test, then run it (exit 0 = passed).
     add_executable(larecomp_picture_shape_test EXCLUDE_FROM_ALL src/mc_engine/display/picture_shape_test.cpp)
+    # The game's screen stays 1280x720 at every window size (src/settings/game_screen.h):
+    # cmake --build <dir> --target larecomp_game_screen_test, then run it (exit 0 = passed).
+    add_executable(larecomp_game_screen_test EXCLUDE_FROM_ALL src/settings/game_screen_test.cpp)
     # The FULLSCREEN RESOLUTION list's rules (mc_engine/display/display_sizes.h) have a check that needs no
     # display, no SDK and no GPU: cmake --build <dir> --target larecomp_display_sizes_test, then run
     # larecomp_display_sizes_test (exit 0 = passed).
@@ -2649,6 +2652,18 @@ else()
     endif()
 
     add_dependencies(larecomp_relay_handover_test larecomp_relay_server)
+
+    # Friends across two linked relays (relay_link.h): runs two relay processes on loopback.
+    add_executable(larecomp_relay_link_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/relay_server/relay_link_test.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    if(WIN32)
+        target_link_libraries(larecomp_relay_link_test PRIVATE ws2_32)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_relay_link_test PRIVATE Threads::Threads)
+    endif()
+    add_dependencies(larecomp_relay_link_test larecomp_relay_server)
     # Load tool for the relay capacity runs: never shipped, built with only
     # the wire protocol header and Linux sockets. It and its loopback relay
     # check are Linux-only (WSL and the VPS); the pure logic check is portable.
@@ -2976,6 +2991,8 @@ else()
     if(WIN32)
         target_link_libraries(larecomp_server_alias_test PRIVATE ws2_32)
     endif()
+    # Which of the two official servers AUTO and Quick Match pick (server_auto.h): pure logic.
+    add_executable(larecomp_server_auto_test EXCLUDE_FROM_ALL src/mc_engine/online/server_auto_test.cpp)
     add_executable(larecomp_online_version_test EXCLUDE_FROM_ALL src/mc_engine/online/online_version_test.cpp)
     # Which tournament replies may still be written into the game, and the server browser's refresh pace and master-list reuse:
     # pure logic, no SDK. cmake --build <build dir> --target <name>, then run it (exit 0 = passed).

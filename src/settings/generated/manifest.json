@@ -1,4 +1,26 @@
 {
+ "kb_air_lean": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Input/Keyboard - driving",
+  "help": "\"Weight transfer with the throttle or brake key leans the car in the air. Off = the keys never move the left stick up or down.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "kb_vinyl_keys": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Input/Keyboard - menus",
+  "help": "\"While a vinyl is edited the menu direction keys are the left stick and the page keys and the wheel raise and lower the camera. Off = the keys as in any menu.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_dbg_capture_at": {
   "type": "std::string",
   "default": "\"0,30\"",
@@ -5115,6 +5137,28 @@
   "default": "false",
   "category": "MCLA/GPU",
   "help": "\"Trailer toolkit (pipeline compilation): while on, nothing is left out for a pipeline \"\n    \"that is still being made. A draw whose pipeline a builder thread has not finished (\\\"skipped [pipeline pending \"\n    \"...]\\\" in the scene lines), and the second draws of the HDR scene and the upscaler masks, wait for it on the \"\n    \"render thread instead, so no frame of a recording misses an object. The frames that make a new pipeline are \"\n    \"slow while it is on. The log counts the waits and their time (\\\"[gpu] capture sync\\\"). Capture mode turns the \"\n    \"same switch on by itself while it records. Off: as before. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_motion_blur_log": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"Diagnostic: log one line a frame with the length of the game's motion blur streak as drawn, for the vehicles and for the world, in guest pixels (the paused car effect test reads it). Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_pause_car_blur_fix": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/GPU",
+  "help": "\"In a menu that stops the game (pause, map, photo mode, offline) the vehicles get no motion blur: the game's own matrices for them change from frame to frame there and smear a car that stands still. Off, for A/B pictures: the game's own matrices. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
