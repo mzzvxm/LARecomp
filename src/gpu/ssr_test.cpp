@@ -2788,6 +2788,8 @@ void TestSources(const std::string& dir) {
             env_stock < env_occlusion && env_occlusion != std::string::npos &&
             Has(fallback, "SpecularOcclusion(dot(normal, to_camera), ao, SsrAlpha(smoothness, SsrPbr()))"),
         "specular occlusion leaves the guest estimate intact and attenuates both fallback rungs");
+  Check(Has(fallback, "if (handoff && !result.has_planar && SsrEnvStandsIn(cls, SsrW(SSR_W_FRAME))) {"),
+        "the environment probe is asked whether it stands in for missed rays (ssr_garage_warp_test.cpp has the rule)");
   const std::string rt_trace = Read(dir, "hlsl/ssr_rt_trace_cs.hlsl");
   Check(Has(rt_trace, "const float3 fallback = lower.planar + lower.env;") &&
             Has(rt_trace, "return float4((colour * visibility - fallback) * (weight * fade), weight * fade);") &&

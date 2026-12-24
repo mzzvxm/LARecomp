@@ -192,6 +192,14 @@ float SsrReceiverGain(uint cls, uint flags, uint frame) {
   return SsrClassGain(cls, flags);
 }
 
+// Whether the environment probe may stand in for the share of a receiver's rays that found nothing on screen. Not on the
+// garage's car: its paint and rims already shade with an environment of their own and nothing is subtracted for it, so the
+// probe was added on top and showed as blurred patches across the spokes. The garage floor keeps it: the game gives that
+// floor no reflection, and most of the one seen there is the probe's light around what the rays do find. Glass keeps it too.
+bool SsrEnvStandsIn(uint cls, uint frame) {
+  return (frame & SSR_FRAME_GARAGE) == 0u || (cls != uint(GB_CLASS_PAINT) && cls != uint(GB_CLASS_CHROME));
+}
+
 // The class a stub pixel is: a road where the world normal points up, nothing elsewhere (CLASS_NONE).
 uint SsrStubClass(float world_up) {
   return world_up >= kSsrStubUp ? uint(GB_CLASS_ROAD) : uint(GB_CLASS_NONE);

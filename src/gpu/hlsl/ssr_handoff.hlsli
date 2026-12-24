@@ -51,7 +51,7 @@ SsrFallback SsrSurfaceFallback(uint cls, int2 texel, float3 pc, float3 normal, f
       result.stock = result.planar;
     }
   }
-  if (handoff && !result.has_planar) {
+  if (handoff && !result.has_planar && SsrEnvStandsIn(cls, SsrW(SSR_W_FRAME))) {
     const uint env_word = g_handoff.Load(4u);
     result.has_env = EnvFallbackAvailable(env_word);
     if (result.has_env) {
