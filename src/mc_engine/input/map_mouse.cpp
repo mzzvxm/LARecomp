@@ -240,6 +240,11 @@ Vec3 ReadGuestVec3(uint32_t ea) {
 std::atomic<uint64_t> g_mouse_xy{0};
 std::atomic<uint64_t> g_mouse_seq{0};       // bumped on every motion event
 std::atomic<uint32_t> g_click_count{0};
+std::atomic<uint64_t> g_motion_count{0};  // pointer movements alone
+std::atomic<uint32_t> g_focus_gains{0};
+// Game thread only: what of the above the map has seen, and whether the game is inside the pick.
+larecomp::mapmouse::MapMouseSinceOpen g_seen;
+bool g_in_pick = false;
 // Game thread only: the icon the game last put the cursor on, and the hover tick's memory.
 uint32_t g_picked_icon = 0;
 larecomp::mapmouse::MapHoverTick g_hover_tick;
@@ -295,6 +300,7 @@ void OnInput(rex::InputEvent& e) {
     g_mouse_xy.store(packed, std::memory_order_relaxed);
     g_mouse_seq.fetch_add(1, std::memory_order_relaxed);
     if (e.type == Type::kButtonDown && e.button == rex::MouseButton::kLeft) g_click_count.fetch_add(1, std::memory_order_relaxed);
+    if (e.type == Type::kMotion) g_motion_count.fetch_add(1, std::memory_order_relaxed);
     if (e.type == Type::kWheel) {
         // CHECK: scroll_y is positive away from the player (wheel up), as MouseEvent::scroll_y was: the map zooms in on a wheel turned up.
         const int32_t units = int32_t(std::lround(e.scroll_y * float(kScrollPerDetent)));
@@ -307,6 +313,9 @@ void AttachListener() {
     rex::ui::IUISystem* ui = larecomp::sdk::UI();
     if (!ui || !ui->HasWindow()) return;
     larecomp::uievents::AddInputHandler(&OnInput);
+    larecomp::uievents::AddFocusHandler([](bool focused) {
+        if (focused) g_focus_gains.fetch_add(1, std::memory_order_relaxed);
+    });
     g_listener_attached.store(true, std::memory_order_relaxed);
     MC_INFO("[map-mouse] mouse handler attached to the UI system's input events");
 }
@@ -642,6 +651,25 @@ bool StepCursorTowards(uint32_t screen, const Vec3& target, float dt) {
     return moved;
 }
 
+// W, A, S and D move the view while the mouse keeps the map, and near the map's border the view stops before the cursor
+// does. A cursor left outside the view goes to its middle, where a pad's is; the next movement of the mouse takes it back.
+void KeepCursorInView(uint32_t screen, uint32_t width, uint32_t height, float dt) {
+    const int32_t right = int32_t(width) - 1, bottom = int32_t(height) - 1;
+    const int32_t at[4][2] = {{0, 0}, {right, 0}, {right, bottom}, {0, bottom}};
+    std::array<larecomp::mapmouse::MapWorldPoint, 4> corners{};
+    for (size_t i = 0; i < corners.size(); ++i) {
+        Vec3 corner;
+        if (!UnprojectToMapPlane(screen, at[i][0], at[i][1], width, height, corner)) return;
+        corners[i] = {corner.x, corner.z};
+    }
+    const Vec3 cursor = ReadGuestVec3(screen + kCursorPos);
+    if (larecomp::mapmouse::MapInView({cursor.x, cursor.z}, corners)) return;
+    Vec3 middle;
+    if (UnprojectToMapPlane(screen, int32_t(width / 2), int32_t(height / 2), width, height, middle) &&
+        StepCursorTowards(screen, middle, dt))
+        WriteGuestU8(screen + kCursorMoved, 1);
+}
+
 }  // namespace
 
 // ── Entry points ───────────────────────────────────────────────────────
@@ -671,6 +699,9 @@ void TickMapMouse() {
     g_map_takes_input.store(false, std::memory_order_relaxed);
     g_hover_tick.Reset();
     g_picked_icon = 0;
+    g_in_pick = false;
+    g_seen.Closed(g_mouse_seq.load(std::memory_order_relaxed), g_motion_count.load(std::memory_order_relaxed),
+                  g_click_count.load(std::memory_order_relaxed), g_focus_gains.load(std::memory_order_relaxed));
 }
 
 bool MapScreenTakesInput() {
@@ -691,6 +722,7 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
 
     g_map_tick_stamp.store(g_frame_counter.load(std::memory_order_relaxed),
                            std::memory_order_relaxed);
+    g_in_pick = false;
 
     // Whether the map is ours to drive at all.
     //
@@ -747,8 +779,9 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
     // camera's aspect ratio. A pointer in a bar is held at the frame's nearest edge (the cursor cannot leave
     // the picture).
     const mc::frame::Rect frame = mc::ultrawide::FrameFor(width, height);
+    bool in_picture = true;
     if (!frame.empty()) {
-        mc::frame::MapToFrame(frame, mx, my, &mx, &my);
+        in_picture = mc::frame::MapToFrame(frame, mx, my, &mx, &my);
         width = frame.w;
         height = frame.h;
     }
@@ -771,14 +804,12 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
     // Consumed on every tick, driving or not: leaving a stale sequence behind
     // would make the first frame back count as "the pointer moved" using a
     // position from before whatever took the map away.
-    static uint64_t last_seq = 0;
-    uint64_t seq = g_mouse_seq.load(std::memory_order_relaxed);
-    bool mouse_moved = (seq != last_seq);
-    last_seq = seq;
-    static uint32_t last_clicks = 0;
-    const uint32_t clicks = g_click_count.load(std::memory_order_relaxed);
-    const bool clicked = clicks != last_clicks;
-    last_clicks = clicks;
+    rex::ui::IUISystem* ui = larecomp::sdk::UI();
+    const bool focused = ui && larecomp::MenuMouseCaptureFocus(ui->IsFocused());
+    const larecomp::mapmouse::MapMouseNews news = g_seen.Step(
+        g_mouse_seq.load(std::memory_order_relaxed), g_motion_count.load(std::memory_order_relaxed),
+        g_click_count.load(std::memory_order_relaxed), g_focus_gains.load(std::memory_order_relaxed), focused);
+    const bool mouse_moved = news.event;
 
     const bool mouse_claimed =
         gated_in && (mouse_moved || g_wheel_accum.load(std::memory_order_relaxed));
@@ -818,10 +849,8 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
     // Where the cursor goes is kept on screen; where the pointer is decides whether the edge pans.
     const larecomp::mapmouse::MapPoint held = larecomp::mapmouse::MapVisiblePointer(mx, my, width, height);
     const bool overlay = OverlayOverMap();
-    rex::ui::IUISystem* ui = larecomp::sdk::UI();
-    const bool focused = ui && larecomp::MenuMouseCaptureFocus(ui->IsFocused());
     bool panned = false;
-    if (larecomp::mapmouse::MapEdgePanAllowed(true, focused, focused && PointerInWindow(), overlay))
+    if (larecomp::mapmouse::MapEdgePanAllowed(true, news.moved_on_map, focused, focused && PointerInWindow(), in_picture, overlay))
         panned = ApplyEdgePan(screen, mx, my, width, height, dt);
     mx = held.x;
     my = held.y;
@@ -839,7 +868,10 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
     // A pointer that has not moved must not keep re-placing the cursor. A zoom
     // in flight and an edge pan move the world out from under a parked
     // pointer, so they count as motion.
-    if (!mouse_moved && !zoomed && !panned) return;
+    if (!mouse_moved && !zoomed && !panned) {
+        if (keys_pan) KeepCursorInView(screen, width, height, dt);
+        return;
+    }
     if (panned && !UnprojectToMapPlane(screen, mx, my, width, height, aim)) return;
 
     // The zoom holds `aim` under the same pixel, so it is still the right
@@ -852,7 +884,7 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
     const bool placed = StepCursorTowards(screen, world, dt);
 
     // The left button is the pad's A, on whatever the cursor is on now.
-    if (clicked && larecomp::mapmouse::MapClickAccepts(true, focused, overlay, larecomp::keyboard::MouseMenuBound(1)))
+    if (news.click && larecomp::mapmouse::MapClickAccepts(true, focused, overlay, larecomp::keyboard::MouseMenuBound(1)))
         larecomp::keyboard::PressMenuKey(larecomp::kbm::MenuKey::Accept);
     if (!placed) return;
 
@@ -903,7 +935,13 @@ bool MCLA_MapCursorMagnetGuard() {
 
 // Selecting an icon also flies the view to it (in sub_826290C0, and in sub_82626300 after a pan). A stick is at the
 // middle of the view anyway; a pointer is not, and the view would run away from under it. True = leave the view.
+// Only the pick's own selection: a button that goes through the targets still takes the view to each.
 bool MCLA_MapCursorCentreGuard() {
+    return g_in_pick && MCLA_MapCursorPanCentreGuard();
+}
+
+// sub_82626300, which only the pick runs.
+bool MCLA_MapCursorPanCentreGuard() {
     return larecomp::settings::map_mouse.Get() && g_mouse_owns.load(std::memory_order_relaxed);
 }
 
@@ -916,13 +954,15 @@ void MCLA_MapCursorPicked(PPCRegister& r31) {
 // With the mouse the pick runs on every movement: the stop would cut the one tick short. True = do not stop it.
 bool MCLA_MapCursorTickStopGuard() {
     g_picked_icon = 0;
-    return MCLA_MapCursorCentreGuard();
+    g_in_pick = true;
+    return MCLA_MapCursorPanCentreGuard();
 }
 
 // At 0x82628230, after the pick asked: r3 says whether something is under the cursor, r31 is the screen.
 // True = no tick.
 bool MCLA_MapCursorTickGuard(PPCRegister& r3, PPCRegister& r31) {
-    if (!MCLA_MapCursorCentreGuard()) {
+    g_in_pick = false;
+    if (!MCLA_MapCursorPanCentreGuard()) {
         g_hover_tick.Reset();
         return false;
     }
@@ -974,6 +1014,7 @@ bool MapMouseHidesCursor() { return false; }
 void Hook_MapInputTick(PPCRegister&, PPCRegister&) {}
 bool MCLA_MapCursorMagnetGuard() { return false; }
 bool MCLA_MapCursorCentreGuard() { return false; }
+bool MCLA_MapCursorPanCentreGuard() { return false; }
 void MCLA_MapCursorPicked(PPCRegister&) {}
 bool MCLA_MapCursorTickStopGuard() { return false; }
 bool MCLA_MapCursorTickGuard(PPCRegister&, PPCRegister&) { return false; }

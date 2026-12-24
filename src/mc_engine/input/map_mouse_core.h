@@ -123,10 +123,62 @@ inline MapPanDir MapEdgePan(int32_t x, int32_t y, uint32_t width, uint32_t heigh
   return {dx * scale, dz * scale};
 }
 
-// The edge only pans while the mouse drives the map and is really there: a window without focus, a pointer that has left it, and an overlay in front all
-// leave the last position behind at the edge.
-inline bool MapEdgePanAllowed(bool mouse_drives, bool focused, bool pointer_in_window, bool overlay_up) {
-  return mouse_drives && focused && pointer_in_window && !overlay_up;
+// The edge only pans while the mouse drives the map and is really there: a window without focus, a pointer that has left it or rests in a black bar beside
+// the picture, and an overlay in front all leave a position at the edge that nobody is holding. So does a position from before the map opened.
+inline bool MapEdgePanAllowed(bool mouse_drives, bool moved_on_map, bool focused, bool pointer_in_window, bool pointer_in_picture, bool overlay_up) {
+  return mouse_drives && moved_on_map && focused && pointer_in_window && pointer_in_picture && !overlay_up;
+}
+
+// What the mouse did that belongs to the map. The counts run on every screen: what they held while the map was closed is not the map's, or the click that
+// opened it would select something and the mouse would take a map opened with a key.
+struct MapMouseNews {
+  bool event = false;         // anything at all since the last tick: it claims the map
+  bool moved_on_map = false;  // the pointer has moved since the map opened
+  bool click = false;         // a left click for the map
+};
+class MapMouseSinceOpen {
+ public:
+  // Every frame the map is not on screen.
+  void Closed(uint64_t events, uint64_t motions, uint32_t clicks, uint32_t focus_gains) {
+    events_ = events;
+    motions_ = opened_motions_ = motions;
+    clicks_ = clicks;
+    focus_gains_ = focus_gains;
+    was_focused_ = true;
+  }
+  // Every tick of the map. The click that brings the window to the front only does that.
+  MapMouseNews Step(uint64_t events, uint64_t motions, uint32_t clicks, uint32_t focus_gains, bool focused) {
+    MapMouseNews news;
+    news.event = events != events_;
+    news.moved_on_map = motions != opened_motions_;
+    news.click = clicks != clicks_ && focused && was_focused_ && focus_gains == focus_gains_;
+    events_ = events;
+    motions_ = motions;
+    clicks_ = clicks;
+    focus_gains_ = focus_gains;
+    was_focused_ = focused;
+    return news;
+  }
+
+ private:
+  uint64_t events_ = 0, motions_ = 0, opened_motions_ = 0;
+  uint32_t clicks_ = 0, focus_gains_ = 0;
+  bool was_focused_ = true;
+};
+
+// Whether a point of the map's plane is in the view whose picture corners fall on the plane at `corners`, given in order round the picture.
+struct MapWorldPoint {
+  float x = 0.0f, z = 0.0f;
+};
+inline bool MapInView(const MapWorldPoint& p, const std::array<MapWorldPoint, 4>& corners) {
+  int left = 0, right = 0;
+  for (size_t i = 0; i < corners.size(); ++i) {
+    const MapWorldPoint &a = corners[i], &b = corners[(i + 1) % corners.size()];
+    const float side = (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x);
+    left += side > 0.0f;
+    right += side < 0.0f;
+  }
+  return left == 0 || right == 0;
 }
 
 // How far one tick pans, on one axis: the game's own rule for a stick held all the way (25 times the map's cursor speed, per second), by the tick's time.
