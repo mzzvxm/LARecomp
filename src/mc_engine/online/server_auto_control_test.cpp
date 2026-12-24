@@ -91,6 +91,9 @@ struct FakeServer {
                 out[offsetof(br::Header, type)] = static_cast<char>(br::kOnlineVersion);
                 const uint32_t range[2] = {1, static_cast<uint32_t>(newest.load())};
                 std::memcpy(out.data() + sizeof(br::Header) + 4, range, sizeof(range));
+            } else if (h.type == br::kRoomsQuery) {
+                out.assign(in, in + n);  // no rooms: the query comes back as an empty page
+                out[offsetof(br::Header, type)] = static_cast<char>(br::kRooms);
             } else {
                 continue;
             }
