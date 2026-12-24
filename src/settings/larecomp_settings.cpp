@@ -1,4 +1,5 @@
 #include "settings/larecomp_settings.h"
+#include "gpu/renderer_choice.h"
 
 #include <algorithm>
 #include <cctype>
@@ -361,6 +362,27 @@ void MigrateGraphicsPresetIds() {
   }
   // CHECK: the SDK reloads larecomp.toml after OnConfigure. Check both flat and scoped keys in a game start.
   if (migrated) REXLOG_INFO("[preset] migrated saved preset IDs: enhanced_ultra to enhanced, enhanced_rt_ultra to enhanced_rt");
+}
+
+std::string FileCompatibilityDriver(const std::filesystem::path& file) {
+  std::ifstream in(file, std::ios::binary);
+  if (!in) return {};
+  const std::string content{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+  toml::table table;
+  try {
+    table = toml::parse(content, file.string());
+  } catch (const toml::parse_error&) {
+    return {};
+  }
+  std::string driver = table.at_path("gpu.driver").value_or(std::string());
+  if (driver.empty()) {
+    const auto off = [&](const char* key) { return !table[key].value_or(true) || table[key].value_or(std::string()) == "false"; };
+    if (off("mcla_gpu") || off("mcla_native_gfx_nocp")) {
+      const std::string api = table["graphics_backend"].value_or(std::string());
+      driver = api == "d3d12" || api == "vulkan" ? api : "any";
+    }
+  }
+  return mcla::gpu::RendererChoiceOf(driver) == mcla::gpu::RendererChoice::kXenia ? driver : std::string();
 }
 
 mcla::gpu::gfx_preset::FileFacts ApplyPlayerConfig(rex::ISettingsRegistry& registry, const std::filesystem::path& file) {

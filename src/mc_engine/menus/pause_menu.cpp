@@ -103,6 +103,8 @@
 #include "gpu/local_shadow_rules.h"
 #include "gpu/volumetrics_strength.h"
 #include "gpu/renderer_choice.h"
+#include "gpu/renderer_retry.h"
+#include "larecomp_version.h"
 #include "gpu/shadow_filter.h"
 #include "gpu/side_views.h"
 #include "gpu/vram_warning.h"
@@ -1023,6 +1025,12 @@ bool IsDeferredCvar(std::string_view name) {
     return false;
 }
 
+// A renderer picked on the RENDERER row is the player's own: a new build does not try the normal one over it (renderer_retry.h).
+void NoteRendererPicked(const std::filesystem::path& path, const larecomp::HeldCvars& saved) {
+    for (const auto& [name, value] : saved)
+        if (name == "gpu.driver") mcla::gpu::retry::Picked(path, value, larecomp::kBuildCommit);
+}
+
 // The held values on their own: only these lines of the toml change, the live
 // cvars are not written (a settings save, SaveSettingsNow, does both).
 void WriteDeferredCvars(const std::filesystem::path& path) {
@@ -1032,10 +1040,11 @@ void WriteDeferredCvars(const std::filesystem::path& path) {
         pending = g_deferred;
     }
     if (pending.empty()) return;
-    if (larecomp::SaveHeldCvarsToConfig(path, pending))
+    if (larecomp::SaveHeldCvarsToConfig(path, pending)) {
+        NoteRendererPicked(path, pending);
         MC_INFO("[pause-menu] {} restart-only setting(s) written to {}; they apply on the next launch",
                 pending.size(), path.string());
-    else
+    } else
         MC_ERROR("[pause-menu] could not write the restart-only settings to {}", path.string());
 }
 
@@ -1246,9 +1255,10 @@ bool SaveSettingsAtPath(const std::filesystem::path& path, bool exclude_keyboard
     // registers (the emulated GPU's, in the Plume mode), stay as they are.
     const bool saved = larecomp::SaveCvarsToConfig(path, held,
         larecomp::keyboard_menu::KeyboardSettingExclusion(exclude_keyboard));
-    if (saved)
+    if (saved) {
+        NoteRendererPicked(path, held);
         MC_INFO("[pause-menu] settings saved to {}", path.string());
-    else
+    } else
         MC_ERROR("[pause-menu] could not save the settings to {}", path.string());
     return saved;
 }

@@ -571,6 +571,7 @@ set(LARECOMP_SOURCES
     src/saveporter/larecomp_save_porter.cpp
     src/profile/larecomp_profile_store.cpp
     src/profile/larecomp_profile_picker.cpp
+    src/mc_engine/ui/renderer_notice.cpp
     src/bootprogress/larecomp_boot_progress.cpp
     src/bootprogress/larecomp_shader_build.cpp
     src/bootprogress/larecomp_city_pack.cpp

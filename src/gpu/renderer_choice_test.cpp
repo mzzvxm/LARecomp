@@ -22,6 +22,7 @@
 #include "larecomp_profile_store.h"
 #include "renderer_choice.h"
 #include "renderer_fallback.h"
+#include "renderer_retry.h"
 
 namespace {
 
@@ -434,6 +435,125 @@ void CheckBoxLayout() {
   CHECK(MaxBodyWidth(192, 3840, 64) == 1120);
 }
 
+// The way back (renderer_retry.h). The game reads larecomp.toml with toml++; this reader knows the two forms these files use.
+std::string ReadCompat(const std::filesystem::path& file) {
+  std::ifstream in(file, std::ios::binary);
+  std::string line, table;
+  while (std::getline(in, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (!line.empty() && line.front() == '[') table = line;
+    const size_t eq = line.find(" = ");
+    if (eq == std::string::npos) continue;
+    const std::string key = line.substr(0, eq);
+    const std::string value = line.substr(eq + 4, line.size() - eq - 5);
+    if (key == "gpu.driver" || (table == "[gpu]" && key == "driver")) {
+      return mcla::gpu::RendererChoiceOf(value) == mcla::gpu::RendererChoice::kXenia ? value : std::string();
+    }
+  }
+  return {};
+}
+
+void CheckWayBack() {
+  using namespace mcla::gpu::retry;
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / "larecomp_renderer_retry_test";
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir, ec);
+  const fs::path config = dir / "larecomp.toml";
+  const auto put = [&](const std::string& text) { std::ofstream(config, std::ios::binary | std::ios::trunc) << text; };
+  const auto start = [&](const char* build, bool launch_sets = false) { return AtStart(config, build, launch_sets, ReadCompat); };
+  const std::string plain = "# mine\r\nvsync = true\r\n";
+  const std::string compat = "# mine\r\ngpu.driver = \"d3d12\"\r\nvsync = true\r\n";
+  const auto reset = [&](const std::string& text) {
+    Write(config, {});
+    put(text);
+  };
+
+  // Nothing to do without the line, with our own driver, or without a file.
+  for (const std::string& text : {plain, std::string("gpu.driver = \"larecomp\"\r\n")}) {
+    reset(text);
+    CHECK(start("b2").step == Step::kNothing && ReadAll(config) == text && Read(config).state == State::kNone);
+  }
+  reset(plain);
+  fs::remove(config, ec);
+  CHECK(start("b2").step == Step::kNothing && !fs::exists(config));
+
+  // A choice from before this change: tried once; the frames end the try and the next start is an ordinary one.
+  reset(compat);
+  CHECK(start("b2").step == Step::kTry);
+  CHECK(ReadAll(config) == plain);
+  CHECK((Read(config) == Record{State::kTrying, "b2", "d3d12"}));
+  Presented(config);
+  CHECK(Read(config).state == State::kNone);
+  CHECK(start("b2").step == Step::kNothing && start("b3").step == Step::kNothing && ReadAll(config) == plain);
+
+  // The try never got going (a crash, a kill, a refusal): the line goes back and this build leaves it.
+  reset(compat);
+  start("b2");
+  CHECK(start("b2").step == Step::kGoBack);
+  CHECK(ReadCompat(config) == "d3d12");
+  CHECK((Read(config) == Record{State::kStayed, "b2", "d3d12"}));
+  const std::string back = ReadAll(config);
+  CHECK(start("b2").step == Step::kNothing && start("b2").step == Step::kNothing && ReadAll(config) == back);
+  CHECK(back.find("# mine") != std::string::npos && back.find("vsync = true") != std::string::npos);
+  // ... until the next update, which tries again, and so on.
+  CHECK(start("b3").step == Step::kTry && ReadCompat(config).empty());
+  CHECK(start("b3").step == Step::kGoBack);
+  CHECK(start("b4").step == Step::kTry);
+  Presented(config);
+  CHECK(Read(config).state == State::kNone);
+
+  // Updated while a try was still written down: the new build has its own try, then goes back.
+  reset(compat);
+  start("b2");
+  CHECK(start("b3").step == Step::kNothing);
+  CHECK((Read(config) == Record{State::kTrying, "b3", "d3d12"}));
+  CHECK(start("b3").step == Step::kGoBack && ReadCompat(config) == "d3d12");
+
+  // A box's offer taken (a refusal, the shaders, two unfinished starts): this build stays, the next one tries.
+  reset(compat);
+  Stayed(config, "d3d12", "b2");
+  CHECK(start("b2").step == Step::kNothing && ReadCompat(config) == "d3d12");
+  CHECK(start("b3").step == Step::kTry);
+  // The line typed back while a try is written down is that build's choice.
+  put(compat);
+  CHECK(start("b3").step == Step::kNothing && Read(config).state == State::kStayed);
+  // Switched back by any other way, then to compatibility by hand: tried at once, as a choice without a record.
+  put(plain);
+  CHECK(start("b3").step == Step::kNothing && Read(config).state == State::kNone);
+  put(compat);
+  CHECK(start("b3").step == Step::kTry);
+
+  // Picked on the debug menu's row: left alone by every build.
+  reset(compat);
+  Picked(config, "d3d12", "b2");
+  CHECK(start("b2").step == Step::kNothing && start("b9").step == Step::kNothing && ReadCompat(config) == "d3d12");
+  Picked(config, "larecomp", "b9");
+  CHECK(Read(config).state == State::kNone);
+
+  // A launch option or an environment variable: nothing is touched.
+  reset(compat);
+  CHECK(start("b2", true).step == Step::kNothing && ReadAll(config) == compat && Read(config).state == State::kNone);
+  start("b2");
+  CHECK(start("b2", true).step == Step::kNothing && Read(config).state == State::kTrying);
+
+  // The pop-up's button takes both forms out and leaves the rest byte for byte.
+  reset(compat);
+  Stayed(config, "d3d12", "b2");
+  CHECK(BackToNormal(config, ReadCompat) && ReadAll(config) == plain && Read(config).state == State::kNone);
+  put("vsync = true\n[gpu]\n# keep\ndriver = \"vulkan\"\nvsync = false\n");
+  CHECK(BackToNormal(config, ReadCompat));
+  CHECK(ReadAll(config) == "vsync = true\n[gpu]\n# keep\nvsync = false\n");
+
+  // The record cannot be written (a folder is in its way): no try, or it would be made again after every crash.
+  reset(compat);
+  fs::create_directories(RecordFileFor(config) / "x", ec);
+  const Outcome blocked = start("b2");
+  CHECK(blocked.failed && blocked.step == Step::kNothing && ReadAll(config) == compat);
+  fs::remove_all(dir, ec);
+}
+
 }  // namespace
 
 int main() {
@@ -444,6 +564,7 @@ int main() {
   CheckConfigWrite();
   CheckStartWatch();
   CheckBoxLayout();
+  CheckWayBack();
 
   std::printf("renderer choice: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
