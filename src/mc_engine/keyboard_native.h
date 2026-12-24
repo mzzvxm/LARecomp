@@ -125,6 +125,9 @@ uint32_t PhotoPanIcon();
 
 // The game proper has started (the player's control map has been built: the title and the sign-in steps are behind). Any thread.
 bool GameEntered();
+// What the keys are doing for the controller button a script asks about (input/script_keys.h). Nothing before the game is entered (the
+// keys are in the controller's record then), with the keyboard off, or while an overlay has the keyboard. Game thread.
+void ScriptButtonKeys(uint32_t button, bool& down, bool& pressed);
 
 // The name of the movie the game's UI has as its current one, as of the last input poll ("PAUSEMOVIE", "GARAGEMOVIE", "POPUPMOVIE", ... ; empty for none), copied into `out` (at most `capacity`
 // bytes with the end mark). Any thread.

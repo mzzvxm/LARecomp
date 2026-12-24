@@ -66,6 +66,7 @@
 #include "mc_engine/input/keyboard_steering_policy.h"
 #include "mc_engine/input/steering_trace.h"
 #include "mc_engine/input/prompt_glyphs.h"
+#include "mc_engine/input/script_keys.h"
 #include "mc_engine/cinematic/scene_runtime.h"
 #include "sdk_access.h"
 #include "ui_events.h"
@@ -2514,6 +2515,28 @@ static larecomp::keyboard_steering::SteeringSnapshot SteeringRateSnapshot(
 }
 
 bool GameEntered() { return g_entered_flag.load(std::memory_order_relaxed); }
+
+void ScriptButtonKeys(uint32_t button, bool& down, bool& pressed) {
+    down = pressed = false;
+    const uint8_t* b = GuestBase();
+    if (!b || !g_game_entered || !larecomp::settings::keyboard_native.Get() || !larecomp::settings::script_keys.Get()) return;
+    const bool typing = larecomp::mouselook::KeyboardOverlayCapturesInput(larecomp::ServerBrowserCapturesInput, mcla::ui::OverlayWantsKeyboard);
+    const larecomp::prompts::ScriptKeys keys = larecomp::prompts::ReadScriptButton(
+        button, ScreenContext(), typing,
+        [&](std::string_view cvar) {
+            std::vector<uint8_t> codes;
+            for (const KeyCvar& setting : kKeyCvars)
+                if (setting.name == cvar) {
+                    for (const KeyRef& key : ParseKeyList(setting.value()))
+                        if (const uint8_t sc = ScancodeOf(b, key.vk)) codes.push_back(sc);
+                    break;
+                }
+            return codes;
+        },
+        [&](uint8_t sc) { return b[kKeysPending + sc] != 0; }, [&](uint8_t sc) { return g_just_pressed[sc] != 0; });
+    down = keys.down;
+    pressed = keys.pressed;
+}
 mcla::gpu::gbuffer::MenuState CurrentMenuState() { return g_menu_state.load(std::memory_order_relaxed); }
 
 void PressMenuKey(larecomp::kbm::MenuKey key) { g_keys.Pulse(larecomp::kbm::MenuKeyId(key)); }
