@@ -324,6 +324,7 @@ PomResult PomMarchSingle(
     r.hit = true;
 
     // World-space locked centered metric height gradient (camera-rotation invariant, smooth on low-res DXT).
+    if (r.fade > 0.02f)
     {
         float uvArea = abs(r.dx.x * r.dy.y - r.dx.y * r.dy.x);
         float eps = clamp(sqrt(max(uvArea, 1e-10f)) * 1.5f, 0.0025f, 0.015f);
@@ -345,10 +346,10 @@ PomResult PomMarchSingle(
         float3 gW = (dhDu * gradU + dhDv * gradV) * effDepth;
         float gLen = length(gW);
         if (gLen > 2.0f) gW *= (2.0f / gLen);
-        // Smooth glassy meniscus inside standing water puddles while keeping full 3D bumpy normals
-        // on raised wet asphalt poking out of the water.
-        float standingWater = saturate((puddleMask + (0.5f - r.height) * 0.45f * saturate(puddleMask * 2.0f) - 0.35f) * 2.6f);
-        r.worldGrad = gW * (1.0f - standingWater * 0.85f);
+        // Smooth glassy meniscus strictly inside existing standing puddles while keeping full 3D
+        // bumpy normals on wet non-puddle asphalt and raised bumps poking out of puddles.
+        float standingWater = saturate((puddleMask - 0.35f) * 2.5f) * smoothstep(0.05f, 0.25f, puddleMask);
+        r.worldGrad = gW * (1.0f - standingWater * 0.80f);
     }
 
     // 6-step directional self-shadowing against MCLA's live sun (day) or moon (night).
@@ -552,6 +553,7 @@ PomResult PomMarchTerrain(
     r.hit = true;
 
     // World-space locked centered metric height gradient (camera-rotation invariant, smooth on low-res DXT).
+    if (r.fade > 0.02f)
     {
         float uvArea = abs(r.dx.x * r.dy.y - r.dx.y * r.dy.x);
         float eps = clamp(sqrt(max(uvArea, 1e-10f)) * 1.5f, 0.0025f, 0.015f);
@@ -612,12 +614,14 @@ PomResult PomMarchTerrain(
     return r;
 }
 
-// Modulates MCLA's PuddleSampler.z with the POM heightfield so rainwater pools in low crevices/ruts
-// and drains off raised asphalt ridges/tarmac patches, giving wet roads real 3D height interaction.
+// Modulates MCLA's existing 2D PuddleSampler.z strictly where puddles already exist (edgeMask == 0
+// when puddleZ == 0), so puddle borders wrap naturally around 3D asphalt relief and raised bumps poke
+// out of puddles WITHOUT adding artificial mirror gloss to dry or non-puddle road areas.
 float PomModulatePuddle(float puddleZ, PomResult p, float wetness)
 {
     if (!p.hit || p.fade <= 1e-5f || wetness <= 1e-4f) return puddleZ;
-    float heightDelta = (0.5f - p.height) * 0.55f * p.fade * saturate(wetness);
+    float edgeMask = smoothstep(0.02f, 0.25f, puddleZ);
+    float heightDelta = (0.5f - p.height) * 0.35f * edgeMask * p.fade * saturate(wetness);
     return saturate(puddleZ + heightDelta);
 }
 
