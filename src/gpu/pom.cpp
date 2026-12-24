@@ -24,20 +24,18 @@ class PomSettingsOwner final : public rex::SettingOwner {
   PomSettingsOwner() : SettingOwner("larecomp") { larecomp::settings::RegisterExtraOwner(*this); }
 
   REX_SETTING(bool, mcla_gpu_pom, true,
-              "Enable Parallax Occlusion Mapping (POM) on MCLA roads, sidewalks/pavements, ground, and terrain. Live.");
+              "Enable Parallax Occlusion Mapping (POM) on MCLA roads, sidewalks/pavements, ground, grass, and terrain. Live.");
+  REX_SETTING(bool, mcla_gpu_pom_invert, false,
+              "Invert POM heightfield (swaps raised vs recessed relief on all height sources). Live.");
   REX_SETTING(rex::f64, mcla_gpu_pom_road_depth, 0.024,
-              "Road & tunnel/river road POM relief depth in texture-space units (0.0 to 0.12). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pom_sidewalk_depth, 0.028,
-              "Sidewalk, pavement, and ground grime POM relief depth (0.0 to 0.12). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pom_terrain_depth, 0.038,
-              "Terrain 3-layer splat POM relief depth (0.0 to 0.15). Live.");
+              "Road, curb, tunnel & river road POM relief depth in texture-space units (0.0 to 0.12). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_pom_ground_depth, 0.030,
+              "Sidewalk, pavement, ground, grass & terrain POM relief depth (0.0 to 0.15). Live.");
 
   REX_SETTING(rex::i32, mcla_gpu_pom_road_source, 5,
               "Road POM height source A/B: 0=DiffLum, 1=InvDiffLum, 2=HighPass, 3=InvHighPass, 4=Spec/HeightMap, 5=Hybrid Raised Tarmac. Live.");
-  REX_SETTING(rex::i32, mcla_gpu_pom_sidewalk_source, 2,
-              "Sidewalk/Ground POM height source A/B: 0=DiffLum, 1=InvDiffLum, 2=HighPass, 3=InvHighPass, 4=Spec/HeightMap, 5=Hybrid Raised Tarmac. Live.");
-  REX_SETTING(rex::i32, mcla_gpu_pom_terrain_source, 0,
-              "Terrain POM height source A/B: 0=DiffLum, 1=InvDiffLum, 2=HighPass, 3=InvHighPass, 4=Spec/HeightMap, 5=Hybrid Raised Tarmac. Live.");
+  REX_SETTING(rex::i32, mcla_gpu_pom_ground_source, 2,
+              "Ground/Sidewalk/Terrain/Grass POM height source A/B: 0=DiffLum, 1=InvDiffLum, 2=HighPass, 3=InvHighPass, 4=Spec/HeightMap, 5=Hybrid. Live.");
 
   REX_SETTING(rex::f64, mcla_gpu_pom_highpass_gain, 1.60,
               "High-pass luminance contrast gain for modes 2, 3, and 5 (0.2 to 5.0). Live.");
@@ -84,13 +82,12 @@ SettingsSnapshot ReadSettings() {
   PomSettingsOwner& o = Owner();
   SettingsSnapshot s;
   s.enable = o.mcla_gpu_pom.Get();
+  s.invert = o.mcla_gpu_pom_invert.Get();
   s.road_depth = std::clamp(static_cast<float>(o.mcla_gpu_pom_road_depth.Get()), 0.0f, 0.12f);
-  s.sidewalk_depth = std::clamp(static_cast<float>(o.mcla_gpu_pom_sidewalk_depth.Get()), 0.0f, 0.12f);
-  s.terrain_depth = std::clamp(static_cast<float>(o.mcla_gpu_pom_terrain_depth.Get()), 0.0f, 0.15f);
+  s.ground_depth = std::clamp(static_cast<float>(o.mcla_gpu_pom_ground_depth.Get()), 0.0f, 0.15f);
 
   s.road_source = std::clamp(o.mcla_gpu_pom_road_source.Get(), 0, 5);
-  s.sidewalk_source = std::clamp(o.mcla_gpu_pom_sidewalk_source.Get(), 0, 5);
-  s.terrain_source = std::clamp(o.mcla_gpu_pom_terrain_source.Get(), 0, 5);
+  s.ground_source = std::clamp(o.mcla_gpu_pom_ground_source.Get(), 0, 5);
 
   s.highpass_gain = std::clamp(static_cast<float>(o.mcla_gpu_pom_highpass_gain.Get()), 0.2f, 5.0f);
   s.highpass_lod = std::clamp(static_cast<float>(o.mcla_gpu_pom_highpass_lod.Get()), 1.0f, 6.0f);
@@ -215,13 +212,13 @@ void PomState::BeginFrame() {
 
 void PomState::LogDiagnostics() {
   frames_since_log_ = 0;
-  REXLOG_INFO("[pom] enable={} draws(ok={}, fail={}) cam=({:.1f},{:.1f},{:.1f}) "
-              "depth(road={:.3f}, sw={:.3f}, ter={:.3f}) src(road={}, sw={}, ter={}) "
+  REXLOG_INFO("[pom] enable={} inv={} draws(ok={}, fail={}) cam=({:.1f},{:.1f},{:.1f}) "
+              "depth(road={:.3f}, gnd={:.3f}) src(road={}, gnd={}) "
               "sun=({:.2f},{:.2f},{:.2f}) moon=({:.2f},{:.2f},{:.2f}) dbg={}",
-              settings_.enable ? 1 : 0, draws_valid_, draws_invalid_,
+              settings_.enable ? 1 : 0, settings_.invert ? 1 : 0, draws_valid_, draws_invalid_,
               last_cam_[0], last_cam_[1], last_cam_[2],
-              settings_.road_depth, settings_.sidewalk_depth, settings_.terrain_depth,
-              settings_.road_source, settings_.sidewalk_source, settings_.terrain_source,
+              settings_.road_depth, settings_.ground_depth,
+              settings_.road_source, settings_.ground_source,
               sun_dir_[0], sun_dir_[1], sun_dir_[2],
               moon_dir_[0], moon_dir_[1], moon_dir_[2], settings_.debug_view);
   draws_valid_ = 0;
@@ -360,11 +357,11 @@ void PomState::FillConstants(const ConstantBanks::Banks& banks,
   ++draws_valid_;
   if (!logged_first_) {
     logged_first_ = true;
-    REXLOG_INFO("[pom] active: cam=({:.1f},{:.1f},{:.1f}) vp=({:.0f}x{:.0f}) "
-                "depth(road={:.3f}, sw={:.3f}, ter={:.3f}) src(road={}, sw={}, ter={})",
+    REXLOG_INFO("[pom] active: cam=({:.1f},{:.1f},{:.1f}) vp=({:.0f}x{:.0f}) inv={} "
+                "depth(road={:.3f}, gnd={:.3f}) src(road={}, gnd={})",
                 last_cam_[0], last_cam_[1], last_cam_[2], viewport.width, viewport.height,
-                settings_.road_depth, settings_.sidewalk_depth, settings_.terrain_depth,
-                settings_.road_source, settings_.sidewalk_source, settings_.terrain_source);
+                settings_.invert ? 1 : 0, settings_.road_depth, settings_.ground_depth,
+                settings_.road_source, settings_.ground_source);
   }
 
   // Choose active celestial light: sun by day, moon at night so POM self-shadowing works 24/7.
@@ -376,8 +373,8 @@ void PomState::FillConstants(const ConstantBanks::Banks& banks,
   out->sun_dir[3] = settings_.shadow_strength;
 
   out->params0[0] = float(settings_.road_source);
-  out->params0[1] = float(settings_.sidewalk_source);
-  out->params0[2] = float(settings_.terrain_source);
+  out->params0[1] = float(settings_.ground_source);
+  out->params0[2] = settings_.invert ? 1.0f : 0.0f;
   out->params0[3] = settings_.smoothing;
 
   out->params1[0] = float(settings_.max_steps);
@@ -390,8 +387,8 @@ void PomState::FillConstants(const ConstantBanks::Banks& banks,
   out->params2[2] = settings_.shadow_fade_end;
   out->params2[3] = float(settings_.debug_view);
 
-  out->params3[0] = settings_.sidewalk_depth;
-  out->params3[1] = settings_.terrain_depth;
+  out->params3[0] = settings_.ground_depth;
+  out->params3[1] = 0.0f;
   out->params3[2] = settings_.highpass_gain;
   out->params3[3] = settings_.highpass_lod;
 }
