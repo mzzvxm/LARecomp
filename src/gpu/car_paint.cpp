@@ -53,7 +53,7 @@ class CarPaintSettingsOwner final : public rex::SettingOwner {
               "Raindrop physical size scale on vehicle panels and windows (0.15 to 2.5). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_bump, 0.85,
               "Car body paint raindrop surface-gradient normal perturbation strength (0.0 to 2.0). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_window_bump, 1.20,
+  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_window_bump, 0.85,
               "Car window raindrop emboss, refraction, and reflection bump strength (0.0 to 3.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_wet_gloss, 1.00,
               "Wet clearcoat darkening and roughness sharpening during rain (0.0 to 2.0). Live.");

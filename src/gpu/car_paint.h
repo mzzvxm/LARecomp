@@ -55,7 +55,7 @@ struct SettingsSnapshot {
   float rain_speed = 0.20f;
   float rain_size = 1.00f;
   float rain_bump = 0.85f;
-  float rain_window_bump = 1.20f;
+  float rain_window_bump = 0.85f;
   float wet_gloss = 1.00f;
 
   int32_t debug_view = 0;
