@@ -200,6 +200,16 @@ inline double VertPlusFov(double fov_degrees, double aspect) {
   return 2.0 * std::atan(std::tan(half) * VertPlusTan(aspect)) * kRadiansToDegrees;
 }
 
+// The camera the game draws a Flash movie on a 3D card with (the garage's part lists, the performance shop,
+// the showroom, the map's legend) takes the viewport's aspect ratio but a field of view of its own, past the
+// camera builder where Vert+ is applied: in a tall picture the card came out 16:9 over the aspect ratio too
+// large and ran off the screen. It is given Vert+ too when its aspect ratio is the picture's (a camera of
+// another shape draws into a target of its own and is left as it was).
+inline double CardFov(double fov_degrees, double camera_aspect, double picture_aspect) {
+  return std::abs(camera_aspect - picture_aspect) < 0.01 ? VertPlusFov(fov_degrees, picture_aspect)
+                                                        : fov_degrees;
+}
+
 // The frame of a choice in a window, with everything that comes of it.
 struct Layout {
   Choice choice = Choice::kAuto;

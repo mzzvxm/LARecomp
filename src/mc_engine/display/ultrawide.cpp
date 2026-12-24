@@ -597,6 +597,20 @@ void Init() {
 
 // --- guest hooks (larecomp_config.toml, [[midasm_hook]]) -------------------------------------------
 
+namespace {
+// f1 = the card camera's vertical field of view in degrees, f2 its aspect ratio (mc::frame::CardFov).
+void CardCameraFov(PPCRegister& f1, const PPCRegister& f2) {
+  if (mc::ultrawide::Tall()) {
+    f1.f64 = double(float(mc::frame::CardFov(f1.f64, f2.f64, mc::ultrawide::DisplayAspect())));
+  }
+}
+}  // namespace
+
+// sub_82725B20 (draws a Flash movie on a card in a 3D view): the two calls of grcViewport::Perspective, one
+// for each way the movie is drawn (0x82725E2C and 0x82725F28, `bl sub_8217D460`).
+void Patch_CardCameraFov_82725E2C(PPCRegister& f1, PPCRegister& f2) { CardCameraFov(f1, f2); }
+void Patch_CardCameraFov_82725F28(PPCRegister& f1, PPCRegister& f2) { CardCameraFov(f1, f2); }
+
 // sub_82289530 (the floating gamertag over a car, a Flash clip of the HUD movie): after
 // `fmuls f7,f9,f13` (0x82289808) f7 is the clip's x on the 1280 stage, (ndc_x + 1) * 0.5 * 1280 from
 // the player camera's projected position; the next instruction stores it as the movie's

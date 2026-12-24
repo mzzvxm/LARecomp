@@ -718,6 +718,29 @@ void CheckPresentedPicture() {
 
 }  // namespace
 
+// A card in a 3D view (CardFov): a point of it must land at the same place of the menus' 16:9 block in any tall
+// picture as it does on the 16:9 screen. Projected with the frame's aspect ratio and the card's own field of
+// view, then shown over the whole frame; the place is read in the block's own 0..1.
+void CardInTheBlock() {
+  const double fov = 35.0;
+  const double half = [](double degrees) { return degrees * 0.5 * 3.14159265358979323846 / 180.0; }(fov);
+  const double px = 0.3, py = 0.2, pz = 1.0;  // a point right of and above the middle, in the camera's space
+  const double want_u = 0.5 + 0.5 * px / (pz * std::tan(half) * kAspect16x9);
+  const double want_v = 0.5 - 0.5 * py / (pz * std::tan(half));
+  for (const double aspect : {kAspect16x10, 4.0 / 3.0, 1.25, kAspectMin}) {
+    const double used = CardFov(fov, aspect, aspect) * 0.5 * 3.14159265358979323846 / 180.0;
+    const double screen_u = 0.5 + 0.5 * px / (pz * std::tan(used) * aspect);
+    const double screen_v = 0.5 - 0.5 * py / (pz * std::tan(used));
+    const double block = UiHeightFraction(aspect);
+    CheckNear(screen_u, want_u, 1e-9, "a card in a tall picture: across the block, aspect " + std::to_string(aspect));
+    CheckNear((screen_v - 0.5 * (1.0 - block)) / block, want_v, 1e-9,
+              "a card in a tall picture: down the block, aspect " + std::to_string(aspect));
+  }
+  CheckNear(CardFov(fov, kAspect16x9, kAspect16x9), fov, 0.0, "a card at 16:9 keeps its field of view");
+  CheckNear(CardFov(fov, kAspect21x9, kAspect21x9), fov, 0.0, "a card in a wide picture keeps its field of view");
+  CheckNear(CardFov(fov, 1.0, 4.0 / 3.0), fov, 0.0, "a camera of another shape than the picture is left as it was");
+}
+
 int main() {
   CheckChoices();
   CheckTable();
@@ -730,6 +753,7 @@ int main() {
   CheckPictureWidth();
   CheckLiveSwitch();
   CheckPresentedPicture();
+  CardInTheBlock();
   if (g_failed != 0) {
     std::printf("%d of %d checks FAILED\n", g_failed, g_checks);
     return 1;
