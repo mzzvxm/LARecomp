@@ -243,10 +243,23 @@ void CheckWeatherRejections() {
     Check(stopping.applied.empty(), "stopping rejects the in-flight result");
 }
 
+// The sky is written again on every frame the game takes it back; the log names it once per change.
+void CheckForcedSkyLog() {
+    larecomp::tod::ForcedSkyLog log;
+    int lines = 0;
+    for (int i = 0; i < 1000; ++i) lines += log.Changed(2);
+    Check(lines == 1, "a sky forced on every frame is logged once");
+    Check(log.Changed(0), "another sky is logged");
+    Check(log.Changed(2), "going back is logged");
+    log.Released();
+    Check(log.Changed(2), "forcing the same sky again after a release is logged");
+}
+
 }  // namespace
 
 int main() {
     const auto root = std::filesystem::path(__FILE__).parent_path() / "../../..";
+    CheckForcedSkyLog();
     CheckSources();
     CheckHooks(root);
     CheckWeatherWake();

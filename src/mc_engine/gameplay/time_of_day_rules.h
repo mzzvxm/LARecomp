@@ -23,4 +23,21 @@ constexpr float ResolvePin(int scene_milli, int shot_milli, bool hold,
     return hour < 0.0f ? 0.0f : hour;
 }
 
+// One log line per change of the forced sky. Some screens have the game write its own sky back every
+// frame, so ours is forced every frame there: a line per write filled a player's log.
+class ForcedSkyLog {
+public:
+    // True when `index` is not the sky the last line named.
+    bool Changed(int index) {
+        if (index == logged_) return false;
+        logged_ = index;
+        return true;
+    }
+    // Forcing stopped: the next forced sky is a change again.
+    void Released() { logged_ = -1; }
+
+private:
+    int logged_ = -1;
+};
+
 }  // namespace larecomp::tod
