@@ -137,10 +137,10 @@ void CheckLampRow() {
   // The rig's numbers as seconds are the legacy tuning's at the reference rate.
   const lp::Tuning t = hr::PickTuningOf(hr::TrackerTuning{});
   const lp::Tuning h = lp::HeadlightTuning();
-  Check(Near(t.fade_in_per_s, h.fade_in_per_s, 1e-6) && Near(t.linger_s, h.linger_s, 1e-12) && Near(t.coast_s, h.coast_s, 1e-12) && Near(t.drop_s, h.drop_s, 1e-12) &&
+  Check(Near(t.fade_in_per_s, h.fade_in_per_s, 1e-6) && Near(t.fade_out_per_s, h.fade_out_per_s, 1e-6) && Near(t.linger_s, h.linger_s, 1e-12) && Near(t.coast_s, h.coast_s, 1e-12) && Near(t.drop_s, h.drop_s, 1e-12) &&
             Near(t.coast_linger_s, h.coast_linger_s, 1e-12) && Near(t.keep_bonus, h.keep_bonus, 0.0) && Near(t.half_distance, h.half_distance, 0.0) &&
             Near(t.fade_near_m, h.fade_near_m, 0.0) && Near(t.fade_far_m, h.fade_far_m, 0.0) && Near(t.coast_taper_from, h.coast_taper_from, 0.0),
-        "HeadlightTuning() is the legacy TrackerTuning's numbers in seconds (0.12 a frame = 7.2 a second, 6 frames = 0.1 s, 24 = 0.4 s, 90 = 1.5 s, 30 = 0.5 s)");
+        "HeadlightTuning() is the legacy TrackerTuning's numbers in seconds (in 0.12 a frame = 7.2 a second, out 1/15 = 4 a second, 6 frames = 0.1 s, 24 = 0.4 s, 90 = 1.5 s, 30 = 0.5 s)");
   const lp::Tuning s = lp::ShadowCarTuning();
   Check(Near(s.keep_bonus, ls::kViewKeepBonus, 0.0) && Near(s.half_distance, ls::kViewHalfDistance, 0.0) && Near(s.off_screen, ls::kViewOffScreen, 0.0) && !s.player_keeps_bonus,
         "ShadowCarTuning() is the view picker's: 1.3, 25 m, 0.35, the player takes no bonus");
@@ -259,7 +259,7 @@ void CheckFadingPick() {
     Check(Near(r.out[0].fade, 0.24, 1e-6), "the second by two");
     for (int i = 0; i < 12; ++i) picker.PickFading(step, {&e, 1}, 4, &r);
     Check(Near(r.out[0].fade, 1.0, 1e-6), "a dozen frames: complete");
-    // A light the source stopped reporting fades out in its slot: about 8 frames.
+    // A light the source stopped reporting fades out in its slot: a quarter of a second.
     lp::Entry gone = e;
     gone.observed = false;
     int frames = 0;
@@ -270,7 +270,7 @@ void CheckFadingPick() {
         break;
       }
     }
-    Check(frames >= 6 && frames <= 12, "a light that is gone fades out in about 8 frames (it was " + std::to_string(frames) + ")");
+    Check(frames >= 13 && frames <= 17, "a light that is gone fades out in about 15 frames (it was " + std::to_string(frames) + ")");
   }
   // At most `budget` lights, the player's first, the nearest others.
   {
@@ -601,7 +601,7 @@ RateRun RunAtRate(double fps, lp::PickMode mode, bool coast_scene) {
 void CheckRates() {
   const double rates[] = {30.0, 60.0, 144.0};
   // 1. the weight of a new car reaches 1 in 1 / 7.2 s = 0.139 s whatever the rate (within a frame); the legacy picker's takes 8 frames, so 0.267 s at 30 FPS and 0.056 s at 144.
-  // 2. a car that is gone (it vanished in the middle of the picture) has no light 1/7.2 s later; it is forgotten after 0.4 s.
+  // 2. a car that is gone (it vanished in the middle of the picture) has no light 1/4 s later; it is forgotten after 0.4 s.
   for (const double fps : rates) {
     const double dt = 1.0 / fps;
     const RateRun u = RunAtRate(fps, lp::PickMode::kUnified, false);
@@ -609,7 +609,7 @@ void CheckRates() {
     const std::string at = " at " + std::to_string(int(fps)) + " FPS";
     Check(Near(u.fade_in_s, 1.0 / 7.2, dt + 1e-9), "unified: a new light is in full after 0.139 s" + at + " (it took " + std::to_string(u.fade_in_s) + ")");
     Check(Near(u.dropped_s, 0.4, dt + 1e-6), "unified: a light that is gone is forgotten after 0.4 s" + at + " (it took " + std::to_string(u.dropped_s) + ")");
-    Check(u.gone_s > 0.0 && u.gone_s <= 1.0 / 7.2 + 2.0 * dt, "unified: a light that is gone is out within 0.14 s" + at + " (it took " + std::to_string(u.gone_s) + ")");
+    Check(u.gone_s > 0.0 && u.gone_s <= 0.25 + 2.0 * dt, "unified: a light that is gone is out within 0.25 s" + at + " (it took " + std::to_string(u.gone_s) + ")");
     if (fps == 60.0) {
       Check(Near(l.fade_in_s, u.fade_in_s, 1e-9) && Near(l.gone_s, u.gone_s, 1e-9) && Near(l.dropped_s, u.dropped_s, 1e-9), "at 60 FPS the legacy picker and the unified one are the same");
     } else {
