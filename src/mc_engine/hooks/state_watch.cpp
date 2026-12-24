@@ -2,7 +2,6 @@
 // The game reports none of what follows. Nothing here changes what it does.
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include <cstdint>
-#include <mutex>
 
 #include <rex/ppc/context.h>
 #include <rex/ppc/recompiled_code.h>
@@ -14,14 +13,23 @@
 
 REX_EXTERN(__imp__rex_sub_82554590);  // scrThread::Abort(thread, reason)
 REX_EXTERN(rex_sub_825544A0);         // the thread's script name
-REX_EXTERN(__imp__sub_82256A50);      // Race_ToggleDamagedOut(race, on)
 REX_EXTERN(__imp__rex_sub_822CADF0);  // builds the car of a slot
 
 namespace {
 constexpr uint32_t kThreadPc = 16;
-std::mutex g_mutex;
-mc::state_watch::Change g_damaged_out(false);
+mc::state_watch::Change g_damaged_out(false);  // the game thread's
 }  // namespace
+
+// A car that stays damaged out shows as a "began" with no "ended" after it.
+void mc::state_watch::PollLocalCar(const uint8_t* base, uint32_t r13) {
+    const uint32_t block = r13 ? ReadGuestU32(base, r13) : 0;
+    const std::optional<bool> out = LocalCarDamagedOut(
+        [base](uint32_t address) { return ReadGuestU32(base, address); },
+        block != 0 && base[block + 72] != 0);
+    if (out && g_damaged_out.To(*out)) {
+        LARECOMP_APP_INFO("[damage-out] {}", *out ? "began" : "ended");
+    }
+}
 
 // A script that hits an error is stopped for the rest of the run, and whatever it was in the middle
 // of stays as it was. The game's own message goes to a print function that does nothing.
@@ -39,18 +47,6 @@ extern "C" REX_FUNC(rex_sub_82554590) {
                        ReadGuestU32(base, thread + kThreadPc),
                        mc::state_watch::GuestText(base, reason));
     __imp__rex_sub_82554590(ctx, base);
-}
-
-// The race's "damaged out" flag. A race script sets it while the player's car is out and clears it
-// after the repair; "began" with no "ended" after it is a car that was left out.
-extern "C" REX_FUNC(sub_82256A50) {
-    const uint32_t args = ReadGuestU32(base, ctx.r3.u32 + 8);
-    const bool on = ReadGuestU32(base, args + 4) != 0;
-    if (ReadGuestU32(base, args) != 0) {
-        std::lock_guard<std::mutex> lock(g_mutex);
-        if (g_damaged_out.To(on)) LARECOMP_APP_INFO("[damage-out] {}", on ? "began" : "ended");
-    }
-    __imp__sub_82256A50(ctx, base);
 }
 
 // r4 = the slot (0 = the local player), r9 = build the car without an interior. The local player's
