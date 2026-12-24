@@ -24,7 +24,7 @@
 // game draws on top (the HUD and every Flash menu) is squeezed VERTICALLY about the middle of the image by
 // the same factor (gpu/scene.cpp, UiSqueezeOf), so it comes out 16:9-shaped and centred, with the 3D picture
 // alone above and below it; hud_width moves the corner pieces to the frame's top and bottom edges as it
-// moves them to the sides of a wide one. The Xenia renderer keeps the game's 16:9 with bars in a taller window.
+// moves them to the sides of a wide one, and by default does so in a tall picture (mc::frame::HudWidthPercent). The Xenia renderer keeps the game's 16:9 with bars in a taller window.
 //
 //
 // The aspect ratio is the setting `aspect_ratio` (hooks/graphics.cpp, the pause menu's DISPLAY > ASPECT
@@ -188,8 +188,9 @@ double MapVisibleHalfFov();
 
 // --- the HUD's corner pieces (the setting hud_width) --------------------------------------------------
 //
-// The squeeze puts the whole HUD in the middle 16:9 block. With `hud_width` above 0 the corner pieces of
-// the driving HUD move out toward the screen edges instead, each as one unit. Read from the game's own
+// The squeeze puts the whole HUD in the middle 16:9 block. With `hud_width` above 0 (and at AUTO, its default,
+// in a tall picture) the corner pieces of the driving HUD move out toward the screen edges instead, each as one
+// unit. Read from the game's own
 // data (the two HUD movies, resources/ui/hud/hud.xsf and hudmap/hudmap.xsf, and the ActionScript of the
 // first) and the guest code.
 //
@@ -245,7 +246,8 @@ double MapVisibleHalfFov();
 // Not moved: the GPS arrow in the HUD (a 3D arrow in a viewport of its own, not a clip's draw).
 // The log lists the pieces found.
 
-// hud_width / 100 while the picture is not 16:9 (Active()); 0 otherwise.
+// hud_width / 100 (AUTO: 1 in a tall picture, 0 in a wide one) while the picture is not 16:9 (Active()); 0
+// otherwise.
 //
 // In a TALL picture the pieces move the other way: each is anchored to the top or the bottom edge of the
 // frame instead of the left or the right one (its own corner of the game's 16:9 layout, from the clip's
@@ -276,7 +278,7 @@ inline bool IsUiMessage(uint32_t bucket) { return (bucket & 0xFF000000u) == 0x7F
 // Around the guest's draw of one instance of the Flash player (the guest render thread): `begin` at the
 // entry of sub_825FB348 with the instance (r3), the end at its exit with the same instance (r30). Sends the
 // renderer kUiPieceLeft / kUiPieceRight (kUiPieceTop / kUiPieceBottom in a tall picture) / kUiPieceEnd when the
-// instance is a piece and hud_width is above 0, and kUiEdgeRight (kUiEdgeBottom) for the prompt bar
+// instance is a piece and hud_width comes to more than 0 here, and kUiEdgeRight (kUiEdgeBottom) for the prompt bar
 // (PROMPTMOVIE's `screen`) on the title screen and, in a tall picture, everywhere (frame_fit.h PromptBarAtEdge);
 // a no-op otherwise (the picture is 16:9, the Xenia renderer).
 void NoteUiPiece(uint32_t instance, bool begin);

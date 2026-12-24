@@ -40,7 +40,7 @@ MUTATIONS = {
     "car RT uses the wrong API": ("car_rt_runs = \"api.car_rt", "car_rt_runs = \"api.city_rt_shadows"),
     "car RT accepts the legacy hidden setting": ("s.mcla_gpu_car_selfrefl_rt == 'on'", "s.mcla_gpu_car_selfrefl_rt != 'off'"),
     "Portuguese offered everywhere": ('when = "install.portuguese_text"', 'when = "true"'),
-    "HUD width greying": ('!(live.ultrawide_active ?? true)', 'live.ultrawide_active ?? true'),
+    "HUD position greying": ('!(live.ultrawide_active ?? true)', 'live.ultrawide_active ?? true'),
     "discard the kept upscaler": ("live.kept_upscaler ?? 'off'", "'off'"),
     "wrong shared FSR modes": ('setting = "mcla_gpu_fsr31_mode"\nvalues_ref = "fsr_modes"',
                                'setting = "mcla_gpu_fsr31_mode"\nvalues_ref = "not_a_mode_set"'),
