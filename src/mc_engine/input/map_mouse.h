@@ -99,6 +99,7 @@ bool MCLA_MapCursorMagnetGuard();
 // (sub_826281E8, which stops and restarts it on every pick: @0x82628200 and @0x82628230).
 // MCLA_MapCursorPicked notes which icon is being selected (sub_826290C0 @0x826291F4).
 bool MCLA_MapCursorCentreGuard();
+bool MCLA_MapCursorPanCentreGuard();
 void MCLA_MapCursorPicked(PPCRegister& r31);
 bool MCLA_MapCursorTickStopGuard();
 bool MCLA_MapCursorTickGuard(PPCRegister& r3, PPCRegister& r31);

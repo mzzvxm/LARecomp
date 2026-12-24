@@ -27794,7 +27794,7 @@ jump_address_on_true = 0x8262926C
 
 [[midasm_hook]]
 address = 0x826263AC
-name = "MCLA_MapCursorCentreGuard"
+name = "MCLA_MapCursorPanCentreGuard"
 jump_address_on_true = 0x826263B0
 
 # Full map: with a mouse, one tick per icon.
