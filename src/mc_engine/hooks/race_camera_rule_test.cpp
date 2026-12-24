@@ -114,14 +114,25 @@ int main() {
         Frame f = Stuck();
         f.scene_camera = false;
         f.menu_camera = true;
+        f.hud = Hud::kOn;
+        ExpectNothing(f, "a menu camera with the HUD on is a healthy race");
+        f.hud = Hud::kUnknown;
+        ExpectNothing(f, "a menu camera with no HUD form to read");
+        f.hud = Hud::kOff;
         const Seen seen = Run(f, 10.0f);
-        Check(seen.reports == 1 && seen.give_backs == 0, "a menu camera is only reported");
+        Check(seen.reports == 1 && seen.give_backs == 0, "a menu camera with the HUD off is only reported");
+        Check(Run(f, 2.9f).reports == 0, "a HUD off for under three seconds");
+        f.paused = true;
+        ExpectNothing(f, "paused under the menu camera");
     }
     {
         Frame f = Stuck();
         f.intro_scene = false;
         const Seen seen = Run(f, 10.0f);
-        Check(seen.reports == 1 && seen.give_backs == 0, "another scene's camera is only reported");
+        Check(seen.reports == 1 && seen.give_backs == 0, "another scene's stopped camera is only reported");
+        f.clip_time = 0.0f;
+        f.clip_length = 60.0f;
+        Check(Run(f, 20.0f, true).reports == 0, "another scene still playing is left alone");
     }
     {
         Frame f = Stuck();
@@ -160,11 +171,16 @@ int main() {
         Run(watch, stuck, 0.8f);
         Run(watch, paused, 0.1f);
         Check(Run(watch, stuck, 0.8f).give_backs == 0, "a pause starts the wait again");
-        Check(Run(watch, stuck, 1.0f).give_backs == 1, "and it then runs out");
-        Frame game = stuck;
-        game.scene_camera = false;
-        Run(watch, game, 0.1f);
-        Check(Run(watch, stuck, 2.0f).give_backs == 1, "a second occurrence is handled again");
+        const Seen first = Run(watch, stuck, 1.0f);
+        Check(first.give_backs == 1, "and it then runs out");
+        Run(watch, paused, 0.1f);
+        const Seen again = Run(watch, stuck, 5.0f);
+        Check(again.reports == 0 && again.give_backs == 0, "once per race, not once per pause");
+        Frame restart = stuck;
+        restart.race_ms = -3000;
+        Run(watch, restart, 0.1f);
+        const Seen next = Run(watch, stuck, 5.0f);
+        Check(next.reports == 1 && next.give_backs == 1, "the next start is watched again");
     }
     {
         RaceNotes notes;

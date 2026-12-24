@@ -56,10 +56,10 @@
 //
 // Fix: after the game's own update, a state 19 / 20 transition that was running and
 // is not anymore has ended. Do what the missed frame would have done -- clear the
-// interlock, set +276 and state 29 -- and then run the handler, which releases the
-// warp camera and finalizes (running it a second time releases the same camera again,
-// which changes nothing). sub_8221B790 finalizes a warp the handler does not know. A
-// transition that never starts at all is given
+// interlock, set +276 and state 29 -- and then run the handler, which finalizes. It
+// gives up the warp's camera only for a warp that holds its own (params+7).
+// sub_8221B790 finalizes a warp the handler does not take. A transition that never
+// starts at all is given
 // its duration plus a few seconds before the same is done.
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
@@ -157,9 +157,10 @@ void FinishMissedWarp(PPCContext& ctx, uint8_t* base, uint32_t warper, uint32_t 
     base[warper + kWarperDone] = 1;
     WriteGuestU32(base, warper + kWarperState, kStateIdle);
 
-    // What TRANSITION_COMPLETE then does with +276 set: it gives up the warp's camera and
-    // finalizes. It is run even when +300 is already clear, because that does not show the
-    // handler ran with +276 set, or at all, and it is the handler that gives the camera up.
+    // Then the game's TRANSITION_COMPLETE handler, as after a normal end, also when +300 is
+    // already clear. It releases the pending slot if +300 still matches, gives up the warp's
+    // camera only for a warp that holds its own (params+7), finalizes because +276 is now
+    // set, and marks +273.
     const uint32_t params = ReadGuestU32(base, warper + kWarperParams);
     ctx.r3.u64 = warper;
     ctx.r4.u64 = ReadGuestU32(base, warper + kWarperEventId);

@@ -1,6 +1,7 @@
 #pragma once
-// When a race has been running for a few seconds and the picture still comes from a menu
-// or cutscene camera, something did not hand the camera back. This is the decision alone:
+// When a race has been running for a few seconds, a cutscene camera that has stopped, or a
+// menu camera with the HUD off, means something did not hand the camera back. A menu camera
+// with the HUD on is not one: it follows the car in some healthy races. This is the decision alone:
 // what to log and when to give the camera back (hooks/race_camera.cpp reads the game).
 
 namespace mc::race_camera {
@@ -68,36 +69,44 @@ private:
     bool said_off_ = false;
 };
 
+// Each kind is reported once per race, and the camera given back once.
 class Watch {
 public:
     Action Look(const Frame& f) {
-        const bool due = f.race_running && f.race_ms >= kRaceMs && !f.paused && !f.photo && !f.replay &&
-                         !f.online && !f.own_camera && (f.menu_camera || f.scene_camera);
-        if (!due) {
+        if (!f.race_running || f.race_ms < kRaceMs) {
             *this = Watch{};
             return {};
         }
-        wrong_ += f.dt;
-        still_ = f.scene_camera && seen_clock_ && f.clip_time == clock_ ? still_ + f.dt : 0.0f;
+        const bool due = !f.paused && !f.photo && !f.replay && !f.online && !f.own_camera;
+        const bool scene = due && f.scene_camera;
+        const bool menu = due && !f.scene_camera && f.menu_camera && f.hud == Hud::kOff;
+
+        still_ = scene && seen_clock_ && f.clip_time == clock_ ? still_ + f.dt : 0.0f;
         clock_ = f.clip_time;
-        seen_clock_ = f.scene_camera;
+        seen_clock_ = scene;
+        scene_ = scene ? scene_ + f.dt : 0.0f;
+        menu_ = menu ? menu_ + f.dt : 0.0f;
 
         Action action;
-        if (wrong_ < kWrongSeconds) return action;
-        if (!reported_) reported_ = action.report = true;
-        // A clip that is still playing is a longer scene, not a stuck one.
+        if (menu_ >= kHudOffSeconds && !menu_reported_) menu_reported_ = action.report = true;
+        if (scene_ < kWrongSeconds) return action;
         const bool over = f.clip_length > 0.0f && f.clip_time >= f.clip_length;
-        if (!given_back_ && f.scene_camera && f.intro_scene && (over || still_ >= kStillSeconds))
-            given_back_ = action.give_back = true;
+        const bool stopped = over || still_ >= kStillSeconds;
+        // Another scene that is still playing may be the game's own, mid race.
+        if (!scene_reported_ && (f.intro_scene || stopped)) scene_reported_ = action.report = true;
+        // A clip that is still playing is a longer scene, not a stuck one.
+        if (!given_back_ && f.intro_scene && stopped) given_back_ = action.give_back = true;
         return action;
     }
 
 private:
-    float wrong_ = 0.0f;
+    float scene_ = 0.0f;
+    float menu_ = 0.0f;
     float still_ = 0.0f;
     float clock_ = 0.0f;
     bool seen_clock_ = false;
-    bool reported_ = false;
+    bool scene_reported_ = false;
+    bool menu_reported_ = false;
     bool given_back_ = false;
 };
 
