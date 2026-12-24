@@ -36,6 +36,7 @@
 #include "cache_file_check.h"
 #include "cache_insert.h"
 #include "car_paint.h"
+#include "pom.h"
 #include "car_selfrefl.h"
 #include "city_refl.h"
 #include "constants.h"
@@ -170,6 +171,9 @@ uint32_t WantedFeatures(const ShaderStore::Entry& ps, bool startup = false) {
   }
   if (has(sp::kFeatureCarPaint) && car_paint::VariantSelected()) {
     want(sp::kFeatureCarPaint);
+  }
+  if (has(sp::kFeaturePom) && pom::VariantSelected()) {
+    want(sp::kFeaturePom);
   }
   // The car's chrome (the tailpipes, the rims): the same history image and constants as the paint's, a shader of its own (the pack step
   // warns when a shader lands in two features that are not composed, and the chrome is in this one alone). The debug-only switch is its A/B.

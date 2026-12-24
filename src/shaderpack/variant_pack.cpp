@@ -46,6 +46,7 @@
 #include "shaderpack/variants/car_chrome.h"
 #include "shaderpack/variants/car_chrome_city.h"
 #include "shaderpack/variants/car_paint.h"
+#include "shaderpack/variants/pom.h"
 #include "shaderpack/variants/car_selfrefl.h"
 #include "shaderpack/variants/env_map.h"
 #include "shaderpack/variants/gbuffer.h"
@@ -797,6 +798,7 @@ std::vector<VariantDef> BuiltInVariants(std::vector<std::string>* left_out) {
   variants.push_back(MakeGlowSoftVariant());
   variants.push_back(MakeCarSelfReflVariant());
   variants.push_back(MakeCarPaintVariant());
+  variants.push_back(MakePomVariant());
   variants.push_back(MakeCarChromeVariant());
   variants.push_back(MakeCarChromeCityVariant());  // a stage on the chrome's (feature 13), drawn only while the city is in the reflections
   variants.push_back(MakeLuminanceScaleVariant());

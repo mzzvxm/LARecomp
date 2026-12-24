@@ -109,9 +109,9 @@ inline constexpr FeatureInfo kFeatures[] = {
     // headlight does not rewrite). See variants/headlight.cpp and variants/gbuffer.cpp. A row whose variant is not in the
     // tree is harmless (nothing builds it, nothing picks it). 1072 bytes: src/gpu/headlight_rig_rules.h HeadlightConstants (672 until version 4 of the variant: eight shadow
     // views and a second view of each light); 48 bytes: src/gpu/gbuffer_types.h GBufferConstants.
-    {kFeatureHeadlight, "headlight", Stage::kPixel, 1072, FeatureBit(kFeatureGBuffer) | FeatureBit(kFeatureRoadMirrorBlur), true, 0},
+    {kFeatureHeadlight, "headlight", Stage::kPixel, 1072, FeatureBit(kFeatureGBuffer) | FeatureBit(kFeatureRoadMirrorBlur) | FeatureBit(kFeaturePom), true, 0},
     {kFeatureGBuffer, "gbuffer", Stage::kPixel, 48,
-     FeatureBit(kFeatureHeadlight) | FeatureBit(kFeatureCarSelfRefl) | FeatureBit(kFeatureCarChrome) | FeatureBit(kFeatureCarChromeCity) | FeatureBit(kFeatureRoadMirrorBlur) | FeatureBit(kFeatureCarPaint), true, 0},
+     FeatureBit(kFeatureHeadlight) | FeatureBit(kFeatureCarSelfRefl) | FeatureBit(kFeatureCarChrome) | FeatureBit(kFeatureCarChromeCity) | FeatureBit(kFeatureRoadMirrorBlur) | FeatureBit(kFeatureCarPaint) | FeatureBit(kFeaturePom), true, 0},
     // The G-buffer's car family (variants/gbuffer_cars.h) also composes with the two car variants, which edit two shaders it edits: car_selfrefl the player's paint
     // (xCarPaintCustomizable::PS_CarPaint) and car_chrome the chrome (xChrome::PS_Chrome). The car variant's edits come first (the lower index) and its 112 bytes come first in the block, the
     // G-buffer's 48 after them (byte 720); neither car variant has the alpha test twin, so the composed pair has none either: an alpha tested draw of one of those two shaders takes the G-buffer's twin alone (and has no car variant).
@@ -125,7 +125,7 @@ inline constexpr FeatureInfo kFeatures[] = {
     // text as the game wrote it (there is no chrome stage in the text for it to rewrite; the pack keeps that entry so that the compositions are built, and nothing draws it: pipelines.cpp
     // wants this feature only together with the chrome's).
     {kFeatureCarChromeCity, "car_chrome_city", Stage::kPixel, 0, FeatureBit(kFeatureCarChrome) | FeatureBit(kFeatureGBuffer), false, 0},
-    {kFeatureRoadMirrorBlur, "road_mirror_blur", Stage::kPixel, 0, FeatureBit(kFeatureHeadlight) | FeatureBit(kFeatureGBuffer), true, 0},
+    {kFeatureRoadMirrorBlur, "road_mirror_blur", Stage::kPixel, 0, FeatureBit(kFeatureHeadlight) | FeatureBit(kFeatureGBuffer) | FeatureBit(kFeaturePom), true, 0},
     {kFeatureGlowNeutral, "glow_neutral", Stage::kPixel, 0, 0, true, 0},
     {kFeatureToneCurve, "tone_curve", Stage::kPixel, 16, FeatureBit(kFeatureHdrScene) | FeatureBit(kFeatureToneCapture), false, 0},
     {kFeatureToneCapture, "tone_capture", Stage::kPixel, 16, FeatureBit(kFeatureHdrScene) | FeatureBit(kFeatureToneCurve), false, 0},
@@ -133,6 +133,8 @@ inline constexpr FeatureInfo kFeatures[] = {
     {kFeatureReflectMarker, "reflect_marker", Stage::kVertex, 0, 0, true, 0},
     // Paint-aware GTR/GGX sun, moon & dynamic local-light specular + procedural vehicle raindrops on paint & glass (variants/car_paint.h; 176 bytes with CPU-inverted gWorld + 2 point lights): composes with car_selfrefl and gbuffer.
     {kFeatureCarPaint, "car_paint", Stage::kPixel, 176, FeatureBit(kFeatureCarSelfRefl) | FeatureBit(kFeatureGBuffer), false, 0},
+    // Parallax Occlusion Mapping (POM) for roads, sidewalks, ground, and terrain (variants/pom.h; 176 bytes): composes with headlight, gbuffer, and road_mirror_blur.
+    {kFeaturePom, "pom", Stage::kPixel, 176, FeatureBit(kFeatureHeadlight) | FeatureBit(kFeatureGBuffer) | FeatureBit(kFeatureRoadMirrorBlur), false, 0},
 };
 
 constexpr size_t kFeatureCount = sizeof(kFeatures) / sizeof(kFeatures[0]);

@@ -199,6 +199,8 @@ inline constexpr uint32_t kFeatureReflectMarker = 19;
 // xAmbientCarGlass::PSAmbientGlassFront, xBlackOpaqueGlass::PS_GlassFront; 112 bytes of constants including
 // CPU-inverted car gWorld matrix so no vertex shader variant is required). Composes with car_selfrefl and gbuffer.
 inline constexpr uint32_t kFeatureCarPaint = 20;
+// Parallax Occlusion Mapping (POM) for roads, sidewalks/pavements, ground, and terrain (variants/pom.h; 160 bytes).
+inline constexpr uint32_t kFeaturePom = 21;
 
 // Entry flags of the variant pack (the entry's `flags`).
 inline constexpr uint32_t kVariantEntryVertex = 1u << 0;  // the key is a vertex shader's
