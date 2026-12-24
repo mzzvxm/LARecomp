@@ -19,12 +19,14 @@ namespace larecomp::camboom {
 constexpr double kAverageSeconds = 0.5;       // time constant of the average update length
 constexpr double kMostSpeed = 150.0;          // metres a second; faster is a car put somewhere else
 constexpr double kLongestSample = 0.1;        // a hitch counts as this much at most
-constexpr double kLongestStart = 1.0 / 30.0;  // and a first update as this much
+constexpr double kLongestStart = 1.0 / 30.0;  // and the first updates as this much
+constexpr double kShortestStart = 1.0 / 360.0;  // one very short frame does not set the average below this
 
 // What one boom keeps between its updates.
 struct BoomMotion {
     float car[3] = {};     // the car's position at the last update
     double average = 0.0;  // the average update length in seconds; 0 before the first
+    bool second = false;   // the next update is the second one judged
 
     // Once per update: the car's movement since the last one. `fresh` is false for a boom that is new or was not updated for a while.
     // False when there is no movement to judge by; the game's own target is then used.
@@ -42,9 +44,15 @@ struct BoomMotion {
         const double limit = kMostSpeed * dt;
         if (square > limit * limit) return false;
         // Every update weighs the same, whatever its length, so one long frame barely moves the average.
-        if (!(average > 0.0))
-            average = std::min(dt, kLongestStart);
-        else
+        // It starts from the shorter of the first two updates: one long frame there would set the camera back for a second.
+        const double start = std::clamp(dt, kShortestStart, kLongestStart);
+        if (!(average > 0.0)) {
+            average = start;
+            second = true;
+        } else if (second) {
+            average = std::min(average, start);
+            second = false;
+        } else
             average += (std::min(dt, kLongestSample) - average) * (1.0 - std::exp(-average / kAverageSeconds));
         return true;
     }
