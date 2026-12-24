@@ -224,7 +224,7 @@
 {"mcla_gpu_alpha_floor_coarse", "MCLA/GPU"},
 {"mcla_gpu_cpu_decompress", "MCLA/GPU"},
 {"mcla_gpu_discard_new_targets", "MCLA/GPU"},
-{"mcla_gpu_d3d12_own_memory", "MCLA/GPU"},
+{"mcla_gpu_d3d12_own_textures", "MCLA/GPU"},
 {"mcla_gpu_d3d12_no_mips", "MCLA/GPU"},
 {"mcla_gpu_d3d12_static_depth_bias", "MCLA/GPU"},
 {"mcla_gpu_d3d12_compare_all", "MCLA/GPU"},

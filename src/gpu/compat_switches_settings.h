@@ -9,8 +9,7 @@
 namespace mcla::gpu::compat {
 
 inline D3D12Switches SetD3D12() {
-  return {larecomp::settings::mcla_gpu_d3d12_own_memory.Get(),
-          larecomp::settings::mcla_gpu_d3d12_no_mips.Get(),
+  return {larecomp::settings::mcla_gpu_d3d12_no_mips.Get(),
           larecomp::settings::mcla_gpu_d3d12_static_depth_bias.Get(),
           larecomp::settings::mcla_gpu_discard_new_targets.Get()};
 }
