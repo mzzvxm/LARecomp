@@ -119,6 +119,8 @@ void TestFeedbackAtOnce() {
     CHECK(FeedbackAtOnce(false, false, true, true));    // its owner set it up
     CHECK(FeedbackAtOnce(false, true, false, true));
     CHECK(FeedbackAtOnce(true, false, false, true));
+    CHECK(!SetUpKey("name") && !SetUpKey("setup"));  // what a no to the setup leaves behind
+    CHECK(SetUpKey("steer_axis") && SetUpKey("button.0"));
 }
 
 void TestHandover() {
@@ -133,6 +135,9 @@ void TestHandover() {
     CHECK(h.Claimed(0.6f, 0.0f, 0.0f));
     h.Switched(0.0f, 1.0f, 0.0f, 5000);  // a pedal held by something
     CHECK(!h.Claimed(0.0f, 1.0f, 0.0f));
+    CHECK(!h.PedalDown(1.0f, 0.0f));  // so it does not keep the gamepad out
+    CHECK(!h.PedalDown(0.0f, 0.0f));
+    CHECK(h.PedalDown(1.0f, 0.5f));   // a foot on the brake does
     CHECK(h.Claimed(0.0f, 1.0f, 0.5f));
 }
 
