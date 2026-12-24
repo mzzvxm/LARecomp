@@ -5,6 +5,11 @@
 // compares it with the race's; at the first mismatch it sets 0x04 in the replay manager's flags
 // and the replay ends. That says nothing about why, so the race's updates are kept here and the
 // log names the first values that differed.
+//
+// The same record holds what the replay must repeat and the game's own recording does not: the
+// keyboard's quick steering rate (keyboard_native.cpp) depends on keys held in the race, and a
+// replay steered at the game's own rate would drive the car elsewhere. A saved replay loaded
+// later has no record, so a race driven with the keyboard can still end early there.
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include <rex/ppc/context.h>
@@ -14,6 +19,7 @@
 
 #include "hooks_internal.h"
 #include "mc_engine/core/logging.h"
+#include "replay_check.h"
 #include "replay_check_rules.h"
 
 REX_EXTERN(__imp__rex_sub_822621D8);  // the bit from the cars' positions
@@ -34,6 +40,7 @@ constexpr uint8_t kStopped = 0x04, kRecording = 0x80, kPlaying = 0x40;
 // The game's update thread only.
 mc::replay_check::Record g_race;
 bool g_reported = false;
+enum class Now { kNeither, kRecording, kPlaying } g_now = Now::kNeither;
 
 // The cars sub_822621D8 takes its bit from, with their positions.
 mc::replay_check::Update Read(PPCContext& ctx, uint8_t* base) {
@@ -67,17 +74,30 @@ mc::replay_check::Update Read(PPCContext& ctx, uint8_t* base) {
 
 }  // namespace
 
+namespace mc::replay_check {
+void NoteQuickSteer() {
+    if (g_now == Now::kRecording) g_race.NoteQuickSteer();
+}
+bool ReplayedQuickSteer() { return g_now == Now::kPlaying && g_race.QuickSteer(); }
+}  // namespace mc::replay_check
+
 extern "C" REX_FUNC(rex_sub_822621D8) {
     const uint32_t recorder = ReadGuestU32(base, kRecorderPtr);
     const uint8_t mode = recorder ? base[recorder + kRecorderMode] : 0;
-    if (mode & kRecording) g_race.Add(Read(ctx, base));
-    else if (mode & kPlaying) g_race.Compare(Read(ctx, base));
+    if (mode & kRecording) {
+        g_race.Add(Read(ctx, base));
+        g_now = Now::kRecording;
+    } else if (mode & kPlaying) {
+        g_race.Compare(Read(ctx, base));
+        g_now = Now::kPlaying;
+    }
     __imp__rex_sub_822621D8(ctx, base);
 }
 
 extern "C" REX_FUNC(rex_sub_822623E8) {
     const uint32_t replay = ctx.r3.u32;
     const uint8_t before = base[replay + kReplayFlags];
+    g_now = Now::kNeither;  // until this update records or compares
     __imp__rex_sub_822623E8(ctx, base);
     if (g_reported || (before & kStopped) || !(base[replay + kReplayFlags] & kStopped)) return;
     const uint32_t recorder = ReadGuestU32(base, kRecorderPtr);

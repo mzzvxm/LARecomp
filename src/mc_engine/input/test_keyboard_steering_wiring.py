@@ -74,6 +74,8 @@ std::atomic<bool> g_steer_wheel_allowed{false}, g_steer_fake_wheel{false};
 struct Shared { std::atomic<int64_t> steer_sample_ns{0}; } shared;
 Shared& S() { return shared; }
 uint8_t* GuestBase() { return memory; }
+bool replayed_quick=false; int noted_quick=0;
+namespace mc::replay_check { void NoteQuickSteer() { ++noted_quick; } bool ReplayedQuickSteer() { return replayed_quick; } }
 #define MC_WARN(...) (++warnings)
 bool HeapPtr(uint32_t address) { return address >= 0x40000000u && address < 0xe0000000u; }
 namespace larecomp { bool ServerBrowserCapturesInput() { return browser; }
@@ -271,6 +273,11 @@ int main() {
     focused=true;
     g_steer_binding_bits[1]=2; g_keys.Down(65,false); frame_source.Begin(); Poll();
     for (int i=0;i<3;++i) check(Run(i)==4096,"each hook applies keyboard rate");
+    noted_quick=0; check(Run(0)==4096 && noted_quick==1,"the quick rate is noted for the replay");
+    g_steer_pressed=false; noted_quick=0; check(Run(0)==1.6 && noted_quick==0,"the game rate is not noted");
+    replayed_quick=true; for (int i=0;i<3;++i) check(Run(i)==4096,"a replay takes the quick rate its race took, no key held");
+    car_index=1; check(Run(0)==1.6,"only the player car takes it"); car_index=0; replayed_quick=false;
+    g_steer_pressed=true;
     g_keys.release_after_held=true;
     check(Run(0)==1.6 && g_steer_pressed.load(),"key-up after held read cancels ownership by release sequence");
     g_keys.Down(65,false); g_steer_poll_seq=g_steer_release_seq.load();

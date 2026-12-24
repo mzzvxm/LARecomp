@@ -22,6 +22,7 @@ struct Update {
     uint32_t step = 0;    // float bits
     uint32_t scale = 0;   // float bits
     int32_t race_ms = 0;  // the race clock
+    bool quick_steer = false;  // the steering took the keyboard's quick rate in this update
     std::vector<Car> cars;
 };
 
@@ -67,6 +68,13 @@ public:
         }
         if (!found_.cars) found_.cars = CarDifference(i, then, now);
     }
+
+    // Marks the update being recorded.
+    void NoteQuickSteer() {
+        if (!updates_.empty() && updates_.size() < kMaxUpdates) updates_.back().quick_steer = true;
+    }
+    // Whether the update the replay is in took the quick rate.
+    bool QuickSteer() const { return next_ > 0 && next_ <= updates_.size() && updates_[next_ - 1].quick_steer; }
 
     bool empty() const { return updates_.empty(); }
     size_t size() const { return updates_.size(); }
