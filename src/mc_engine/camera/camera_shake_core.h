@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cmath>
+#include <cstdint>
 
 namespace larecomp::camshake {
 
@@ -34,5 +35,28 @@ inline bool ShakeTakesNewValue(ShakeClock& c, double dt, double real_dt) {
     c.taken = true;
     return true;
 }
+
+// The game's own Camera Shake option is one flag of the player's camera, +89: the shake generator and what starts its shakes. (The byte
+// before it, +88, is the Idle Camera option: the event cameras and the crash knocks.) With camera_shake_scale at 0 the camera's updates see
+// the flag clear, as with the option off. It is put back afterwards, so the setting applies while driving and the game's option keeps what
+// it was.
+class ShakeFlagOff {
+public:
+    // flag: the camera's byte +89. scale: the setting.
+    ShakeFlagOff(uint8_t& flag, double scale) : flag_(scale == 0.0 ? &flag : nullptr) {
+        if (!flag_) return;
+        saved_ = *flag_;
+        *flag_ = 0;
+    }
+    ~ShakeFlagOff() {
+        if (flag_) *flag_ = saved_;
+    }
+    ShakeFlagOff(const ShakeFlagOff&) = delete;
+    ShakeFlagOff& operator=(const ShakeFlagOff&) = delete;
+
+private:
+    uint8_t* flag_;
+    uint8_t saved_ = 0;
+};
 
 }  // namespace larecomp::camshake
