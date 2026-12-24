@@ -47,25 +47,25 @@ static_assert(sizeof(PomConstants) == 176);
 struct SettingsSnapshot {
   bool enable = true;
   bool invert = false;
-  float road_depth = 0.024f;
-  float ground_depth = 0.030f;
+  float road_depth = 0.0250f;
+  float ground_depth = 0.05450f;
 
-  int32_t road_source = 5;    // 5 = Hybrid Asphalt + Raised Black Tarmac Repairs
+  int32_t road_source = 4;    // 4 = Specular / HeightSpecular Map
   int32_t ground_source = 2;  // 2 = High-Pass Diffuse (Bright = High)
 
-  float highpass_gain = 1.60f;
+  float highpass_gain = 2.00f;
   float highpass_lod = 3.50f;
   float smoothing = 0.50f;
   float tarmac_boost = 0.35f;
-  float puddle_flatten = 0.85f;
+  float puddle_flatten = 0.0f;
   float normal_strength = 0.65f;
 
   int32_t max_steps = 16;
   float grazing_limit = 0.18f;
   float fade_start = 12.0f;
-  float fade_end = 40.0f;
-  float shadow_strength = 0.65f;
-  float shadow_fade_end = 24.0f;
+  float fade_end = 218.0f;
+  float shadow_strength = 1.0f;
+  float shadow_fade_end = 32.0f;
 
   int32_t debug_view = 0;
   bool diagnostic_log = false;
