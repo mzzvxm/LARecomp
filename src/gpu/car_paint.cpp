@@ -8,8 +8,10 @@
 
 #include <rex/logging/log_category.h>
 
+#include "car_dump_rules.h"
 #include "draw_decode.h"
 #include "mc_engine/gameplay/time_of_day.h"
+#include "menu_world.h"
 #include "settings/larecomp_settings.h"
 #include "shaderpack/variants/car_paint.h"
 #include "shaderpack/variants/car_selfrefl.h"
@@ -39,12 +41,16 @@ class CarPaintSettingsOwner final : public rex::SettingOwner {
               "Automatically drive vehicle raindrops from MCLA's live Stormy weather weight and road wetness. Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_amount, 0.00,
               "Manual vehicle raindrop amount when rain_auto is off, or minimum rain floor when > 0 (0.0 to 1.0). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_density, 1.00,
+              "Raindrop coverage density multiplier on vehicle panels and windows (0.1 to 2.5). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_static, 1.00,
+              "Static animated raindrop bead intensity on vehicle panels and windows (0.0 to 2.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_running, 1.00,
               "Running raindrop streak intensity on side panels, bumpers, hood, and windows (0.0 to 2.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_speed, 1.00,
               "Raindrop animation speed multiplier (synced to MCLA game clock; 0.1 to 3.0). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_size, 1.00,
-              "Raindrop physical size scale on vehicle panels and windows (0.4 to 2.5). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_size, 0.40,
+              "Raindrop physical size scale on vehicle panels and windows (0.15 to 2.5). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_bump, 0.85,
               "Raindrop surface-gradient normal perturbation strength (0.0 to 2.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_wet_gloss, 1.00,
@@ -78,9 +84,11 @@ SettingsSnapshot ReadSettings() {
   s.rain_enable = o.mcla_gpu_car_paint_rain_enable.Get();
   s.rain_auto = o.mcla_gpu_car_paint_rain_auto.Get();
   s.rain_amount = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_amount.Get()), 0.0f, 1.0f);
+  s.rain_density = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_density.Get()), 0.1f, 2.5f);
+  s.rain_static = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_static.Get()), 0.0f, 2.0f);
   s.rain_running = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_running.Get()), 0.0f, 2.0f);
   s.rain_speed = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_speed.Get()), 0.1f, 3.0f);
-  s.rain_size = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_size.Get()), 0.4f, 2.5f);
+  s.rain_size = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_size.Get()), 0.15f, 2.5f);
   s.rain_bump = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_bump.Get()), 0.0f, 2.0f);
   s.wet_gloss = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_wet_gloss.Get()), 0.0f, 2.0f);
 
@@ -163,25 +171,29 @@ float Smoothstep(float edge0, float edge1, float x) {
   return t * t * (3.0f - 2.0f * t);
 }
 
-// Inverts MCLA's row-vector gWorld matrix (VS c0..c3):
-//   worldPos = obj.x * r0 + obj.y * r1 + obj.z * r2 + t
-// Produces 3 rows inv_m0..2 such that:
-//   obj.x = dot(inv_m0, float4(worldPos, 1))
-//   obj.y = dot(inv_m1, float4(worldPos, 1))
-//   obj.z = dot(inv_m2, float4(worldPos, 1))
+// Inverts MCLA's full car model-to-world matrix (palette(bone c204.x) * gWorld(c0..c3)),
+// matching car_dump::DecodeCarMatrices so raindrops stay 100% locked to the car body,
+// chassis roll/pitch, doors, hood, and windows while driving and turning.
 bool InvertCarWorldMatrix(const uint8_t* vs_bank, size_t vs_size,
                           float inv_m0[4], float inv_m1[4], float inv_m2[4]) {
   if (!vs_bank || vs_size < 64) return false;
-  float r0[3], r1[3], r2[3], t[3];
-  if (!ReadF3(vs_bank, 0, r0) || !ReadF3(vs_bank, 1, r1) ||
-      !ReadF3(vs_bank, 2, r2) || !ReadF3(vs_bank, 3, t)) {
-    return false;
+  temporal::Mat4 model;
+  if (vs_size >= car_dump::kRegisterCount * 16) {
+    const car_dump::CarMatrices cm = car_dump::DecodeCarMatrices(vs_bank);
+    if (!cm.finite) return false;
+    model = cm.bone_valid ? cm.model : cm.world;
+  } else {
+    model = car_dump::BankMatrix(vs_bank, car_dump::kWorldRegister);
+    if (!temporal::Finite(model)) return false;
   }
-  // M = [r0; r1; r2] where world = M^T * obj + t -> obj = (M^T)^-1 * (world - t).
-  // Columns of M^T are r0, r1, r2.
-  const double a00 = r0[0], a01 = r1[0], a02 = r2[0];
-  const double a10 = r0[1], a11 = r1[1], a12 = r2[1];
-  const double a20 = r0[2], a21 = r1[2], a22 = r2[2];
+
+  // Row-vector convention (car_dump::TransformPoint):
+  //   world = obj.x * model.m[0] + obj.y * model.m[1] + obj.z * model.m[2] + model.m[3]
+  // So A * obj = world - t where columns of A are model.m[0], model.m[1], model.m[2].
+  const double a00 = model.m[0][0], a01 = model.m[1][0], a02 = model.m[2][0];
+  const double a10 = model.m[0][1], a11 = model.m[1][1], a12 = model.m[2][1];
+  const double a20 = model.m[0][2], a21 = model.m[1][2], a22 = model.m[2][2];
+  const double t[3] = {model.m[3][0], model.m[3][1], model.m[3][2]};
 
   const double c00 = a11 * a22 - a12 * a21;
   const double c01 = -(a10 * a22 - a12 * a20);
@@ -299,9 +311,10 @@ void CarPaintState::BeginFrame() {
   rain_time_s_ += dt_s * settings_.rain_speed;
   if (rain_time_s_ > 100000.0f) rain_time_s_ = std::fmod(rain_time_s_, 100000.0f);
 
-  // 3. Compute target raindrop amount.
+  // 3. Compute target raindrop amount (suppress completely inside garages).
+  const bool in_garage = (cur_hour >= 0.0f) && menu_world::GarageLighting();
   float target_rain = 0.0f;
-  if (settings_.enable && settings_.rain_enable) {
+  if (settings_.enable && settings_.rain_enable && !in_garage) {
     if (settings_.rain_auto) {
       const float stormy = weather_w_[2];
       const float wet_signal = Smoothstep(0.25f, 0.72f, wetness_) * 0.85f;
@@ -311,7 +324,7 @@ void CarPaintState::BeginFrame() {
     }
   }
 
-  if (!settings_.rain_auto) {
+  if (in_garage || !settings_.rain_auto) {
     smooth_rain_ = target_rain;
   } else if (dt_s > 0.0f) {
     const float rate = (target_rain > smooth_rain_) ? 0.35f : 0.18f;
@@ -486,6 +499,9 @@ void CarPaintState::FillConstants(const ConstantBanks::Banks& banks, uint64_t ps
   // Extract MCLA's 2 nearest dynamic point lights (garage lights, traffic lights, tunnel/street lamps) from VS c16..17 / c39..40.
   ExtractCarPointLight(banks.vs.data(), banks.vs.size(), kVsLightPos0Reg, kVsLightCol0Reg, out->pt0_pos, out->pt0_col);
   ExtractCarPointLight(banks.vs.data(), banks.vs.size(), kVsLightPos1Reg, kVsLightCol1Reg, out->pt1_pos, out->pt1_col);
+  // Pack rain_density and rain_static into the unused .w channels of pt0_col and pt1_col.
+  out->pt0_col[3] = settings_.rain_density;
+  out->pt1_col[3] = settings_.rain_static;
 
   if (settings_.diagnostic_log && !logged_first_draw_ && draws_custom_paint_ > 0) {
     logged_first_draw_ = true;
