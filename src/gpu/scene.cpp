@@ -82,6 +82,7 @@
 #include "view_context.h"
 #include "shafts.h"
 #include "shaderpack/variant_chain.h"
+#include "shaderpack/variants/car_paint.h"
 #include "shaderpack/variants/car_selfrefl.h"
 #include "spec_occlusion_rules.h"
 #include "side_views.h"
@@ -3936,6 +3937,22 @@ Scene::Skip Scene::Record(PreparedDraw& d, const DrawRecord& r, plume::RenderCom
   const XenosState& s = d.state;
   if (mirror_view_ && mirror_view_->redirecting()) {
     return RecordMirrorDraw(d, r, list, no_effect, detail);  // the rear view mirror's phase: the view's framebuffer, not the main target (mirror_view.h)
+  }
+  // Composite PBR sky + volumetric clouds BEFORE transparent vehicle glass draws (after xSkyhat)
+  // so exterior and first-person cockpit windshields/windows (and their raindrops) render cleanly ON TOP of sky and clouds.
+  if (clouds_ && clouds_->ShouldCompositeBeforeGlass() && upload_ && d.ps && d.key.color_count != 0) {
+    const uint64_t pk = d.ps->key;
+    if (pk == larecomp::shaderpack::kCarGlass.key ||
+        pk == larecomp::shaderpack::kInteriorGlass.key ||
+        pk == larecomp::shaderpack::kTrafficGlass.key) {
+      const EdramKey ck = ColorEdramKey(s, 0);
+      if (temporal::MainColorSamples(ck) != 0) {
+        if (clouds_->CompositeBeforeGlass(ck, DepthEdramKey(s), list, slot_, *upload_)) {
+          ResetListState();
+          marked_framebuffer_ = nullptr;
+        }
+      }
+    }
   }
   const cpu_timing::Scope view_time(cpu_timing::Enabled() ?
       SideViewTiming(d.state, r.target_size_bits) : cpu_timing::Section::kCount);
