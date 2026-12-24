@@ -349,6 +349,7 @@
 {"mcla_gpu_rt_tlas_fast_build", "MCLA/GPU"},
 {"mcla_gpu_city_rt_radius", "MCLA/GPU"},
 {"mcla_gpu_city_rt_range", "MCLA/GPU"},
+{"mcla_gpu_city_rt_films", "MCLA/GPU"},
 {"mcla_gpu_city_rt_check", "MCLA/GPU"},
 {"mcla_gpu_city_rt_view", "MCLA/GPU"},
 {"mcla_gpu_city_hit_data", "MCLA/GPU"},
