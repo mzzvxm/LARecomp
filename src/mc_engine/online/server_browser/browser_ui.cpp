@@ -33,6 +33,7 @@
 #include "../online_version.h"
 #include "../relay_info.h"
 #include "../server_alias.h"
+#include "../server_auto_game.h"
 #include "../system_link.h"
 #include "browser_client.h"
 #include "browser_join.h"
@@ -236,6 +237,11 @@ public:
 protected:
     void OnDraw(ImGuiIO& io) override {
         if (g_open_asked.exchange(false) && !g_open.load()) hub::Show(hub::kServers);
+        if (!shown_at_start_ && larecomp::cvar::GetFlagByName("server_browser_open_at_start") == "true" &&
+            br::WorldReady()) {
+            shown_at_start_ = true;
+            hub::Show(hub::kServers);
+        }
         if (pending_.valid() && !g_open.load() && Clock::now() < pending_until_ &&
             SystemLinkOnlineConnected() && br::WorldReady() && !pending_opened_) {
             pending_opened_ = true;
@@ -278,6 +284,7 @@ protected:
             // Flattened: the pad walks from the list into the details and back.
             const ImGuiChildFlags pane = ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened;
             ImGui::BeginChild("##left", ImVec2(left_w, body_h), ImGuiChildFlags_NavFlattened);
+            DrawAuto();
             ImGui::BeginChild("##servers", ImVec2(0, -ImGui::GetFrameHeightWithSpacing()), pane);
             DrawServerList();
             ImGui::EndChild();
@@ -559,11 +566,21 @@ private:
         } else {
             under = s.queried ? "Not answering" : "Asking...";
         }
-        if (s.address == CurrentRelay()) under = "You are here - " + under;
+        if (s.address == CurrentRelay())
+            under = (larecomp::server_auto::Auto() ? "Auto - you are here - " : "You are here - ") + under;
         draw->AddText(ImVec2(x, low.y + 7.0f + line), ImGui::GetColorU32(tint), under.c_str());
         draw->PopClipRect();
         if (s.answered) Ping(ImVec2(ping_x, low.y + (row_h - line) * 0.5f), s.ping_ms);
         ImGui::PopID();
+    }
+
+    // The choice between the two official servers, above the list.
+    void DrawAuto() {
+        larecomp::server_auto::MenuShown();
+        bool on = larecomp::server_auto::Auto();
+        if (ImGui::Checkbox("Automatic (closest)", &on)) larecomp::server_auto::SetAuto(on);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Play on the closer of the two official servers, US or Europe.\nPicking a server yourself turns this off.");
     }
 
     void DrawAddServer() {
@@ -1060,6 +1077,7 @@ private:
     Pending pending_;
     Clock::time_point pending_until_{};
     bool pending_opened_ = false;
+    bool shown_at_start_ = false;
     Clock::time_point failed_since_{};
 };
 
