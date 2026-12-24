@@ -835,13 +835,13 @@ target_include_directories(larecomp_rear_view_shared_test PRIVATE src/mc_engine/
 add_executable(larecomp_pad_feed_test EXCLUDE_FROM_ALL
     src/mc_engine/ui/pad_feed_test.cpp)
 target_include_directories(larecomp_pad_feed_test PRIVATE src src/mc_engine/ui)
-# Which SDL the exe's own SDL code talks to (src/mc_engine/input/sdl_instance.h: the one-SDL rule, the wheel thread's two gates, the
-# SDL_GAMECONTROLLER_IGNORE_DEVICES list and its command-line reader) has a check that needs no game:
+# Which SDL the exe's own SDL code talks to (src/mc_engine/input/sdl_instance.h: the one-SDL rule, the wheel thread's two gates) and
+# that the game does not write SDL_GAMECONTROLLER_IGNORE_DEVICES (it hides devices from the joystick list) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_sdl_instance_test, then run <build dir>/larecomp_sdl_instance_test (exit 0 = passed).
 add_executable(larecomp_sdl_instance_test EXCLUDE_FROM_ALL
     src/mc_engine/input/sdl_instance_test.cpp)
 target_include_directories(larecomp_sdl_instance_test PRIVATE src src/mc_engine)
-target_compile_definitions(larecomp_sdl_instance_test PRIVATE LARECOMP_SHARED_SDL=1)  # as the exe: one SDL here (see larecomp_sdl3 below)
+target_compile_definitions(larecomp_sdl_instance_test PRIVATE LARECOMP_SHARED_SDL=1 "LARECOMP_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")  # as the exe: one SDL here (see larecomp_sdl3 below)
 add_executable(larecomp_pad_diagnostics_test EXCLUDE_FROM_ALL src/mc_engine/input/pad_diagnostics_test.cpp)
 add_executable(larecomp_steering_trace_test EXCLUDE_FROM_ALL src/mc_engine/input/steering_trace_test.cpp)
 add_executable(larecomp_steering_feedback_test EXCLUDE_FROM_ALL src/mc_engine/input/steering_feedback_test.cpp)
