@@ -13,7 +13,9 @@
 //                                the album).
 // The picture: the renderer hides the UI layer it keeps apart from the scene
 // (gpu.h HideUiForStill), a few updates pass, then the trailer toolkit's one-frame capture
-// (CaptureStillRequest) writes the PNG and the UI comes back. A message box then says
+// (CaptureStillRequest) writes the PNG and the UI comes back. In a window that is not 16:9 the
+// renderer's picture is out of shape until it is presented, so the request names the shape
+// it is shown at (display/picture_shape.h). A message box then says
 // where it went: a state added to photo/dialog.sc.xml (AmendPhotoDialog).
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
@@ -35,6 +37,7 @@
 #include "larecomp_guest.h"
 #include "larecomp_log.h"
 #include "mc_engine/cinematic/capture_mode.h"
+#include "mc_engine/display/ultrawide.h"
 #include "mc_engine/menus/menu_items.h"
 #include "mc_engine/input/camera_prompt_core.h"
 #include "mc_engine/keyboard_native.h"
@@ -295,6 +298,7 @@ void PhotoStillTick(PPCContext& ctx, uint8_t* base) {
             mc::cinematic::StillRequest request;
             request.id = ++g_still_id;
             request.path = NewPhotoPath();
+            if (mc::ultrawide::Active()) request.aspect = mc::ultrawide::DisplayAspect();
             std::string why = "the export folder cannot be used";
             if (request.path.empty() || !mc::cinematic::CaptureStillRequest(request, &why)) {
                 LARECOMP_APP_WARN("[photo-still] not exported: {}", why);
