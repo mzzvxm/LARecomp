@@ -133,6 +133,7 @@ extern char** environ;
 #include "larecomp_version.h"
 #include "scene_runtime.h"
 #include "mc_engine/camera/camera_look.h"
+#include "mc_engine/display/picture_shape.h"
 #include "scenery_phase.h"
 #include "spots.h"
 #include "take_file.h"
@@ -271,6 +272,7 @@ CaptureSpec& g_dir_spec = larecomp::Leak<CaptureSpec>();  // g_spec_mutex
 std::mutex g_still_mutex;
 bool g_still_pending = false;        // g_still_mutex: asked for, the next gate starts it
 std::string& g_still_path = larecomp::Leak<std::string>();  // g_still_mutex
+double g_still_aspect = 0.0;         // g_still_mutex: StillRequest::aspect
 StillResult& g_still_res = larecomp::Leak<StillResult>();  // g_still_mutex: the result of the still that ran last (done when `done`)
 std::atomic<bool> g_still_active{false};  // the running take is a still: no virtual clock
 std::mutex g_last_mutex;
@@ -595,20 +597,25 @@ bool WriteFrame(uint64_t row, const uint8_t* data, uint64_t bytes) {
         // The Director's still: the one frame is a PNG. g_take is not changed while the writer runs (a take is begun when none runs); the game thread waits for
         // this frame at the gate.
         std::string path;
+        double aspect = 0.0;
         {
             std::lock_guard<std::mutex> lock(g_still_mutex);
             path = g_still_path;
+            aspect = g_still_aspect;
         }
         std::string err;
-        const bool ok = director::WritePngFile(path, data, s.format.width, s.format.height, 0, s.format.bgra, &err);
+        mc::frame::PictureSize size_out;
+        const std::vector<uint8_t> shaped =
+            mc::frame::ToShape(data, s.format.width, s.format.height, size_t(s.format.width) * 4, aspect, &size_out);
+        const bool ok = director::WritePngFile(path, shaped.empty() ? data : shaped.data(), size_out.w, size_out.h, 0, s.format.bgra, &err);
         std::error_code ec;
         const uintmax_t size = ok ? std::filesystem::file_size(Path(path), ec) : 0;
         {
             std::lock_guard<std::mutex> lock(g_still_mutex);
             g_still_res.ok = ok;
             g_still_res.error = err;
-            g_still_res.width = s.format.width;
-            g_still_res.height = s.format.height;
+            g_still_res.width = size_out.w;
+            g_still_res.height = size_out.h;
             g_still_res.bytes = ec ? 0 : static_cast<uint64_t>(size);
         }
         if (!ok) TakeFail("the still could not be written: " + err);
@@ -1896,6 +1903,7 @@ bool CaptureStillRequest(const StillRequest& request, std::string* why) {
     if (g_still_pending) return refuse("another still is waiting");
     g_still_pending = true;
     g_still_path = request.path;
+    g_still_aspect = request.aspect;
     g_still_res = StillResult{};
     g_still_res.id = request.id;
     g_still_res.path = request.path;

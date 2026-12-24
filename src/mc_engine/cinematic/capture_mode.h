@@ -142,6 +142,7 @@ void CaptureSceneSpec(const CaptureSpec& spec);
 struct StillRequest {
     uint64_t id = 0;  // the caller's number for CaptureStillPoll
     std::string path;
+    double aspect = 0.0;  // above 0: the PNG is the picture at this shape (display/picture_shape.h ToShape), not 1:1
 };
 // False with `why` when a take is running, another still waits, or there is no native renderer. Otherwise the still starts at the next update's gate.
 bool CaptureStillRequest(const StillRequest& request, std::string* why);
