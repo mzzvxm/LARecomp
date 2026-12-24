@@ -63,6 +63,7 @@
 #include <rex/ppc/context.h>
 #include <rex/kernel/title_runtime.h>
 #include <rex/path_settings.h>
+#include <rex/memory/mapped_ptr.h>
 
 #include <array>
 #include <cstdint>
@@ -454,11 +455,14 @@ ExportResult WriteAlbum(const uint8_t* base, uint32_t album) {
         return r;
     }
 
+    // The buffer is in physical memory, where a Mac's host address is not base + guest address (16 KB pages).
+    const uint8_t* buffer = rex::memory::GuestPtr<const uint8_t*>(const_cast<uint8_t*>(base), save);
+
     bool failed = false;
     for (int slot = 0; slot < kSlots; ++slot) {
         if (!(mask & (1u << slot))) continue;
-        const uint8_t* jpeg = base + save + kSaveFirstJpeg + kSaveSlotBytes * uint32_t(slot);
-        const uint32_t stated = R32(base, save + kSaveSlotTable + 12 * uint32_t(slot) + 4);
+        const uint8_t* jpeg = buffer + kSaveFirstJpeg + kSaveSlotBytes * uint32_t(slot);
+        const uint32_t stated = ReadGuestU32(buffer, kSaveSlotTable + 12 * uint32_t(slot) + 4);
         const size_t len = JpegLength(jpeg, kSaveSlotBytes, stated);
         if (!len) {
             MC_WARN("[photo-export] slot {} holds no JPEG, skipped", slot);
