@@ -96,5 +96,20 @@ int main() {
         uievents::DispatchInput(e);
         CHECK(!e.handled && deliveries == before + 1);
     }
+    // The input filter (input/steam_echo.cpp): what it takes reaches no capture and no listener, and is marked handled.
+    uievents::SetInputFilter([](rex::InputEvent& ev) { return ev.type == Type::kKeyDown; });
+    keyboard_menu::capture_gate().begin();
+    const int before_filter = deliveries;
+    e.type = Type::kKeyDown;
+    e.key = rex::VirtualKey::kW;
+    e.handled = false;
+    uievents::DispatchInput(e);
+    CHECK(e.handled && deliveries == before_filter);
+    CHECK(keyboard_menu::capture_gate().take() == 0);
+    keyboard_menu::capture_gate().finish();
+    uievents::SetInputFilter(nullptr);
+    e.handled = false;
+    uievents::DispatchInput(e);
+    CHECK(!e.handled && deliveries == before_filter + 1);
     std::printf("keyboard event capture: %d checks passed\n", checks);
 }

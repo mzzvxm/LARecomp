@@ -36,6 +36,9 @@ class InputSettings final : public rex::SettingOwner {
     "Controllers without trigger motors, and a DualSense (which has its own settings), are not "
     "touched.");
 
+  REX_SETTING(bool, input_steam_echo_filter, true, "Ignore the keys and mouse buttons Steam's desktop layout sends for the presses of a Steam Controller that the game reads "
+    "itself. Off = they are heard as keys and clicks too.", rex::kDebugOnly);
+
   REX_SETTING(bool, input_log, false, "Log every key, mouse and controller event that the active-device rules looked at and what they "
     "decided (counted, or why it was ignored), at most 4000 lines. The switches themselves are always "
     "logged.", rex::kDebugOnly);
@@ -179,6 +182,7 @@ constinit inline auto& hide_mouse_pointer = g_input.hide_mouse_pointer;
 constinit inline auto& impulse_trigger_strength = g_input.impulse_trigger_strength;
 constinit inline auto& impulse_triggers = g_input.impulse_triggers;
 constinit inline auto& input_log = g_input.input_log;
+constinit inline auto& input_steam_echo_filter = g_input.input_steam_echo_filter;
 constinit inline auto& input_test_pad_loss = g_input.input_test_pad_loss;
 constinit inline auto& input_test_camera_focus = g_input.input_test_camera_focus;
 constinit inline auto& keyboard_native = g_input.keyboard_native;
