@@ -8,6 +8,7 @@
 #include "mc_engine/input/mouse_look.h"
 #include "mc_engine/input/mouse_look_core.h"
 #include "mc_engine/camera/camera_orbit_core.h"
+#include "mc_engine/camera/boom_unturn_core.h"
 #include "mc_engine/keyboard_native.h"
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
@@ -538,6 +539,9 @@ void CameraProbeRun() {
 
 namespace {
 
+// How much faster the mouse counts on the view in front (boom_unturn_core.h TurnSpeed).
+float g_turn_speed_x = 1.0f, g_turn_speed_y = 1.0f;
+
 // What the game's own look (the right stick) does when it is let go, read from its tune: the LookaroundDelayTime and LookaroundDecayRate. The mouse has its
 // own swing back (cam_freelook_return_delay / cam_freelook_return_rate). Logged once, the first time the mouse takes the view. Nothing here writes to the tune (cam_freelook_tune is off), so these are the shipped values.
 void LogShippedLookaround() {
@@ -639,8 +643,9 @@ void UpdateLookAngles() {
     const uint8_t* guest = GetMembase();
     const bool pad_stick = guest && larecomp::camorbit::AnyPadRightStick(guest + 0x82905388u);  // the pad records
     larecomp::mouselook::StepLookWithLookBack(state, look_back_keep, larecomp::keyboard::LookBackHeld(), active,
-                                              larecomp::mouselook::DeviceAloneIsAway(), pad_stick, larecomp::mouselook::LookCountsX(dx),
-                                              larecomp::mouselook::LookCountsY(dy), dt, params);
+                                              larecomp::mouselook::DeviceAloneIsAway(), pad_stick,
+                                              larecomp::mouselook::LookCountsX(dx) * (boom_path ? g_turn_speed_x : 1.0f),
+                                              larecomp::mouselook::LookCountsY(dy) * (boom_path ? g_turn_speed_y : 1.0f), dt, params);
     g_yaw = state.yaw;
     g_pitch = state.pitch;
 
@@ -1377,7 +1382,49 @@ void ToLanes(PPCVRegister& v, const Vec3& p) {
 }
 bool Close(const Vec3& a, const Vec3& b) { return std::fabs(a.x - b.x) + std::fabs(a.y - b.y) + std::fabs(a.z - b.z) < 1.0e-3f; }
 
+// What the mouse did to each boom in its last update, for the position filter of its next one (boom_unturn_core.h). Camera tick thread.
+struct BoomTurn {
+    uint32_t cs = 0;
+    bool turned = false;
+    larecomp::camboom::Turn turn;
+    float share_x = 1.0f, share_y = 1.0f;
+    std::chrono::steady_clock::time_point seen{};
+};
+BoomTurn& TurnOf(uint32_t cs) {
+    static BoomTurn turns[16];
+    BoomTurn* oldest = &turns[0];
+    for (BoomTurn& t : turns) {
+        if (t.cs == cs) return t;
+        if (t.seen < oldest->seen) oldest = &t;
+    }
+    *oldest = BoomTurn{};
+    oldest->cs = cs;
+    return *oldest;
+}
+
+larecomp::camboom::Frame CarFrame(uint32_t cs) {
+    return {ToOrbit(ReadVec3(cs + 256)), ToOrbit(ReadVec3(cs + 272)), ToOrbit(ReadVec3(cs + 288)), ToOrbit(ReadVec3(cs + 304))};
+}
+
 }  // namespace
+
+void MouseLookBeforeBoomFilter(uint32_t cs, const float (&share)[3], float (&add)[3]) {
+    BoomTurn& t = TurnOf(cs);
+    const auto now = std::chrono::steady_clock::now();
+    const bool fresh = now - t.seen < std::chrono::milliseconds(200);
+    t.seen = now;
+    t.share_x = share[0];
+    t.share_y = share[1];
+    add[0] = add[1] = add[2] = 0.0f;
+    if (!t.turned || !fresh) return;
+    t.turned = false;
+    const auto move = larecomp::camboom::WithoutTurn(t.turn, ToOrbit(ReadVec3(cs + 64)));
+    const auto in_car = larecomp::camboom::ToCar(CarFrame(cs), move);
+    if (!larecomp::camorbit::Finite(in_car)) return;
+    add[0] = in_car.x;
+    add[1] = in_car.y;
+    add[2] = in_car.z;
+}
 
 static void BoomMouseLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& v127, PPCVRegister& v62) {
     const uint32_t cs = r31.u32;
@@ -1404,6 +1451,12 @@ static void BoomMouseLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister&
     in.mounted_flag = mounted != 0;
     in.rig = CurrentCameraRig();
     in.pivot = {NAN, NAN, NAN};
+    // A view that turns in place does not move the camera, so its filter never saw the turn and its speed is the setting's.
+    BoomTurn& turn_record = TurnOf(cs);
+    turn_record.turned = false;
+    const bool orbits = !in.mounted_flag && in.rig != 0 && in.rig != 1;
+    g_turn_speed_x = orbits ? larecomp::camboom::TurnSpeed(turn_record.share_x) : 1.0f;
+    g_turn_speed_y = orbits ? larecomp::camboom::TurnSpeed(turn_record.share_y) : 1.0f;
     const uint32_t follow = ReadGuestU32(cs + kBoomFollow);
     const uint32_t car = follow ? ReadGuestU32(follow + 8) : 0;
     const uint32_t pobj = car ? ReadGuestU32(car + kCarPivotObj) : 0;
@@ -1443,6 +1496,10 @@ static void BoomMouseLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister&
     if ((yaw == 0.0f && pitch == 0.0f) || larecomp::keyboard::LookBackHeld()) return;
     const larecomp::camorbit::Out out = larecomp::camorbit::Apply(in, yaw, pitch, params);
     if (out.mode == larecomp::camorbit::Mode::Skipped) return;
+    if (out.mode != larecomp::camorbit::Mode::InPlace) {
+        turn_record.turn = {CarFrame(cs), out.pivot_used, in.pos, out.pos};
+        turn_record.turned = true;
+    }
     ToLanes(v127, FromOrbit(out.pos));
     ToLanes(v62, FromOrbit(out.look));
 }

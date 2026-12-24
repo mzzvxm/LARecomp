@@ -5713,7 +5713,7 @@
   "type": "f64",
   "default": "0.0035",
   "category": "MCLA/Camera",
-  "help": "\"Mouse look sensitivity: radians of view movement per count the mouse reports. 0.0035 \"\n    \"turns the view a full circle for about 6 cm of movement on an 800 DPI mouse and about 3 cm \"\n    \"on a 1600 DPI one; a mouse with a higher DPI turns further for the same movement, so \"\n    \"lower this for it.\"",
+  "help": "\"Mouse look sensitivity: radians of view movement per count the mouse reports. 0.0035 \"\n    \"turns the view a full circle for about 6 cm of movement on an 800 DPI mouse and about 3 cm \"\n    \"on a 1600 DPI one, about a quarter less movement in the chase views; a mouse with a higher DPI turns further for the same movement, so \"\n    \"lower this for it.\"",
   "traits": [
    "rex::Range{0.0001, 0.05}"
   ],
