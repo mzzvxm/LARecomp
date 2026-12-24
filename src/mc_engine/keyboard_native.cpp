@@ -1048,6 +1048,7 @@ int ExtraIndexOfScancode(uint32_t sc) {
 // ── key state feed ──────────────────────────────────────────────────────
 uint8_t g_prev_state[256] = {};    // per scancode: down at the last poll
 uint8_t g_just_pressed[256] = {};  // scancodes that went down this poll
+larecomp::prompts::Context g_press_context[256] = {};  // ... and, for each scancode, the screen's context when it last went down
 std::vector<uint8_t>& g_down_sc = larecomp::Leak<std::vector<uint8_t>>();  // the scancodes written as down at the last poll
 std::vector<uint8_t>& g_down_next = larecomp::Leak<std::vector<uint8_t>>();  // ... and at this one
 std::vector<uint8_t>& g_just_list = larecomp::Leak<std::vector<uint8_t>>();  // the scancodes g_just_pressed has set
@@ -2411,6 +2412,7 @@ void Hook_KeyboardFeed() {
     PublishZoomKeys(keys, keyboard && !overlay);
     PublishLookBackKey(keys, keyboard && !overlay);
     if (keyboard) FeedKeys(b, keys);
+    for (uint8_t sc : g_just_list) g_press_context[sc] = ScreenContext();
     PublishPhotoKeys(keys, keyboard && !overlay && PhotoSnapShotInFront(b));
     PublishMapNavKeys(keys, keyboard && !overlay);
     // The pad's extra buttons work with or without the native keyboard.
@@ -2522,7 +2524,7 @@ void ScriptButtonKeys(uint32_t button, bool& down, bool& pressed) {
     if (!b || !g_game_entered || !larecomp::settings::keyboard_native.Get() || !larecomp::settings::script_keys.Get()) return;
     const bool typing = larecomp::mouselook::KeyboardOverlayCapturesInput(larecomp::ServerBrowserCapturesInput, mcla::ui::OverlayWantsKeyboard);
     const larecomp::prompts::ScriptKeys keys = larecomp::prompts::ReadScriptButton(
-        button, ScreenContext(), typing,
+        button, typing,
         [&](std::string_view cvar) {
             std::vector<uint8_t> codes;
             for (const KeyCvar& setting : kKeyCvars)
@@ -2533,7 +2535,8 @@ void ScriptButtonKeys(uint32_t button, bool& down, bool& pressed) {
                 }
             return codes;
         },
-        [&](uint8_t sc) { return b[kKeysPending + sc] != 0; }, [&](uint8_t sc) { return g_just_pressed[sc] != 0; });
+        [&](uint8_t sc) { return b[kKeysPending + sc] != 0; }, [&](uint8_t sc) { return g_just_pressed[sc] != 0; },
+        [&](uint8_t sc) { return g_press_context[sc]; });
     down = keys.down;
     pressed = keys.pressed;
 }
