@@ -98,6 +98,9 @@ bool Hook_ControlLabel(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5);
 // ── What mouse look and the steering ramp need from the keyboard layer ─────────────────────────────────────
 namespace larecomp::keyboard {
 
+// Takes a key or mouse button out of what the game will read, for one that was not the player's (input/steam_echo_core.h). Any thread.
+void CancelKey(int id);
+
 // The screen the game is on, as the last input poll saw it (the same facts that choose between the menu's and the road's key caps, prompt_glyphs.h UiSignals). Any thread.
 // MenuScreenUp: a menu screen is up (the pause menu, the garage, a pop-up, the full map's movie, ...) or the game is not entered yet (the title, the sign-in steps).
 // PhoneScreenUp: the Sidekick phone is the current movie (it is the road's, not a menu: the driving keys work with it up).
