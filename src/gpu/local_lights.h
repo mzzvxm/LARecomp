@@ -183,7 +183,8 @@ class LocalLights {
   // True while the pass is on: the Scene feeds it the main view's draws.
   bool wants_draws() const { return enabled_ && planes_wanted_; }
   // A prepared draw of the main view (`colour`: it writes the main colour) with its constant banks, before the draw is recorded: votes the frame's units (PS c63.w and c56). Until the trigger.
-  void OnMainDraw(const ConstantBanks::Banks& banks, bool colour);
+  // `shared` and `reads_grid`: a draw whose shader reads the street lamp grid also says where the grid's textures are.
+  void OnMainDraw(const ConstantBanks::Banks& banks, bool colour, const SharedConstants* shared, bool reads_grid);
   // At every resolve, after the AO's apply: `gbuffer_published` is the G-buffer's own answer for this resolve (it was the trigger and the planes were published). Records the pass then and
   // returns true (the caller's list state is gone). `frame_slot` is the frame's slot of the upload ring and of this class's buffers.
   bool OnResolve(const ResolveRecord& record, const ResolveCache::Summary& summary, plume::RenderCommandList* list, bool gbuffer_published, uint32_t frame_slot, VirtualBounce* composite = nullptr, GiApply* gi = nullptr);
@@ -270,6 +271,8 @@ class LocalLights {
   // the frame
   larecomp::gpu::local_lights::UnitsVote votes_;
   bool trigger_seen_ = false;
+  larecomp::gpu::local_lights::GpuLampGrid lamp_grid_;  // this frame's street lamp grid, from the first draw that read it
+  bool lamp_grid_logged_ = false;
   uint64_t frame_ = 0;
   std::vector<larecomp::gpu::Light> extras_;
   larecomp::gpu::local_lights::Candidates candidates_;  // the cars' and the mods' lights of the frame (ranked, the unseen left out)

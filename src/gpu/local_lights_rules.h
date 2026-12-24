@@ -85,7 +85,18 @@ inline constexpr uint32_t kRtBytes = uint32_t(sizeof(rt_lights::GpuRtMaskTable))
 inline constexpr uint32_t kNeonBodyOffset = kRtOffset + kRtBytes;
 inline constexpr uint32_t kNeonBodySlots = 4;  // one box per car at the highest neon tier
 inline constexpr uint32_t kNeonStencilOffset = kNeonBodyOffset + kNeonBodySlots * sizeof(mcla::gpu::car_lamp_body::NeonBody);
-inline constexpr uint32_t kBufferBytes = kNeonStencilOffset + sizeof(uint32_t);
+// The game's street lamp grid of this frame (hlsl/lamp_grid.hlsli LgGrid): what the pass needs to take away no more than the game added.
+struct GpuLampGrid {
+  uint32_t index1 = 0, index2 = 0, position = 0, color1 = 0, color2 = 0;  // bindless slots
+  uint32_t valid = 0;
+  float height_scale = 0.0f, height_bias = 0.0f;  // PositionScale.y, PositionBias.y
+  float cell[4] = {0.0f, 0.0f, 0.0f, 0.0f};        // LightSortScaleBias
+  float fill = 0.0f;                               // gPropNFLColor.w
+  float pad[3] = {0.0f, 0.0f, 0.0f};
+};
+static_assert(sizeof(GpuLampGrid) == 64);
+inline constexpr uint32_t kLampGridOffset = (kNeonStencilOffset + uint32_t(sizeof(uint32_t)) + 15u) & ~15u;
+inline constexpr uint32_t kBufferBytes = kLampGridOffset + uint32_t(sizeof(GpuLampGrid));
 inline constexpr uint32_t kBufferAlloc = (kBufferBytes + 255u) & ~255u;  // an upload buffer's size
 
 // PassHeader::flags (LP_FLAG_*).
@@ -501,7 +512,8 @@ inline bool PixelLightShadowed(const Light& l, const Units& u, const ShadowFrame
 
 // Street lamp shadows: the pass's per-pixel path for a STREET LAMP's light, the twin of the lamp branch of hlsl/local_light_ps.hlsl main. The light's term is PixelLight's. A lamp whose ShadowRef names
 // entries of the lamps' table and a frame whose table is in the buffer (kFlagLampShadow) is looked up (shadow_lookup::LampLit: the ONE lookup plus the edge fade, Mode::kSurface), and then
-//   a lamp the GAME LIGHTS (kLightFlagGameLit: its grid already added the term)  ->  the shadowed share is taken away:  out = -term x (1 - visibility)   (the blend is ADD: a negative colour)
+//   a lamp the GAME LIGHTS (kLightFlagGameLit)  ->  the shadowed share of what the game's grid added here is taken away:  out = -min(game_added, term) x (1 - visibility)   (the blend is ADD: a
+//   negative colour). `game_added` is that light at this pixel (hlsl/lamp_grid.hlsli; zero where the pixel's cell does not hold the lamp); null: the grid added at least the whole term
 //   a lamp the pass OWNS (the flag clear: the grid has it off)                   ->  out = term x visibility
 // A game lamp with no table (the frame has none, the table's atlas is gone) has nothing to take away. `debug` (kDebug*) draws the shadow's picture instead. Returns whether the pixel adds (or
 // takes) anything (the shader discards otherwise). `depth_at(ix, iy)` is the atlas's stored depth of a texel, the index clamped into the atlas. `shadow_normal` is the surface's GEOMETRIC unit
@@ -511,12 +523,13 @@ inline bool PixelLightShadowed(const Light& l, const Units& u, const ShadowFrame
 // with every visibility 1 nothing is drawn, as if the pass did not know the lamp.
 template <class Depth>
 inline bool PixelLampShadowed(const Light& l, const Units& u, const LampShadowFrame* lamps, bool table, uint32_t debug, const float world[3], const float normal[3], const float albedo[3],
-                              float lit, Depth&& depth_at, float out[3], const float* shadow_normal = nullptr, bool rt_ref = false, float rt_visibility = 1.0f) {
+                              float lit, Depth&& depth_at, float out[3], const float* shadow_normal = nullptr, bool rt_ref = false, float rt_visibility = 1.0f, const float* game_added = nullptr) {
   PixelLight(l, u, world, normal, albedo, lit, out);
   if (!(out[0] > 0.0f || out[1] > 0.0f || out[2] > 0.0f)) {
     return false;
   }
   const bool game_lit = (l.flags & kLightFlagGameLit) != 0;
+  const auto taken = [&](int i) { return game_added != nullptr && game_added[i] < out[i] ? game_added[i] : out[i]; };
   const bool atlas_ref = l.source == LightSource::kLamp && l.shadow.kind == ShadowKind::kAtlas && l.shadow.view_count != 0;
   const bool rt_here = rt_ref && l.source == LightSource::kLamp && (l.flags & kLightFlagRtVisibility) != 0;
   if (l.source != LightSource::kLamp) {
@@ -527,7 +540,7 @@ inline bool PixelLampShadowed(const Light& l, const Units& u, const LampShadowFr
   }
   if (debug == kDebugRemove) {
     for (int i = 0; i < 3; ++i) {
-      out[i] = game_lit ? -out[i] : 0.0f;
+      out[i] = game_lit ? -taken(i) : 0.0f;
     }
     return game_lit;
   }
@@ -559,7 +572,7 @@ inline bool PixelLampShadowed(const Light& l, const Units& u, const LampShadowFr
   }
   const float visibility = rt_here ? rt_lights::Combine(atlas_visibility, rt_visibility) : atlas_visibility;
   for (int i = 0; i < 3; ++i) {
-    out[i] = game_lit ? -out[i] * (1.0f - visibility) : out[i] * visibility;
+    out[i] = game_lit ? -taken(i) * (1.0f - visibility) : out[i] * visibility;
   }
   return out[0] != 0.0f || out[1] != 0.0f || out[2] != 0.0f;
 }
@@ -1237,6 +1250,7 @@ struct PassInputs {
   const rt_lights::MaskFrame* rt_mask = nullptr;
   const NeonBodies* neon_bodies = nullptr;
   uint32_t neon_stencil_slot = kNoLightSlot;
+  GpuLampGrid lamp_grid;  // valid 0: no lit draw was seen, and no game lamp is taken away from
   // The shadow lookup's kernel word (light_shadow_filter.h PackParams: the gathers a side and the lamp's radius; 0: the defaults), written to the table header's last word.
   uint32_t kernel_word = 0;
 };
@@ -1351,6 +1365,7 @@ inline void BuildBuffer(const PassInputs& in, const Selection& selection, uint8_
   }
   const uint32_t neon_stencil_slot = in.neon_bodies ? in.neon_stencil_slot : kNoLightSlot;
   std::memcpy(out + kNeonStencilOffset, &neon_stencil_slot, sizeof(neon_stencil_slot));
+  std::memcpy(out + kLampGridOffset, &in.lamp_grid, sizeof(in.lamp_grid));
 }
 
 }  // namespace larecomp::gpu::local_lights
