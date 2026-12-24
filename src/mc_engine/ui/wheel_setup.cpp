@@ -180,7 +180,7 @@ private:
                            : v.step == Step::kAsk  ? "Set it up"
                            : v.step == Step::kTest ? "Done"
                                                    : "Next";
-        const char* skip = v.step == Step::kAsk ? "Not now" : "Skip";
+        const char* skip = v.step == Step::kAsk ? "No" : "Skip";
         const ImVec2 size(150.0f, 0.0f);
         ImGui::Separator();
         const auto button = [&](const char* label, bool enabled, SetupCommand command, bool focus) {

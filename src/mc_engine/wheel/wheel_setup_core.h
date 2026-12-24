@@ -378,7 +378,8 @@ public:
     std::string Text() const {
         switch (step_) {
             case Step::kAsk:
-                return "A steering wheel was found. Set it up now? It takes about two minutes.";
+                return "A steering wheel was found. Set it up now? It takes about two minutes, and you can do it later in "
+                       "the CONTROLLER menu.";
             case Step::kNoWheel:
                 return "No wheel found. Plug it in, with its pedals, and check that its own driver is installed.";
             case Step::kStart: return "What do you want to set up?";
