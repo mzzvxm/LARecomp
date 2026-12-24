@@ -5581,12 +5581,13 @@
   "comments": [],
   "pp_depth": 0
  },
- "mcla_gpu_d3d12_own_memory": {
-  "type": "bool",
-  "default": "false",
+ "mcla_gpu_d3d12_own_textures": {
+  "type": "std::string",
+  "default": "\"auto\"",
   "category": "MCLA/GPU",
-  "help": "\"For comparing, Direct3D 12 only: give every texture memory of its own. Takes more video memory. Read at start.\"",
+  "help": "\"Direct3D 12 only: give each texture that is only sampled memory of its own, which comes zeroed. auto (on for Intel), on or off. Read at start.\"",
   "traits": [
+   "rex::Allowed(\"auto\", \"on\", \"off\")",
    "rex::kRequiresRestart",
    "rex::kDebugOnly"
   ],
