@@ -219,7 +219,7 @@ float HeadlightLit(float3 p, int view_index) {
   const float s10 = (b >= 1.0 || b >= ref) ? 1.0 : 0.0;
   const float s01 = (c >= 1.0 || c >= ref) ? 1.0 : 0.0;
   const float s11 = (d >= 1.0 || d >= ref) ? 1.0 : 0.0;
-  return lerp(lerp(s00, s10, fr.x), lerp(s01, s11, fr.x), fr.y);
+  return lerp(lerp(lerp(s00, s10, fr.x), lerp(s01, s11, fr.x), fr.y), 1.0, saturate(info.w));  // info.w: the share of the shadow still missing
 }
 
 // A car's light has a view for each of its two headlamps (local_shadow_rules.h PlanViews): its share of the beam at `p` is the mean of the two lamps' (a pole
