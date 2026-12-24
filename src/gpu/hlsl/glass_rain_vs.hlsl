@@ -66,9 +66,8 @@ GlassRainVaryings main(VsInput input) {
       dot(p, d.world_row0),
       dot(p, d.world_row1),
       dot(p, d.world_row2));
-  o.obj_pos = float3(
-      dot(p, d.obj_row0),
-      dot(p, d.obj_row1),
-      dot(p, d.obj_row2));
+  // Raw vertex position is in exact car-body model space (matches inv(cm.model) * worldPos),
+  // so raindrops stay 100% locked to the car windows and flow strictly downward regardless of car motion.
+  o.obj_pos = input.position;
   return o;
 }
