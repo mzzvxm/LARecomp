@@ -25,6 +25,7 @@
 #include "hooks.h"
 #include "hooks_internal.h"
 #include "mc_engine/camera/camera_orbit_core.h"
+#include "mc_engine/camera/camera_boom_filter_core.h"
 #include "mc_engine/camera/camera_shake_core.h"
 #include "mc_engine/camera/final_camera.h"
 #include "mc_engine/camera/menu_camera.h"
@@ -324,6 +325,54 @@ void MCLACameraBoomFilters(PPCRegister& f13, PPCRegister& f9, PPCRegister& f1) {
     ScaleBoomFilter(f9, dt);
 }
 
+// The boom's position filter, in sub_82320298: previous + (target - previous) * k per axis, in the car's axes, once per update. The previous
+// position is a place in the world, so the camera trails the car by speed x dt x (1 - k) / k and every uneven frame moved the eye against
+// the cabin. The target is shifted by the uneven part (camera_boom_filter_core.h has the rule).
+//
+//   82321014  vsubfp128 v12,v63,v0    ; <-- hook; v0 previous and v63 target, both in the car's axes
+//   82321018  vmaddfp   v11,v12,v13,v0  ; v13 = k
+//
+// r31 is the boom, its car frame at +256 (right, up, back, position); f26 is the dt sub_8271F020 returned at the top of the function,
+// the time step the car's movement of this update was made with.
+void MCLACameraBoomPosition(PPCRegister& r31, PPCRegister& f26, PPCVRegister& v0, PPCVRegister& v13, PPCVRegister& v63) {
+    if (!larecomp::settings::smooth_chase_cam.Get()) return;
+    auto* base = larecomp::guest::Membase();
+    const uint32_t cs = r31.u32;
+    const double dt = f26.f64;
+    if (!base || !cs || !(dt > 0.0)) return;
+
+    float car[3];
+    for (uint32_t i = 0; i < 3; ++i) car[i] = ReadGuestF32(base, cs + 304 + 4 * i);
+
+    // A player has a few booms (the views), all on the camera tick's thread.
+    struct Boom {
+        uint32_t cs = 0;
+        larecomp::camboom::BoomMotion motion;
+        std::chrono::steady_clock::time_point last{};
+    };
+    static Boom booms[16];
+    const auto now = std::chrono::steady_clock::now();
+    Boom* b = &booms[0];
+    for (Boom& e : booms) {
+        if (e.cs == cs) { b = &e; break; }
+        if (e.last < b->last) b = &e;
+    }
+    const bool fresh = b->cs == cs && now - b->last < std::chrono::milliseconds(200);
+    b->cs = cs;
+    b->last = now;
+    float moved[3];
+    if (!b->motion.Take(car, dt, fresh, moved)) return;
+
+    // Vector lanes are reversed in the host's registers: x is f32[3].
+    for (uint32_t axis = 0; axis < 3; ++axis) {
+        const uint32_t row = cs + 256 + 16 * axis;
+        float along = 0.0f;
+        for (uint32_t i = 0; i < 3; ++i) along += moved[i] * ReadGuestF32(base, row + 4 * i);
+        const int lane = 3 - int(axis);
+        v63.f32[lane] = larecomp::camboom::SteadyTarget(v13.f32[lane], v63.f32[lane], along, dt, b->motion.average);
+    }
+}
+
 // The camera shake's generator: sub_82314E58, three calls per live shake from sub_82315000. It advances its wave phases (r4) by the time step
 // (f3) and writes waves plus a fresh random jolt, times the amplitude, to r3. The jolts came once per update, so more often the higher the
 // frame rate; above 30 updates a second the output is now taken at the console's 30 steps a second and held (camera_shake_core.h). The
@@ -620,6 +669,7 @@ void Patch_PauseShotFov(PPCRegister& f31, PPCRegister& r29) {}
 void MCLACameraPosSmoothing(PPCRegister& f13) {}
 void MCLACameraLookAtSmoothing(PPCRegister& f0) {}
 void MCLACameraBoomFilters(PPCRegister& f13, PPCRegister& f9, PPCRegister& f1) {}
+void MCLACameraBoomPosition(PPCRegister& r31, PPCRegister& f26, PPCVRegister& v0, PPCVRegister& v13, PPCVRegister& v63) {}
 void MCLACameraShakeFilter(PPCRegister& f31, PPCRegister& f30, PPCRegister& f29, PPCRegister& f0, const PPCRegister& r1) {}
 void MCLACameraTransitionSmoothing(PPCRegister& r27, PPCRegister& r26, PPCRegister& r4, const PPCRegister& r1) {}
 void MCLACameraTransitionComplete(PPCRegister& r3) {}
