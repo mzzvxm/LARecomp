@@ -1,6 +1,7 @@
 // MCLA GPU renderer -- the groundwork of the temporal upscalers. See temporal.h.
 
 #include "temporal.h"
+#include "mirror_draws.h"
 #include "mirror_view.h"
 
 #include "car_frame.h"
@@ -341,6 +342,17 @@ bool TemporalSystem::RecordAnchorPasses(plume::RenderCommandList* list) {
     return false;
   }
   RecordUpscale(list);
+  // The HUD mirror does not move with the scene behind it (mirror_draws.h). Only for frame generation, which reads
+  // the vectors at the present; the upscaler's picture gets the mirror drawn again.
+  // Its rectangle is kept for frame generation's own picture (frame_generation.cpp).
+  std::fill_n(hud_mirror_, 4, 0);
+  int32_t mirror[4];
+  if (larecomp::settings::mcla_gpu_frame_generation.Get() != "off" &&
+      mirror_draws::MotionClearRect(mirror_draws::CurrentHud(), frame_.scale.n, pending_.render_size[0],
+                                    pending_.render_size[1], mirror)) {
+    motion_.ZeroMotion(list, mirror);
+    std::copy_n(mirror, 4, hud_mirror_);
+  }
   DropPostStandIn();
   return true;
 }
