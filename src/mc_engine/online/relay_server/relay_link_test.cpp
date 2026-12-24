@@ -405,6 +405,7 @@ struct FakeSpoke {
   sockaddr_in hub{};
   uint64_t hub_boot = 0;
   int answers = 0, replies = 0;
+  std::vector<uint8_t> master;  // the nick server's key, sent with each keepalive
 
   FakeSpoke(const rl::Key& key, uint16_t port) : end(key, rl::Role::kSpoke) {
     sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -424,6 +425,7 @@ struct FakeSpoke {
     sendto(sock, reinterpret_cast<const char*>(out.data()), static_cast<int>(out.size()), 0,
            reinterpret_cast<const sockaddr*>(&hub), sizeof(hub));
   }
+  void Alive() { Send(rl::Kind::kAlive, master.data(), master.size()); }
   void Receive() {
     while (http::Ready(sock, false, http::Clock::now() + std::chrono::milliseconds(1))) {
       uint8_t buf[2048];
@@ -750,10 +752,11 @@ void HubAlone(const fs::path& exe) {
   const uint16_t shy_port = FreePort({lone_port});
   const uint16_t typo_port = FreePort({lone_port, shy_port});
   const uint16_t short_port = FreePort({lone_port, shy_port, typo_port});
+  const uint16_t keyless_port = FreePort({lone_port, shy_port, typo_port, short_port});
   const std::string common = "identity_master_key = \"" + ident::ToHex(master_public, 32) +
                              "\"\nidentity_master = \"127.0.0.1:1\"\nlink_key_file = \"link.key\"\n";
   const std::string key_text(64, 'a');
-  for (const char* name : {"lone", "shy", "typo", "short"}) {
+  for (const char* name : {"lone", "shy", "typo", "short", "keyless"}) {
     fs::create_directories(root / name);
     Write(root / name / "link.key", key_text + "\n");
   }
@@ -762,11 +765,13 @@ void HubAlone(const fs::path& exe) {
   Write(root / "typo" / "server.toml", common + "link_hub = \"example:443\"\n");
   Write(root / "short" / "server.toml", common);
   Write(root / "short" / "link.key", "abcd\n");
+  Write(root / "keyless" / "server.toml", "link_key_file = \"link.key\"\n");
 
-  RelayChild lone, shy, typo, shortened;
+  RelayChild lone, shy, typo, shortened, keyless;
   Check(lone.Start(exe, lone_port, root / "lone", "lone") && shy.Start(exe, shy_port, root / "shy", "shy") &&
             typo.Start(exe, typo_port, root / "typo", "typo") &&
-            shortened.Start(exe, short_port, root / "short", "short"),
+            shortened.Start(exe, short_port, root / "short", "short") &&
+            keyless.Start(exe, keyless_port, root / "keyless", "keyless"),
         "the lone relays start");
   std::vector<Player*> all;
   auto says = [&](uint16_t port, const char* what) {
@@ -777,15 +782,18 @@ void HubAlone(const fs::path& exe) {
   Check(says(lone_port, "hub-down") && says(shy_port, "hub-down"), "a hub waits for its spoke");
   Check(says(typo_port, "off"), "a link_hub that is no address turns the link off");
   Check(says(short_port, "off"), "so does a key that is too short");
+  Check(says(keyless_port, "off"), "a relay without the nick check takes no link");
 
   rl::Key key{}, wrong{};
   key.fill(0xaa);
   wrong.fill(0xbb);
   FakeSpoke stranger(wrong, lone_port), fake(key, lone_port), elsewhere(key, shy_port);
-  stranger.Send(rl::Kind::kAlive, nullptr, 0);
+  stranger.Alive();
+  fake.master.assign(master_public, master_public + 32);
+  elsewhere.master = stranger.master = fake.master;
   auto greet = [&](FakeSpoke& f) {
     for (int i = 0; i < 40 && f.answers < 2; ++i) {
-      f.Send(rl::Kind::kAlive, nullptr, 0);
+      f.Alive();
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
       f.Receive();
     }
@@ -793,6 +801,10 @@ void HubAlone(const fs::path& exe) {
   };
   Check(greet(fake), "the hub answers a spoke with the key");
   Check(!greet(elsewhere), "but not from another address than link_from");
+
+  FakeSpoke other_nicks(key, lone_port), no_key_sent(key, lone_port);
+  other_nicks.master.assign(other_public, other_public + 32);
+  Check(!greet(other_nicks) && !greet(no_key_sent), "a spoke with another nick server, or none, gets no link");
 
   Player eve("Eve", 5, 0x2001), fay("Fay", 6, 0x2002), forged("Max", 7, 0x2003), renamed("Zed", 8, 0x2004);
   all = {&eve};
@@ -807,7 +819,7 @@ void HubAlone(const fs::path& exe) {
   Play(all, 7000, [&] {
     fake.Receive();
     if (turn++ % 100 == 0) {
-      fake.Send(rl::Kind::kAlive, nullptr, 0);
+      fake.Alive();
       auto speak = [&](Player& p, const std::string& name, const ident::Ticket& t) {
         fake.Member(p, name, &t);
         const std::vector<uint8_t> body = p.SyncBody();
@@ -842,6 +854,14 @@ void HubAlone(const fs::path& exe) {
   shy.Kill();
   typo.Kill();
   shortened.Kill();
+  keyless.Kill();
+  auto logged = [&](const char* name, const char* what) {
+    std::ifstream in(root / name / "relay.log");
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()).find(what) !=
+           std::string::npos;
+  };
+  Check(logged("keyless", "both relays need identity_master_key"), "and says why");
+  Check(logged("lone", "link: refused a player of the other relay"), "a refused ticket is in the log");
   std::ifstream log(root / "lone" / "relay.log");
   const std::string text((std::istreambuf_iterator<char>(log)), std::istreambuf_iterator<char>());
   Check(text.find("link: refused a packet") != std::string::npos, "a packet with the wrong key is in the log");

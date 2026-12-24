@@ -4013,6 +4013,7 @@ int main(int argc, char** argv) {
     LogInfo("link: %s\n", why);
   };
   // Takes up the configured link, again after a change.
+  bool link_keyless_told = false;
   auto link_read = [&] {
     Identity id;
     {
@@ -4021,7 +4022,12 @@ int main(int argc, char** argv) {
     }
     const link::Role role = id.link_hub_ip ? link::Role::kSpoke : link::Role::kHub;
     link_from = id.link_from_ip;
-    const bool same = link_end && id.link_on && link_end->role() == role && link_key == id.link_key &&
+    // Without the nick server's key no player can be checked, on either relay.
+    const bool on = id.link_on && id.id_enforce;
+    if (id.link_on && !id.id_enforce && !link_keyless_told)
+      LogInfo("link: off; both relays need identity_master_key, the nick check, for a link\n");
+    link_keyless_told = id.link_on && !id.id_enforce;
+    const bool same = link_end && on && link_end->role() == role && link_key == id.link_key &&
                       link_hub.sin_addr.s_addr == id.link_hub_ip && link_hub.sin_port == htons(id.link_hub_port);
     if (same) return;
     link_close();
@@ -4039,7 +4045,7 @@ int main(int argc, char** argv) {
     link_peer = {};
     link_hub = {};
     link_key = id.link_key;
-    if (!id.link_on) {
+    if (!on) {
       g_status_link.store(0);
       return;
     }
@@ -4064,6 +4070,22 @@ int main(int argc, char** argv) {
   };
   auto link_send = [&](link::Kind kind, const void* data, size_t len) {
     link_send_to(kind, data, len, link_peer, link_peer_boot);
+  };
+  auto link_master_key = [&] {
+    std::array<uint8_t, 32> key{};
+    std::lock_guard<std::mutex> lk(g_ident_mtx);
+    std::memcpy(key.data(), g_ident.id_master_key, key.size());
+    return key;
+  };
+  // The keepalive. The spoke's names the nick server's key it checks players with, and the hub answers only
+  // one that checks them with the same.
+  auto link_alive = [&] {
+    if (link_end->role() == link::Role::kHub) {
+      link_send(link::Kind::kAlive, nullptr, 0);
+      return;
+    }
+    const auto key = link_master_key();
+    link_send(link::Kind::kAlive, key.data(), key.size());
   };
   link_read();
 
@@ -4204,6 +4226,7 @@ int main(int argc, char** argv) {
     friends_serve(id, type, body, len, now, reply);
   };
 
+  int64_t link_ticket_told = 0;
   // One of the spoke's players, or a name for the rooms. False for one the hub will not take.
   auto link_take_member = [&](const std::vector<uint8_t>& body, int64_t now) {
     namespace ident = larecomp::identity;
@@ -4226,11 +4249,19 @@ int main(int argc, char** argv) {
     if (!link_budget.Take(link::kPacketsPerSecond, now)) return false;
     // Who the player is comes from the nick server: the ticket names this key and this name. A ticket may
     // run out while its player is still admitted here, hence the margin.
+    auto refused = [&] {
+      if (!link_ticket_told || now - link_ticket_told >= 600000) {
+        link_ticket_told = now;
+        LogInfo("link: refused a player of the other relay: its ticket is not one from this relay's nick server, "
+                "or has run out\n");
+      }
+      return false;
+    };
     const int64_t then = ident::NowUnix() - ident::kAdmitSec;
     if (std::memcmp(ticket.body.pubkey, m.id.data(), larecomp::friends::kIdSize) != 0 ||
         ident::NormalizeNick(ident::TicketNick(ticket)) != ident::NormalizeNick(m.nick) ||
         static_cast<int64_t>(ticket.body.expires) <= then) {
-      return false;
+      return refused();
     }
     if (at == link_members.end() || std::memcmp(&at->second.ticket, &ticket, sizeof(ticket)) != 0) {
       Identity id;
@@ -4238,7 +4269,7 @@ int main(int argc, char** argv) {
         std::lock_guard<std::mutex> lk(g_ident_mtx);
         id = g_ident;
       }
-      if (!ident::CheckTicket(id.id_master_key, ticket, then)) return false;
+      if (!ident::CheckTicket(id.id_master_key, ticket, then)) return refused();
     }
     LinkMember& slot = link_members[m.id];
     slot.ticket = ticket;
@@ -4263,6 +4294,13 @@ int main(int argc, char** argv) {
                           : "refused a packet; check that both relays have the same key and that their clocks agree");
       return;
     }
+    if (hub && kind == link::Kind::kAlive) {
+      const auto key = link_master_key();
+      if (body.size() != key.size() || std::memcmp(body.data(), key.data(), key.size()) != 0) {
+        link_complain("no link: the other relay has another identity_master_key than this one");
+        return;
+      }
+    }
     // The first word of a new run of the other relay, or a packet meant for an earlier run of this one. A
     // keepalive is answered, so that its sender learns this run; nothing else is taken from it.
     if (!from.current) {
@@ -4286,7 +4324,7 @@ int main(int argc, char** argv) {
     if (kind == link::Kind::kAlive) {
       // The hub answers each one. The spoke speaks again at once to a new run of the hub, which otherwise
       // would hear it only with the next keepalive.
-      if (hub || new_run) link_send(link::Kind::kAlive, nullptr, 0);
+      if (hub || new_run) link_alive();
     } else if (hub && kind == link::Kind::kMember) {
       link_take_member(body, now);
     } else if (hub && kind == link::Kind::kFromPlayer) {
@@ -4371,7 +4409,7 @@ int main(int argc, char** argv) {
     }
     if (now - link_sent >= link::kAliveEveryMs) {
       link_sent = now;
-      link_send(link::Kind::kAlive, nullptr, 0);
+      link_alive();
     }
     uint8_t in[2048];
     for (int i = 0; i < 256; ++i) {
