@@ -156,4 +156,9 @@ class MapHoverTick {
   uint64_t last_ = 0;
 };
 
+// A left click is the pad's A, on a map that is listening to the mouse. A player who has put the left button on a menu key already has their press.
+inline bool MapClickAccepts(bool map_takes_mouse, bool focused, bool overlay_up, bool button_bound_elsewhere) {
+  return map_takes_mouse && focused && !overlay_up && !button_bound_elsewhere;
+}
+
 }  // namespace larecomp::mapmouse

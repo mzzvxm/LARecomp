@@ -239,6 +239,7 @@ Vec3 ReadGuestVec3(uint32_t ea) {
 // never was.
 std::atomic<uint64_t> g_mouse_xy{0};
 std::atomic<uint64_t> g_mouse_seq{0};       // bumped on every motion event
+std::atomic<uint32_t> g_click_count{0};
 // Game thread only: the icon the game last put the cursor on, and the hover tick's memory.
 uint32_t g_picked_icon = 0;
 larecomp::mapmouse::MapHoverTick g_hover_tick;
@@ -293,6 +294,7 @@ void OnInput(rex::InputEvent& e) {
     uint64_t packed = (uint64_t(uint32_t(int32_t(e.x))) << 32) | uint32_t(int32_t(e.y));
     g_mouse_xy.store(packed, std::memory_order_relaxed);
     g_mouse_seq.fetch_add(1, std::memory_order_relaxed);
+    if (e.type == Type::kButtonDown && e.button == rex::MouseButton::kLeft) g_click_count.fetch_add(1, std::memory_order_relaxed);
     if (e.type == Type::kWheel) {
         // CHECK: scroll_y is positive away from the player (wheel up), as MouseEvent::scroll_y was: the map zooms in on a wheel turned up.
         const int32_t units = int32_t(std::lround(e.scroll_y * float(kScrollPerDetent)));
@@ -773,6 +775,10 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
     uint64_t seq = g_mouse_seq.load(std::memory_order_relaxed);
     bool mouse_moved = (seq != last_seq);
     last_seq = seq;
+    static uint32_t last_clicks = 0;
+    const uint32_t clicks = g_click_count.load(std::memory_order_relaxed);
+    const bool clicked = clicks != last_clicks;
+    last_clicks = clicks;
 
     const bool mouse_claimed =
         gated_in && (mouse_moved || g_wheel_accum.load(std::memory_order_relaxed));
@@ -843,7 +849,12 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
     // the cursor at them was what fenced it into a box.
     const Vec3& world = aim;
 
-    if (!StepCursorTowards(screen, world, dt)) return;
+    const bool placed = StepCursorTowards(screen, world, dt);
+
+    // The left button is the pad's A, on whatever the cursor is on now.
+    if (clicked && larecomp::mapmouse::MapClickAccepts(true, focused, overlay, larecomp::keyboard::MouseMenuBound(1)))
+        larecomp::keyboard::PressMenuKey(larecomp::kbm::MenuKey::Accept);
+    if (!placed) return;
 
     // sub_8262A688 ends with `if (!stickMoved && screen[630]) sub_826281E8()`,
     // and sub_826281E8 is the pick: it asks screen+588 what sits at the cursor
