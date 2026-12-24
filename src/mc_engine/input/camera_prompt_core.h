@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -16,6 +17,50 @@ inline constexpr std::size_t PhotoPanPairIndex(bool with_export) { return PhotoR
 inline void PhotoPanAxes(bool left, bool right, bool up, bool down, int16_t& x, int16_t& y) {
   x = right == left ? 0 : (right ? 32767 : -32767);
   y = up == down ? 0 : (up ? 32767 : -32767);
+}
+
+// A direction already down when the editor's page changes (a tab, a box closing, the editor opening) does
+// nothing on the new page until it is pressed again. One bit a direction.
+struct FreshHold {
+  uint8_t blocked = 0;
+  uint8_t Step(uint8_t held, bool new_page) {
+    if (new_page) blocked = held;
+    blocked &= held;
+    return static_cast<uint8_t>(held & ~blocked);
+  }
+};
+
+// The camera's height moves only while the d-pad is held: a page key holds it for as long as it is down, and
+// a wheel notch for a moment. Notches in one direction add up; the other direction takes over at once.
+inline constexpr int64_t kCameraNotchMs = 300;
+inline constexpr int64_t kCameraNotchCapMs = 900;
+struct CameraHeightHold {
+  int64_t until = 0;
+  int direction = 0;  // +1 up, -1 down
+  void Notch(int dir, int64_t now) {
+    if (dir != direction || until < now) until = now;
+    direction = dir;
+    until = std::min(until + kCameraNotchMs, now + kCameraNotchCapMs);
+  }
+  // What the d-pad is now, the keys first.
+  int At(bool up_key, bool down_key, int64_t now) const {
+    if (up_key != down_key) return up_key ? 1 : -1;
+    return now < until ? direction : 0;
+  }
+};
+
+// The vinyl editor moves, sizes, turns and skews a vinyl with the left stick only (the d-pad there raises
+// and lowers the camera), so the keys that move around the menus are that stick while a vinyl is edited.
+// A new press pushes the stick part of the way, for placing a vinyl exactly, and it reaches the end while
+// the key stays down.
+inline constexpr float kVinylTapPush = 0.6f;
+inline constexpr float kVinylFullPushSeconds = 0.75f;
+inline void VinylStickAxes(bool left, bool right, bool up, bool down, float held_seconds, int16_t& x, int16_t& y) {
+    PhotoPanAxes(left, right, up, down, x, y);
+    const float t = std::clamp(held_seconds / kVinylFullPushSeconds, 0.0f, 1.0f);
+    const float push = kVinylTapPush + (1.0f - kVinylTapPush) * t;
+    x = static_cast<int16_t>(x * push);
+    y = static_cast<int16_t>(y * push);
 }
 
 // Photo mode zooms in with the right trigger and out with the left. The menu
