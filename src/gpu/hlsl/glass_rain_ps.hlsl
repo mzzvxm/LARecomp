@@ -147,9 +147,8 @@ float2 RainCombined(float2 uv, float t, float3 l, float sparsity, float runAmt) 
 }
 
 float3 RainBumpNormal(float3 worldN, float3 worldPos, float mask, float bumpStrength, float viewDist) {
-  float distFade = 1.0f - saturate((viewDist - 5.0f) / 30.0f);
-  // Match RealityFX's exact 0.010 surface-gradient scale used on car body paint.
-  float k = 0.010f * max(bumpStrength, 0.0f) * distFade;
+  float distFade = 1.0f - saturate((viewDist - 6.0f) / 34.0f);
+  float k = 0.012f * max(bumpStrength, 0.0f) * distFade;
   if (k <= 1e-6f) return worldN;
 
   float3 sx = ddx(worldPos);
@@ -286,37 +285,37 @@ float4 main(GlassRainVaryings input) : SV_Target {
     return float4(float3(mask, trail, 0.35f) * expFactor, saturate(mask + 0.30f));
   }
 
-  // Soft, natural translucent water droplets calibrated to MCLA's actual ambient lighting level:
-  // subtle at night/stormy dusk, brighter under daylight/streetlamps, matching car body paint at bump = 0.85.
+  // Calibrated translucent water droplets (~3x softer than the overly bright pass, clearly visible day & night):
+  // SRC_ALPHA blend contributes (finalRgb * alpha), so ambLevel (0.18 night .. 0.42 day) * alpha (0.16..0.30)
+  // gives a crisp, natural glassy sheen without self-glowing or harsh white outlines.
   float bumpFactor = saturate(bumpStrength * 0.85f);
   float3 nDelta = N - worldN;
-  float domeUp = saturate(nDelta.y * 1.50f + mask * 0.20f) * (0.35f + 0.65f * bumpFactor);
-  float fres = 0.18f + 0.55f * pow(1.0f - saturate(dot(N, V)), 2.5f);
+  float domeUp = saturate(nDelta.y * 2.20f + mask * 0.30f) * (0.45f + 0.55f * bumpFactor);
+  float fres = 0.25f + 0.65f * pow(1.0f - saturate(dot(N, V)), 2.3f);
 
-  // Derive ambient sky sheen directly from active sun/moon radiance so night droplets never self-glow.
   float lightLum = dot(max(d.light.xyz, 0.0f), float3(0.2126f, 0.7152f, 0.0722f));
-  float ambLevel = clamp(0.045f + lightLum * 0.012f, 0.045f, 0.22f);
-  float3 skyTint = lerp(float3(0.82f, 0.88f, 0.98f),
+  float ambLevel = clamp(0.18f + lightLum * 0.018f, 0.18f, 0.42f);
+  float3 skyTint = lerp(float3(0.78f, 0.85f, 0.96f),
                         saturate(normalize(max(d.light.xyz, float3(0.05f, 0.05f, 0.05f))) * 0.85f + 0.25f),
                         0.30f);
-  float3 sheenRgb = (domeUp * 0.65f + fres * mask * 0.55f + trail * 0.12f) * (skyTint * ambLevel);
+  float3 sheenRgb = (domeUp * 0.55f + fres * mask * 0.50f + trail * 0.10f) * (skyTint * ambLevel);
 
   // Direct sun/moon + dynamic point-light GTR/GGX highlights on each water bead.
   float3 specAdd = float3(0.0f, 0.0f, 0.0f);
   float ggxStrength = d.sun.w;
   if (ggxStrength > 1e-4f) {
     float3 L = normalize(d.sun.xyz + 1e-6f);
-    float3 lightCol = d.light.xyz * 0.035f;
-    float3 dropLobe = GtrLobe(N, V, L, 0.048f, float3(0.04f, 0.04f, 0.04f), 2.0f)
-                    * (mask * (0.65f + 0.60f * bumpFactor));
+    float3 lightCol = d.light.xyz * 0.055f;
+    float3 dropLobe = GtrLobe(N, V, L, 0.044f, float3(0.045f, 0.045f, 0.045f), 2.0f)
+                    * (mask * (0.85f + 0.65f * bumpFactor));
     float3 ptSpec = (PointLightSpec(input.world_pos, N, V, d.pt0_pos, d.pt0_col, mask)
-                  + PointLightSpec(input.world_pos, N, V, d.pt1_pos, d.pt1_col, mask)) * 0.035f;
+                  + PointLightSpec(input.world_pos, N, V, d.pt1_pos, d.pt1_col, mask)) * 0.055f;
     specAdd = (dropLobe * lightCol + ptSpec) * ggxStrength;
-    specAdd = min(specAdd, float3(2.0f, 2.0f, 2.0f));
+    specAdd = min(specAdd, float3(3.0f, 3.0f, 3.0f));
   }
 
-  float alpha = saturate((domeUp * 0.18f + fres * mask * 0.16f + trail * 0.035f)
-                         * (0.45f + 0.55f * bumpFactor) * distFade);
+  float alpha = saturate((domeUp * 0.24f + fres * mask * 0.22f + trail * 0.05f)
+                         * (0.55f + 0.45f * bumpFactor) * distFade);
   float3 finalRgb = (sheenRgb + specAdd) * distFade * expFactor;
 
   return float4(finalRgb, alpha);
