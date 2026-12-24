@@ -501,6 +501,17 @@ int main() {
         CHECK(healed.contacts[id(4)].nick == "Player");
         std::filesystem::remove(file);
     }
+    // One without a name gets it when that player is met again, before any answer.
+    {
+        World met;
+        Player asker, other;
+        met.Join(asker, "Asker", 31, 500, 0x0A000031);
+        met.Join(other, "Other", 32, 500, 0x0A000031);
+        asker.list.contacts[other.id] = {Kind::kPendingOut, "Player", false, 1000, 0};
+        met.Round();
+        CHECK(asker.list.contacts[other.id].kind == Kind::kPendingOut);
+        CHECK(asker.list.contacts[other.id].nick == "Other");
+    }
 
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
