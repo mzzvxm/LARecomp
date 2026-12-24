@@ -63,6 +63,7 @@ void Patch_RideHeightFit(PPCRegister& f30);
 bool Patch_WheelFitBypass();
 void UpdateCityLODMemory();
 
+void Patch_CameraStateClass(PPCRegister& r31);
 void Patch_FOVScale(PPCRegister& f1, PPCRegister& r24);
 void Patch_PauseShotFov(PPCRegister& f31, PPCRegister& r29);
 
