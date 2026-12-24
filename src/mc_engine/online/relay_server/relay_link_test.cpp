@@ -77,12 +77,12 @@ void Packets() {
   Check(!open(hub, early, now + 3000), "a packet older than all that are remembered is dropped");
 
   // A clock set back by ten minutes on both machines: the link goes on.
-  const uint64_t set_back = now - 600000000;
+  const uint64_t back = now - 600'000'000;
   const uint64_t run = spoke.boot();
-  const auto after = seal(spoke, rl::Kind::kAlive, nullptr, 0, set_back);
-  Check(spoke.boot() != run && open(hub, after, set_back), "after the clock went back the link goes on");
+  const auto after = seal(spoke, rl::Kind::kAlive, nullptr, 0, back);
+  Check(spoke.boot() != run && open(hub, after, back), "after the clock went back the link goes on");
   rl::End restarted(key, rl::Role::kSpoke);
-  Check(open(hub, seal(restarted, rl::Kind::kAlive, nullptr, 0, set_back - 30000000), set_back),
+  Check(open(hub, seal(restarted, rl::Kind::kAlive, nullptr, 0, back - 30'000'000), back),
         "a restarted relay whose clock is a little behind is heard");
 
   nf::Member m;
@@ -92,13 +92,21 @@ void Packets() {
   m.host_vip = 6;
   m.room_full = true;
   m.props = {{1, 2}, {3, 4}};
-  nf::Member back;
-  Check(rl::UnpackMember(rl::PackMember(m), back) && back.id == m.id && back.nick == m.nick && back.room == 5 &&
-            back.host_vip == 6 && back.room_full && back.props.size() == 2 && back.props[1].value == 4,
-        "a member arrives as it left");
-  auto cut = rl::PackMember(m);
+  nf::Member got;
+  ident::Ticket ticket{}, proof{};
+  ticket.sig[5] = 9;
+  Check(rl::UnpackMember(rl::PackMember(m, &ticket), got, proof) && got.id == m.id && got.nick == m.nick &&
+            got.room == 5 && got.host_vip == 6 && got.room_full && !got.guest && got.props.size() == 2 &&
+            got.props[1].value == 4 && proof.sig[5] == 9,
+        "a member arrives as it left, with its ticket");
+  Check(rl::UnpackMember(rl::PackMember(m, nullptr), got, proof) && got.guest, "one without a ticket is a guest");
+  auto cut = rl::PackMember(m, &ticket);
   cut.pop_back();
-  Check(!rl::UnpackMember(cut, back), "a cut member is refused");
+  Check(!rl::UnpackMember(cut, got, proof), "a cut member is refused");
+  auto many = rl::PackMember(m, nullptr);
+  many[offsetof(rl::MemberHead, prop_count)] = rl::kMaxProps + 1;
+  many.resize(sizeof(rl::MemberHead) + (rl::kMaxProps + 1) * sizeof(larecomp::browser::Prop));
+  Check(!rl::UnpackMember(many, got, proof), "one with too many properties is refused");
   nf::Id id{};
   uint8_t type = 0;
   const uint8_t* data = nullptr;
