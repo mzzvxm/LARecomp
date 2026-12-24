@@ -18,9 +18,10 @@
 //    frames keep the previous result: the numbers of the samples (speed profile) are up to 1 / hz old, the
 //    samples themselves are never out of step with the ring, because a layout change always runs the job.
 // The cap changes how often the game computes the result.
-//    The cap counts the game's own time (race_line_cap.h CapClockNs): the steady clock, but under a fixed step (a take, or the dev setting
-//    mcla_fixed_step_fps alone) the updates run times the step, so a take at any rate (fixed step, lock-step with the readback) or a fixed-step
-//    run at any wall FPS gets 30 jobs per second of game time.
+//    The cap counts the game's own time (race_line_cap.h): the steps of the updates that ask for the job, from the planner's last reset
+//    (sub_8254B768, at the start of a race and of a replay). A replay runs the updates of the race again with the same steps, so its
+//    jobs run in the same updates and the racers drive the same line. Under a fixed step (a take, mcla_fixed_step_fps) the step is the
+//    fixed one, so 30 a second is 30 per second of game time at any wall FPS.
 //
 // 2. Native versions (race_line_native_mask, default 3, read at start): bit 0 the backward speed pass
 //    (sub_8216CBC0), bit 1 the forward pass (sub_8216CDD0). Bit for bit the recompiled functions' results
@@ -57,8 +58,8 @@
 #include <string>
 #include <vector>
 
-#include "../cinematic/capture_mode.h"
 #include "gpu/live_text.h"
+#include "hooks_internal.h"
 #include "larecomp_log.h"
 #include "race_line_cap.h"
 #include "race_line_native.h"
@@ -67,6 +68,7 @@
 
 REX_EXTERN(__imp__rex_sub_8216C7E0);  // queues the job: r3 = the planner; returns the job's handle in r3 (0 = none)
 REX_EXTERN(__imp__rex_sub_8254DEA0);  // runs the job in place (the game's single-thread mode): r3 = the planner
+REX_EXTERN(__imp__rex_sub_8254B768);  // resets a planner: r3 = the planner; at the start of a race and of a replay, and when a racer in the race gets a new line (sub_822B9F18, sub_822BCC90)
 REX_EXTERN(__imp__rex_sub_82171078);  // the job: r3 = tuning block (planner + 16), r4 = vehicle tuning, r5 = path (planner + 25440), r6 = scratch
 REX_EXTERN(__imp__rex_sub_8216CBC0);
 REX_EXTERN(__imp__rex_sub_8216CDD0);
@@ -79,12 +81,10 @@ using Clock = std::chrono::steady_clock;
 
 int64_t NowNs() { return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count(); }
 
-// The clock of the rate cap: the game's own time (race_line_cap.h CapClockNs). The steady clock, except under a fixed step (a take, or mcla_fixed_step_fps
-// alone), where every update is exactly the step long and the clock is the updates run times it. So "30 jobs a second" is 30 a second of GAME time in a take
-// or a fixed-step run (a take at 144 FPS that takes 9 ms of wall time a frame, one at 30 FPS that takes 60 ms, or a fixed step of 1/30 s run at 240 wall FPS
-// still gives 30 per game second), and the same as before everywhere else (the steady clock, and a cvar read for the step).
-// The stats and the recorder keep the plain steady clock (they measure wall time).
-int64_t CapNowNs() { return race_line::CapClockNs(mc::cinematic::FixedStepTicks(), mc::cinematic::UpdateCount(), NowNs()); }
+// The step of the running update (the engine timer + 0x58): before the time scale, and not divided for the physics substeps. The game
+// records the measured step of every update of a race and puts it back here in the replay (sub_822C1FA8); the field after it, + 0x5C, holds
+// the measured one also in a replay.
+constexpr uint32_t kUpdateStep = 0x827D7558;
 
 // ---------------------------------------------------------------------------------------------- stats
 
@@ -135,7 +135,7 @@ struct Planner {
     uint32_t key = 0;
     bool valid = false;
     uint32_t layout[kLayoutWords] = {};
-    race_line::RateSchedule due;  // the planner's schedule on the cap's clock
+    race_line::RateSchedule due;  // since the planner's last reset
     uint64_t queued = 0;       // this stats window's queue calls let through / skipped (race_line_stats; the report line names them per planner)
     uint64_t skipped = 0;
     uint64_t used = 0;         // g_planner_use at the planner's last queue call: the slot with the smallest one is the one a new planner takes when the table is full
@@ -188,7 +188,7 @@ bool JobDue(const uint8_t* base, uint32_t planner, int cap_hz, bool count) {
     if (!race_line::PlainBlock(planner, kPathOffset + 5376)) return true;  // not a planner we understand: never skip
     uint32_t layout[kLayoutWords];
     for (size_t i = 0; i < kLayoutWords; ++i) layout[i] = race_line::Ld32(base, planner + kLayoutOffsets[i]);
-    const int64_t now = CapNowNs();
+    const int64_t step = race_line::StepNs(ReadGuestF32(base, kUpdateStep));
     const int64_t interval = 1'000'000'000ll / cap_hz;
     std::lock_guard<std::mutex> lock(g_planner_mutex);
     Planner* free_slot = nullptr;
@@ -207,21 +207,22 @@ bool JobDue(const uint8_t* base, uint32_t planner, int cap_hz, bool count) {
         *slot = Planner{};
         slot->key = planner;
         slot->valid = true;
-        std::memcpy(slot->layout, layout, sizeof(layout));
-        slot->due.Start(now, interval);
-        slot->used = ++g_planner_use;
-        if (count) slot->queued += 1;
-        return true;
     }
     slot->used = ++g_planner_use;
     const bool same_layout = std::memcmp(slot->layout, layout, sizeof(layout)) == 0;
-    if (!slot->due.Due(same_layout, now, interval)) {  // (a clock that stepped back starts the planner's schedule again)
+    if (!slot->due.Due(same_layout, step, interval)) {
         if (count) slot->skipped += 1;
         return false;
     }
     std::memcpy(slot->layout, layout, sizeof(layout));
     if (count) slot->queued += 1;
     return true;
+}
+
+// The game reset the planner: its schedule starts again with it. A slot of a planner that is not in the table is new as it is.
+void ResetSchedule(uint32_t planner) {
+    std::lock_guard<std::mutex> lock(g_planner_mutex);
+    if (Planner* slot = FindPlanner(planner, nullptr)) slot->due = {};
 }
 
 bool Skip(const uint8_t* base, uint32_t planner) {
@@ -233,7 +234,7 @@ bool Skip(const uint8_t* base, uint32_t planner) {
     }
     static std::atomic<int> said_cap{-1};
     if (said_cap.exchange(cap, std::memory_order_relaxed) != cap) {
-        LARECOMP_APP_INFO("[RaceLine] the rate cap: {} jobs a second per racer, counted on the scene clock (game time: the steady clock, or under a fixed step the updates run x the step)", cap);
+        LARECOMP_APP_INFO("[RaceLine] the rate cap: {} jobs a second per racer, counted in game time (the updates' steps)", cap);
     }
     if (JobDue(base, planner, cap, stats)) return false;
     g_skipped_time.fetch_add(1, std::memory_order_relaxed);
@@ -611,6 +612,11 @@ extern "C" REX_FUNC(rex_sub_8254DEA0) {
     // The single-thread mode: the same call in place; r3 = the planner; nothing is returned.
     if (Skip(base, ctx.r3.u32)) return;
     __imp__rex_sub_8254DEA0(ctx, base);
+}
+
+extern "C" REX_FUNC(rex_sub_8254B768) {
+    ResetSchedule(ctx.r3.u32);
+    __imp__rex_sub_8254B768(ctx, base);
 }
 
 extern "C" REX_FUNC(rex_sub_82171078) {
