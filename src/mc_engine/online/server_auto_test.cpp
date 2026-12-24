@@ -96,6 +96,16 @@ void Wait() {
     Check(larecomp::server_alias::EuropeName() == "eu.larecomp.com", "and back");
 }
 
+void TestServers() {
+    namespace sa = larecomp::server_alias;
+    Check(!sa::UseTestServers("192.168.1.2", "127.0.0.2") && !sa::UseTestServers("127.0.0.1", "eu.larecomp.com"),
+          "only this machine stands in for the official servers");
+    Check(sa::UseTestServers("127.0.0.1", "127.0.0.2"), "two loopback addresses do");
+    for (const char* saved : {sa::kBuiltInAddress, "official.test"})
+        Check(sa::DialHost(saved) == "127.0.0.1", "the game's default setting is the first of them");
+    Check(au::HostOf(Side::kEurope) == "127.0.0.2", "and Europe is the second");
+}
+
 }  // namespace
 
 int main() {
@@ -104,6 +114,7 @@ int main() {
     Who();
     QuickMatch();
     Wait();
+    TestServers();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
