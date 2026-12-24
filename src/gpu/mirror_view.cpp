@@ -26,10 +26,12 @@
 // internal linkage.
 #if defined(LARECOMP_GPU_HAS_D3D12)
 #include "mirror_view_resolve_ps.hlsl.dxil.h"
+#include "mirror_view_sharp_ps.hlsl.dxil.h"
 #include "mirror_view_stamp_ps.hlsl.dxil.h"
 #endif
 #if defined(LARECOMP_GPU_HOST_SPIRV)
 #include "mirror_view_resolve_ps.hlsl.spirv.h"
+#include "mirror_view_sharp_ps.hlsl.spirv.h"
 #include "mirror_view_stamp_ps.hlsl.spirv.h"
 #endif
 #include "host_shaders.h"
@@ -48,6 +50,7 @@ constexpr uint64_t kCensusFrames = 1800;
 
 HostShaderBlob ResolveBlob() { return MCLA_GPU_HOST_SHADER_BLOB(mirror_view_resolve_ps); }
 HostShaderBlob StampBlob() { return MCLA_GPU_HOST_SHADER_BLOB(mirror_view_stamp_ps); }
+HostShaderBlob SharpBlob() { return MCLA_GPU_HOST_SHADER_BLOB(mirror_view_sharp_ps); }
 
 int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -55,7 +58,7 @@ int64_t NowMs() {
 
 double Mib(uint64_t bytes) { return double(bytes) / (1024.0 * 1024.0); }
 
-// The pushes of the two passes (hlsl/mirror_view_ps.hlsl): 16 bytes for the resolve, 48 for the stamp.
+// The pushes of the two passes (hlsl/mirror_view_ps.hlsl): 16 bytes for the resolve, 64 for the stamp.
 struct ResolvePush {
   uint32_t slots[4];
 };
@@ -63,8 +66,9 @@ struct StampPush {
   uint32_t slots[4];
   float rect[4];
   float crop[4];
+  float convert[4];
 };
-static_assert(sizeof(ResolvePush) == 16 && sizeof(StampPush) == 48 && sizeof(StampPush) <= HostPasses::kPushConstantBytes, "the shader's push blocks");
+static_assert(sizeof(ResolvePush) == 16 && sizeof(StampPush) == 64 && sizeof(StampPush) <= HostPasses::kPushConstantBytes, "the shader's push blocks");
 
 }  // namespace
 
@@ -127,6 +131,8 @@ void MirrorView::Shutdown() {
   failed_.clear();
   resolve_shader_.reset();
   stamp_shader_.reset();
+  sharp_shader_.reset();
+  upscaled_stamp_ = HostImage{};
   whole_ = false;
   life_ = mirror_view::Lifetime{};
   device_ = nullptr;
@@ -150,7 +156,7 @@ mirror_view::Class MirrorView::SizeClass() const {
 }
 
 bool MirrorView::MakeShaders() {
-  if (resolve_shader_ && stamp_shader_) {
+  if (resolve_shader_ && stamp_shader_ && sharp_shader_) {
     return true;
   }
   if (shaders_failed_ || !passes_) {
@@ -160,9 +166,12 @@ bool MirrorView::MakeShaders() {
   const HostShaderBlob stamp = StampBlob();
   resolve_shader_ = passes_->CreateShader(resolve.data, resolve.size, resolve.name);
   stamp_shader_ = passes_->CreateShader(stamp.data, stamp.size, stamp.name);
-  if (!resolve_shader_ || !stamp_shader_) {
+  const HostShaderBlob sharp = SharpBlob();
+  sharp_shader_ = passes_->CreateShader(sharp.data, sharp.size, sharp.name);
+  if (!resolve_shader_ || !stamp_shader_ || !sharp_shader_) {
     resolve_shader_.reset();
     stamp_shader_.reset();
+    sharp_shader_.reset();
     shaders_failed_ = true;
     if (!shaders_failure_logged_) {
       shaders_failure_logged_ = true;
@@ -226,10 +235,10 @@ void MirrorView::Census(bool force) {
     return;  // nothing since the last line (the switch off, or no mirror)
   }
   census_phases_ = stats_.phases;
-  REXLOG_INFO("{} frame {}: {} phases redirected ({} begun, {} ended whole, {} unbalanced), {} draws into the view, {} left out, {} clears redirected ({} phases had none), {} stamps ({} failed); "
+  REXLOG_INFO("{} frame {}: {} phases redirected ({} begun, {} ended whole, {} unbalanced), {} draws into the view, {} left out, {} clears redirected ({} phases had none), {} stamps ({} failed, {} blur cuts, {} drawn again over the upscaler); "
               "{}x{} at {} samples, {:.1f} MiB held",
               kPrefix, frame_, stats_.phases, phase_.phases, phase_.completed, phase_.unbalanced, stats_.draws, stats_.dropped, stats_.clears, stats_.phases_without_clear, stats_.stamps,
-              stats_.stamp_failed, colour_.width, colour_.height, samples_, Mib(HeldBytes()));
+              stats_.stamp_failed, stats_.blur_cuts, stats_.upscaled_stamps, colour_.width, colour_.height, samples_, Mib(HeldBytes()));
 }
 
 // ---------------------------------------------------------------------------
@@ -468,7 +477,8 @@ bool MirrorView::RecordStamp(plume::RenderCommandList* list, EdramTargets::Targe
     const mirror_view::Crop crop = mirror_view::HudCrop(picture_plan_, double(mirror_view::CurrentCamera().retail_hfov_deg), stamp_aspect);
     const StampPush push = {{slot, 0, 0, 0},
                             {float(host.left), float(host.top), float(host.right - host.left), float(host.bottom - host.top)},
-                            {float(crop.u0), float(crop.v0), float(crop.u1), float(crop.v1)}};
+                            {float(crop.u0), float(crop.v0), float(crop.u1), float(crop.v1)},
+                            {1.0f, 0.0f, 65504.0f, 0.0f}};
     const plume::RenderViewport viewport{float(host.left), float(host.top), float(host.right - host.left), float(host.bottom - host.top)};
     list->setViewports(&viewport, 1);
     list->setScissors(&scissor, 1);
@@ -478,12 +488,96 @@ bool MirrorView::RecordStamp(plume::RenderCommandList* list, EdramTargets::Targe
     list->drawInstanced(3, 1, 0, 0);
     ++stats_.stamps;
     capture_stamp_ = true;
+    stamped_crop_ = crop;
   } else {
     if (use_picture) ++stats_.stamp_failed;
     list->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 1.0f), &scissor, 1);
   }
   list->setFramebuffer(nullptr);
   pass_timing_->Mark(list, "after mirror stamp");
+  stamped_frame_ = frame_;
+  stamped_rect_ = mirror_draws::Current();
+  stamped_picture_ = pipeline != nullptr;
+  stamped_slot_ = slot;
+  copy_product_ = nullptr;
+  return true;
+}
+
+bool MirrorView::RecordBlurCut(plume::RenderCommandList* list, EdramTargets::Target& layer, const plume::RenderViewport& viewport) {
+  if (!list || !Stamped() || !layer.texture || !MakeShaders()) {
+    return false;
+  }
+  const mirror_view::IRect cut = mirror_view::BlurCutRect(stamped_rect_, viewport.x, viewport.y, viewport.width, viewport.height);
+  const int32_t width = int32_t(layer.scale.Edge(layer.width));
+  const int32_t height = int32_t(layer.scale.Edge(layer.height));
+  const plume::RenderRect scissor(std::clamp(cut.left, 0, width), std::clamp(cut.top, 0, height), std::clamp(cut.right, 0, width), std::clamp(cut.bottom, 0, height));
+  if (cut.empty() || scissor.right <= scissor.left || scissor.bottom <= scissor.top) {
+    return false;
+  }
+  bool pending = false;
+  plume::RenderPipeline* pipeline = SharpPipeline(layer.format, layer.host_samples, &pending);
+  if (!pipeline) {
+    return false;
+  }
+  edram_->Transition(list, layer, plume::RenderTextureLayout::COLOR_WRITE);
+  EdramTargets::Target* only[1] = {&layer};
+  plume::RenderFramebuffer* framebuffer = edram_->Framebuffer(only, 1, nullptr);
+  if (!framebuffer) {
+    return false;
+  }
+  list->setFramebuffer(framebuffer);
+  const plume::RenderViewport whole{0.0f, 0.0f, float(width), float(height)};
+  list->setViewports(&whole, 1);
+  list->setScissors(&scissor, 1);
+  passes_->Bind(list);
+  list->setPipeline(pipeline);
+  list->drawInstanced(3, 1, 0, 0);
+  list->setFramebuffer(nullptr);
+  ++stats_.blur_cuts;
+  return true;
+}
+
+bool MirrorView::RecordUpscaledStamp(plume::RenderCommandList* list, const void* product, HostImage& output, uint32_t twentieths) {
+  if (!list || !Stamped() || product == nullptr || product != copy_product_ || !output.texture) {
+    return false;
+  }
+  const mirror_view::IRect host = mirror_view::HostRectOf(stamped_rect_, twentieths);
+  if (host.empty() || host.left < 0 || host.top < 0 || host.right > int32_t(output.width) || host.bottom > int32_t(output.height)) {
+    return false;
+  }
+  const uint32_t width = uint32_t(host.right - host.left);
+  const uint32_t height = uint32_t(host.bottom - host.top);
+  if (!passes_->EnsureImage(upscaled_stamp_, width, height, output.format, "mirror view upscaled stamp")) {
+    return false;
+  }
+  if (stamped_picture_) {
+    bool pending = false;
+    plume::RenderPipeline* pipeline = StampPipeline(output.format, 1, &pending);
+    if (!pipeline) {
+      return false;
+    }
+    const StampPush push = {{stamped_slot_, 0, 0, 0},
+                            {0.0f, 0.0f, float(width), float(height)},
+                            {float(stamped_crop_.u0), float(stamped_crop_.v0), float(stamped_crop_.u1), float(stamped_crop_.v1)},
+                            {copy_.gain, copy_.swap_rb ? 1.0f : 0.0f, copy_.ceiling, 0.0f}};
+    passes_->DrawInto(list, upscaled_stamp_, pipeline, &push, sizeof(push));
+  } else {
+    list->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderTextureBarrier(upscaled_stamp_.texture.get(), plume::RenderTextureLayout::COLOR_WRITE));
+    upscaled_stamp_.layout = plume::RenderTextureLayout::COLOR_WRITE;
+    list->setFramebuffer(upscaled_stamp_.framebuffer.get());
+    list->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 1.0f));
+  }
+  using Layout = plume::RenderTextureLayout;
+  namespace Stage = plume::RenderBarrierStage;
+  list->setFramebuffer(nullptr);
+  list->barriers(Stage::COPY, plume::RenderTextureBarrier(upscaled_stamp_.texture.get(), Layout::COPY_SOURCE));
+  list->barriers(Stage::COPY, plume::RenderTextureBarrier(output.texture.get(), Layout::COPY_DEST));
+  list->copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(output.texture.get()), plume::RenderTextureCopyLocation::Subresource(upscaled_stamp_.texture.get()), uint32_t(host.left),
+                          uint32_t(host.top));
+  list->barriers(Stage::GRAPHICS_AND_COMPUTE, plume::RenderTextureBarrier(output.texture.get(), Layout::SHADER_READ));
+  upscaled_stamp_.layout = Layout::COPY_SOURCE;
+  output.layout = Layout::SHADER_READ;
+  ++stats_.upscaled_stamps;
   return true;
 }
 
@@ -519,10 +613,14 @@ uint32_t MirrorView::StampVariant(plume::RenderFormat format, uint32_t host_samp
   const uint32_t index = host_samples == 1 ? 0u : host_samples == 2 ? 1u : host_samples == 4 ? 2u : 3u;
   return (uint32_t(format) << 8) | 0x80u | index;
 }
+uint32_t MirrorView::SharpVariant(plume::RenderFormat format, uint32_t host_samples) { return StampVariant(format, host_samples) ^ 0xC0u; }
 
 namespace {
 uint64_t PrecacheKey(uint32_t variant) { return HostPrecache::Key(HostPrecache::kMirrorView, variant); }
 std::string VariantName(uint32_t variant) {
+  if ((variant & 0x40u) != 0) {
+    return std::format("mirror view blur cut (format {}, {} samples)", variant >> 8, 1u << (variant & 3u));
+  }
   if ((variant & 0x80u) == 0) {
     return std::format("mirror view resolve (format {})", variant >> 8);
   }
@@ -531,11 +629,16 @@ std::string VariantName(uint32_t variant) {
 }  // namespace
 
 std::unique_ptr<plume::RenderPipeline> MirrorView::MakeVariant(uint32_t variant) {
-  if (!passes_ || !resolve_shader_ || !stamp_shader_) {
+  if (!passes_ || !resolve_shader_ || !stamp_shader_ || !sharp_shader_) {
     return nullptr;
   }
   const plume::RenderFormat format = plume::RenderFormat(variant >> 8);
   const std::string name = VariantName(variant);
+  if ((variant & 0x40u) != 0) {
+    plume::RenderBlendDesc alpha = plume::RenderBlendDesc::Copy();
+    alpha.renderTargetWriteMask = uint8_t(plume::RenderColorWriteEnable::ALPHA);
+    return passes_->CreatePipeline(passes_->layout(), *sharp_shader_, format, alpha, 1u << (variant & 3u), name.c_str());
+  }
   if ((variant & 0x80u) == 0) {
     return passes_->CreatePipeline(*resolve_shader_, format, name.c_str());
   }
@@ -610,6 +713,8 @@ plume::RenderPipeline* MirrorView::Pipeline(uint32_t variant, bool* pending) {
 plume::RenderPipeline* MirrorView::ResolvePipeline(plume::RenderFormat format, bool* pending) { return Pipeline(ResolveVariant(format), pending); }
 
 plume::RenderPipeline* MirrorView::StampPipeline(plume::RenderFormat format, uint32_t host_samples, bool* pending) { return Pipeline(StampVariant(format, host_samples), pending); }
+
+plume::RenderPipeline* MirrorView::SharpPipeline(plume::RenderFormat format, uint32_t host_samples, bool* pending) { return Pipeline(SharpVariant(format, host_samples), pending); }
 
 bool MirrorView::PictureField(float* hfov_deg, float* vfov_deg) const {
   if (!hfov_deg || !vfov_deg || !whole_ || !picture_field_.known()) {
@@ -699,6 +804,7 @@ void MirrorView::ReleaseImages() {
   // The framebuffer first, then the textures it names (HostPasses::ReleaseImage retires the colour's own).
   passes_->ReleaseImage(colour_);
   passes_->ReleaseImage(resolved_);
+  passes_->ReleaseImage(upscaled_stamp_);
   depth_layout_ = plume::RenderTextureLayout::UNKNOWN;
   samples_ = 1;
   whole_ = false;
@@ -719,6 +825,9 @@ uint64_t MirrorView::HeldBytes() const {
   }
   if (resolved_.texture) {
     bytes += TextureBytes(resolved_.width, resolved_.height, 1, resolved_.format, resolved_.samples);
+  }
+  if (upscaled_stamp_.texture) {
+    bytes += TextureBytes(upscaled_stamp_.width, upscaled_stamp_.height, 1, upscaled_stamp_.format, 1);
   }
   return bytes;
 }
