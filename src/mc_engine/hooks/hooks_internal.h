@@ -124,6 +124,10 @@ std::string PhotoExportShownDirUtf8(const std::string& folder_utf8);
 // vinyl.cpp: the export's name window and message box.
 void VinylExportTick(uint8_t* base);
 
+// rear_view.cpp: the game's HUD form. 1 shown, 0 hidden, -1 while there is none.
+int GuestHudShown(const uint8_t* base);
+void HideGuestHud(uint8_t* base);  // race_camera_test
+
 // ui_smooth.cpp (ui_interpolate): what ui.cpp's movie pacing tells the interpolation.
 // A paced movie came up for a step in this update, stepped or held back.
 void UiSmoothTouch(uint32_t context, int64_t now_ns);

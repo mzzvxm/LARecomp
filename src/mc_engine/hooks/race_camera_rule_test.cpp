@@ -5,6 +5,9 @@
 
 using mc::race_camera::Action;
 using mc::race_camera::Frame;
+using mc::race_camera::Hud;
+using mc::race_camera::Notes;
+using mc::race_camera::RaceNotes;
 using mc::race_camera::Watch;
 
 namespace {
@@ -56,6 +59,29 @@ Seen Run(Watch& watch, Frame f, float seconds, bool playing = false) {
 Seen Run(const Frame& f, float seconds, bool playing = false) {
     Watch watch;
     return Run(watch, f, seconds, playing);
+}
+
+// A race past the three second mark under the game's own camera.
+Frame Driving(Hud hud) {
+    Frame f = Stuck();
+    f.scene_camera = false;
+    f.hud = hud;
+    return f;
+}
+
+struct Noted {
+    int starts = 0;
+    int hud_offs = 0;
+};
+
+Noted Note(RaceNotes& notes, const Frame& f, float seconds) {
+    Noted noted;
+    for (float t = 0.0f; t < seconds; t += f.dt) {
+        const Notes n = notes.Look(f);
+        noted.starts += n.start;
+        noted.hud_offs += n.hud_off;
+    }
+    return noted;
 }
 
 void ExpectNothing(const Frame& f, const char* what) {
@@ -139,6 +165,32 @@ int main() {
         game.scene_camera = false;
         Run(watch, game, 0.1f);
         Check(Run(watch, stuck, 2.0f).give_backs == 1, "a second occurrence is handled again");
+    }
+    {
+        RaceNotes notes;
+        const Noted noted = Note(notes, Driving(Hud::kOn), 10.0f);
+        Check(noted.starts == 1 && noted.hud_offs == 0, "a normal race: one start line and nothing else");
+        Frame restart = Driving(Hud::kOn);
+        restart.race_ms = -3000;
+        Check(Note(notes, restart, 1.0f).starts == 0, "nothing before GO");
+        Check(Note(notes, Driving(Hud::kOn), 1.0f).starts == 1, "the next start gets its own line");
+    }
+    {
+        RaceNotes notes;
+        Check(Note(notes, Driving(Hud::kOff), 2.9f).hud_offs == 0, "a HUD off for under three seconds");
+        Check(Note(notes, Driving(Hud::kOff), 10.0f).hud_offs == 1, "a HUD that stays off is noted once");
+    }
+    {
+        RaceNotes notes;
+        Note(notes, Driving(Hud::kOff), 2.0f);
+        Frame paused = Driving(Hud::kOff);
+        paused.paused = true;
+        Check(Note(notes, paused, 10.0f).hud_offs == 0, "paused");
+        Check(Note(notes, Driving(Hud::kOff), 2.0f).hud_offs == 0, "a pause starts the wait again");
+        Frame scene = Driving(Hud::kOff);
+        scene.scene_camera = true;
+        Check(Note(notes, scene, 10.0f).hud_offs == 0, "a cutscene hides the HUD itself");
+        Check(Note(notes, Driving(Hud::kUnknown), 10.0f).hud_offs == 0, "no HUD form to read");
     }
     std::printf(failures ? "%d failures\n" : "race_camera_rule: all checks passed\n", failures);
     return failures ? 1 : 0;

@@ -184,6 +184,18 @@ static bool FindRearView(const uint8_t* base, uint32_t& form, uint32_t& widget) 
     return ReadGuestU32(base, widget) == kRearViewVtable;
 }
 
+int GuestHudShown(const uint8_t* base) {
+    uint32_t form = 0, widget = 0;
+    if (!FindRearView(base, form, widget)) return -1;
+    return (ReadGuestU32(base, form + kWidgetFlags) & kWidgetVisible) != 0 ? 1 : 0;
+}
+
+void HideGuestHud(uint8_t* base) {
+    uint32_t form = 0, widget = 0;
+    if (!FindRearView(base, form, widget)) return;
+    WriteGuestU32(base, form + kWidgetFlags, ReadGuestU32(base, form + kWidgetFlags) & ~kWidgetVisible);
+}
+
 // What the mirror draws. The renderer keeps 13 render-list clients at renderer+128
 // (sub_822E5138 registers one per slot); each is an mcRenderClass<Class, slot, mask>
 // whose [client+4] is the mask of phases it takes part in, and the phase loop

@@ -12,6 +12,9 @@ inline constexpr float kWrongSeconds = 1.0f;
 // How long a scene camera's clock has to stand still to count as stopped.
 inline constexpr float kStillSeconds = 1.0f;
 
+// Whether the game's HUD form is shown.
+enum class Hud { kUnknown, kOff, kOn };
+
 struct Frame {
     float dt = 0.0f;          // seconds since the last look
     bool race_running = false;
@@ -26,11 +29,43 @@ struct Frame {
     bool intro_scene = false;      // that camera was installed by a race start scene
     float clip_time = 0.0f;        // the scene camera's clock and the clip's length
     float clip_length = 0.0f;
+    Hud hud = Hud::kUnknown;
 };
 
 struct Action {
     bool report = false;     // log what is holding the camera, once
     bool give_back = false;  // end the intro's camera and ask for the game's, once
+};
+
+// The plain lines in the log about a race, whatever the camera does: one at the three second
+// mark of every start, and one if the HUD then stays off for three seconds while the game's
+// driving camera has the picture. Nothing is changed by these.
+inline constexpr float kHudOffSeconds = 3.0f;
+
+struct Notes {
+    bool start = false;
+    bool hud_off = false;
+};
+
+class RaceNotes {
+public:
+    Notes Look(const Frame& f) {
+        if (!f.race_running || f.race_ms < kRaceMs) {
+            *this = RaceNotes{};
+            return {};
+        }
+        Notes notes;
+        if (!started_) started_ = notes.start = true;
+        const bool driving = !f.menu_camera && !f.scene_camera && !f.own_camera && !f.paused && !f.photo && !f.replay;
+        off_ = driving && f.hud == Hud::kOff ? off_ + f.dt : 0.0f;
+        if (!said_off_ && off_ >= kHudOffSeconds) said_off_ = notes.hud_off = true;
+        return notes;
+    }
+
+private:
+    float off_ = 0.0f;
+    bool started_ = false;
+    bool said_off_ = false;
 };
 
 class Watch {

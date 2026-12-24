@@ -3,7 +3,10 @@
 // Players have seen the picture stay high over the start, with no HUD, while the cars race
 // and the controls work. The cause is not known. This watch says in the log what is holding
 // the camera, and for the one case it can end safely (the race start scene's own camera,
-// stopped) it does what the camera clip does when it ends.
+// stopped) it does what the camera clip does when it ends. Every race start also leaves one
+// line with what holds the picture and whether the HUD is shown, and so does a HUD that stays
+// off while the driving camera has the picture. The HUD is only reported: the port does not
+// know who turned it off, and a player may have.
 //
 // RE map (default.xex):
 //
@@ -53,10 +56,12 @@ constexpr uint32_t kMenuCameraMode = 6;
 // race_camera_test
 constexpr int kTestHoldIntro = 1;
 constexpr int kTestMenuCamera = 2;
+constexpr int kTestHideHud = 3;
 
 bool g_intro_camera = false;  // the running scene camera came from a race start scene
 bool g_holding = false;       // the test is keeping that camera
 mc::race_camera::Watch g_watch;
+mc::race_camera::RaceNotes g_notes;
 
 bool GuestPointer(uint32_t p) { return p >= 0x10000u && p < 0xE0000000u; }
 
@@ -109,6 +114,27 @@ void Report(const uint8_t* base, const mc::race_camera::Frame& f, uint32_t mode)
             exit ? base[exit + 68] : 0);
 }
 
+uint32_t WarperOf(const uint8_t* base) {
+    const uint32_t ui = Pointer(base, kUiManagerPtr);
+    return ui ? ui + 0x51240u : 0;
+}
+
+void Note(const uint8_t* base, const mc::race_camera::Frame& f, uint32_t mode, const mc::race_camera::Notes& notes) {
+    if (!notes.start && !notes.hud_off) return;
+    const uint32_t warper = WarperOf(base);
+    const char* holder = f.own_camera ? "one of the port's cameras"
+                         : f.scene_camera ? "the cutscene director"
+                         : f.menu_camera  ? "a menu camera"
+                                          : "the game";
+    const char* hud = f.hud == mc::race_camera::Hud::kOn    ? "on"
+                      : f.hud == mc::race_camera::Hud::kOff ? "off"
+                                                            : "unknown";
+    MC_INFO("[race-camera] {}: camera mode {}, held by {}; warper state {} transition {:08X}; HUD {}{}{}",
+            notes.hud_off ? "the HUD has been off for 3 s under the driving camera" : "3 s into the race", mode,
+            holder, warper ? ReadGuestU32(base, warper + 288) : 0, warper ? ReadGuestU32(base, warper + 296) : 0,
+            hud, f.paused ? "; paused" : "", f.replay ? "; replay" : "");
+}
+
 void Look(PPCContext& ctx, uint8_t* base) {
     mc::race_camera::Frame f;
     f.dt = ReadGuestF32(base, kGuestFrameDelta);
@@ -117,8 +143,14 @@ void Look(PPCContext& ctx, uint8_t* base) {
     f.race_ms = race ? static_cast<int32_t>(ReadGuestU32(base, race + 3748)) : 0;
     if (!f.race_running || f.race_ms < mc::race_camera::kRaceMs) {
         g_watch.Look(f);
+        g_notes.Look(f);
         return;
     }
+    if (larecomp::settings::race_camera_test.Get() == kTestHideHud) HideGuestHud(base);
+    const int shown = GuestHudShown(base);
+    f.hud = shown < 0 ? mc::race_camera::Hud::kUnknown
+            : shown   ? mc::race_camera::Hud::kOn
+                      : mc::race_camera::Hud::kOff;
     const GuestMenuView view = ReadGuestMenuView(base);
     f.paused = view.paused;
     f.photo = view.photo;
@@ -145,6 +177,7 @@ void Look(PPCContext& ctx, uint8_t* base) {
     }
     f.intro_scene = g_intro_camera;
 
+    Note(base, f, mode, g_notes.Look(f));
     const mc::race_camera::Action action = g_watch.Look(f);
     if (action.report) Report(base, f, mode);
     if (!action.give_back || !larecomp::settings::race_camera_return.Get()) return;
