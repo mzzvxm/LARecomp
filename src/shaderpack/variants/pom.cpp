@@ -154,10 +154,13 @@ float3 PomReconstructCamToPos(float4 iPos)
 }
 
 // Evaluates height [0..1] for single-layer materials (roads, sidewalks, river road, ground grime/decals).
+// Uses perceptual luminance sqrt(lum) on PWL-linearized diffuse taps so dark asphalt retains full [0..1] contrast
+// on MCLA's low-res DXT textures and Hybrid mode 5 isolates black tarmac repairs cleanly.
 // mode: 0=DiffLum, 1=InvDiffLum, 2=HighPass, 3=InvHighPass, 4=Spec/HeightMap, 5=Hybrid Raised Tarmac.
 float PomEvalHeight(float4 diffTap, float4 auxTap, bool isRoad2Ch, bool hasAux, float lumLow, int mode)
 {
-    float lum = isRoad2Ch ? diffTap.x : PomLum(diffTap.rgb);
+    float linLum = isRoad2Ch ? diffTap.x : PomLum(diffTap.rgb);
+    float lum = sqrt(max(linLum, 0.0f));
     float h = 0.5f;
     if (mode == 0) h = lum;
     else if (mode == 1) h = 1.0f - lum;
@@ -171,7 +174,7 @@ float PomEvalHeight(float4 diffTap, float4 auxTap, bool isRoad2Ch, bool hasAux, 
     {
         // Mode 5: Hybrid Asphalt + Raised Black Tarmac Repairs.
         float baseH = 0.45f + (lum - lumLow) * g_PomParams3.z * 0.75f;
-        float tarMask = smoothstep(0.32f, 0.12f, lum);
+        float tarMask = smoothstep(0.28f, 0.14f, lum);
         h = baseH + tarMask * g_PomParams2.x;
     }
     h = saturate(h);
@@ -261,7 +264,7 @@ PomResult PomMarchSingle(
     if (mode == 2 || mode == 3 || mode == 5)
     {
         float4 lowTap = tfetch2DLod(diffTex, diffSamp, uv, float2(0.0f, 0.0f), g_PomParams3.w);
-        lumLow = isRoad2Ch ? lowTap.x : PomLum(lowTap.rgb);
+        lumLow = sqrt(max(isRoad2Ch ? lowTap.x : PomLum(lowTap.rgb), 0.0f));
     }
 
     // World-space ray displacement in metres, projected onto metric gradU/gradV.
@@ -280,11 +283,13 @@ PomResult PomMarchSingle(
     float4 aTap = (hasAux && mode == 4) ? tfetch2DLod(auxTex, auxSamp, currUV, float2(0.0f, 0.0f), mip) : float4(0.0f, 0.0f, 0.0f, 0.0f);
     float currH = PomEvalHeight(dTap, aTap, isRoad2Ch, hasAux, lumLow, mode);
 
+    int hitStep = 0;
     [loop]
     for (int i = 0; i < 32; ++i)
     {
         if (float(i) >= numSteps || currH >= currRayH)
             break;
+        hitStep = i + 1;
         currRayH -= stepSize;
         currUV += stepUV;
         dTap = tfetch2DLod(diffTex, diffSamp, currUV, float2(0.0f, 0.0f), mip);
@@ -292,11 +297,11 @@ PomResult PomMarchSingle(
         currH = PomEvalHeight(dTap, aTap, isRoad2Ch, hasAux, lumLow, mode);
     }
 
-    // 4-step binary search refinement.
-    float2 pt0 = currUV - stepUV;
+    // 4-step binary search refinement (guarded against stepping above top plane on step 0).
+    float2 pt0 = (hitStep > 0) ? (currUV - stepUV) : currUV;
     float2 pt1 = currUV;
-    float h0 = currRayH + stepSize;
-    float h1 = currRayH;
+    float h0 = min(currRayH + stepSize, 1.0f);
+    float h1 = max(currRayH, 0.0f);
     [unroll]
     for (int j = 0; j < 4; ++j)
     {
@@ -313,24 +318,28 @@ PomResult PomMarchSingle(
     }
 
     r.uv = pt1;
-    r.height = h1;
+    r.height = saturate(h1);
     r.hit = true;
 
-    // World-space locked metric height gradient (camera-rotation invariant, dither-free).
+    // World-space locked centered metric height gradient (camera-rotation invariant, smooth on low-res DXT).
     {
         float uvArea = abs(r.dx.x * r.dy.y - r.dx.y * r.dy.x);
-        float eps = clamp(sqrt(max(uvArea, 1e-10f)) * 1.5f, 0.0008f, 0.012f);
-        float4 dC = tfetch2DLod(diffTex, diffSamp, r.uv, float2(0.0f, 0.0f), mip);
-        float4 aC = (hasAux && mode == 4) ? tfetch2DLod(auxTex, auxSamp, r.uv, float2(0.0f, 0.0f), mip) : float4(0.0f, 0.0f, 0.0f, 0.0f);
-        float hC = PomEvalHeight(dC, aC, isRoad2Ch, hasAux, lumLow, mode);
-        float4 dU = tfetch2DLod(diffTex, diffSamp, r.uv + float2(eps, 0.0f), float2(0.0f, 0.0f), mip);
-        float4 aU = (hasAux && mode == 4) ? tfetch2DLod(auxTex, auxSamp, r.uv + float2(eps, 0.0f), float2(0.0f, 0.0f), mip) : float4(0.0f, 0.0f, 0.0f, 0.0f);
-        float hU = PomEvalHeight(dU, aU, isRoad2Ch, hasAux, lumLow, mode);
-        float4 dV = tfetch2DLod(diffTex, diffSamp, r.uv + float2(0.0f, eps), float2(0.0f, 0.0f), mip);
-        float4 aV = (hasAux && mode == 4) ? tfetch2DLod(auxTex, auxSamp, r.uv + float2(0.0f, eps), float2(0.0f, 0.0f), mip) : float4(0.0f, 0.0f, 0.0f, 0.0f);
-        float hV = PomEvalHeight(dV, aV, isRoad2Ch, hasAux, lumLow, mode);
-        float dhDu = (hU - hC) / eps;
-        float dhDv = (hV - hC) / eps;
+        float eps = clamp(sqrt(max(uvArea, 1e-10f)) * 1.5f, 0.0025f, 0.015f);
+        float gMip = mip + 0.5f;
+        float4 dUp = tfetch2DLod(diffTex, diffSamp, r.uv + float2(eps, 0.0f), float2(0.0f, 0.0f), gMip);
+        float4 aUp = (hasAux && mode == 4) ? tfetch2DLod(auxTex, auxSamp, r.uv + float2(eps, 0.0f), float2(0.0f, 0.0f), gMip) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+        float hUp = PomEvalHeight(dUp, aUp, isRoad2Ch, hasAux, lumLow, mode);
+        float4 dUm = tfetch2DLod(diffTex, diffSamp, r.uv - float2(eps, 0.0f), float2(0.0f, 0.0f), gMip);
+        float4 aUm = (hasAux && mode == 4) ? tfetch2DLod(auxTex, auxSamp, r.uv - float2(eps, 0.0f), float2(0.0f, 0.0f), gMip) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+        float hUm = PomEvalHeight(dUm, aUm, isRoad2Ch, hasAux, lumLow, mode);
+        float4 dVp = tfetch2DLod(diffTex, diffSamp, r.uv + float2(0.0f, eps), float2(0.0f, 0.0f), gMip);
+        float4 aVp = (hasAux && mode == 4) ? tfetch2DLod(auxTex, auxSamp, r.uv + float2(0.0f, eps), float2(0.0f, 0.0f), gMip) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+        float hVp = PomEvalHeight(dVp, aVp, isRoad2Ch, hasAux, lumLow, mode);
+        float4 dVm = tfetch2DLod(diffTex, diffSamp, r.uv - float2(0.0f, eps), float2(0.0f, 0.0f), gMip);
+        float4 aVm = (hasAux && mode == 4) ? tfetch2DLod(auxTex, auxSamp, r.uv - float2(0.0f, eps), float2(0.0f, 0.0f), gMip) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+        float hVm = PomEvalHeight(dVm, aVm, isRoad2Ch, hasAux, lumLow, mode);
+        float dhDu = (hUp - hUm) / (2.0f * eps);
+        float dhDv = (hVp - hVm) / (2.0f * eps);
         float3 gW = (dhDu * gradU + dhDv * gradV) * effDepth;
         float gLen = length(gW);
         if (gLen > 2.0f) gW *= (2.0f / gLen);
@@ -357,8 +366,12 @@ PomResult PomMarchSingle(
                 float invN = 1.0f / 6.0f;
                 float sStepH = remH * invN;
                 float3 L_tan = L - N * LdotN;
-                float3 deltaPs = L_tan * (effDepth * remH / max(LdotN, 0.12f));
+                float3 deltaPs = L_tan * (effDepth * 1.4f * remH / max(LdotN, 0.14f));
                 float2 sStepUV = float2(dot(deltaPs, gradU), dot(deltaPs, gradV)) * invN;
+                // Ensure shadow steps cross at least ~0.6 texel on MCLA's low-res 256/512 textures.
+                float sLen = length(sStepUV);
+                float minStep = 0.0022f * r.fade;
+                if (sLen > 1e-6f && sLen < minStep) sStepUV *= (minStep / sLen);
                 float startBias = 0.25f + dither * 0.75f;
                 float rayH = r.height + sStepH * startBias;
                 float2 sUV = r.uv + sStepUV * startBias;
@@ -370,7 +383,7 @@ PomResult PomMarchSingle(
                     aTap = (hasAux && mode == 4) ? tfetch2DLod(auxTex, auxSamp, sUV, float2(0.0f, 0.0f), mip) : float4(0.0f, 0.0f, 0.0f, 0.0f);
                     float hS = PomEvalHeight(dTap, aTap, isRoad2Ch, hasAux, lumLow, mode);
                     float pen = max(hS - rayH, 0.0f) * (1.0f - (float(s) + 0.5f) * invN);
-                    sh = min(sh, saturate(1.0f - pen * 10.0f));
+                    sh = min(sh, saturate(1.0f - pen * 8.0f));
                     rayH += sStepH;
                     sUV += sStepUV;
                 }
@@ -387,10 +400,11 @@ float PomSampleTerrainHeight(
     uint diffA, uint sampA, uint diffB, uint sampB, uint diffC, uint sampC,
     float2 uv, float mip, float3 splatW, float lumLow, int mode)
 {
-    float lum = 0.0f;
-    if (splatW.x > 0.01f) lum += PomLum(tfetch2DLod(diffA, sampA, uv, float2(0.0f, 0.0f), mip).rgb) * splatW.x;
-    if (splatW.y > 0.01f) lum += PomLum(tfetch2DLod(diffB, sampB, uv, float2(0.0f, 0.0f), mip).rgb) * splatW.y;
-    if (splatW.z > 0.01f) lum += PomLum(tfetch2DLod(diffC, sampC, uv, float2(0.0f, 0.0f), mip).rgb) * splatW.z;
+    float linLum = 0.0f;
+    if (splatW.x > 0.01f) linLum += PomLum(tfetch2DLod(diffA, sampA, uv, float2(0.0f, 0.0f), mip).rgb) * splatW.x;
+    if (splatW.y > 0.01f) linLum += PomLum(tfetch2DLod(diffB, sampB, uv, float2(0.0f, 0.0f), mip).rgb) * splatW.y;
+    if (splatW.z > 0.01f) linLum += PomLum(tfetch2DLod(diffC, sampC, uv, float2(0.0f, 0.0f), mip).rgb) * splatW.z;
+    float lum = sqrt(max(linLum, 0.0f));
     float h = 0.5f;
     if (mode == 0) h = lum;
     else if (mode == 1) h = 1.0f - lum;
@@ -399,7 +413,7 @@ float PomSampleTerrainHeight(
     else
     {
         float baseH = 0.45f + (lum - lumLow) * g_PomParams3.z * 0.75f;
-        float darkMask = smoothstep(0.32f, 0.12f, lum);
+        float darkMask = smoothstep(0.28f, 0.14f, lum);
         h = baseH + darkMask * g_PomParams2.x;
     }
     h = saturate(h);
@@ -481,10 +495,11 @@ PomResult PomMarchTerrain(
     float lumLow = 0.5f;
     if (mode == 2 || mode == 3 || mode == 5)
     {
-        lumLow = 0.0f;
-        if (splatW.x > 0.01f) lumLow += PomLum(tfetch2DLod(diffA, sampA, uv, float2(0.0f, 0.0f), g_PomParams3.w).rgb) * splatW.x;
-        if (splatW.y > 0.01f) lumLow += PomLum(tfetch2DLod(diffB, sampB, uv, float2(0.0f, 0.0f), g_PomParams3.w).rgb) * splatW.y;
-        if (splatW.z > 0.01f) lumLow += PomLum(tfetch2DLod(diffC, sampC, uv, float2(0.0f, 0.0f), g_PomParams3.w).rgb) * splatW.z;
+        float linLow = 0.0f;
+        if (splatW.x > 0.01f) linLow += PomLum(tfetch2DLod(diffA, sampA, uv, float2(0.0f, 0.0f), g_PomParams3.w).rgb) * splatW.x;
+        if (splatW.y > 0.01f) linLow += PomLum(tfetch2DLod(diffB, sampB, uv, float2(0.0f, 0.0f), g_PomParams3.w).rgb) * splatW.y;
+        if (splatW.z > 0.01f) linLow += PomLum(tfetch2DLod(diffC, sampC, uv, float2(0.0f, 0.0f), g_PomParams3.w).rgb) * splatW.z;
+        lumLow = sqrt(max(linLow, 0.0f));
     }
 
     float3 deltaP = -V_tan * (effDepth / max(VdotN, grazing));
@@ -498,20 +513,22 @@ PomResult PomMarchTerrain(
     float currRayH = 1.0f - stepSize * dither;
     float currH = PomSampleTerrainHeight(diffA, sampA, diffB, sampB, diffC, sampC, currUV, mip, splatW, lumLow, mode);
 
+    int hitStep = 0;
     [loop]
     for (int i = 0; i < 32; ++i)
     {
         if (float(i) >= numSteps || currH >= currRayH)
             break;
+        hitStep = i + 1;
         currRayH -= stepSize;
         currUV += stepUV;
         currH = PomSampleTerrainHeight(diffA, sampA, diffB, sampB, diffC, sampC, currUV, mip, splatW, lumLow, mode);
     }
 
-    float2 pt0 = currUV - stepUV;
+    float2 pt0 = (hitStep > 0) ? (currUV - stepUV) : currUV;
     float2 pt1 = currUV;
-    float h0 = currRayH + stepSize;
-    float h1 = currRayH;
+    float h0 = min(currRayH + stepSize, 1.0f);
+    float h1 = max(currRayH, 0.0f);
     [unroll]
     for (int j = 0; j < 4; ++j)
     {
@@ -526,18 +543,20 @@ PomResult PomMarchTerrain(
     }
 
     r.uv = pt1;
-    r.height = h1;
+    r.height = saturate(h1);
     r.hit = true;
 
-    // World-space locked metric height gradient (camera-rotation invariant, dither-free).
+    // World-space locked centered metric height gradient (camera-rotation invariant, smooth on low-res DXT).
     {
         float uvArea = abs(r.dx.x * r.dy.y - r.dx.y * r.dy.x);
-        float eps = clamp(sqrt(max(uvArea, 1e-10f)) * 1.5f, 0.0008f, 0.012f);
-        float hC = PomSampleTerrainHeight(diffA, sampA, diffB, sampB, diffC, sampC, r.uv, mip, splatW, lumLow, mode);
-        float hU = PomSampleTerrainHeight(diffA, sampA, diffB, sampB, diffC, sampC, r.uv + float2(eps, 0.0f), mip, splatW, lumLow, mode);
-        float hV = PomSampleTerrainHeight(diffA, sampA, diffB, sampB, diffC, sampC, r.uv + float2(0.0f, eps), mip, splatW, lumLow, mode);
-        float dhDu = (hU - hC) / eps;
-        float dhDv = (hV - hC) / eps;
+        float eps = clamp(sqrt(max(uvArea, 1e-10f)) * 1.5f, 0.0025f, 0.015f);
+        float gMip = mip + 0.5f;
+        float hUp = PomSampleTerrainHeight(diffA, sampA, diffB, sampB, diffC, sampC, r.uv + float2(eps, 0.0f), gMip, splatW, lumLow, mode);
+        float hUm = PomSampleTerrainHeight(diffA, sampA, diffB, sampB, diffC, sampC, r.uv - float2(eps, 0.0f), gMip, splatW, lumLow, mode);
+        float hVp = PomSampleTerrainHeight(diffA, sampA, diffB, sampB, diffC, sampC, r.uv + float2(0.0f, eps), gMip, splatW, lumLow, mode);
+        float hVm = PomSampleTerrainHeight(diffA, sampA, diffB, sampB, diffC, sampC, r.uv - float2(0.0f, eps), gMip, splatW, lumLow, mode);
+        float dhDu = (hUp - hUm) / (2.0f * eps);
+        float dhDv = (hVp - hVm) / (2.0f * eps);
         float3 gW = (dhDu * gradU + dhDv * gradV) * effDepth;
         float gLen = length(gW);
         if (gLen > 2.0f) gW *= (2.0f / gLen);
@@ -563,8 +582,11 @@ PomResult PomMarchTerrain(
                 float invN = 1.0f / 6.0f;
                 float sStepH = remH * invN;
                 float3 L_tan = L - N * LdotN;
-                float3 deltaPs = L_tan * (effDepth * remH / max(LdotN, 0.12f));
+                float3 deltaPs = L_tan * (effDepth * 1.4f * remH / max(LdotN, 0.14f));
                 float2 sStepUV = float2(dot(deltaPs, gradU), dot(deltaPs, gradV)) * invN;
+                float sLen = length(sStepUV);
+                float minStep = 0.0022f * r.fade;
+                if (sLen > 1e-6f && sLen < minStep) sStepUV *= (minStep / sLen);
                 float startBias = 0.25f + dither * 0.75f;
                 float rayH = r.height + sStepH * startBias;
                 float2 sUV = r.uv + sStepUV * startBias;
@@ -573,7 +595,7 @@ PomResult PomMarchTerrain(
                 {
                     float hS = PomSampleTerrainHeight(diffA, sampA, diffB, sampB, diffC, sampC, sUV, mip, splatW, lumLow, mode);
                     float pen = max(hS - rayH, 0.0f) * (1.0f - (float(s) + 0.5f) * invN);
-                    sh = min(sh, saturate(1.0f - pen * 10.0f));
+                    sh = min(sh, saturate(1.0f - pen * 8.0f));
                     rayH += sStepH;
                     sUV += sStepUV;
                 }

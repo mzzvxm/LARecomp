@@ -280,7 +280,11 @@ void PomState::FillConstants(const ConstantBanks::Banks& banks,
   // VS c8..c11 is gWorldViewProj (= ViewProj directly; VS c0..c3 is unused / zero on city draws!).
   const temporal::Mat4 vp = car_dump::BankMatrix(banks.vs.data(), car_dump::kWvpRegister);
   if (!temporal::Finite(vp)) {
-    if (++draws_invalid_ == 1) REXLOG_WARN("[pom] first invalid draw: non-finite VS c8..c11 WVP");
+    ++draws_invalid_;
+    if (!logged_invalid_) {
+      logged_invalid_ = true;
+      REXLOG_WARN("[pom] non-finite VS c8..c11 WVP (suppressed on subsequent draws)");
+    }
     *out = pom::OffConstants();
     return;
   }
@@ -289,11 +293,9 @@ void PomState::FillConstants(const ConstantBanks::Banks& banks,
   // At camera eye E, [E, 1] * vp = [0, 0, P32, 0] => [E, 1] is proportional to inv(vp).row[2].
   temporal::Mat4 inv_vp_raw;
   if (!Invert4x4(vp, &inv_vp_raw) || std::abs(inv_vp_raw.m[2][3]) < 1e-12) {
-    if (++draws_invalid_ == 1) {
-      REXLOG_WARN("[pom] first invalid draw: WVP not invertible (row0=({:.2f},{:.2f},{:.2f},{:.2f}), row3=({:.2f},{:.2f},{:.2f},{:.2f}))",
-                  vp.m[0][0], vp.m[0][1], vp.m[0][2], vp.m[0][3],
-                  vp.m[3][0], vp.m[3][1], vp.m[3][2], vp.m[3][3]);
-    }
+    ++draws_invalid_;
+    // Non-perspective passes (e.g. dual-paraboloid / orthographic env/minimap) have inv_vp.row[2].w == 0;
+    // cleanly skip POM on them without spamming warnings.
     *out = pom::OffConstants();
     return;
   }
