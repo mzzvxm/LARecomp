@@ -87,6 +87,7 @@ void Report(const uint8_t* base, const mc::race_camera::Frame& f, uint32_t mode)
     const uint32_t warper = ui ? ui + 0x51240u : 0;
     const uint32_t root = Pointer(base, kUiRootPtr);
     const uint32_t logic = root ? Pointer(base, root + 52) : 0;
+    const uint32_t logic_camera = root ? Pointer(base, root + 48) : 0;
     const uint32_t map = Pointer(base, kNavMapPtr);
     const uint32_t exit = map ? Pointer(base, map + 0x608) : 0;
     MC_WARN("[race-camera] {:.1f} s into the race the picture is still a {} camera (mode {}); please send "
@@ -99,6 +100,9 @@ void Report(const uint8_t* base, const mc::race_camera::Frame& f, uint32_t mode)
             cine ? base[cine + 288] : 0, cine ? base[cine + 292] : 0, cine ? base[cine + 293] : 0,
             warper ? ReadGuestU32(base, warper + 288) : 0, warper ? ReadGuestU32(base, warper + 296) : 0,
             warper ? ReadGuestU32(base, warper + 300) : 0);
+    MC_WARN("[race-camera] ui camera active {} released {} hidden {}",
+            logic_camera ? base[logic_camera + 0x51381] : 0, logic_camera ? base[logic_camera + 0x51382] : 0,
+            ui ? base[ui + 0x5137E] : 0);
     MC_WARN("[race-camera] ui phase {}; map flags {:X}, its transition '{}' flags {:X} done {}",
             logic ? ReadGuestU32(base, logic + 263100) : 0u, map ? ReadGuestU32(base, map + 16) : 0u,
             exit ? Text(base, ReadGuestU32(base, exit + 20)) : "", exit ? ReadGuestU32(base, exit + 16) : 0u,
