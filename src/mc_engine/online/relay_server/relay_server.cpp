@@ -3983,6 +3983,7 @@ int main(int argc, char** argv) {
     Bucket messages;
   };
   std::map<larecomp::friends::Id, LinkMember> link_members;
+  std::map<std::pair<larecomp::friends::Id, uint32_t>, std::pair<larecomp::friends::Member, int64_t>> link_guests;
   Bucket link_budget;
   // The spoke: where each player passed on is reached, and when it last wrote.
   std::map<larecomp::friends::Id, std::pair<sockaddr_in, int64_t>> link_players;
@@ -4017,6 +4018,7 @@ int main(int argc, char** argv) {
     link_close();
     link_end.reset();
     link_members.clear();
+    link_guests.clear();
     link_players.clear();
     link_peer_boot = 0;
     link_quiet_since = NowMs();
@@ -4078,6 +4080,8 @@ int main(int argc, char** argv) {
         if (!m.guest) here.insert(m.id);
     for (const auto& [id, told] : link_members)
       if (now - told.heard <= larecomp::friends::kStateStaleMs && !here.count(id)) online.push_back(told.member);
+    for (const auto& [key, guest] : link_guests)
+      if (now - guest.second <= larecomp::friends::kStateStaleMs) online.push_back(guest.first);
     return online;
   };
 
@@ -4140,7 +4144,7 @@ int main(int argc, char** argv) {
       return;
     }
     // A spoke whose hub answers only passes the message on, with who sends it. The hub checks the ticket and
-    // the signature again.
+    // the signature again. With a sync go the names of who else is in the room without a proven key.
     if (link_up && link_end && link_end->role() == link::Role::kSpoke) {
       const Peer* host = nullptr;
       for (const auto& kv : peers)
@@ -4151,6 +4155,14 @@ int main(int argc, char** argv) {
       const Proof* proof = proof_of(*sp, now);
       const std::vector<uint8_t> who = link::PackMember(member_of(*sp, id, host), &proof->ticket);
       link_send(link::Kind::kMember, who.data(), who.size());
+      if (type == nf::kSync) {
+        for (const auto& kv : peers) {
+          const Peer& p = kv.second;
+          if (p.room != sp->room || proof_of(p, now) || nick_of(p).empty()) continue;
+          const std::vector<uint8_t> guest = link::PackMember(guest_of(p), nullptr);
+          link_send(link::Kind::kMember, guest.data(), guest.size());
+        }
+      }
       const std::vector<uint8_t> what = link::PackPlayer(id, type, body, len);
       link_send(link::Kind::kFromPlayer, what.data(), what.size());
       link_players[id] = {src, now};
@@ -4159,14 +4171,21 @@ int main(int argc, char** argv) {
     friends_serve(id, type, body, len, now, reply);
   };
 
-  // One of the spoke's players. False for one the hub will not take.
+  // One of the spoke's players, or a name for the rooms. False for one the hub will not take.
   auto link_take_member = [&](const std::vector<uint8_t>& body, int64_t now) {
     namespace ident = larecomp::identity;
     larecomp::friends::Member m;
     ident::Ticket ticket{};
     if (!link::UnpackMember(body, m, ticket)) return false;
     m.relay = 1;
-    if (m.guest) return false;
+    if (m.guest) {
+      if (m.nick.empty()) return false;
+      m.id = guest_id(m.nick);
+      const std::pair<larecomp::friends::Id, uint32_t> where{m.id, m.room};
+      if (link_guests.size() >= link::kMaxLinkPlayers && !link_guests.count(where)) return false;
+      link_guests[where] = {std::move(m), now};
+      return true;
+    }
     const auto at = link_members.find(m.id);
     if (at == link_members.end() && link_members.size() >= link::kMaxLinkPlayers) return false;
     // Who the player is comes from the nick server: the ticket names this key and this name. A ticket may
@@ -4276,6 +4295,8 @@ int main(int argc, char** argv) {
     const int64_t stale = larecomp::friends::kStateStaleMs;
     for (auto it = link_members.begin(); it != link_members.end();)
       it = now - it->second.heard > stale ? link_members.erase(it) : std::next(it);
+    for (auto it = link_guests.begin(); it != link_guests.end();)
+      it = now - it->second.second > stale ? link_guests.erase(it) : std::next(it);
     for (auto it = link_players.begin(); it != link_players.end();)
       it = now - it->second.second > stale ? link_players.erase(it) : std::next(it);
     if (hub) return;
