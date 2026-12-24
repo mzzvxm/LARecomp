@@ -25519,7 +25519,7 @@ name = "Patch_UiWorldIcons_End"
 # instance (r3) and, recursively, its children; every path ends at 0x825FB698 (`addi r1,r1,144`, the first
 # instruction of the epilogue) with r30 still the instance. The two hooks tell the renderer which draws are
 # the whole of one piece of the HUD (a child of the clip named "HUD" in hud.swf or hudmap.swf, by its name),
-# so that it can move them as one. A no-op unless hud_width is above 0 and the picture is wider than 16:9.
+# so that it can move them as one. A no-op unless hud_width comes to more than 0 and the picture is not 16:9.
 [[midasm_hook]]
 address = 0x825FB348
 name = "Patch_UiPiece_Begin"
