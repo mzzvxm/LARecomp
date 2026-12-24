@@ -48,6 +48,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
   const float3 d = float3(sin(az) * r_xz, elev_y, -cos(az) * r_xz);
 
   const float4 sun_d  = LoadC(128u);  // xyz=sun_dir, w=hdr_exposure
+  const float4 moon_d = LoadC(160u);  // xyz=moon_dir, w=moon_vis
   const float4 sky_z  = LoadC(192u);  // xyz=SkyColor, w=az_height
   const float4 sky_aw = LoadC(208u);  // xyz=AzimuthColor, w=az_strength
   const float4 sky_ae = LoadC(224u);  // xyz=AzimuthColorEast
@@ -74,7 +75,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
 
   const float3 sun = normalize(sun_d.xyz + float3(1e-6f, 0.0f, 0.0f));
   const int dbg = int(pbr2.z + 0.5f);
-  if (dbg == 2 || (dbg == 0 && (pbr0.y <= 0.001f || sun.y <= -0.25f))) {
+  if (dbg == 2 || (dbg == 0 && (pbr0.y <= 0.001f || sun.y <= -0.10f))) {
     g_out0[tid.xy] = float4(stock, 1.0f);
     g_out1[tid.xy] = float4(1.0f, 1.0f, 1.0f, 1.0f);
     return;
@@ -125,12 +126,14 @@ void main(uint3 tid : SV_DispatchThreadID) {
 
   // Luminance-preserving cyan-to-deep-blue shift: deepens cyan sky toward rich cobalt/sapphire blue
   // without dimming the upper sky dome (especially at high noon), leaving warm sunsets untouched.
-  const float pbr_w = (dbg != 0) ? 1.0f : (saturate(pbr0.y) * smoothstep(-0.25f, -0.08f, sun.y));
-  const float twilight_blue_w = smoothstep(-0.20f, 0.08f, sun.y);
+  // Align twilight fade with MCLA's actual dusk/dawn curve (sun.y = -0.10..+0.04) so PBR sky hands
+  // off cleanly to MCLA's native night sky before the moon takes over.
+  const float twilight_w = smoothstep(-0.10f, 0.04f, sun.y);
+  const float pbr_w = (dbg != 0) ? 1.0f : (saturate(pbr0.y) * twilight_w);
   const float3 preview_sky = max(stock * ratio, 0.0f);
   const float blue_dom = saturate((preview_sky.b - preview_sky.r) / max(preview_sky.b, 0.02f));
   const float sky_elev = smoothstep(0.03f, 0.28f, saturate(d.y));
-  const float blue_shift = saturate(pbr3.y) * blue_dom * lerp(0.15f, 1.0f, sky_elev) * twilight_blue_w * pbr_w;
+  const float blue_shift = saturate(pbr3.y) * blue_dom * lerp(0.15f, 1.0f, sky_elev) * day_w * pbr_w;
   float3 deep_mul = float3(1.0f - 0.34f * blue_shift,
                            1.0f - 0.18f * blue_shift,
                            1.0f + 0.24f * blue_shift);
@@ -154,11 +157,23 @@ void main(uint3 tid : SV_DispatchThreadID) {
     const float noon_lift = lerp(1.0f, 1.22f, noon_w * pbr_w);
     const float exp_mul = lerp(1.0f, clamp(pbr3.x, 0.10f, 2.0f), pbr_w) * hor_lift * noon_lift;
     ratio = clamp(ratio * exp_mul, 0.05f, 2.40f);
+    // Smoothly converge ratio -> 1.0 as twilight fades into MCLA's night sky.
+    ratio = lerp(float3(1.0f, 1.0f, 1.0f), ratio, twilight_w);
   }
-  const float3 final_ratio = all(isfinite(ratio)) ? ratio : 1.0f.xxx;
+  const float3 sky_ratio = all(isfinite(ratio)) ? ratio : 1.0f.xxx;
+  float3 final_ratio = sky_ratio;
 
-  // Store the exact on-screen PBR sky (stock * final_ratio) in sky_lut_ so volumetric clouds'
-  // ambient sky fill and aerial perspective match the dimmed, deep-blue PBR sky 1:1.
-  g_out0[tid.xy] = float4(max(stock * final_ratio, 0.0f), 1.0f);
+  // Protect MCLA's moon disc and soft lunar glow from multiplicative sky tinting during early dusk/dawn.
+  const float moon_vis = saturate(moon_d.w);
+  if (dbg == 0 && moon_vis > 0.01f && dot(moon_d.xyz, moon_d.xyz) > 0.25f) {
+    const float3 moon_dir = normalize(moon_d.xyz);
+    const float cos_moon = dot(d, moon_dir);
+    const float moon_mask = smoothstep(0.988f, 0.9965f, cos_moon) * smoothstep(0.01f, 0.20f, moon_vis);
+    final_ratio = lerp(final_ratio, float3(1.0f, 1.0f, 1.0f), moon_mask);
+  }
+
+  // Store the unmasked on-screen PBR sky (stock * sky_ratio) in sky_lut_ for cloud ambient fill,
+  // and the moon-protected final_ratio in sky_delta_lut_ for the framebuffer composite.
+  g_out0[tid.xy] = float4(max(stock * sky_ratio, 0.0f), 1.0f);
   g_out1[tid.xy] = float4(final_ratio, 1.0f);
 }
