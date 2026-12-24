@@ -6,9 +6,11 @@
 void InitOnlineSettings() {
     if (!larecomp::cvar::GetFlagInfo(kOnlineEnableCvar)) return;
     larecomp::server_alias::StartForGame();
+    larecomp::server_auto::StartForGame();
 
     bool on = larecomp::cvar::GetFlagByName(kOnlineEnableCvar) == "true";
     if (on) {
+        larecomp::server_auto::BeforeOnline();  // the automatic choice, before anything asks for the server
         std::string host;
         uint16_t port = 0;
         larecomp::relay_info::ConfiguredServer(host, port);

@@ -46,6 +46,10 @@ bool LookupCachedRange(const std::string&, uint16_t, online_version::Range* out)
     return true;
 }
 }  // namespace larecomp::relay_info
+namespace larecomp::server_auto {
+void StartForGame() {}
+void BeforeOnline() {}
+}  // namespace larecomp::server_auto
 namespace larecomp::server_alias {
 void StartForGame(Resolver) {}
 }  // namespace larecomp::server_alias

@@ -28,6 +28,8 @@
 #include "settings/larecomp_settings.h"
 #include "larecomp_guest.h"
 #include "profile/larecomp_profile_store.h"
+#include "server_auto_game.h"
+#include "mc_engine/core/config_save.h"
 #include <rex/platform/file.h>
 #include <rex/kernel/guest_memory.h>
 
@@ -584,6 +586,8 @@ std::mutex g_relay_mutex;
 std::string g_relay_next;
 std::string g_relay_previous;
 bool g_relay_was_online = false;
+bool g_relay_for_now = false;  // not written down, whether the server answers or not
+bool g_relay_was_auto = false;
 std::atomic<uint32_t> g_relay_settle{0};
 
 rex::kernel::GuestAddressSpace* Mem() {
@@ -630,27 +634,43 @@ void RefreshLocalPlayers(rex::kernel::GuestAddressSpace* mem) {
     }
 }
 
+void SetServer(const std::string& address, bool for_now) {
+    if (for_now)
+        larecomp::SetCvarForScene(kServerCvar, larecomp::server_alias::DialAddress(address));
+    else
+        larecomp::cvar::SetFlagByName(kServerCvar, address);
+}
+
 // The new relay has had its time: keep it, or go back to the one before.
 void JudgeRelay() {
     std::string next, previous;
-    bool was_online = false;
+    bool was_online = false, for_now = false, was_auto = false;
     {
         std::lock_guard<std::mutex> lock(g_relay_mutex);
         next = g_relay_next;
         previous = g_relay_previous;
         was_online = g_relay_was_online;
+        for_now = g_relay_for_now;
+        was_auto = g_relay_was_auto;
+    }
+    if (OnlineLive() && for_now) {
+        LARECOMP_APP_INFO("[online] on {} for this search", larecomp::server_alias::ShownAddress(next));
+        return;
     }
     if (OnlineLive()) {
         std::vector<larecomp::profiles::ConfigEdit> edits;
         edits.push_back({kServerCvar, larecomp::profiles::QuoteTomlString(larecomp::server_alias::ShownAddress(next))});
         edits.push_back({kOnlineCvar, "true"});
+        larecomp::cvar::SetFlagByName("mcla_online_auto", "false");
+        edits.push_back({"mcla_online_auto", "false"});
         if (!larecomp::profiles::EditConfig(rex::platform::GetExecutableFolder() / "larecomp.toml", edits))
             LARECOMP_APP_WARN("[online] could not write the new server to larecomp.toml");
         LARECOMP_APP_INFO("[online] now on {}", larecomp::server_alias::ShownAddress(next));
         return;
     }
     LARECOMP_APP_WARN("[online] {} did not answer; back to {}", next, previous);
-    larecomp::cvar::SetFlagByName(kServerCvar, previous);
+    SetServer(previous, for_now);
+    if (!for_now) larecomp::server_auto::ChoiceFailed(was_auto);
     if (!was_online) return;
     // Not flagged as this file's own write: pause_menu.cpp holds it again.
     larecomp::cvar::SetFlagByName(kOnlineCvar, "true");
@@ -681,14 +701,18 @@ void Hook_NetPresenceUpdated(PPCRegister& r30) {
     }
 }
 
-bool SystemLinkRelayRequest(const std::string& address) {
+bool SystemLinkRelayRequest(const std::string& address, bool for_now) {
     if (address.empty() || SystemLinkSessionUp() || SystemLinkOnlinePending() != 0) return false;
     const bool was_online = SystemLinkOnlineConnected();
+    // Before the server in use is read: a server held for now is let go of first.
+    const bool was_auto = !for_now && larecomp::server_auto::ChooseServer();
     {
         std::lock_guard<std::mutex> lock(g_relay_mutex);
         g_relay_next = address;
         g_relay_previous = larecomp::cvar::GetFlagByName(kServerCvar);
         g_relay_was_online = was_online;
+        g_relay_for_now = for_now;
+        g_relay_was_auto = was_auto;
     }
     // Before the request is queued: the change callback queues a plain switch on.
     if (!was_online) larecomp::cvar::SetFlagByName(kOnlineCvar, "true");
@@ -839,6 +863,8 @@ void Hook_NetLinkWhileUp(PPCRegister& r3) {
         return;
     if (done) return;
 
+    // Going online: the automatic choice is made now, and a move made for one search ends.
+    if (on) larecomp::server_auto::BeforeOnline();
     if (!live) SetOnlineCvar(true);
     if (on) {
         RefreshLocalPlayers(mem);
@@ -861,12 +887,14 @@ void Hook_NetLinkWhileDown(PPCRegister& r3) {
         auto* mem = Mem();
         if (!mem) return;
         std::string next;
+        bool for_now = false;
         {
             std::lock_guard<std::mutex> lock(g_relay_mutex);
             next = g_relay_next;
+            for_now = g_relay_for_now;
         }
         g_relay_settle.store(g_net_updates.load() + 1);
-        larecomp::cvar::SetFlagByName(kServerCvar, next);
+        SetServer(next, for_now);
         g_link_applied.store(1);
         RefreshLocalPlayers(mem);
         return;
