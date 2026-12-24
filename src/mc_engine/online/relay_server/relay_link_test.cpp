@@ -111,8 +111,16 @@ void Packets() {
   uint8_t type = 0;
   const uint8_t* data = nullptr;
   size_t len = 0;
-  Check(!rl::UnpackPlayer(rl::PackPlayer(m.id, 7, text, sizeof(text)), id, type, data, len),
+  Check(!rl::UnpackPlayer(rl::PackPlayer(m.id, 7, text, sizeof(text)), true, id, type, data, len),
         "only friends messages are passed on");
+  const auto asked = rl::PackPlayer(m.id, nf::kSync, text, sizeof(text));
+  const auto told = rl::PackPlayer(m.id, nf::kState, text, sizeof(text));
+  Check(rl::UnpackPlayer(asked, true, id, type, data, len) && !rl::UnpackPlayer(asked, false, id, type, data, len) &&
+            rl::UnpackPlayer(told, false, id, type, data, len) && !rl::UnpackPlayer(told, true, id, type, data, len),
+        "each way has its own messages");
+  auto short_one = asked;
+  short_one.pop_back();
+  Check(!rl::UnpackPlayer(short_one, true, id, type, data, len), "a message of the wrong length is refused");
 }
 
 // ---------------------------------------------------------------------------------------------------------

@@ -4274,7 +4274,7 @@ int main(int argc, char** argv) {
       if (link_budget.Take(link::kPacketsPerSecond, now)) link_take_member(body, now);
     } else if (hub && kind == link::Kind::kFromPlayer) {
       if (!link_budget.Take(link::kPacketsPerSecond, now)) return;
-      if (!link::UnpackPlayer(body, id, type, what, len)) return;
+      if (!link::UnpackPlayer(body, true, id, type, what, len)) return;
       const auto at = link_members.find(id);
       if (at == link_members.end() || !at->second.messages.Take(link::kMessagesPerPlayer, now)) return;
       friends_serve(id, type, what, len, now, [&](uint8_t out_type, const void* out, size_t out_size) {
@@ -4282,7 +4282,7 @@ int main(int argc, char** argv) {
         link_send(link::Kind::kToPlayer, packed.data(), packed.size());
       });
     } else if (!hub && kind == link::Kind::kToPlayer) {
-      if (!link::UnpackPlayer(body, id, type, what, len)) return;
+      if (!link::UnpackPlayer(body, false, id, type, what, len)) return;
       // Only to a player here, still the one who wrote.
       const auto at = link_players.find(id);
       if (at == link_players.end()) return;
@@ -4327,6 +4327,16 @@ int main(int argc, char** argv) {
     if (link_sock == INVALID_SOCKET) {
       link_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
       if (link_sock == INVALID_SOCKET) return;
+#ifndef _WIN32
+      if (link_sock >= FD_SETSIZE) {  // select() cannot watch it
+        link_close();
+        return;
+      }
+#endif
+      // A picture or a long list comes as a burst of packets, read once a turn of the loop.
+      const int buffer = 4 * 1024 * 1024;
+      setsockopt(link_sock, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&buffer), sizeof(buffer));
+      setsockopt(link_sock, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&buffer), sizeof(buffer));
 #ifdef _WIN32
       u_long nonblock = 1;
       ioctlsocket(link_sock, FIONBIO, &nonblock);
