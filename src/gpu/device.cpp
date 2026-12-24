@@ -7,6 +7,7 @@
 #include "driver_version.h"
 #include "format.h"
 #include "car_rt_scene.h"
+#include "compat_switches.h"
 #include "gpu_class.h"
 #include "msaa_plan.h"
 #include "output_guard.h"
@@ -193,6 +194,16 @@ bool Device::Initialize(const Options& options) {
                 crash_diagnostics_requested_ ? "on" : "off", previous_loss ? "yes" : "no");
   }
   requested_backend_ = options.backend;
+  {
+    const auto decompress = compat::ParseCpuDecompress(larecomp::settings::mcla_gpu_cpu_decompress.Get());
+    const bool coarse = larecomp::settings::mcla_gpu_alpha_floor_coarse.Get();
+    compat::g_alpha_floor = coarse ? compat::kAlphaFloorCoarse : compat::kAlphaFloorDefault;
+    const std::string switches =
+        compat::Describe(decompress, coarse, larecomp::settings::mcla_gpu_discard_new_targets.Get());
+    if (!switches.empty()) {
+      REXLOG_INFO("[gpu] comparison switches set: {}", switches);
+    }
+  }
   // The backend asked for, then the other one the build has. Running another
   // than the one asked for is never quiet: logged here, and the caller tells
   // the user (fell_back()).
@@ -529,7 +540,32 @@ std::unique_ptr<plume::RenderTexture> Device::CreateTexture(const plume::RenderT
     return nullptr;
   }
   Name(*texture, name);
+  const bool depth = (desc.flags & plume::RenderTextureFlag::DEPTH_TARGET) != 0;
+  if (compat::DiscardsAtCreation(larecomp::settings::mcla_gpu_discard_new_targets.Get(),
+                                 ActiveBackend() == Backend::kD3D12,
+                                 depth || (desc.flags & plume::RenderTextureFlag::RENDER_TARGET) != 0)) {
+    DiscardNow(*texture, depth);
+  }
   return texture;
+}
+
+// A list of its own, run and waited for at once: the caller may use the texture in the list it is
+// recording now, which is submitted later. Plume keeps the state the barrier leaves it in.
+void Device::DiscardNow(plume::RenderTexture& texture, bool depth) {
+  auto list = queue_->createCommandList();
+  auto fence = device_->createCommandFence();
+  if (!list || !fence) {
+    return;
+  }
+  list->begin();
+  list->barriers(plume::RenderBarrierStage::GRAPHICS,
+                 plume::RenderTextureBarrier(&texture, depth ? plume::RenderTextureLayout::DEPTH_WRITE
+                                                             : plume::RenderTextureLayout::COLOR_WRITE));
+  list->discardTexture(&texture);
+  list->end();
+  const plume::RenderCommandList* lists[] = {list.get()};
+  queue_->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, fence.get());
+  queue_->waitForCommandFence(fence.get());
 }
 
 std::unique_ptr<plume::RenderTextureView> Device::CreateTextureView(

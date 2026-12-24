@@ -10,6 +10,7 @@
 
 #include "textures.h"
 
+#include "compat_switches.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -1117,9 +1118,12 @@ TextureCache::Entry* TextureCache::Create(const TextureKey& key, const TextureFe
   e.host = format::TextureHost(key.format);
   // Block-compressed with a base that is not 4x4-aligned: RGBA8 (Xenia
   // IsDecompressionNeeded; Plume exposes no unaligned-BC capability).
-  e.decompressed = e.host.decompress != format::TextureDecompress::kNone &&
-                   ((key.width & (info->block_width - 1)) != 0 ||
-                    (key.height & (info->block_height - 1)) != 0);
+  // A hidden switch can ask for it for aligned ones too (compat_switches.h).
+  e.decompressed =
+      compat::Decompresses(compat::ParseCpuDecompress(larecomp::settings::mcla_gpu_cpu_decompress.Get()),
+                           e.host.decompress) ||
+      (e.host.decompress != format::TextureDecompress::kNone &&
+       ((key.width & (info->block_width - 1)) != 0 || (key.height & (info->block_height - 1)) != 0));
   e.host_format = e.decompressed ? plume::RenderFormat::R8G8B8A8_UNORM : e.host.format;
 
   if (known_ranges) {
