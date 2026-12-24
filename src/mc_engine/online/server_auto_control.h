@@ -59,7 +59,8 @@ class Host {
  public:
     virtual ~Host() = default;
     virtual std::string Server() = 0;        // "host:port" as shown: what the game is set to now
-    virtual bool OnlineLive() = 0;
+    virtual bool OnlineLive() = 0;  // online, or being switched or moved
+    virtual bool Connected() = 0;   // online on Server() with no switch or change of server under way
     virtual bool SessionUp() = 0;
     virtual void Hold(const std::string& address) = 0;  // this server for now, never saved
     virtual void Release() = 0;                         // back to the player's own
@@ -71,8 +72,11 @@ class Control {
  public:
     static constexpr long long kStaleMs = 30000;  // answers older than this are asked for again
     static constexpr long long kQuickMs = 12000;  // and Quick Match moves only on ones newer than this
+    static constexpr long long kSettleMs = 5000;  // until a server just connected to counts this player
+    static constexpr long long kGoneMs = 20000;   // a server counts a player who left for up to 15 s
+    static constexpr long long kMenuMs = 10000;   // how often the counts are asked for under SYSTEM LINK
 
-    Control(Host& host, Watcher::Ask ask);
+    Control(Host& host, Watcher::Ask ask, long long settle_ms = kSettleMs, long long gone_ms = kGoneMs);
 
     void Start(const Saved& saved);
     bool Auto() const;
@@ -82,13 +86,16 @@ class Control {
     // Online is about to be switched on: waits for the answers (at most kLongestWaitMs from asking) and sets
     // the server. A move made for one Quick Match ends here.
     void BeforeOnline();
-    // Asks again when the answers are older than `older_than_ms`.
+    // The server browser is up: asks again when the answers are older than `older_than_ms`.
     void Refresh(long long older_than_ms);
-    // Quick Match is about to search: the address of the other official server when it should run there.
+    // SYSTEM LINK is up: keeps the counts fresh while online, and asks nobody while offline.
+    void MenuShown();
+    // Quick Match is about to search: the address of the other official server when it should run there. Once
+    // per time online, and only on counts asked for after this player was counted; otherwise the search stays.
     std::optional<std::string> QuickMatch();
     // Joining a friend on the other official server: its address, when the server in use is one of the two.
     std::optional<std::string> OtherOfficial();
-    // The caller changed server for now, to join a friend: the next switch online ends that.
+    // The caller changed server for now, to join somebody there: the next switch online ends that.
     void Visiting();
     // The player named a server themselves. The caller switches to it and saves it.
     void Choose();
@@ -101,6 +108,7 @@ class Control {
 
  private:
     void Apply(bool switching_on);
+    void Observe();
 
     Host& host_;
     Watcher watcher_;
@@ -110,6 +118,12 @@ class Control {
     bool held_ = false;
     bool take_over_ = false;  // AUTO was switched on over a server of the player's own
     Side last_ = Side::kUs;
+    const long long settle_ms_, gone_ms_;
+    bool moved_ = false;   // Quick Match has moved the player since online was switched on
+    bool asked_ = false;   // the counts were asked for on this connection
+    std::string connected_to_;
+    std::optional<std::chrono::steady_clock::time_point> connected_;
+    std::optional<std::chrono::steady_clock::time_point> left_[2];  // when each official server was left
 };
 
 }  // namespace larecomp::server_auto

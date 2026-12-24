@@ -41,7 +41,8 @@ void Probe(const std::string& host, uint16_t port, const std::function<void(cons
             best.compatible = online_version::IsCompatible(v.online_fit);
             best.players = std::max(v.players, 0);
         }
-        tell(best);
+        // A try that was not answered says nothing yet: the next one may be.
+        if (best.answered) tell(best);
         // A server that is silent twice is not waited for a third time.
         if (!best.answered && i >= 1) return;
     }
@@ -107,7 +108,33 @@ long long Watcher::AgeMs() const {
     return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - state_->asked).count();
 }
 
-Control::Control(Host& host, Watcher::Ask ask) : host_(host), watcher_(std::move(ask)) {}
+Control::Control(Host& host, Watcher::Ask ask, long long settle_ms, long long gone_ms)
+    : host_(host), watcher_(std::move(ask)), settle_ms_(settle_ms), gone_ms_(gone_ms) {}
+
+// Follows the connection: since when the player is on which server, and when each was left.
+void Control::Observe() {
+    const bool connected = host_.OnlineLive() && host_.Connected();
+    const std::string server = connected ? host_.Server() : std::string();
+    if (connected_ && (!connected || server != connected_to_)) {
+        if (const std::optional<Side> side = SideOf(connected_to_)) left_[static_cast<int>(*side)] = Clock::now();
+        connected_.reset();
+    }
+    // Switched off, so the next time online may have its move again. A change of server is not that.
+    if (!host_.OnlineLive()) moved_ = false;
+    if (!connected) return;
+    if (!connected_) {
+        connected_ = Clock::now();
+        connected_to_ = server;
+        asked_ = false;
+    }
+    // Once the server counts this player, the counts are asked for, ready for a Quick Match.
+    const long long since = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - *connected_).count();
+    if (!asked_ && since >= settle_ms_ && (auto_ || SideOf(server))) {
+        watcher_.Request();
+        const long long age = watcher_.AgeMs();
+        asked_ = age >= 0 && age <= since - settle_ms_;  // not a round that was still running from before
+    }
+}
 
 void Control::Start(const Saved& saved) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -158,6 +185,7 @@ void Control::Apply(bool switching_on) {
 
 void Control::Tick() {
     std::lock_guard<std::mutex> lock(mutex_);
+    Observe();
     Apply(false);
 }
 
@@ -180,18 +208,37 @@ void Control::Refresh(long long older_than_ms) {
     if ((auto_ || SideOf(host_.Server())) && (age < 0 || age > older_than_ms)) watcher_.Request();
 }
 
+void Control::MenuShown() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    Observe();
+    if (!connected_ || !asked_ || !(auto_ || SideOf(connected_to_))) return;
+    if (watcher_.AgeMs() > kMenuMs) watcher_.Request();
+}
+
+// Never waits: the counts are there already, or the search stays where it is.
 std::optional<std::string> Control::QuickMatch() {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (fixed_ || !host_.OnlineLive()) return std::nullopt;
-    const std::optional<Side> current = SideOf(host_.Server());
+    Observe();
+    if (fixed_ || moved_ || !connected_) return std::nullopt;
+    const std::optional<Side> current = SideOf(connected_to_);
     if (!current) return std::nullopt;
+    const long long since = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - *connected_).count();
+    if (since < settle_ms_) return std::nullopt;
+    // Counts from before this player was counted would take another player for this one.
     const long long age = watcher_.AgeMs();
-    if (age < 0 || age > kQuickMs) watcher_.Request();  // nothing is moved on old counts
-    watcher_.Wait();
+    if (age < 0 || age > since - settle_ms_ || age > kQuickMs) {
+        watcher_.Request();
+        return std::nullopt;
+    }
+    if (!watcher_.Heard()) return std::nullopt;
     const Side other = *current == Side::kUs ? Side::kEurope : Side::kUs;
+    // A server just left may still count this player as somebody to play with.
+    const auto& left = left_[static_cast<int>(other)];
+    if (left && Clock::now() - *left < std::chrono::milliseconds(gone_ms_)) return std::nullopt;
     const std::optional<Side> to = QuickMatchMove(current, watcher_.Latest(*current), true, watcher_.Latest(other),
                                                   host_.SessionUp());
     if (!to || HostOf(*to).empty()) return std::nullopt;
+    moved_ = true;
     held_ = true;
     return AddressOf(*to);
 }
@@ -235,11 +282,13 @@ void Control::SetAuto(bool on) {
     // Switched off: the server AUTO had picked stays, as the player's own.
     host_.Save(on, on);
     if (!on) held_ = false;
-    watcher_.Request();
+    if (host_.OnlineLive()) watcher_.Request();
 }
 
 std::string Control::Label() {
     std::lock_guard<std::mutex> lock(mutex_);
+    // Offline nobody has been asked, so no place is named.
+    if (auto_ && !host_.OnlineLive()) return "AUTO";
     const std::optional<Side> side = SideOf(host_.Server());
     if (!side) return "CUSTOM";
     const std::string where = *side == Side::kEurope ? "EUROPE" : "US";

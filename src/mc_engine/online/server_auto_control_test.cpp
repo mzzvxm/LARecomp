@@ -106,7 +106,9 @@ struct FakeHost : au::Host {
     bool online = false, session = false;
     std::vector<std::string> writes;
     std::string Server() override { return held.empty() ? saved : held; }
+    bool switching = false;
     bool OnlineLive() override { return online; }
+    bool Connected() override { return online && !switching; }
     bool SessionUp() override { return session; }
     void Hold(const std::string& a) override { held = a; }
     void Release() override { held.clear(); }
@@ -155,6 +157,7 @@ void Probes() {
     au::Probe("127.0.0.1", pair.us.port, [&](const au::Answer& a) { last = a; });
     Check(last.answered && !last.compatible, "one that does not take this version");
     pair.europe.silent = true;
+    last = {};
     au::Probe("127.0.0.1", pair.europe.port, [&](const au::Answer& a) { last = a; });
     Check(!last.answered && !au::Usable(last), "one that never answers");
 }
@@ -265,7 +268,9 @@ void NeverMoved() {
     session.Tick();
     Check(busy.held == "eu.larecomp.com:443" && busy.saved == "play.larecomp.com:443",
           "offline the pick is set, and the saved server stays");
+    busy.online = true;
     Check(session.Label() == "AUTO (EUROPE)", "the label of an automatic pick");
+    busy.online = false;
     session.Choose();
     session.Tick();
     Check(busy.held.empty() && !session.Auto() && session.Label() == "US", "a server the player names ends it");
@@ -280,11 +285,16 @@ void Offline() {
     au::Control control(host, pair.Ask());
     control.Start({});
     control.Tick();
+    control.MenuShown();
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    Check(pair.rounds == 0 && control.Label() == "AUTO (US)", "a game that starts offline sends nothing");
+    Check(pair.rounds == 0 && control.Label() == "AUTO", "offline, SYSTEM LINK asks nobody and names no place");
+    control.SetAuto(false);
+    control.SetAuto(true);
+    control.MenuShown();
+    Check(pair.rounds == 0, "nor does switching the box");
     control.Refresh(au::Control::kStaleMs);
     Settle();
-    Check(pair.rounds == 2, "until a menu shows the server");
+    Check(pair.rounds == 2, "the server browser asks");
 }
 
 void Switches() {
@@ -307,33 +317,138 @@ void Switches() {
     Settle();
 }
 
-void QuickMatch() {
+// A player on one of the two, and the other players on each, on a short clock.
+struct Online {
+    static constexpr long long kSettle = 300, kGone = 1500;
+    // A round of questions takes a while to end, and the one asked once the player is counted follows it.
+    static constexpr int kCounted = 2500;
     Pair pair;
-    pair.us.players = 1;
-    pair.europe.players = 3;
     FakeHost host;
-    host.saved = "play.larecomp.com:443";
-    au::Control control(host, pair.Ask());
-    au::Saved saved = Nothing();
-    saved.server = host.saved;
-    saved.is_auto = false;
-    control.Start(saved);
-    Check(!control.QuickMatch(), "nothing moves while offline");
-    host.online = true;
-    Check(control.QuickMatch() == std::optional<std::string>("eu.larecomp.com:443"),
-          "alone here and somebody there: that search runs there");
-    host.held = "eu.larecomp.com:443";  // the move the game makes
-    Check(host.writes.empty(), "and nothing is written down");
-    control.BeforeOnline();
-    Check(host.held.empty(), "the move ends at the next switch on");
-    pair.us.players = 2;
+    au::Control control;
+    const std::string us = "play.larecomp.com:443", europe = "eu.larecomp.com:443";
+
+    // `us_others` and `europe_others` leave this player out, who is counted where it is.
+    Online(int us_others, int europe_others) : control(host, pair.Ask(), kSettle, kGone) {
+        host.saved = us;
+        pair.us.players = us_others;
+        pair.europe.players = europe_others;
+        au::Saved saved;
+        saved.server = host.saved;
+        saved.is_auto = false;
+        control.Start(saved);
+    }
+    void Connect() {
+        host.online = true;
+        control.BeforeOnline();
+        // The counts the automatic choice would have asked for are from before the server counted this player.
+        control.Refresh(0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        control.Tick();
+        (host.held.empty() ? pair.us : pair.europe).players += 1;
+    }
+    void Wait(int ms) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        while (std::chrono::steady_clock::now() < until) {
+            control.Tick();
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    // The move as the game makes it: the server changes, and the player is counted there.
+    bool Press() {
+        const std::optional<std::string> to = control.QuickMatch();
+        if (!to) return false;
+        host.switching = true;
+        control.Tick();
+        auto& from = host.held == europe ? pair.europe : pair.us;
+        auto& there = *to == europe ? pair.europe : pair.us;
+        host.held = *to == us ? std::string() : *to;
+        there.players += 1;
+        (void)from;  // the server left still counts the player for a while
+        host.switching = false;
+        control.Tick();
+        return true;
+    }
+};
+
+void QuickMatch() {
+    {
+        // Alone on US, one player in Europe: one move, and no way back and forth.
+        Online at(0, 1);
+        Check(!at.control.QuickMatch(), "nothing moves while offline");
+        at.Connect();
+        Check(!at.Press(), "nor before the server counts this player");
+        at.Wait(Online::kCounted);
+        Check(at.Press(), "alone here and somebody there: that search runs there");
+        Check(at.host.Server() == at.europe && at.host.writes.empty(), "and nothing is written down");
+        at.Wait(Online::kCounted);
+        Check(!at.Press(), "a second press stays");
+        at.Wait(Online::kCounted);
+        Check(!at.Press() && at.host.Server() == at.europe, "and so does a third");
+        // Offline and on again: the move has ended, and there is one more.
+        at.host.online = false;
+        at.control.Tick();
+        at.control.BeforeOnline();
+        Check(at.host.held.empty(), "the move ends at the next switch on");
+    }
+    {
+        // One other player on each: pressed soon after going online, the player stays with the one here.
+        Online at(1, 1);
+        at.Connect();
+        Check(!at.Press(), "somebody is here, pressed at once");
+        at.Wait(Online::kCounted);
+        Check(!at.Press() && at.host.Server() == at.us, "and pressed again");
+    }
+    {
+        // Only a press after the counts arrived moves.
+        Online at(0, 2);
+        at.pair.us.delay_ms = 400, at.pair.europe.delay_ms = 400;
+        at.Connect();
+        at.Wait(500);
+        Check(!at.Press(), "counts still on their way: the search stays");
+        at.Wait(Online::kCounted * 2);
+        Check(at.Press(), "once they are in it moves");
+    }
+    {
+        // A server just left may still count this player.
+        Online at(0, 1);
+        at.host.saved = at.europe;
+        at.host.held.clear();
+        at.host.online = true;
+        at.pair.europe.players = 1;
+        at.pair.us.players = 0;
+        at.control.Tick();
+        at.host.online = false;
+        at.control.Tick();
+        at.host.saved = at.us;
+        at.host.online = true;
+        at.pair.us.players = 1;
+        at.control.Tick();
+        at.Wait(700);
+        Check(!at.Press(), "not to a server left a moment ago");
+        at.Wait(1200);
+        at.control.Refresh(0);
+        at.Wait(200);
+        Check(at.Press(), "after it has had time to notice, it may");
+    }
     Settle();
-    control.Refresh(0);
-    Settle();
-    Check(!control.QuickMatch(), "somebody else is here");
 }
 
 }  // namespace
+
+// Joining somebody on the other official server: nothing is saved, and the next switch online ends it.
+void Visits() {
+    Online game(0, 0);
+    game.Connect();
+    game.host.held = game.europe;
+    game.control.Visiting();
+    game.host.online = false;
+    game.control.Tick();
+    Check(game.host.held == game.europe, "the visit lasts until online is switched on again");
+    game.host.online = true;
+    game.control.BeforeOnline();
+    Check(game.host.held.empty() && game.host.writes.empty(), "then the player's own server is back, nothing saved");
+    Settle();
+}
 
 int main() {
 #ifdef _WIN32
@@ -348,6 +463,7 @@ int main() {
     Switches();
     Offline();
     QuickMatch();
+    Visits();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

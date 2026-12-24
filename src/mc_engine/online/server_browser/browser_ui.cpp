@@ -33,6 +33,7 @@
 #include "../online_version.h"
 #include "../relay_info.h"
 #include "../server_alias.h"
+#include "../server_auto.h"
 #include "../server_auto_game.h"
 #include "../system_link.h"
 #include "browser_client.h"
@@ -576,7 +577,7 @@ private:
 
     // The choice between the two official servers, above the list.
     void DrawAuto() {
-        larecomp::server_auto::MenuShown();
+        larecomp::server_auto::BrowserShown();
         bool on = larecomp::server_auto::Auto();
         if (ImGui::Checkbox("Automatic (closest)", &on)) larecomp::server_auto::SetAuto(on);
         if (ImGui::IsItemHovered())
@@ -797,7 +798,13 @@ private:
 
     // The server the join has to move to first, empty when the game is on it.
     std::string RelayFor(const br::ServerView& s) {
-        if (s.address == CurrentRelay() && !larecomp::cvar::GetFlagByName("mcla_online_server").empty()) return {};
+        if (s.address == CurrentRelay() && !larecomp::cvar::GetFlagByName("mcla_online_server").empty()) {
+            // Going online may first move to the other official server, so the room's is still named.
+            std::string host;
+            uint16_t port = 0;
+            br::SplitHostPort(s.address, host, port);
+            if (SystemLinkOnlineConnected() || !larecomp::server_auto::OfficialSide(host, port)) return {};
+        }
         return s.address;
     }
 

@@ -13,12 +13,15 @@ void StartForGame();
 void BeforeOnline();
 // Once a frame in the menus.
 void GameTick();
-// A menu that shows the server is up: answers that have grown old are asked for again.
+// SYSTEM LINK is up: the counts are kept fresh while online.
 void MenuShown();
+// The server browser is up: answers that have grown old are asked for again, online or not.
+void BrowserShown();
 // Quick Match is about to search: the server it should run on instead, if any.
 std::optional<std::string> QuickMatch();
 // Joining a friend on the other official server (friends/friend_visit.h).
 std::optional<std::string> OtherOfficial();
+// The caller changed server for now (SystemLinkRelayRequest's for_now), to join somebody there.
 void Visiting();
 // The player named a server. True when AUTO was on, for ChoiceFailed.
 bool ChooseServer();
