@@ -565,8 +565,8 @@ class Scene {
                     const InputLayout* layout, PrimitiveConversion conversion, float* clip);
   // The share of the screen's width a squeezed UI draw is moved sideways by afterwards (to the right
   // when positive): 0 unless the draw belongs to a piece of the HUD the guest has bracketed
-  // (OnUiMessage) and hud_width is above 0. A left piece moves by -t * (1 - k) / 2, a right piece by
-  // t * (1 - k) / 2, for the squeeze k and t = hud_width / 100: the shift that puts the piece's edge
+  // (OnUiMessage) and hud_width comes to more than 0. A left piece moves by -t * (1 - k) / 2, a right piece by
+  // t * (1 - k) / 2, for the squeeze k and t = HudWidthFraction(): the shift that puts the piece's edge
   // as far from the screen's edge as on a 16:9 screen when t is 1 (the squeeze took 1 - k of the
   // screen's width, half of it on each side).
   // In a TALL picture the squeeze and the shift are along the screen's height: a top piece moves by
