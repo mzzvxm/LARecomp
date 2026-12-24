@@ -44,10 +44,18 @@ The launcher is not signed, so Windows and macOS will warn you the first time. O
 
 Stuck? Try [Getting Started](https://github.com/mzzvxm/LARecomp/wiki/Getting-Started) and [Troubleshooting](https://github.com/mzzvxm/LARecomp/wiki/Troubleshooting), or ask on [Discord](https://discord.gg/ARdmCzT8e4).
 
+## Reporting a bug
+
+1. In the launcher, open **Help** and press **Copy diagnostics**. If the install failed, press **Copy report and open GitHub** instead.
+2. Open a [problem report](https://github.com/mzzvxm/LARecomp/issues/new?template=problem-report.yml), say what happened and paste what you copied.
+3. Attach `game-log-for-report.txt` from the `logs` folder of your install, if it is there.
+
+Reports are public, so check them for personal details before you post.
+
 ## What's in it
 
 <table>
-<tr><td><b>Frame rate</b></td><td>30, 60, 120 or 144 FPS with physics, traffic and camera at the right speed</td></tr>
+<tr><td><b>Frame rate</b></td><td>30 to 240 FPS, or no limit, with physics, traffic and camera at the right speed</td></tr>
 <tr><td><b>Screens</b></td><td>Ultrawide, 16:10, 4:3 and portrait, with a HUD you can move to the edges</td></tr>
 <tr><td><b>Graphics</b></td><td>HDR, ambient occlusion, volumetric light, ray traced shadows and reflections</td></tr>
 <tr><td><b>Upscaling</b></td><td>DLSS, FSR, XeSS and MetalFX, with frame generation where the card supports it</td></tr>
@@ -68,6 +76,7 @@ Only needed if you want to work on the code.
 - [LAR-RXSDK](https://github.com/mzzvxm/LAR-RXSDK), branch `LARecomp`. The official ReXGlue releases will not work.
 - CMake 3.25+ and Ninja
 - Clang 23.1.7 on Windows and Linux, or Apple Clang 17+ with the macOS 26 SDK. MSVC will not build it.
+- On a Mac, also the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home) 1.4.328 or newer. Run `source setup-env.sh` from its folder in the terminal you build from.
 
 Copy your `default.xex` to `out/build/win-amd64-release/assets/default.xex`. Codegen reads it from there on every system. Then:
 
@@ -135,7 +144,7 @@ The game makes these by itself the first time it needs them. To make them earlie
 
 - Builds made with the system compiler need libstdc++ 13 or newer: SteamOS 3.5, Ubuntu 24.04, Fedora 39 or an up to date Arch. An error about a missing `GLIBCXX` version means yours is older.
 - DLSS needs an RTX card and NVIDIA's proprietary driver. DLSS Frame Generation is Windows only.
-- Steam Deck has not been tested on real hardware yet.
+- People are playing on the Steam Deck, but we do not have one to test with. If something breaks there, please [report it](#reporting-a-bug).
 
 </details>
 
