@@ -38,6 +38,7 @@ class InputKeyboardMenusSettings final : public rex::SettingOwner {
 
   REX_SETTING(std::string, kb_ui_select, "Tab", "Menus: the Back/Select button (GPS, map). Start has no key here on purpose.");
 
+  REX_SETTING(bool, kb_vinyl_keys, true, "While a vinyl is edited the menu direction keys are the left stick and the page keys and the wheel raise and lower the camera. Off = the keys as in any menu.", rex::kDebugOnly);
   REX_SETTING(std::string, kb_ui_start, "Return,Escape", "Start: opens the pause menu on the road and answers \"PRESS START\" on the title screen. "
     "It is Start only while NO menu is open: with a menu up these keys are accept/back and "
     "nothing else, which is what keeps Enter from being accept and Start at once. A key held "
@@ -65,6 +66,7 @@ constinit inline auto& kb_ui_rb = g_input_keyboard_menus.kb_ui_rb;
 constinit inline auto& kb_ui_right = g_input_keyboard_menus.kb_ui_right;
 constinit inline auto& kb_ui_rt = g_input_keyboard_menus.kb_ui_rt;
 constinit inline auto& kb_ui_select = g_input_keyboard_menus.kb_ui_select;
+constinit inline auto& kb_vinyl_keys = g_input_keyboard_menus.kb_vinyl_keys;
 constinit inline auto& kb_ui_start = g_input_keyboard_menus.kb_ui_start;
 constinit inline auto& kb_ui_up = g_input_keyboard_menus.kb_ui_up;
 constinit inline auto& kb_ui_x = g_input_keyboard_menus.kb_ui_x;
