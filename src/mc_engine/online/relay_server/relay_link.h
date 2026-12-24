@@ -15,7 +15,7 @@
 //
 // No sockets and no relay types here: relay_server.cpp carries the packets.
 //
-//   spoke -> hub   kAlive      every 2 s
+//   spoke -> hub   kAlive      every 2 s, with the nick server key the spoke checks players with
 //   hub   -> spoke kAlive      the answer: without one the spoke serves friends alone
 //   spoke -> hub   kMember     one connected player: who, nick, the room it is in
 //   spoke -> hub   kFromPlayer a friends message as the game signed it
