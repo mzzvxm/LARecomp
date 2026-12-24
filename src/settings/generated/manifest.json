@@ -9901,7 +9901,7 @@
   "type": "i32",
   "default": "0",
   "category": "MCLA/Diagnostics",
-  "help": "\"Testing aid for the race camera watch. 1 = keep the next race start camera after its scene; 2 = treat the picture as a menu camera; 3 = switch the HUD form off 3 s into a race. 0 = off.\"",
+  "help": "\"Testing aid for the race camera watch. 1 = keep the next race start camera after its scene; 2 = treat the picture as a menu camera with the HUD off; 3 = switch the HUD form off 3 s into a race. 0 = off.\"",
   "traits": [
    "rex::kDebugOnly"
   ],

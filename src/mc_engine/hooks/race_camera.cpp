@@ -95,14 +95,12 @@ void Report(const uint8_t* base, const mc::race_camera::Frame& f, uint32_t mode)
     const uint32_t logic_camera = root ? Pointer(base, root + 48) : 0;
     const uint32_t map = Pointer(base, kNavMapPtr);
     const uint32_t exit = map ? Pointer(base, map + 0x608) : 0;
-    // The menu camera can follow the car in a healthy race (seen after Warp_CloseToTarget), so
-    // only a cutscene camera is worth asking the player about.
     if (f.scene_camera)
         MC_WARN("[race-camera] {:.1f} s into the race the picture is still a cutscene camera (mode {}); please send "
                 "this log with your report", f.race_ms / 1000.0, mode);
     else
-        MC_INFO("[race-camera] {:.1f} s into the race the picture comes through the menu camera (mode {})",
-                f.race_ms / 1000.0, mode);
+        MC_WARN("[race-camera] {:.1f} s into the race the HUD is off and the picture comes through the menu camera "
+                "(mode {}); if it has left your car, please send this log with your report", f.race_ms / 1000.0, mode);
     MC_INFO("[race-camera] scene '{}' intro {} director +12={} +16={} +20={} clip {:.3f} of {:.3f} s",
             Text(base, kSceneName), f.intro_scene, director ? ReadGuestU32(base, director + 12) : 0,
             director ? ReadGuestU32(base, director + 16) : 0, director ? base[director + 20] : 0,
@@ -165,11 +163,15 @@ void Look(PPCContext& ctx, uint8_t* base) {
     PPCContext probe = ctx;
     rex_sub_82387A18(probe, base);
     f.online = (probe.r3.u32 & 0xFF) != 0;
+    // Only the Director's free and scene cameras say so; the player's cockpit and hood views leave
+    // this at the game's, so the watch stays on for them.
     f.own_camera = mc::final_camera::CurrentPlayerCarView() != mc::final_camera::PlayerCarView::kGame;
 
     mc::final_camera::Pose pose;
     double age = 0.0;
-    const uint32_t mode = mc::final_camera::Latest(&pose, &age) && age < 0.5 ? pose.mode : 0;
+    // The pose is published once an update; its wall-clock age is left alone, so a hitch does not
+    // read as another camera.
+    const uint32_t mode = mc::final_camera::Latest(&pose, &age) ? pose.mode : 0;
     f.menu_camera = mode == kMenuCameraMode || larecomp::settings::race_camera_test.Get() == kTestMenuCamera;
 
     const uint32_t director = Pointer(base, kDirectorPtr);
@@ -184,6 +186,7 @@ void Look(PPCContext& ctx, uint8_t* base) {
     f.intro_scene = g_intro_camera;
 
     Note(base, f, mode, g_notes.Look(f));
+    if (larecomp::settings::race_camera_test.Get() == kTestMenuCamera) f.hud = mc::race_camera::Hud::kOff;
     const mc::race_camera::Action action = g_watch.Look(f);
     if (action.report) Report(base, f, mode);
     if (!action.give_back || !larecomp::settings::race_camera_return.Get()) return;
@@ -194,7 +197,7 @@ void Look(PPCContext& ctx, uint8_t* base) {
     __imp__rex_sub_823CE758(ctx, base);
     ctx.r3.u64 = director;
     ctx.r4.u64 = 1;
-    ctx.r5.u64 = 1;
+    ctx.r5.u64 = 0;  // as the clip's own end asks for it (sub_823D74F0)
     __imp__rex_sub_823CC200(ctx, base);
 }
 
