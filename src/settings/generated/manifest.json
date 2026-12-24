@@ -5544,6 +5544,43 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_cpu_decompress": {
+  "type": "std::string",
+  "default": "\"off\"",
+  "category": "MCLA/GPU",
+  "help": "\"For a graphics card that draws block-compressed textures wrongly: \"\n    \"decompress them to RGBA8 on the processor. off, dxt3, dxt5 or all. Takes several times the texture memory. Read at start.\"",
+  "traits": [
+   "rex::Allowed(\"off\", \"dxt3\", \"dxt5\", \"all\")",
+   "rex::kRequiresRestart",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_alpha_floor_coarse": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"For comparing: an alpha test of 'greater than zero' compares with \"\n    \"2^-13 instead of the smallest float. Read at start.\"",
+  "traits": [
+   "rex::kRequiresRestart",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_discard_new_targets": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"For comparing, Direct3D 12 only: discard each new render and depth \"\n    \"target before its first use. Waits for the GPU at each one. Read at start.\"",
+  "traits": [
+   "rex::kRequiresRestart",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_texture_decode_job_wake": {
   "type": "bool",
   "default": "true",
