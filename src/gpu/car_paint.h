@@ -50,15 +50,15 @@ struct SettingsSnapshot {
   bool rain_auto = true;
   float rain_amount = 0.00f;
   float rain_body_density = 1.00f;
-  float rain_window_density = 1.00f;
+  float rain_window_density = 0.60f;
   float rain_running = 1.00f;
-  float rain_speed = 0.40f;
-  float rain_size = 0.40f;
+  float rain_speed = 0.20f;
+  float rain_size = 0.60f;
   float rain_bump = 0.85f;
   float wet_gloss = 1.00f;
 
   int32_t debug_view = 0;
-  bool diagnostic_log = true;
+  bool diagnostic_log = false;
 };
 
 void RegisterSettings();
