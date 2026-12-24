@@ -3245,11 +3245,15 @@ void Renderer::ReportFrameStats() {
   }
 }
 
+// For DeviceWasLost (gpu.h), which outlives the renderer.
+std::atomic<bool> g_device_was_lost{false};
+
 void Renderer::ReportDeviceLost() {
   if (device_lost_reported_ || !device_.IsLost()) {
     return;
   }
   device_lost_reported_ = true;
+  g_device_was_lost.store(true, std::memory_order_release);
   latency::StopXellFrames();
   // What the renderer does about it is what it already did on D3D12: nothing more is submitted or
   // presented (Device::IsLost stops every creation, submit and wait), the guest runs on.
@@ -3473,6 +3477,7 @@ bool ShowRefusalBox(rex::ui::IUISystem& ui, const std::string& refusals) {
 
 bool StartupChoseCompatibilityRenderer() { return g_compatibility_chosen.load(std::memory_order_acquire); }
 void RefuseWithoutAsking() { g_refuse_without_asking.store(true, std::memory_order_release); }
+bool DeviceWasLost() { return g_device_was_lost.load(std::memory_order_acquire); }
 
 bool Startup(rex::ui::IUISystem& ui, const rex::NativeWindow& window) {
   if (!Enabled()) {

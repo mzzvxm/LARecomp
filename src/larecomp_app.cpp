@@ -1246,7 +1246,12 @@ bool LarecompApp::RunBootBuild(rex::kernel::TitleRuntime& title) {
         return false;
       }
     }
-    if (shaders->Finish()) break;
+    if (shaders->Finish()) {
+      normal_renderer_failed_ = false;
+      break;
+    }
+    // Closing the game after a build that failed is no way out of the try: the normal renderer did not start.
+    if (!shaders->Cancelled()) normal_renderer_failed_ = true;
     bool retry = false, decided = false;
     // A third way out for a build that failed (not for one the player stopped): the compatibility renderer, which needs no shader packs.
     // It ends this start like QUIT does (retry stays false), after it set the choice and started the game again.
@@ -1417,6 +1422,9 @@ void LarecompApp::TryNormalRendererAfterUpdate(const std::filesystem::path& conf
   } else if (outcome.step == retry::Step::kGoBack) {
     LARECOMP_APP_WARN("[renderer] the try of the normal renderer never got going: back to the compatibility renderer ({}) until the next update",
                       outcome.record.driver);
+  } else if (trying_normal_renderer_) {
+    LARECOMP_APP_INFO("[renderer] the game was closed before the try of the normal renderer got going: trying again (start {} of {} for this build)",
+                      outcome.record.starts, retry::kStartsPerBuild);
   }
 #else
   (void)config;
@@ -1649,6 +1657,11 @@ void LarecompApp::StopBeforeTitleEnds([[maybe_unused]] bool ran_title) {
   if (mcla::gpu::Shutdown(ran_title && larecomp::exitfast::Armed())) {
     // The retained renderer still owns its workers and their driver objects.
     larecomp::exitfast::Arm(true);
+  }
+  // Last, so that a close that hangs before here counts as a hang. A failed start never gets here (OnShutdown needs OnInit).
+  if (trying_normal_renderer_ && !normal_renderer_failed_ && !mcla::gpu::DeviceWasLost() &&
+      mcla::gpu::retry::Closed(ConfigFilePath())) {
+    LARECOMP_APP_INFO("[renderer] closed before the try of the normal renderer got going: the next start tries again");
   }
 #endif
 }
