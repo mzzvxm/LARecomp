@@ -1,5 +1,6 @@
 #include <cmath>
 
+#include "backend_choice.h"
 #include "compat_switches.h"
 
 using namespace mcla::gpu;
@@ -48,7 +49,7 @@ int main() {
   if (Describe(CpuDecompress::kOff, false, false, D3D12Switches{true, true, false}, true) !=
       "mcla_gpu_d3d12_no_mips = true, "
       "mcla_gpu_d3d12_static_depth_bias = true, mcla_gpu_d3d12_compare_all = true") return 16;
-  // Memory of its own for textures: by itself on Intel's D3D12 only, and never for a target.
+  // Memory of its own for textures: by itself on Intel Arc's D3D12 only, and never for a target.
   const OwnTextures automatic = ParseOwnTextures("auto");
   if (ParseOwnTextures("") != OwnTextures::kAuto || automatic != OwnTextures::kAuto) return 17;
   if (!OwnsMemory(automatic, true, true, true)) return 18;
@@ -57,5 +58,10 @@ int main() {
   if (!OwnsMemory(ParseOwnTextures("on"), true, false, true) || OwnsMemory(ParseOwnTextures("on"), false, false, true) ||
       OwnsMemory(ParseOwnTextures("on"), true, false, false)) return 20;
   if (OwnsMemory(ParseOwnTextures("off"), true, true, true)) return 21;
+  // By itself it is for Arc alone, not for Intel's UHD or Iris or another vendor's "Arc".
+  using mcla::gpu::IsIntelArc;
+  if (!IsIntelArc(0x8086, "Intel(R) Arc(TM) A750 Graphics")) return 22;
+  if (IsIntelArc(0x8086, "Intel(R) UHD Graphics") || IsIntelArc(0x8086, "Intel(R) Iris(R) Xe Graphics") ||
+      IsIntelArc(0x10DE, "Arc")) return 23;
   return 0;
 }

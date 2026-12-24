@@ -420,7 +420,7 @@ bool Device::Open(const Options& options) {
   if (ActiveBackend() == Backend::kD3D12) {
     const std::string mode = larecomp::settings::mcla_gpu_d3d12_own_textures.Get();
     const bool own = compat::OwnsMemory(compat::ParseOwnTextures(mode), true,
-                                        device_->getDescription().vendor == plume::RenderDeviceVendor::INTEL, true);
+                                        IsIntelArc(uint32_t(device_->getDescription().vendor), device_->getDescription().name), true);
     REXLOG_INFO("[gpu] sampled textures with zeroed memory of their own: {} (mcla_gpu_d3d12_own_textures = {})",
                 own ? "yes" : "no", mode);
   }
@@ -544,7 +544,7 @@ std::unique_ptr<plume::RenderTexture> Device::CreateTexture(const plume::RenderT
   made.committed = desc.committed ||
                    compat::OwnsMemory(compat::ParseOwnTextures(larecomp::settings::mcla_gpu_d3d12_own_textures.Get()),
                                       ActiveBackend() == Backend::kD3D12,
-                                      device_->getDescription().vendor == plume::RenderDeviceVendor::INTEL,
+                                      IsIntelArc(uint32_t(device_->getDescription().vendor), device_->getDescription().name),
                                       (desc.flags & kWritten) == 0);
   auto texture = device_->createTexture(made);
   if (backend::IsNullBacked(texture.get())) {
