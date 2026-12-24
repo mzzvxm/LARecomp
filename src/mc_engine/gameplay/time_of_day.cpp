@@ -286,6 +286,7 @@ void Hook_TimeOfDay(PPCRegister& r3) {
         static bool s_forced = false;
         static uint8_t s_saved_auto = 1;
         static int s_forced_idx = -1;
+        static larecomp::tod::ForcedSkyLog s_sky_log;
 
         std::string want_weather = larecomp::settings::weather.Get();
         bool real = (want_weather == "real");
@@ -333,6 +334,7 @@ void Hook_TimeOfDay(PPCRegister& r3) {
                 base[kWeatherAuto] = s_saved_auto;
                 s_forced = false;
                 s_forced_idx = -1;
+                s_sky_log.Released();
             }
         } else if (garage) {
             // The game's sky (see above).
@@ -347,7 +349,7 @@ void Hook_TimeOfDay(PPCRegister& r3) {
                 WriteU32(base, kWeatherIndex, static_cast<uint32_t>(idx));
                 SnapWeather(base, idx);
                 s_forced_idx = idx;
-                LARECOMP_APP_INFO("[Weather] forced to index {}", idx);
+                if (s_sky_log.Changed(idx)) LARECOMP_APP_INFO("[Weather] forced to index {}", idx);
             }
         }
     }
