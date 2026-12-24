@@ -106,6 +106,35 @@ void TestMatches() {
   Check(!MatchesViewport(kStock, 0.0f / 0.0f, 122, 229, 44, 20), "NaN does not match");
 }
 
+// The vectors frame generation reads: the HUD mirror's rectangle of the motion image.
+void TestMotionClear() {
+  int32_t r[4] = {};
+  Check(MotionClearRect(kStock, 20, 1280, 720, r) && r[0] == 916 && r[1] == 122 && r[2] == 1145 && r[3] == 166, "1x: the rectangle itself");
+  Check(MotionClearRect(kStock, 30, 1920, 1080, r) && r[0] == 1374 && r[1] == 183 && r[2] == 1718 && r[3] == 249, "1.5x: the host edges");
+  Check(MotionClearRect(Rect{-20, 78, 229, 44}, 20, 1280, 720, r) && r[0] == 0 && r[2] == 209, "off the left edge: cut to the image");
+  Check(MotionClearRect(kStock, 20, 1000, 720, r) && r[2] == 1000, "off the right edge: cut to the image");
+  Check(!MotionClearRect(Rect{}, 20, 1280, 720, r), "no HUD mirror: nothing to clear");
+  Check(!MotionClearRect(Rect{1300, 10, 40, 20}, 20, 1280, 720, r), "wholly outside: nothing to clear");
+  const int32_t render[4] = {916, 122, 1145, 166};
+  uint32_t o[4] = {};
+  ScaleRectOut(render, 1280, 720, 1280, 720, o);
+  Check(o[0] == 916 && o[1] == 122 && o[2] == 1145 && o[3] == 166, "the same size: the same pixels");
+  ScaleRectOut(render, 1280, 720, 1920, 1080, o);
+  Check(o[0] == 1374 && o[1] == 183 && o[2] == 1718 && o[3] == 249, "a larger picture: outwards");
+  const int32_t all[4] = {0, 0, 1280, 720};
+  ScaleRectOut(all, 1280, 720, 853, 480, o);
+  Check(o[2] == 853 && o[3] == 480, "never past the image");
+  const int32_t none[4] = {};
+  ScaleRectOut(none, 1280, 720, 1920, 1080, o);
+  Check(o[2] == 0 && o[3] == 0, "no mirror: an empty rectangle");
+  Publish(kStock);
+  Check(CurrentHud() == Rect{}, "the mirror's view alone is not the HUD mirror");
+  PublishHud(kStock);
+  Check(CurrentHud() == kStock, "the HUD mirror's rectangle");
+  WithdrawAll();
+  Check(CurrentHud() == Rect{} && Current() == Rect{}, "no mirror: neither rectangle stays");
+}
+
 }  // namespace
 
 int main() {
@@ -113,6 +142,7 @@ int main() {
   TestPublish();
   TestHostEdge();
   TestMatches();
+  TestMotionClear();
   Withdraw();
   std::printf("mirror_draws_test: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
