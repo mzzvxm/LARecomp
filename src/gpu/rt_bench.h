@@ -15,6 +15,9 @@
 // Every step is checked: a failure logs why, makes no measurement, leaves the table's tier alone and costs the start nothing more; the structures,
 // buffers and pipeline are given back before it returns, after the GPU is idle (every submit is waited for).
 //
+// The start never waits longer than rt_bench_rules.h kStartLimit: everything that records, submits or waits runs on a thread and a queue of its own, and a
+// benchmark that is not over by then is dropped (it submits nothing more).
+//
 // Render thread or lifecycle thread, before the first frame.
 //
 // ===========================================================================
@@ -30,6 +33,9 @@ namespace rt_bench {
 // Decides (the setting, the cache, the device), runs if it has to, tells the tier rule. The result is also returned for the caller's log; Outcome::kNotRun
 // when nothing ran and nothing was cached.
 Result RunIfWanted(Device& device);
+
+// Before the device is torn down: gives back the benchmark's queue. Waits for a benchmark still running; a renderer retained at exit does not call it.
+void Release();
 
 }  // namespace rt_bench
 

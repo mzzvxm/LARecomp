@@ -4,6 +4,7 @@
 
 #include "crash_diag_rules.h"
 #include "device_fault_format.h"
+#include "driver_version.h"
 #include "format.h"
 #include "car_rt_scene.h"
 #include "gpu_class.h"
@@ -394,12 +395,13 @@ bool Device::Open(const Options& options) {
   const auto vram = QueryVideoMemory();
   REXLOG_INFO(
       "[gpu] {} on {} | dedicated VRAM {} MiB, budget {} | bindless={} bda={} "
-      "present_wait={} gpu_upload_heap={} uma={}",
+      "present_wait={} gpu_upload_heap={} uma={} | driver {}",
       backend_info_, device_->getDescription().name,
       device_->getDescription().dedicatedVideoMemory >> 20,
       vram.budget ? std::to_string(vram.budget >> 20) + " MiB" : std::string("not reported"),
       caps.descriptorIndexing, caps.bufferDeviceAddress, caps.presentWait, caps.gpuUploadHeap,
-      caps.uma);
+      caps.uma,
+      DriverVersionText(device_->getDescription().driverVersion, ActiveBackend() == Backend::kVulkan, uint32_t(device_->getDescription().vendor)));
   // How that budget was made (which heaps or segments, the RAM cap and the floor of a shared-memory
   // GPU), once: the answer to "is the budget the caches trim against the memory the GPU can use".
   REXLOG_INFO("[gpu] {}", backend::DescribeVideoMemory(device_.get()));
