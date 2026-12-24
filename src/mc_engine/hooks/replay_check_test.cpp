@@ -36,7 +36,7 @@ bool Has(const std::optional<std::string>& text, const char* part) {
 int main() {
     Record race;
     for (int i = 0; i < 100; ++i) race.Add(At(i));
-    for (int i = 0; i < 100; ++i) race.Compare(At(i));
+    for (int i = 0; i < 100; ++i) race.Compare(At(i), 0);
     Check(!race.found().cars && !race.found().time, "the same updates have no difference");
 
     race.Restart();
@@ -45,7 +45,7 @@ int main() {
         if (i < 2) u.race_ms = 12345;
         if (i >= 40) u.race_ms += 1;
         if (i >= 60) u.cars[1].pos[1] = 7;
-        race.Compare(u);
+        race.Compare(u, 0);
     }
     Check(Has(race.found().time, "update 40: the race clock"), "the first time difference, after the two updates that may differ");
     Check(Has(race.found().cars, "update 60: car 4 y"), "the first car difference, with the car and the axis");
@@ -54,7 +54,7 @@ int main() {
     Check(!race.found().cars && race.compared() == 0, "a restarted replay starts over");
     Update fewer = At(0);
     fewer.cars.pop_back();
-    race.Compare(fewer);
+    race.Compare(fewer, 0);
     Check(Has(race.found().cars, "there were 2 cars, now 1"), "a car that is missing");
 
     race.Clear();
@@ -66,15 +66,24 @@ int main() {
     Check(!race.QuickSteer(), "no update of the replay has started");
     bool steer[3];
     for (int i = 0; i < 3; ++i) {
-        race.Compare(At(i));
+        race.Compare(At(i), 0);
         steer[i] = race.QuickSteer();
     }
     Check(!steer[0] && steer[1] && !steer[2], "the replay takes the quick rate in the updates the race did");
-    race.Compare(At(3));
+    race.Compare(At(3), 0);
     Check(!race.QuickSteer(), "and in none past the record");
 
+    race.Restart();
+    race.Compare(At(0), 0);
+    race.Compare(At(1), 1);  // the record's bit of this update is 0
+    Check(race.other_race() && !race.QuickSteer() && !race.found().cars, "a replay of another race is not compared or steered");
+    race.Restart();
+    race.SetBit(1);  // the last update recorded
+    for (int i = 0; i < 3; ++i) race.Compare(At(i), i == 2 ? 1 : 0);
+    Check(!race.other_race(), "the bits of the race itself");
+
     race.Clear();
-    race.Compare(At(0));
+    race.Compare(At(0), 0);
     Check(race.empty() && !race.found().cars, "without a record nothing is claimed");
 
     std::printf("%s\n", g_failed ? "FAILED" : "all passed");

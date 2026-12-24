@@ -8,8 +8,9 @@
 //
 // The same record holds what the replay must repeat and the game's own recording does not: the
 // keyboard's quick steering rate (keyboard_native.cpp) depends on keys held in the race, and a
-// replay steered at the game's own rate would drive the car elsewhere. A saved replay loaded
-// later has no record, so a race driven with the keyboard can still end early there.
+// replay steered at the game's own rate would drive the car elsewhere. The record lives as long
+// as the session, until the next race: a replay saved and loaded in another session has none,
+// so a race driven with the keyboard can still end early there.
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include <rex/ppc/context.h>
@@ -25,7 +26,6 @@
 REX_EXTERN(__imp__rex_sub_822621D8);  // the bit from the cars' positions
 REX_EXTERN(__imp__rex_sub_822623E8);  // the replay manager's update: records the bit, or compares it
 REX_EXTERN(__imp__rex_sub_82261E10);  // starts a recording (r4 = 0) or a replay
-REX_EXTERN(__imp__rex_sub_82261BF8);  // loads a saved replay (r4 != 0)
 REX_EXTERN(__imp__rex_sub_822A8108);  // a car's matrix
 
 namespace {
@@ -40,6 +40,9 @@ constexpr uint8_t kStopped = 0x04, kRecording = 0x80, kPlaying = 0x40;
 // The game's update thread only.
 mc::replay_check::Record g_race;
 bool g_reported = false;
+// A recording was started: the record is emptied when its first update comes, not before,
+// because the game also gets here on the way to showing the replay of the race just run.
+bool g_new_race = false;
 enum class Now { kNeither, kRecording, kPlaying } g_now = Now::kNeither;
 
 // The cars sub_822621D8 takes its bit from, with their positions.
@@ -84,14 +87,25 @@ bool ReplayedQuickSteer() { return g_now == Now::kPlaying && g_race.QuickSteer()
 extern "C" REX_FUNC(rex_sub_822621D8) {
     const uint32_t recorder = ReadGuestU32(base, kRecorderPtr);
     const uint8_t mode = recorder ? base[recorder + kRecorderMode] : 0;
-    if (mode & kRecording) {
+    const bool recording = (mode & kRecording) != 0;
+    if (recording) {
+        if (g_new_race) {
+            g_race.Clear();
+            g_new_race = false;
+        }
         g_race.Add(Read(ctx, base));
         g_now = Now::kRecording;
     } else if (mode & kPlaying) {
-        g_race.Compare(Read(ctx, base));
+        g_race.Compare(Read(ctx, base), (base[recorder + kRecorderFrame] >> 2) & 1);
         g_now = Now::kPlaying;
+        if (g_race.compared() == g_race.size() && !g_race.other_race()) {
+            const auto& found = g_race.found();
+            MC_INFO("[replay] reached the end of its race's {} updates, {} of them with the keyboard's steering rate. Cars first differed at {}. Time first differed at {}.",
+                    g_race.size(), g_race.quick_steers(), found.cars.value_or("no update"), found.time.value_or("no update"));
+        }
     }
     __imp__rex_sub_822621D8(ctx, base);
+    if (recording) g_race.SetBit(static_cast<uint8_t>(ctx.r3.u32 & 1));
 }
 
 extern "C" REX_FUNC(rex_sub_822623E8) {
@@ -103,15 +117,12 @@ extern "C" REX_FUNC(rex_sub_822623E8) {
     const uint32_t recorder = ReadGuestU32(base, kRecorderPtr);
     if (!recorder || !(base[recorder + kRecorderMode] & kPlaying)) return;
     g_reported = true;
-    if (g_race.empty()) {
+    if (g_race.empty() || g_race.other_race()) {
         MC_WARN("[replay] stopped after {} updates: it differs from its race, and this session has no record of that race to compare", g_race.compared());
         return;
     }
     const auto& found = g_race.found();
-    if (!found.cars && g_race.compared() + 2 >= g_race.size()) {
-        MC_INFO("[replay] played to its end ({} updates)", g_race.compared());
-        return;
-    }
+    if (!found.cars && g_race.compared() + 2 >= g_race.size()) return;  // the end of the recording
     MC_WARN("[replay] stopped after {} of {} updates: it differs from its race. Cars first differed at {}. Time first differed at {}.",
             g_race.compared(), g_race.size(), found.cars.value_or("no update"), found.time.value_or("no update"));
 }
@@ -119,18 +130,12 @@ extern "C" REX_FUNC(rex_sub_822623E8) {
 extern "C" REX_FUNC(rex_sub_82261E10) {
     if (ctx.r4.u32 & 0xFF) {
         g_race.Restart();
-        MC_INFO("[replay] playing a race of {} updates", g_race.size());
+        MC_INFO("[replay] playing; this session's record has {} updates", g_race.size());
     } else {
-        g_race.Clear();
+        g_new_race = true;
     }
     g_reported = false;
     __imp__rex_sub_82261E10(ctx, base);
-}
-
-extern "C" REX_FUNC(rex_sub_82261BF8) {
-    // A saved replay is another race than the one kept here.
-    if (ctx.r4.u32 & 0xFF) g_race.Clear();
-    __imp__rex_sub_82261BF8(ctx, base);
 }
 
 #endif  // REXGLUE_HAS_XEO3_TARGET
