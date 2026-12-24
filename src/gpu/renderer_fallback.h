@@ -123,6 +123,10 @@ inline constexpr const char* kNoticeLaunchOption = "A launch option is choosing 
 // Added when the line could not be taken out.
 inline constexpr const char* kNoticeCouldNotWrite =
     "The game couldn't change larecomp.toml. Delete the gpu.driver line from it and start the game again.";
+// Added when the line is out and only the new start failed.
+inline constexpr const char* kNoticeCouldNotRestart = "The normal renderer is set, but the game couldn't restart. Start the game again.";
+// What to say when the way back did not finish: `written` is whether larecomp.toml was changed.
+constexpr const char* NoticeFailureText(bool written) { return written ? kNoticeCouldNotRestart : kNoticeCouldNotWrite; }
 
 // The line of the shader build's failure dialog (it has RETRY, LOG FOLDER and QUIT already).
 inline constexpr const char* kShaderDialogText =

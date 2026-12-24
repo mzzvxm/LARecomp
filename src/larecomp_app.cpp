@@ -1041,13 +1041,17 @@ bool LarecompApp::RunSetupFrame() {
       if (step_done_) {
         if (renderer_notice_answer_ == 1) {
           renderer_notice_answer_ = 0;
-          if (mcla::gpu::retry::BackToNormal(ConfigFilePath(), ls::FileCompatibilityDriver) && mcla::RelaunchGame()) {
+          const bool written =
+              mcla::gpu::retry::BackToNormal(ConfigFilePath(), larecomp::kBuildCommit, ls::FileCompatibilityDriver);
+          if (written && mcla::RelaunchGame()) {
             LARECOMP_APP_INFO("[renderer] back to the normal renderer as asked; starting the game again");
             rex::app::RequestShutdown(0);
             return false;
           }
-          LARECOMP_APP_ERROR("[renderer] could not change larecomp.toml or start the game again");
-          ui.ShowMessage(rex::MessageType::kError, "LARecomp", mcla::gpu::fallback::kNoticeCouldNotWrite);
+          LARECOMP_APP_ERROR("[renderer] {}", written ? "larecomp.toml is changed, but the game could not be started again"
+                                                      : "could not change larecomp.toml");
+          ui.ShowMessage(rex::MessageType::kError, "LARecomp",
+                         mcla::gpu::fallback::NoticeFailureText(written));
         }
         advance(SetupStep::kProfile);
       }
@@ -1316,10 +1320,11 @@ bool LarecompApp::SwitchToCompatibilityRenderer() {
 #else
   constexpr bool kWindows = false;
 #endif
-  const std::string driver(mcla::gpu::FallbackDriver(kWindows));
+  const std::filesystem::path config = ConfigFilePath();
+  // A try that is refused goes back to the player's own choice, not to this platform's.
+  std::string driver = trying_normal_renderer_ ? mcla::gpu::retry::TriedDriver(config) : std::string();
+  if (driver.empty()) driver = mcla::gpu::FallbackDriver(kWindows);
   const fb::DriverEdit edit = fb::EditFor(driver);
-  const std::filesystem::path config =
-      settings_config_path_.empty() ? rex::GetPathSettings().config_file.Get() : settings_config_path_;
   const bool written = !config.empty() && larecomp::profiles::EditConfig(config, {{edit.key, edit.value, false}});
   if (!written) {
     LARECOMP_APP_ERROR("[renderer] could not write {} to {}: the compatibility renderer is not set", fb::ConfigLine(driver),
@@ -1348,7 +1353,7 @@ bool LarecompApp::OfferCompatibilityRendererAfterCrashes() {
   if (trying_normal_renderer_) {
     fb::ClearUnfinished(start_file);  // the try has its own way back: no offer on top of it
     fb::Watch().OnPresented([config = ConfigFilePath()] {
-      mcla::gpu::retry::Presented(config);
+      mcla::gpu::retry::Presented(config, larecomp::profiles::Utf8FromPath(LarecompLogFile()));
       LARECOMP_APP_INFO("[renderer] the normal renderer works after the update");
     });
   }
@@ -1412,16 +1417,23 @@ void LarecompApp::TryNormalRendererAfterUpdate(const std::filesystem::path& conf
   if (config.empty()) return;
   const bool launch_sets = larecomp::cli::LastValueOf(cli_options_, "gpu.driver").has_value() ||
                            !rex::platform::GetEnvironmentValue("REX_GPU_DRIVER").value_or(std::string()).empty();
-  const retry::Outcome outcome = retry::AtStart(config, larecomp::kBuildCommit, launch_sets, ls::FileCompatibilityDriver);
-  trying_normal_renderer_ = !launch_sets && outcome.record.state == retry::State::kTrying;
+  // A restarted game has waited for the one it replaces by now (the constructor), so another copy here is one the player started.
+  const bool another_copy = larecomp::marker::OtherRunning();
+  if (another_copy) {
+    LARECOMP_APP_WARN("[renderer] another copy of the game is running: the renderer choice is left as it is");
+  }
+  const retry::Outcome outcome = retry::AtStart(config, larecomp::kBuildCommit, launch_sets, another_copy, ls::FileCompatibilityDriver);
+  trying_normal_renderer_ = !launch_sets && !another_copy && outcome.record.state == retry::State::kTrying;
   if (outcome.failed) {
     LARECOMP_APP_WARN("[renderer] a new build would try the normal renderer, but the files beside larecomp.toml could not be written");
   } else if (outcome.step == retry::Step::kTry) {
     LARECOMP_APP_INFO("[renderer] first start of this build on a PC set to the compatibility renderer ({}): trying the normal renderer once",
                       outcome.record.driver);
   } else if (outcome.step == retry::Step::kGoBack) {
-    LARECOMP_APP_WARN("[renderer] the try of the normal renderer never got going: back to the compatibility renderer ({}) until the next update",
+    LARECOMP_APP_WARN("[renderer] the try of the normal renderer failed: back to the compatibility renderer ({}) until the next update",
                       outcome.record.driver);
+  } else if (trying_normal_renderer_ && outcome.record.starts == 1) {
+    LARECOMP_APP_INFO("[renderer] updated while a try of the normal renderer was under way: trying it for this build");
   } else if (trying_normal_renderer_) {
     LARECOMP_APP_INFO("[renderer] the game was closed before the try of the normal renderer got going: trying again (start {} of {} for this build)",
                       outcome.record.starts, retry::kStartsPerBuild);
@@ -1660,7 +1672,7 @@ void LarecompApp::StopBeforeTitleEnds([[maybe_unused]] bool ran_title) {
   }
   // Last, so that a close that hangs before here counts as a hang. A failed start never gets here (OnShutdown needs OnInit).
   if (trying_normal_renderer_ && !normal_renderer_failed_ && !mcla::gpu::DeviceWasLost() &&
-      mcla::gpu::retry::Closed(ConfigFilePath())) {
+      mcla::gpu::retry::Closed(ConfigFilePath()) == mcla::gpu::retry::State::kClosed) {
     LARECOMP_APP_INFO("[renderer] closed before the try of the normal renderer got going: the next start tries again");
   }
 #endif
