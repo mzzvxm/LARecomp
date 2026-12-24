@@ -1,0 +1,124 @@
+#pragma once
+//
+// When a wheel counts for the game, and when it takes the controls back from the gamepad.
+//
+// A wheel that is only plugged in must change nothing for someone playing with a gamepad or the keyboard,
+// so the game does not see it until it has been used. "Used" is a change from what the wheel first read,
+// never a position: a wheel can sit turned, a pedal can be held down by something, and some wheels report
+// zeroes until their first report arrives or turn themselves to the middle when they are opened. No SDL and
+// no guest memory here; wheel_use_test.cpp drives these rules.
+//
+
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <string_view>
+
+namespace larecomp::wheel::use {
+
+inline constexpr int kUnread = 256;       // an axis this close to 0 may simply not have been read yet
+inline constexpr int kStill = 600;        // raw steering jitter that still counts as not moving
+inline constexpr int kTurn = 2500;        // raw steering change that is a clear turn (about 34 degrees of 900)
+inline constexpr int kPress = 12000;      // raw pedal change that is a pedal going down
+inline constexpr int64_t kSettleMs = 1000;  // the steering has to rest this long before turns are judged
+
+// The wheel's raw state: the steering axis, the three pedal axes (0 where it has none), buttons and hat.
+struct Raw {
+    int steer = 0;
+    int pedal[3] = {0, 0, 0};
+    uint64_t buttons = 0;
+    int hat = 0;
+};
+
+// One per opened wheel: a wheel that goes away and comes back starts with a new one.
+class Use {
+public:
+    // Feed one reading; true once the wheel has been used, and from then on.
+    bool Feed(const Raw& r, int64_t now_ms) {
+        const bool unread = std::abs(r.steer) <= kUnread && std::abs(r.pedal[0]) <= kUnread &&
+                            std::abs(r.pedal[1]) <= kUnread && std::abs(r.pedal[2]) <= kUnread &&
+                            r.buttons == 0 && r.hat == 0;
+        if (!seen_) {
+            if (unread) return used_;  // nothing has arrived yet: not a first reading
+            seen_ = true;
+            buttons_ = r.buttons;
+            hat_ = r.hat;
+            for (int i = 0; i < 3; ++i) pedal_[i] = r.pedal[i];
+            still_at_ = r.steer;
+            still_since_ = now_ms;
+        }
+        if (std::abs(r.steer - still_at_) > kStill) {
+            still_at_ = r.steer;
+            still_since_ = now_ms;
+        }
+        if (!settled_ && now_ms - still_since_ >= kSettleMs) {
+            settled_ = true;
+            steer_ = r.steer;
+        }
+        if (settled_ && std::abs(r.steer - steer_) > kTurn) used_ = true;
+        for (int i = 0; i < 3; ++i) {
+            if (std::abs(pedal_[i]) <= kUnread) {
+                pedal_[i] = r.pedal[i];  // its first real value, wherever it rests
+            } else if (std::abs(r.pedal[i] - pedal_[i]) > kPress) {
+                used_ = true;
+            }
+        }
+        if (r.buttons != buttons_ || r.hat != hat_) used_ = true;
+        return used_;
+    }
+    bool used() const { return used_; }
+    // The wheel has read something and its steering has not moved for this long (force feedback's own
+    // check pushes the wheel, so it waits for that).
+    bool StillFor(int64_t ms, int64_t now_ms) const { return seen_ && now_ms - still_since_ >= ms; }
+
+private:
+    bool seen_ = false, settled_ = false, used_ = false;
+    int steer_ = 0, still_at_ = 0, hat_ = 0;
+    int pedal_[3] = {0, 0, 0};
+    uint64_t buttons_ = 0;
+    int64_t still_since_ = 0;
+};
+
+// Whether the game is to see the wheel. wheel_mode "gamepad" never; "wheel", the test wheel (wheel_virtual)
+// and a setup just finished count without waiting for it to be used.
+inline bool Counts(std::string_view wheel_mode, bool used, bool test_wheel, bool setup_done) {
+    return wheel_mode != "gamepad" && (used || test_wheel || setup_done || wheel_mode == "wheel");
+}
+
+// Which of two used controllers drives (wheel_mode auto). Judged by what the wheel does, not where it is.
+class Handover {
+public:
+    // At every switch, and when the wheel comes into use.
+    void Switched(float steer, float throttle, float brake, int64_t now_ms) {
+        steer_ = last_steer_ = steer;
+        throttle_ = last_throttle_ = throttle;
+        brake_ = last_brake_ = brake;
+        moved_at_ = now_ms - kQuietMs;
+    }
+    // Once per poll, before the two questions.
+    void Feed(float steer, float throttle, float brake, int64_t now_ms) {
+        if (std::fabs(steer - last_steer_) > 0.03f || std::fabs(throttle - last_throttle_) > 0.05f ||
+            std::fabs(brake - last_brake_) > 0.05f) {
+            moved_at_ = now_ms;
+            last_steer_ = steer;
+            last_throttle_ = throttle;
+            last_brake_ = brake;
+        }
+    }
+    // While the wheel drives: is someone still on it? A gamepad may take over only when not.
+    bool Busy(int64_t now_ms) const { return now_ms - moved_at_ < kQuietMs; }
+    // While the gamepad drives: has the wheel changed enough since the switch to take over?
+    bool Claimed(float steer, float throttle, float brake) const {
+        return std::fabs(steer - steer_) > 0.15f || std::fabs(throttle - throttle_) > 0.2f ||
+               std::fabs(brake - brake_) > 0.2f;
+    }
+
+    static constexpr int64_t kQuietMs = 1000;
+
+private:
+    float steer_ = 0, throttle_ = 0, brake_ = 0;
+    float last_steer_ = 0, last_throttle_ = 0, last_brake_ = 0;
+    int64_t moved_at_ = 0;
+};
+
+}  // namespace larecomp::wheel::use
