@@ -80,8 +80,6 @@ cmake --build out/build/win-amd64-relwithdebinfo
 
 The release presets are `win-amd64-release`, `linux-amd64-release` and `mac-arm64-release`. To build the SDK together with the game, use `-DREXSDK_DIR=<LAR-RXSDK checkout>` instead of `CMAKE_PREFIX_PATH`.
 
-Set `REX_LOG_LEVEL=warn` before running a non-release build. The default log level writes enough to disk to make the game stutter.
-
 <details>
 <summary>Where the game looks for its files</summary>
 
