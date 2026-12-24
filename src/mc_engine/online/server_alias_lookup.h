@@ -56,14 +56,15 @@ inline constexpr std::chrono::milliseconds kLookupLimit{1000};
 inline std::string ConnectHost(const std::string& host) {
 #if defined(LARECOMP_TEST_BUILD)
     // No test build reaches the official server: a test that gets here has not put its own in its place.
-    if (detail::SameText(host, kName) || host == kBuiltInAddress) {
+    if (detail::SameText(host, kName) || detail::SameText(host, kEuropeName) || host == kBuiltInAddress ||
+        host == kFormerAddress) {
         std::fprintf(stderr, "a test tried to connect to the official server (%s)\n", host.c_str());
         std::abort();
     }
 #endif
     const std::string to = ConnectHost(host, SystemLookup, kLookupLimit);
 #if defined(LARECOMP_TEST_BUILD)
-    if (detail::SameText(to, kName) || to == kBuiltInAddress) {
+    if (detail::SameText(to, kName) || to == kBuiltInAddress || to == kFormerAddress) {
         std::fprintf(stderr, "a test tried to connect to the official server (%s)\n", to.c_str());
         std::abort();
     }
