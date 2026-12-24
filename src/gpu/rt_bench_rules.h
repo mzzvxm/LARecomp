@@ -26,12 +26,18 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace mcla::gpu::rt_bench {
@@ -384,6 +390,53 @@ inline Action ActionFor(std::string_view setting, bool cache_valid) {
   if (setting == "off") return Action::kSkip;
   if (setting == "force") return Action::kRun;
   return cache_valid ? Action::kUseCache : Action::kRun;
+}
+
+// --- the start's limit ----------------------------------------------------------------------------------------------------------
+
+// The most a start waits for the benchmark. It takes a fraction of a second; a driver has been seen to hold it for 43 seconds. Past this the table's
+// tier stands, for this session and for the starts after it on the same driver.
+inline constexpr std::chrono::milliseconds kStartLimit{3000};
+
+// What the start and the benchmark's thread share.
+struct Watch {
+  std::atomic<bool> abandoned{false};  // the start went on: submit nothing more, and the result is not used
+  std::atomic<const char*> step{"starting"};
+  std::mutex mutex;
+  std::condition_variable changed;
+  bool done = false;
+};
+
+// Runs `work` on a thread of its own and waits for it at most `limit`. True: it returned in time, and what it wrote can be read. False: it is still
+// running and `watch->abandoned` is set. `work` may outlive the caller's frame: everything it uses must be its own or live as long as the process.
+template <class Work>
+bool RunWithLimit(const std::shared_ptr<Watch>& watch, Work work, std::chrono::milliseconds limit) {
+  std::thread([watch, work = std::move(work)]() mutable {
+    work();
+    {
+      const std::lock_guard lock(watch->mutex);
+      watch->done = true;
+    }
+    watch->changed.notify_all();
+  }).detach();
+  std::unique_lock lock(watch->mutex);
+  if (watch->changed.wait_for(lock, limit, [&] { return watch->done; })) {
+    return true;
+  }
+  watch->abandoned.store(true);
+  return false;
+}
+
+inline void WaitDone(Watch& watch) {
+  std::unique_lock lock(watch.mutex);
+  watch.changed.wait(lock, [&] { return watch.done; });
+}
+
+// What is kept for a benchmark the start gave up on: no rate, so the table's tier stands, and no second wait until the card or its driver changes.
+inline Result GivenUp() {
+  Result r;
+  r.outcome = Outcome::kFailed;
+  return r;
 }
 
 }  // namespace mcla::gpu::rt_bench
