@@ -104,6 +104,7 @@ void TemporalMotion::Shutdown() {
   fg_depth_recorded_ = false;
   fg_depth_pipeline_.reset();
   fg_depth_shader_.reset();
+  fg_depth_failed_ = false;
   masks_.Shutdown();
   mask_recorded_ = false;
   table_pipeline_.reset();
@@ -320,9 +321,9 @@ bool TemporalMotion::Record(plume::RenderCommandList* list, const Frame& f, bool
   }
 
   RecordMotion(list, f, has_previous, stencil, table_slot, fused, separate);
-  fg_depth_recorded_ = f.frame_generation_depth && has_previous && channel <= 3 &&
+  fg_depth_recorded_ = f.own_car_ids != 0 && has_previous && channel <= 3 &&
                        RecordFrameGenerationDepth(list, f, stencil);
-  if (!f.frame_generation_depth) {
+  if (f.own_car_ids == 0) {
     passes_->ReleaseImage(fg_depth_);
   }
 
@@ -336,13 +337,14 @@ bool TemporalMotion::Record(plume::RenderCommandList* list, const Frame& f, bool
 }
 
 bool TemporalMotion::RecordFrameGenerationDepth(plume::RenderCommandList* list, const Frame& f, uint32_t stencil) {
-  if (!fg_depth_pipeline_) {
+  if (!fg_depth_pipeline_ && !fg_depth_failed_) {
     const HostShaderBlob blob = TemporalFrameGenerationDepthPixelShader();
     fg_depth_shader_ = passes_->CreateShader(blob.data, blob.size, blob.name);
     if (fg_depth_shader_) {
       fg_depth_pipeline_ = passes_->CreatePipeline(*motion_layout_, *fg_depth_shader_, kDepthFormat,
                                                    "temporal frame generation depth");
     }
+    fg_depth_failed_ = !fg_depth_pipeline_;
   }
   if (!fg_depth_pipeline_ ||
       !passes_->EnsureImage(fg_depth_, f.render_size[0], f.render_size[1], kDepthFormat,
@@ -353,6 +355,7 @@ bool TemporalMotion::RecordFrameGenerationDepth(plume::RenderCommandList* list, 
   push.depth = depth_[cur_].slot;
   push.motion = motion_.slot;
   push.stencil = stencil;
+  push.own_ids = f.own_car_ids;
   push.guard = kGuardShare * float(std::min(f.render_size[0], f.render_size[1]));
   push.near_plane = float(f.camera->near_plane);
   pass_timing_->Mark(list, "temporal frame generation depth");
