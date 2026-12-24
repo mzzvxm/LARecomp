@@ -1352,8 +1352,8 @@ bool LarecompApp::OfferCompatibilityRendererAfterCrashes() {
   const std::filesystem::path start_file = LarecompLogFolder() / std::string(fb::kStartFileName);
   if (trying_normal_renderer_) {
     fb::ClearUnfinished(start_file);  // the try has its own way back: no offer on top of it
-    fb::Watch().OnPresented([config = ConfigFilePath()] {
-      mcla::gpu::retry::Presented(config, larecomp::profiles::Utf8FromPath(LarecompLogFile()));
+    fb::Watch().OnPresented([config = ConfigFilePath(), log = session_log_] {
+      mcla::gpu::retry::Presented(config, log);
       LARECOMP_APP_INFO("[renderer] the normal renderer works after the update");
     });
   }
@@ -1417,6 +1417,8 @@ void LarecompApp::TryNormalRendererAfterUpdate(const std::filesystem::path& conf
   if (config.empty()) return;
   const bool launch_sets = larecomp::cli::LastValueOf(cli_options_, "gpu.driver").has_value() ||
                            !rex::platform::GetEnvironmentValue("REX_GPU_DRIVER").value_or(std::string()).empty();
+  // Asked now, while the newest log of the folder is this session's: a copy started later opens a newer one (LarecompLogFile).
+  session_log_ = larecomp::profiles::Utf8FromPath(LarecompLogFile());
   // A restarted game has waited for the one it replaces by now (the constructor), so another copy here is one the player started.
   const bool another_copy = larecomp::marker::OtherRunning();
   if (another_copy) {

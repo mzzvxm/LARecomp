@@ -146,6 +146,7 @@ class LarecompApp final : public rex::app::TitleApp, private rex::ui::IUIEventLi
   SetupStep step_ = SetupStep::kRendererNotice;
   bool trying_normal_renderer_ = false;  // this start is the one try after an update
   bool normal_renderer_failed_ = false;  // in this start: closing it then does not leave the try undecided
+  std::string session_log_;              // this session's log, UTF-8, for the record of a try (gpu/renderer_retry.h)
   int renderer_notice_answer_ = 0;       // 1: back to the normal renderer
   bool remembered_install_rejected_ = false;
   bool step_started_ = false;
