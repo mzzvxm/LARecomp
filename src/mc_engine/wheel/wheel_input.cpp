@@ -253,6 +253,7 @@ struct Shared {
     SetupView setup_view;
     // Wheel thread only.
     bool setup_running = false;
+    std::string setup_page;              // wheel_setup_page as last seen
     setup::Machine machine;
     std::vector<Extra> sticks;           // every joystick the setup listens to
     std::map<SDL_JoystickID, std::array<int, kMaxAxes>> stick_start;  // to show only axes that have done something
@@ -1510,6 +1511,11 @@ void WheelThread() {
         if (larecomp::settings::wheel_learn.Get()) {
             larecomp::cvar::SetFlagByName("wheel_learn", "false");
             OpenSetup();
+        }
+        // wheel_setup_page (debug) opens the window too, so that a scene can walk through its pages.
+        if (const std::string page = larecomp::settings::wheel_setup_page.Get(); page != sh.setup_page) {
+            sh.setup_page = page;
+            if (!page.empty()) OpenSetup();
         }
         // While the setup window is open the wheel drives nothing: the thread only serves the window.
         if (sh.setup_open.load()) {

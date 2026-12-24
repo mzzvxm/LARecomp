@@ -1,0 +1,274 @@
+// The wheel thread itself (wheel_input.cpp) with a fake wheel of two and three devices: SDL's virtual joysticks,
+// and a made-up DirectInput reader for the fallback. It runs the setup as the window does, then drives with the
+// saved profile, unplugs the pedals and plugs them in again. No wheel, window or game.
+//
+//   wheel_io_test <an empty folder to work in>        exit 0 = passed
+//
+// Built with SDL_IsJoystickVirtual renamed to TestIsVirtual, so that the virtual joysticks count as real ones,
+// and with io_test/ ahead of src/ on the include path for the stand-ins of the game's settings and log.
+
+#include "settings/larecomp_settings.h"
+#include "wheel_dinput.h"
+#include "wheel_ffb.h"
+#include "wheel_input.h"
+#include "wheel_setup_view.h"
+
+#include <SDL3/SDL.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <map>
+#include <string>
+#include <thread>
+#include <vector>
+
+extern "C" bool SDLCALL TestIsVirtual(SDL_JoystickID) { return false; }
+
+namespace {
+std::mutex g_di_mutex;
+std::map<uint32_t, std::vector<int>> g_di;  // vid:pid the fake DirectInput reads, and its axes
+int g_failed = 0;
+}  // namespace
+
+namespace larecomp::cvar {
+std::string GetFlagByName(std::string_view) { return "xinput"; }  // the exe's SDL is its own copy
+bool SetFlagByName(std::string_view name, std::string_view value) {
+    if (name == "wheel_learn") larecomp::settings::wheel_learn.Set(value == "true");
+    if (name == "wheel_set_center") larecomp::settings::wheel_set_center.Set(value == "true");
+    return true;
+}
+void RegisterChangeCallback(std::string_view, std::function<void(std::string_view, std::string_view)>) {}
+}  // namespace larecomp::cvar
+
+namespace larecomp::wheel::ffb {
+void DeviceOpened(bool, uint16_t, uint16_t) {}
+void DeviceClosing() {}
+void Tick(const TickIn&) {}
+}  // namespace larecomp::wheel::ffb
+
+namespace larecomp::wheel::dinput {
+struct Pad {
+    uint32_t key;
+};
+static std::vector<int> Read(uint32_t key) {
+    std::lock_guard<std::mutex> l(g_di_mutex);
+    const auto it = g_di.find(key);
+    return it == g_di.end() ? std::vector<int>{} : it->second;
+}
+Pad* Open(uint16_t vid, uint16_t pid, bool* live) {
+    const uint32_t key = uint32_t(vid) << 16 | pid;
+    *live = false;
+    for (int v : Read(key)) *live = *live || v != 0;
+    return *live ? new Pad{key} : nullptr;
+}
+void Poll(Pad*) {}
+int Axis(const Pad* p, int i) {
+    const auto v = Read(p->key);
+    return i >= 0 && i < int(v.size()) ? v[size_t(i)] : 0;
+}
+bool Button(const Pad*, int) { return false; }
+int Hat(const Pad*, int) { return 0; }
+void Close(Pad* p) { delete p; }
+}  // namespace larecomp::wheel::dinput
+
+namespace {
+
+using namespace larecomp::wheel;
+using setup::Step;
+
+#define CHECK(c)                                                       \
+    do {                                                               \
+        if (!(c)) {                                                    \
+            std::printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #c); \
+            ++g_failed;                                                \
+        }                                                              \
+    } while (0)
+
+void Wait(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+
+// Waits up to five seconds for something to become true on the wheel thread.
+bool Until(const std::function<bool()>& what) {
+    for (int i = 0; i < 500; ++i) {
+        if (what()) return true;
+        Wait(10);
+    }
+    return false;
+}
+bool OnStep(Step s) { return Until([s] { return ReadSetup().step == s; }); }
+
+struct Virtual {
+    SDL_JoystickID id = 0;
+    SDL_Joystick* js = nullptr;
+    void Plug(uint16_t vid, uint16_t pid, const char* name, SDL_JoystickType type, int axes, int buttons) {
+        SDL_VirtualJoystickDesc desc;
+        SDL_INIT_INTERFACE(&desc);
+        desc.type = uint16_t(type);
+        desc.vendor_id = vid;
+        desc.product_id = pid;
+        desc.naxes = uint16_t(axes);
+        desc.nbuttons = uint16_t(buttons);
+        desc.name = name;
+        id = SDL_AttachVirtualJoystick(&desc);
+        js = SDL_OpenJoystick(id);
+        CHECK(id != 0 && js);
+    }
+    void Unplug() {
+        SDL_CloseJoystick(js);
+        SDL_DetachVirtualJoystick(id);
+        js = nullptr;
+    }
+    void Axis(int a, int v) { SDL_SetJoystickVirtualAxis(js, a, Sint16(v)); }
+    void Button(int b, bool down) { SDL_SetJoystickVirtualButton(js, b, down); }
+    void Press(int b) {
+        Wait(100);
+        Button(b, true);
+        Wait(150);
+        Button(b, false);
+        Wait(100);
+    }
+};
+
+PadIn Drive() {
+    PadIn pad;
+    ApplyToState(pad, false);
+    return pad;
+}
+
+std::string Ini() {
+    std::ifstream in("wheel_profiles.ini");
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+bool Has(const std::string& text, const std::string& line) { return text.find(line + "\n") != std::string::npos; }
+
+void Pedal(Virtual& on, int axis) {
+    Wait(100);
+    for (int v : {-16000, 0, 16000, 32767}) {
+        on.Axis(axis, v);
+        Wait(60);
+    }
+    Wait(200);
+    on.Axis(axis, -32768);
+}
+
+// A base that only steers, a pedal set with a handbrake button, and a rim with the paddles.
+void ThreeDevices() {
+    Virtual base, pedals, rim;
+    base.Plug(0x0483, 0xa355, "test base", SDL_JOYSTICK_TYPE_WHEEL, 2, 0);
+    pedals.Plug(0x30b7, 0x1001, "test pedals", SDL_JOYSTICK_TYPE_UNKNOWN, 3, 4);
+    rim.Plug(0x0483, 0x0100, "test rim", SDL_JOYSTICK_TYPE_UNKNOWN, 0, 16);
+    for (int a = 0; a < 3; ++a) pedals.Axis(a, -32768);
+
+    OpenSetup();
+    CHECK(OnStep(Step::kCentre));
+    CHECK(SetupIsOpen());
+    CHECK(!Drive().rt);  // the wheel drives nothing while the window is open
+    SendSetup(SetupCommand::kNext);
+    CHECK(OnStep(Step::kLeft));
+    Wait(100);
+    base.Axis(0, -30000);
+    CHECK(OnStep(Step::kRight));
+    base.Axis(0, 30000);
+    CHECK(OnStep(Step::kRotation));
+    base.Axis(0, 0);
+    SendSetup(SetupCommand::kRotation, 900);
+    SendSetup(SetupCommand::kNext);
+    CHECK(OnStep(Step::kThrottle));
+    Pedal(pedals, 1);
+    CHECK(OnStep(Step::kBrake));
+    Pedal(pedals, 2);
+    CHECK(OnStep(Step::kClutch));
+    SendSetup(SetupCommand::kSkip);
+    CHECK(OnStep(Step::kButton));
+    rim.Press(4);
+    rim.Press(5);
+    pedals.Press(0);
+    for (int i = 3; i < setup::kButtonCount; ++i) SendSetup(SetupCommand::kSkip);
+    CHECK(OnStep(Step::kGear));
+    SendSetup(SetupCommand::kSkip);
+    CHECK(OnStep(Step::kDone));
+    CHECK(Ini().empty());  // nothing is written before Save
+    SendSetup(SetupCommand::kNext);
+    CHECK(Until([] { return !SetupIsOpen(); }));
+    const std::string ini = Ini();
+    CHECK(Has(ini, "[0483:a355]") && Has(ini, "steer_axis = 0"));
+    CHECK(Has(ini, "throttle_other = 30b7:1001 axis 1 rest -32768 full 32767"));
+    CHECK(Has(ini, "brake_other = 30b7:1001 axis 2 rest -32768 full 32767"));
+    CHECK(Has(ini, "button_other.0483:0100.4 = RB") && Has(ini, "button_other.0483:0100.5 = LB") &&
+          Has(ini, "button_other.30b7:1001.0 = A"));
+
+    // Driving with it.
+    base.Axis(0, 16384);
+    pedals.Axis(1, 32767);
+    CHECK(Until([] { const PadIn p = Drive(); return p.rt == 255 && p.lt == 0 && p.lx > 16000; }));
+    rim.Button(4, true);
+    CHECK(Until([] { return (Drive().buttons & 0x0200) != 0; }));  // RB
+    rim.Button(4, false);
+    // Unplugged with the accelerator down: released, the wheel still steers.
+    pedals.Unplug();
+    CHECK(Until([] { const PadIn p = Drive(); return p.rt == 0 && p.lt == 0 && p.lx > 16000; }));
+    // Back: nothing until it reports, then as before.
+    pedals.Plug(0x30b7, 0x1001, "test pedals", SDL_JOYSTICK_TYPE_UNKNOWN, 3, 4);
+    Wait(1500);
+    CHECK(Drive().rt == 0 && Drive().lt == 0);
+    pedals.Axis(1, 32767);
+    pedals.Axis(2, -32768);
+    CHECK(Until([] { const PadIn p = Drive(); return p.rt == 255 && p.lt == 0; }));
+
+    // The test page reads the same, and the game is driven by none of it.
+    OpenSetup();
+    CHECK(OnStep(Step::kStart));
+    SendSetup(SetupCommand::kTest);
+    pedals.Axis(2, 32767);
+    CHECK(Until([] { const SetupView v = ReadSetup(); return v.test_ready && v.throttle > 0.99f && v.brake > 0.99f; }));
+    CHECK(Drive().rt == 0);
+    SendSetup(SetupCommand::kCancel);
+    CHECK(Until([] { return !SetupIsOpen(); }));
+    CHECK(Ini() == ini);
+    base.Unplug();
+    pedals.Unplug();
+    rim.Unplug();
+    CHECK(Until([] { return !WheelPresent(); }));
+}
+
+// Two devices that SDL reads nothing from and DirectInput does.
+void ThroughDirectInput() {
+    std::ofstream("wheel_profiles.ini") << "[1111:0001]\nsteer_axis = 0\n"
+                                           "throttle_other = 1111:0002 axis 0 rest -32768 full 32767\n";
+    {
+        std::lock_guard<std::mutex> l(g_di_mutex);
+        g_di[0x11110001] = {12000, 0};
+        g_di[0x11110002] = {32767};
+    }
+    Virtual base, pedals;
+    base.Plug(0x1111, 0x0001, "silent base", SDL_JOYSTICK_TYPE_WHEEL, 2, 0);
+    pedals.Plug(0x1111, 0x0002, "silent pedals", SDL_JOYSTICK_TYPE_UNKNOWN, 1, 0);
+    larecomp::settings::wheel_mode.Set("wheel");
+    CHECK(Until([] { const PadIn p = Drive(); return p.lx > 11000 && p.rt == 255; }));
+    pedals.Unplug();
+    CHECK(Until([] { return Drive().rt == 0; }));
+    base.Unplug();
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc > 1) std::filesystem::current_path(argv[1]);
+    std::filesystem::remove("wheel_profiles.ini");
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    if (!SDL_InitSubSystem(SDL_INIT_JOYSTICK)) {
+        std::printf("SDL: %s\n", SDL_GetError());
+        return 1;
+    }
+    EarlyInit();
+    Wait(500);
+    ThreeDevices();
+    ThroughDirectInput();
+    std::printf(g_failed ? "%d check(s) failed\n" : "wheel_io_test: passed\n", g_failed);
+    std::fflush(stdout);
+    std::_Exit(g_failed ? 1 : 0);  // the wheel thread never ends
+}
