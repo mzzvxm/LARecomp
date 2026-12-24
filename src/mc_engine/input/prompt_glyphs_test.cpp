@@ -977,6 +977,9 @@ void TestMapMouseEdgesAndTargets() {
         const float slow = 30 * MapPanDistance(1.0f, speed, 1.0f / 30.0f), fast = 144 * MapPanDistance(1.0f, speed, 1.0f / 144.0f);
         CHECK(slow > speed * 24.9f && slow < speed * 25.1f && fast > speed * 24.9f && fast < speed * 25.1f);
     }
+    CHECK(MapCursorStillBehind(1000, 424));
+    CHECK(!MapCursorStillBehind(424, 0) && !MapCursorStillBehind(424, 424) && !MapCursorStillBehind(424, 423.8f));
+
     MapHoverTick tick;
     CHECK(!tick.Step(0));
     CHECK(tick.Step(7));                   // comes onto a target
