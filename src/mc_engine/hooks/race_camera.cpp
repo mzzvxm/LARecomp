@@ -95,20 +95,26 @@ void Report(const uint8_t* base, const mc::race_camera::Frame& f, uint32_t mode)
     const uint32_t logic_camera = root ? Pointer(base, root + 48) : 0;
     const uint32_t map = Pointer(base, kNavMapPtr);
     const uint32_t exit = map ? Pointer(base, map + 0x608) : 0;
-    MC_WARN("[race-camera] {:.1f} s into the race the picture is still a {} camera (mode {}); please send "
-            "this log with your report", f.race_ms / 1000.0, f.scene_camera ? "cutscene" : "menu", mode);
-    MC_WARN("[race-camera] scene '{}' intro {} director +12={} +16={} +20={} clip {:.3f} of {:.3f} s",
+    // The menu camera can follow the car in a healthy race (seen after Warp_CloseToTarget), so
+    // only a cutscene camera is worth asking the player about.
+    if (f.scene_camera)
+        MC_WARN("[race-camera] {:.1f} s into the race the picture is still a cutscene camera (mode {}); please send "
+                "this log with your report", f.race_ms / 1000.0, mode);
+    else
+        MC_INFO("[race-camera] {:.1f} s into the race the picture comes through the menu camera (mode {})",
+                f.race_ms / 1000.0, mode);
+    MC_INFO("[race-camera] scene '{}' intro {} director +12={} +16={} +20={} clip {:.3f} of {:.3f} s",
             Text(base, kSceneName), f.intro_scene, director ? ReadGuestU32(base, director + 12) : 0,
             director ? ReadGuestU32(base, director + 16) : 0, director ? base[director + 20] : 0,
             f.clip_time, f.clip_length);
-    MC_WARN("[race-camera] cine +288={} +292={} +293={}; warper state {} transition {:08X} pending {:08X}",
+    MC_INFO("[race-camera] cine +288={} +292={} +293={}; warper state {} transition {:08X} pending {:08X}",
             cine ? base[cine + 288] : 0, cine ? base[cine + 292] : 0, cine ? base[cine + 293] : 0,
             warper ? ReadGuestU32(base, warper + 288) : 0, warper ? ReadGuestU32(base, warper + 296) : 0,
             warper ? ReadGuestU32(base, warper + 300) : 0);
-    MC_WARN("[race-camera] ui camera active {} released {} hidden {}",
+    MC_INFO("[race-camera] ui camera active {} released {} hidden {}",
             logic_camera ? base[logic_camera + 0x51381] : 0, logic_camera ? base[logic_camera + 0x51382] : 0,
             ui ? base[ui + 0x5137E] : 0);
-    MC_WARN("[race-camera] ui phase {}; map flags {:X}, its transition '{}' flags {:X} done {}",
+    MC_INFO("[race-camera] ui phase {}; map flags {:X}, its transition '{}' flags {:X} done {}",
             logic ? ReadGuestU32(base, logic + 263100) : 0u, map ? ReadGuestU32(base, map + 16) : 0u,
             exit ? Text(base, ReadGuestU32(base, exit + 20)) : "", exit ? ReadGuestU32(base, exit + 16) : 0u,
             exit ? base[exit + 68] : 0);
