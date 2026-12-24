@@ -9886,6 +9886,28 @@
   "comments": [],
   "pp_depth": 0
  },
+ "race_camera_return": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Patches",
+  "help": "\"When a race start camera has stopped and stays on after GO, end it and give the camera back to the game.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "race_camera_test": {
+  "type": "i32",
+  "default": "0",
+  "category": "MCLA/Diagnostics",
+  "help": "\"Testing aid for the race camera watch. 1 = keep the next race start camera after its scene; 2 = treat the picture as a menu camera. 0 = off.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "warp_transition_fix": {
   "type": "bool",
   "default": "true",

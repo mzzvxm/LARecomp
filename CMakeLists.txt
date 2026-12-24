@@ -246,6 +246,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/vibration.cpp
     src/mc_engine/hooks/stick_deadzone.cpp
     src/mc_engine/hooks/warper.cpp
+    src/mc_engine/hooks/race_camera.cpp
     src/mc_engine/hooks/ui_state_trace.cpp
     src/mc_engine/hooks/ui_transitions.cpp
     src/mc_engine/hooks/photo_album.cpp
@@ -1490,6 +1491,11 @@ target_include_directories(larecomp_camera_orbit_test PRIVATE src src/mc_engine)
 add_executable(larecomp_boom_unturn_test EXCLUDE_FROM_ALL
     src/mc_engine/camera/boom_unturn_test.cpp)
 target_include_directories(larecomp_boom_unturn_test PRIVATE src src/mc_engine)
+
+# When a race camera that was never handed back is reported and given back (hooks/race_camera_rule.h).
+add_executable(larecomp_race_camera_rule_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/race_camera_rule_test.cpp)
+target_include_directories(larecomp_race_camera_rule_test PRIVATE src)
 
 # The UI movies' 30 a second steps and the blend between them (hooks/ui_glide_core.h), at several frame rates.
 add_executable(larecomp_ui_glide_test EXCLUDE_FROM_ALL
