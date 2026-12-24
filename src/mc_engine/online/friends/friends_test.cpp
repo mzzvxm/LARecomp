@@ -499,6 +499,7 @@ int main() {
         healed.Load(file);
         CHECK(healed.contacts[id(1)].nick == "ValleyVic");
         CHECK(healed.contacts[id(4)].nick == "Player");
+        CHECK(healed.dirty);  // the file gets the names too
         std::filesystem::remove(file);
     }
     // One without a name gets it when that player is met again, before any answer.
