@@ -386,7 +386,14 @@ struct Material {
   bool on = false;
   float headlight_response = 1.0f;
   bool vehicle = false;
+  bool character = false;
 };
+// How much of a neon light a character takes `height` metres above the tube (LpNeonCharacterReach).
+inline constexpr float kNeonCharacterLow = -0.2f, kNeonCharacterHigh = 0.4f;
+inline float NeonCharacterReach(float height) {
+  const float t = std::clamp((height - kNeonCharacterLow) / (kNeonCharacterHigh - kNeonCharacterLow), 0.0f, 1.0f);
+  return 1.0f - t * t * (3.0f - 2.0f * t);
+}
 inline Material MakeMaterial(float smoothness, uint32_t surface_class, bool metal_flag, bool pbr_on, bool vehicle = false) {
   using mcla::gpu::gbuffer::SurfaceClass;
   Material m;
@@ -395,6 +402,7 @@ inline Material MakeMaterial(float smoothness, uint32_t surface_class, bool meta
   m.f0 = pbr::F0OfClass(surface_class);
   m.on = pbr_on;
   m.vehicle = vehicle;
+  m.character = surface_class == uint32_t(SurfaceClass::kSkin);
   if (vehicle && (surface_class == uint32_t(SurfaceClass::kPaint) || surface_class == uint32_t(SurfaceClass::kChrome) || surface_class == uint32_t(SurfaceClass::kMetal))) {
     // The Sunset white and dark rear-paint sweep from 5.5 to 65 m set the response. Keep this in step with LP_BODY_HEADLIGHT_RESPONSE.
     m.headlight_response = 0.03125f;
@@ -444,6 +452,9 @@ inline void PixelLightPbr(const Light& l, const Units& u, const float camera[3],
 inline void LightAt(const Light& l, const Units& u, const float camera[3], const float world[3], const float normal[3], const float albedo[3], float lit, const Material& mat, float out[3]) {
   if (l.law == LightLaw::kHeadlight) {
     lit *= mat.headlight_response;
+  }
+  if (l.source == LightSource::kNeon && mat.character) {
+    lit *= NeonCharacterReach(world[1] - l.pos[1]);
   }
   if (UsesPbr(l, mat)) {
     PixelLightPbr(l, u, camera, world, normal, albedo, lit, mat, out);

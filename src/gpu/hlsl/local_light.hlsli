@@ -219,6 +219,7 @@ struct LpMaterial {
   float headlight_response;
   bool has_lamp_grid;
   bool vehicle;
+  bool character;
 };
 
 LpMaterial LpMakeMaterial(float smoothness, uint surface_class, bool metal_flag, bool pbr_on, bool vehicle) {
@@ -228,6 +229,7 @@ LpMaterial LpMakeMaterial(float smoothness, uint surface_class, bool metal_flag,
   m.f0 = PbrF0OfClass(surface_class);
   m.on = pbr_on ? 1.0f : 0.0f;
   m.vehicle = vehicle;
+  m.character = surface_class == GB_CLASS_SKIN;  // every character shader, clothes included
   // The forward headlight law was tuned for the world. The deferred path also lights opaque vehicle finishes.
   // A close beam at the world strength clips these finishes, including the diffuse lobe.
   m.headlight_response = vehicle && (surface_class == GB_CLASS_PAINT || surface_class == GB_CLASS_CHROME || surface_class == GB_CLASS_METAL)
@@ -273,6 +275,15 @@ float3 LpPixelLightPbr(LlLight l, LpGlobals g, float3 world, float3 normal, floa
   return (o.diffuse * facing + o.specular) * radiance;
 }
 
+// A car's underglow points at the ground, and the car's body is between its tubes and anyone standing by it. On a character it fades with the height above the tube
+// (local_lights_rules.h NeonCharacterReach): the feet and shins keep it, the chest and face take none. A tube sits about half a metre over the road.
+#define LP_NEON_CHARACTER_LOW -0.2f
+#define LP_NEON_CHARACTER_HIGH 0.4f
+float LpNeonCharacterReach(float height) {
+  float t = saturate((height - LP_NEON_CHARACTER_LOW) / (LP_NEON_CHARACTER_HIGH - LP_NEON_CHARACTER_LOW));
+  return 1.0f - t * t * (3.0f - 2.0f * t);
+}
+
 // What one light adds at a pixel: the model's, or the first model's where the model does not shade the light.
 float3 LpLightAt(LlLight l, LpGlobals g, float3 world, float3 normal, float3 albedo, float lit, LpMaterial mat) {
   // Subtracting a game-lit lamp requires a matching term in the receiver's colour.
@@ -281,6 +292,9 @@ float3 LpLightAt(LlLight l, LpGlobals g, float3 world, float3 normal, float3 alb
   }
   if (l.law == LL_LAW_HEADLIGHT) {
     lit *= mat.headlight_response;
+  }
+  if (l.source == LL_SOURCE_NEON && mat.character) {
+    lit *= LpNeonCharacterReach(world.y - l.pos.y);
   }
   if (LpUsesPbr(l, mat)) {
     return LpPixelLightPbr(l, g, world, normal, albedo, lit, mat);

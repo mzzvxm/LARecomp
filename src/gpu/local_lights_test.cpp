@@ -1404,7 +1404,8 @@ void PbrLightChecks() {
     CheckRel(got.z, want[2], 2.0e-4, 1.0e-6, "the model's light, blue");
     if (!(std::isfinite(got.x) && std::isfinite(got.y) && std::isfinite(got.z)) || got.x < 0 || got.y < 0 || got.z < 0) ++finite_bad;
     // the first model where the model is off, and for a lamp the game lights
-    const float diffuse_lit = ul.law == LL_LAW_HEADLIGHT ? lit * tm.headlight_response : lit;
+    float diffuse_lit = ul.law == LL_LAW_HEADLIGHT ? lit * tm.headlight_response : lit;
+    if (ul.source == LL_SOURCE_NEON && hm.character) diffuse_lit *= hlsl_shim::LpNeonCharacterReach(hw.y - ul.pos.y);
     const hlsl_shim::float3 old_light = hlsl_shim::LpPixelLight(ul, g, hw, hn, ha, diffuse_lit);
     if (on && !game_lit) ++pbr_cases;
     if (on && game_lit) ++game_cases;
@@ -1452,6 +1453,28 @@ void PbrLightChecks() {
       const auto lit = hlsl_shim::LpLightAt(headlight, receiver_globals, plate, rear, white, 1.0f, world);
       Check(forward.x > 0.0f && lit.x == forward.x && lit.y == forward.y && lit.z == forward.z,
             "world surfaces take the forward headlight term");
+    }
+  }
+
+  // A character beside a car takes its underglow on the feet and shins only; every other surface keeps it at every height.
+  Light neon = GameLamp(lamp_pos, 10.0f, false);
+  neon.source = LightSource::kNeon;
+  neon.flags = 0;
+  const auto neon_light = hlsl_shim::LlUnpack(ShimRow(neon));
+  for (const bool pbr_on : {false, true}) {
+    const auto person = hlsl_shim::LpMakeMaterial(0.2f, GB_CLASS_SKIN, false, pbr_on, false);
+    const auto wall = hlsl_shim::LpMakeMaterial(0.2f, GB_CLASS_WORLD, false, pbr_on, false);
+    for (const float height : {-0.45f, 0.1f, 0.6f, 1.2f}) {
+      const hlsl_shim::float3 at(10.0f, lamp_pos[1] + height, 0.0f), facing(1.0f, 0.0f, 0.0f);
+      const auto on_person = hlsl_shim::LpLightAt(neon_light, receiver_globals, at, facing, white, 1.0f, person);
+      auto unfaded = person;
+      unfaded.character = false;
+      const auto full = hlsl_shim::LpLightAt(neon_light, receiver_globals, at, facing, white, 1.0f, unfaded);
+      const auto on_wall = hlsl_shim::LpLightAt(neon_light, receiver_globals, at, facing, white, 1.0f, wall);
+      Check(full.x > 0.0f && on_wall.x > 0.0f, "the neon light reaches the point");
+      if (height < -0.2f) Check(on_person.x == full.x, "a character's feet keep the underglow");
+      if (height > 0.4f) Check(on_person.x == 0.0f, "a character's chest and face take no underglow");
+      if (height == 0.1f) Check(on_person.x > 0.0f && on_person.x < full.x, "the underglow fades up a character's legs");
     }
   }
 
