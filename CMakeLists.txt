@@ -695,6 +695,11 @@ target_compile_features(larecomp_vehicle_sort_rules_test PRIVATE cxx_std_20)
 
 # The copy of a save made before owned cars of missing models are dropped (src/mc_engine/hooks/save_keep.h) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_save_keep_test, then run <build dir>/larecomp_save_keep_test (exit 0 = passed).
+add_executable(larecomp_profile_store_test EXCLUDE_FROM_ALL
+    src/profile/larecomp_profile_store_test.cpp
+    src/profile/larecomp_profile_store.cpp)
+target_compile_features(larecomp_profile_store_test PRIVATE cxx_std_20)
+
 add_executable(larecomp_save_keep_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/save_keep_test.cpp)
 target_include_directories(larecomp_save_keep_test PRIVATE src/mc_engine/hooks)
@@ -1631,10 +1636,19 @@ else()
 
         add_executable(larecomp WIN32 ${LARECOMP_SOURCES} src/larecomp.rc
                        "${CMAKE_CURRENT_BINARY_DIR}/keycaps.rc")
+        # src/larecomp.rc embeds the application manifest (UTF-8 as the process code page), so the linker must not add
+        # its own. Not a .manifest source: merging one needs a manifest tool that not every toolchain has.
+        # CMake's link rule for clang++ says /MANIFEST:EMBED after every option a target can add, so the rule itself
+        # is changed (it counts for this folder's other programs too, which then have no manifest; that is the same
+        # to Windows as the default one for a 64-bit program). The option is for clang-cl and MSVC.
+        if(NOT MINGW)
+            string(REPLACE "/MANIFEST:EMBED" "/MANIFEST:NO" CMAKE_CXX_LINK_EXECUTABLE "${CMAKE_CXX_LINK_EXECUTABLE}")
+            target_link_options(larecomp PRIVATE "LINKER:/MANIFEST:NO")
+        endif()
         # The app icon (src/larecomp.ico, `1 ICON` in larecomp.rc): the resource compiler does not report ICON inputs as dependencies either,
         # so an edited icon would not rebuild the .rc without this. The same for MinGW (windres -> llvm-rc reads the same .rc).
         set_source_files_properties(src/larecomp.rc PROPERTIES
-                                    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/larecomp.ico;${CMAKE_CURRENT_SOURCE_DIR}/src/larecomp_version.h")
+                                    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/larecomp.ico;${CMAKE_CURRENT_SOURCE_DIR}/src/larecomp_version.h;${CMAKE_CURRENT_SOURCE_DIR}/src/larecomp.manifest")
     else()
         add_executable(larecomp ${LARECOMP_SOURCES})
     endif()

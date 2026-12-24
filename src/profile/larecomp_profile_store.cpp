@@ -297,25 +297,57 @@ bool SameName(std::string_view a, std::string_view b) {
   return Lower(a) == Lower(b);
 }
 
-std::vector<Profile> Enumerate(const fs::path& root, Sanitizer sanitize) {
+std::string DisplayPath(const fs::path& path) {
+  try {
+    return Utf8FromPath(path);
+  } catch (const std::exception&) {
+    return "(a name that cannot be shown)";
+  }
+}
+
+std::string WholeCharacters(std::string name) {
+  size_t lead = name.size();
+  while (lead > 0 && name.size() - lead < 4) {
+    const auto c = static_cast<unsigned char>(name[--lead]);
+    if ((c & 0xC0) == 0x80) continue;  // a continuation byte
+    const size_t length = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+    if (lead + length > name.size()) name.resize(lead);
+    break;
+  }
+  return name;
+}
+
+std::vector<Profile> Enumerate(const fs::path& root, Sanitizer sanitize,
+                               std::vector<std::string>* problems) {
   std::vector<Profile> found;
+  const auto report = [problems](const fs::path& path, const std::string& why) {
+    if (problems) problems->push_back("could not read '" + DisplayPath(path) + "': " + why);
+  };
   std::error_code ec;
   for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-    std::error_code e;
-    if (!it->is_directory(e)) {
-      continue;
+    // One folder that cannot be read or named costs that folder only.
+    try {
+      std::error_code e;
+      if (!it->is_directory(e)) {
+        continue;
+      }
+      std::string name = Utf8FromPath(it->path().filename());
+      if (IsReservedName(name) || sanitize(name) != name) {
+        continue;
+      }
+      Profile profile;
+      profile.name = std::move(name);
+      if (!ScanSaves(it->path(), profile)) {
+        continue;
+      }
+      profile.has_save = true;
+      found.push_back(std::move(profile));
+    } catch (const std::exception& error) {
+      report(it->path(), error.what());
     }
-    std::string name = Utf8FromPath(it->path().filename());
-    if (IsReservedName(name) || sanitize(name) != name) {
-      continue;
-    }
-    Profile profile;
-    profile.name = std::move(name);
-    if (!ScanSaves(it->path(), profile)) {
-      continue;
-    }
-    profile.has_save = true;
-    found.push_back(std::move(profile));
+  }
+  if (ec && ec != std::errc::no_such_file_or_directory) {
+    report(root, ec.message());
   }
   std::sort(found.begin(), found.end(), [](const Profile& a, const Profile& b) {
     return a.last_played != b.last_played ? a.last_played > b.last_played : a.name < b.name;

@@ -11,6 +11,8 @@
 #include "settings/larecomp_settings.h"
 #include "settings_ui/action.h"
 
+#include <rex/logging/log_category.h>
+
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
@@ -104,7 +106,17 @@ static int ReXTitleEntry(const rex::CLIArgList& args) {
         larecomp::settings_ui::RefreshSettingsUi();
     }
     LarecompApp app;
-    return LarecompMain(app, args);
+    // The SDK prints an exception that escapes to stderr, which a windowed game does not have, and ends with code 1.
+    // Say it in the log first (an error line is written at once).
+    try {
+        return LarecompMain(app, args);
+    } catch (const std::exception& error) {
+        REXLOG_ERROR("[start] the game stops on an error: {}", error.what());
+        throw;
+    } catch (...) {
+        REXLOG_ERROR("[start] the game stops on an unknown error");
+        throw;
+    }
 }
 
 REX_DETAIL_ENTRY_POINTS(ReXTitleEntry)
