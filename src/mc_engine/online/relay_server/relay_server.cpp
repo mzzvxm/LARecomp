@@ -49,6 +49,7 @@
 #include "../protocol/larecomp_net_protocol.h"
 #include "../protocol/identity_protocol.h"
 #include "friends_service.h"
+#include "relay_link.h"
 #include "relay_dashboard.h"
 #include "../protocol/browser_protocol.h"
 #include "../online_version.h"
@@ -81,7 +82,9 @@
 #include <cstdarg>
 #include <ctime>
 #include <mutex>
+#include <optional>
 #include <random>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -143,6 +146,8 @@ std::atomic<int> g_status_peers{0};
 std::atomic<int> g_status_hosts{0};
 std::atomic<int> g_status_active_rooms{0};
 std::atomic<uint64_t> g_status_version_refused{0};
+// The link to another relay, for /status: 0 none, 1 hub down, 2 hub up, 3 spoke down, 4 spoke up.
+std::atomic<int> g_status_link{0};
 int64_t g_started_unix = 0;
 size_t g_http_per_ip = 16;
 std::string g_dir;  // data directory, with a trailing slash
@@ -1135,6 +1140,13 @@ struct Identity {
   int drain_max_sec = 4 * 3600;    // drain: exit after this long even with peers left
   uint32_t online_version_min = 2;
   uint32_t online_version_max = 0xFFFFFFFFu;
+  // Friends shared with another relay (relay_link.h). Off without a key. With a hub address this relay is the
+  // spoke, without one the hub.
+  bool link_on = false;
+  larecomp::relay_link::Key link_key{};
+  uint32_t link_hub_ip = 0;  // network order, 0 = this relay is the hub
+  uint16_t link_hub_port = 0;
+  uint32_t link_from_ip = 0;  // the hub takes link packets from this address only, 0 = any
 };
 
 uint16_t g_relay_port = 0;  // the UDP port bound (set before the first LoadIdentity)
@@ -1625,6 +1637,43 @@ ConfigStatus LoadConfig(bool log) {
         id.id_names.push_back(ident::CanonicalRelayName(
             id.public_host, id.public_port ? id.public_port : g_relay_port));
     }
+    // The link: each key that is omitted goes back to off, so deleting a line takes the link down.
+    id.link_on = false;
+    id.link_key = {};
+    id.link_hub_ip = 0;
+    id.link_hub_port = 0;
+    id.link_from_ip = 0;
+    if (has("link_key_file") && !TrimAscii(get("link_key_file")).empty()) {
+      std::ifstream key_file(g_dir + TrimAscii(get("link_key_file")));
+      std::string text;
+      std::getline(key_file, text);
+      id.link_on = larecomp::identity::FromHex(TrimAscii(text), id.link_key.data(), id.link_key.size());
+      if (!id.link_on) warn("link_key_file must hold 64 hex digits; the link is off");
+      // A number, not a name: the relay must never wait on a look-up.
+      auto number = [](const std::string& dotted, uint32_t& out) {
+        in_addr a{};
+        if (inet_pton(AF_INET, dotted.c_str(), &a) != 1) return false;
+        out = a.s_addr;
+        return true;
+      };
+      const std::string hub = has("link_hub") ? TrimAscii(get("link_hub")) : std::string();
+      if (id.link_on && !hub.empty()) {
+        std::string host;
+        uint16_t port = 0;
+        SplitHostPort(hub, host, port);
+        if (port == 0 || !number(host, id.link_hub_ip)) {
+          warn("link_hub must be a.b.c.d:port; the link is off");
+          id.link_on = false;
+        } else {
+          id.link_hub_port = port;
+        }
+      }
+      const std::string from = has("link_from") ? TrimAscii(get("link_from")) : std::string();
+      if (id.link_on && !from.empty() && !number(from, id.link_from_ip)) {
+        warn("link_from must be a.b.c.d; the link is off");
+        id.link_on = false;
+      }
+    }
     if (has("icon")) {
       const std::string configured = get("icon");
       if (!configured.empty() && configured.find_first_of("/\\:") == std::string::npos &&
@@ -1690,6 +1739,8 @@ ConfigStatus LoadConfig(bool log) {
       std::memcmp(id.id_master_key, g_ident.id_master_key, 32) != 0 ||
       id.id_master_host != g_ident.id_master_host || id.id_master_port != g_ident.id_master_port ||
       id.id_names != g_ident.id_names || id.id_grace_sec != g_ident.id_grace_sec ||
+      id.link_on != g_ident.link_on || id.link_key != g_ident.link_key || id.link_hub_ip != g_ident.link_hub_ip ||
+      id.link_hub_port != g_ident.link_hub_port || id.link_from_ip != g_ident.link_from_ip ||
       id.limit_peer_pps != g_ident.limit_peer_pps ||
       id.limit_discovery_pps != g_ident.limit_discovery_pps ||
       id.limit_unanswered_pps != g_ident.limit_unanswered_pps ||
@@ -2307,6 +2358,8 @@ std::string BuildStatusJson() {
     j += ",\"online_version_min\":" + std::to_string(g_ident.online_version_min);
     j += ",\"online_version_max\":" + std::to_string(g_ident.online_version_max);
   }
+  static const char* const kLinkText[] = {"off", "hub-down", "hub-up", "spoke-down", "spoke-up"};
+  j += ",\"link\":\"" + std::string(kLinkText[g_status_link.load()]) + "\"";
   j += ",\"draining\":";
   j += g_drain_active.load() ? "true" : "false";
   j += ",\"search_routing\":\"";
@@ -3868,6 +3921,75 @@ int main(int argc, char** argv) {
     return true;
   };
 
+  // Friends shared with another relay (relay_link.h). The hub keeps the service for both; the spoke passes
+  // its players' messages on while the hub answers and serves them itself while it does not.
+  namespace link = larecomp::relay_link;
+  std::optional<link::End> link_end;
+  link::Key link_key{};
+  socket_t link_sock = INVALID_SOCKET;  // the spoke's own; the hub uses the relay's
+  sockaddr_in link_hub{};               // the spoke's hub
+  sockaddr_in link_peer{};              // the hub's spoke, as last heard
+  uint32_t link_from = 0;
+  int64_t link_heard = 0, link_sent = 0, link_opened = 0;
+  bool link_up = false;
+  // The hub: the spoke's players, and when each was last told.
+  std::map<larecomp::friends::Id, std::pair<larecomp::friends::Member, int64_t>> link_members;
+  // The spoke: where each player passed on is reached, and when it last wrote.
+  std::map<larecomp::friends::Id, std::pair<sockaddr_in, int64_t>> link_players;
+  auto link_close = [&] {
+    if (link_sock != INVALID_SOCKET) LARECOMP_CLOSESOCK(link_sock);
+    link_sock = INVALID_SOCKET;
+  };
+  auto link_wall_us = [] {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                     std::chrono::system_clock::now().time_since_epoch())
+                                     .count());
+  };
+  // Takes up the configured link, again after a change.
+  auto link_read = [&] {
+    Identity id;
+    {
+      std::lock_guard<std::mutex> lk(g_ident_mtx);
+      id = g_ident;
+    }
+    const link::Role role = id.link_hub_ip ? link::Role::kSpoke : link::Role::kHub;
+    link_from = id.link_from_ip;
+    const bool same = link_end && id.link_on && link_end->role() == role && link_key == id.link_key &&
+                      link_hub.sin_addr.s_addr == id.link_hub_ip && link_hub.sin_port == htons(id.link_hub_port);
+    if (same) return;
+    link_close();
+    link_end.reset();
+    link_members.clear();
+    link_players.clear();
+    link_heard = link_sent = 0;
+    link_up = false;
+    link_peer = {};
+    link_hub = {};
+    link_key = id.link_key;
+    if (!id.link_on) {
+      g_status_link.store(0);
+      return;
+    }
+    link_hub.sin_family = AF_INET;
+    link_hub.sin_addr.s_addr = id.link_hub_ip;
+    link_hub.sin_port = htons(id.link_hub_port);
+    link_end.emplace(id.link_key, role);
+    g_status_link.store(role == link::Role::kHub ? 1 : 3);
+    LogInfo("link: this relay is the %s; friends are its own until the other answers\n",
+            role == link::Role::kHub ? "hub" : "spoke");
+  };
+  auto link_send = [&](link::Kind kind, const void* data, size_t len) {
+    if (!link_end) return;
+    const std::vector<uint8_t> out = link_end->Seal(kMagic, kProtocolVersion, kind, data, len, link_wall_us());
+    if (link_end->role() == link::Role::kHub) {
+      if (link_peer.sin_port) send_to(out.data(), static_cast<int>(out.size()), link_peer);
+    } else if (link_sock != INVALID_SOCKET) {
+      send(link_sock, reinterpret_cast<const char*>(out.data()), static_cast<int>(out.size()),
+           larecomp::online::SendFlags());
+    }
+  };
+  link_read();
+
   auto friends_online = [&](int64_t now) {
     std::unordered_map<uint32_t, const Peer*> hosts;  // room -> its host
     for (const auto& kv : peers)
@@ -3904,33 +4026,21 @@ int main(int argc, char** argv) {
       m.guest = true;
       online.push_back(std::move(m));
     }
+    // The linked relay's players. One who is also here counts as here.
+    std::set<larecomp::friends::Id> here;
+    if (!link_members.empty())
+      for (const auto& m : online)
+        if (!m.guest) here.insert(m.id);
+    for (const auto& [id, told] : link_members)
+      if (now - told.second <= larecomp::friends::kStateStaleMs && !here.count(id)) online.push_back(told.first);
     return online;
   };
 
-  auto friends_message = [&](uint8_t type, const uint8_t* body, size_t len, const sockaddr_in& src) {
+  // One friends message of a proven player, of this relay or of the spoke. `reply(type, data, size)` sends
+  // that player what comes back.
+  auto friends_serve = [&](const larecomp::friends::Id& id, uint8_t type, const uint8_t* body, size_t len,
+                           int64_t now, const auto& reply) {
     namespace nf = larecomp::friends;
-    Peer* sp = peer_by_addr(src);  // only an address that echoed a ping
-    if (!sp) return;
-    const int64_t now = NowMs();
-    if (len > nf::kBodyMax || !sp->friends_budget.Take(20, now)) return;
-    auto reply = [&](uint8_t kind, const void* data, size_t size) {
-      std::vector<uint8_t> out(sizeof(MsgHeader) + size);
-      auto* h = reinterpret_cast<MsgHeader*>(out.data());
-      h->magic = kMagic;
-      h->version = kProtocolVersion;
-      h->type = kind;
-      std::memcpy(out.data() + sizeof(MsgHeader), data, size);
-      send_to(out.data(), static_cast<int>(out.size()), src);
-    };
-    nf::Id id;
-    if (!friend_id(*sp, now, id)) {
-      if (type != nf::kSync) return;
-      nf::StateHead head{};
-      head.parts = 1;
-      head.status = nf::kStateNotVerified;
-      reply(nf::kState, &head, sizeof(head));
-      return;
-    }
     // Signed by the same key that proved the gamertag, or nothing.
     if (!nf::CheckBody(type, body, len, id.data())) return;
     len -= nf::kSigSize;
@@ -3958,6 +4068,146 @@ int main(int argc, char** argv) {
     }
     nf::ReplyBody answer{};
     if (friends.Action(id, body, len, friends_online(now), now, answer)) reply(nf::kReply, &answer, sizeof(answer));
+  };
+
+  auto friends_message = [&](uint8_t type, const uint8_t* body, size_t len, const sockaddr_in& src) {
+    namespace nf = larecomp::friends;
+    Peer* sp = peer_by_addr(src);  // only an address that echoed a ping
+    if (!sp) return;
+    const int64_t now = NowMs();
+    if (len > nf::kBodyMax || !sp->friends_budget.Take(20, now)) return;
+    auto reply = [&](uint8_t kind, const void* data, size_t size) {
+      std::vector<uint8_t> out(sizeof(MsgHeader) + size);
+      auto* h = reinterpret_cast<MsgHeader*>(out.data());
+      h->magic = kMagic;
+      h->version = kProtocolVersion;
+      h->type = kind;
+      std::memcpy(out.data() + sizeof(MsgHeader), data, size);
+      send_to(out.data(), static_cast<int>(out.size()), src);
+    };
+    nf::Id id;
+    if (!friend_id(*sp, now, id)) {
+      if (type != nf::kSync) return;
+      nf::StateHead head{};
+      head.parts = 1;
+      head.status = nf::kStateNotVerified;
+      reply(nf::kState, &head, sizeof(head));
+      return;
+    }
+    // A spoke whose hub answers only passes the message on, with who sends it. The hub checks the signature
+    // again.
+    if (link_up && link_end && link_end->role() == link::Role::kSpoke) {
+      for (const auto& m : friends_online(now)) {
+        if (m.guest || m.id != id) continue;
+        const std::vector<uint8_t> who = link::PackMember(m);
+        link_send(link::Kind::kMember, who.data(), who.size());
+        const std::vector<uint8_t> what = link::PackPlayer(id, type, body, len);
+        link_send(link::Kind::kFromPlayer, what.data(), what.size());
+        link_players[id] = {src, now};
+        break;
+      }
+      return;
+    }
+    friends_serve(id, type, body, len, now, reply);
+  };
+
+  // A packet of the other relay. Anything that does not open with the key is dropped without an answer.
+  auto link_receive = [&](const uint8_t* data, size_t size, const sockaddr_in& src) {
+    if (!link_end) return;
+    const bool hub = link_end->role() == link::Role::kHub;
+    // A draining hub goes quiet, so that the spoke finds the relay that takes over.
+    if (hub && (g_drain_active.load() || (link_from && src.sin_addr.s_addr != link_from))) return;
+    link::Kind kind{};
+    std::vector<uint8_t> body;
+    if (!link_end->Open(data, size, link_wall_us(), kind, body)) return;
+    const int64_t now = NowMs();
+    link_heard = now;
+    if (!link_up) {
+      link_up = true;
+      g_status_link.store(hub ? 2 : 4);
+      LogInfo("link: up\n");
+    }
+    if (hub) link_peer = src;
+    larecomp::friends::Id id{};
+    uint8_t type = 0;
+    const uint8_t* what = nullptr;
+    size_t len = 0;
+    if (hub && kind == link::Kind::kAlive) {
+      link_send(link::Kind::kAlive, nullptr, 0);
+    } else if (hub && kind == link::Kind::kMember) {
+      larecomp::friends::Member m;
+      if (!link::UnpackMember(body, m)) return;
+      if (link_members.size() >= larecomp::friends::Service::kMaxPlayers && !link_members.count(m.id)) return;
+      m.relay = 1;
+      const larecomp::friends::Id who = m.id;
+      link_members[who] = {std::move(m), now};
+    } else if (hub && kind == link::Kind::kFromPlayer) {
+      if (!link::UnpackPlayer(body, id, type, what, len) || !link_members.count(id)) return;
+      friends_serve(id, type, what, len, now, [&](uint8_t out_type, const void* out, size_t out_size) {
+        const std::vector<uint8_t> packed = link::PackPlayer(id, out_type, out, out_size);
+        link_send(link::Kind::kToPlayer, packed.data(), packed.size());
+      });
+    } else if (!hub && kind == link::Kind::kToPlayer) {
+      if (!link::UnpackPlayer(body, id, type, what, len)) return;
+      // Only to a player here, still the one who wrote.
+      const auto at = link_players.find(id);
+      if (at == link_players.end()) return;
+      const Peer* p = peer_by_addr(at->second.first);
+      larecomp::friends::Id still{};
+      if (!p || !friend_id(*p, now, still) || still != id) return;
+      std::vector<uint8_t> out(sizeof(MsgHeader) + len);
+      auto* h = reinterpret_cast<MsgHeader*>(out.data());
+      h->magic = kMagic;
+      h->version = kProtocolVersion;
+      h->type = type;
+      std::memcpy(out.data() + sizeof(MsgHeader), what, len);
+      send_to(out.data(), static_cast<int>(out.size()), at->second.first);
+    }
+  };
+
+  // Once a turn of the main loop: the spoke's socket and keepalive, and whether the other end still answers.
+  auto link_tick = [&](int64_t now) {
+    if (!link_end) return;
+    const bool hub = link_end->role() == link::Role::kHub;
+    if (link_up && now - link_heard > link::kDownAfterMs) {
+      link_up = false;
+      g_status_link.store(hub ? 1 : 3);
+      LogInfo("link: down; friends are this relay's own\n");
+    }
+    for (auto it = link_members.begin(); it != link_members.end();)
+      it = now - it->second.second > larecomp::friends::kStateStaleMs ? link_members.erase(it) : std::next(it);
+    for (auto it = link_players.begin(); it != link_players.end();)
+      it = now - it->second.second > larecomp::friends::kStateStaleMs ? link_players.erase(it) : std::next(it);
+    if (hub) return;
+    // A silent hub may have handed over to a new process behind the same address: a new port reaches it.
+    if (link_sock != INVALID_SOCKET && now - (std::max)(link_heard, link_opened) > link::kNewSocketAfterMs)
+      link_close();
+    if (link_sock == INVALID_SOCKET) {
+      link_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+      if (link_sock == INVALID_SOCKET) return;
+#ifdef _WIN32
+      u_long nonblock = 1;
+      ioctlsocket(link_sock, FIONBIO, &nonblock);
+#else
+      fcntl(link_sock, F_SETFL, fcntl(link_sock, F_GETFL, 0) | O_NONBLOCK);
+#endif
+      if (connect(link_sock, reinterpret_cast<const sockaddr*>(&link_hub), sizeof(link_hub)) != 0) {
+        link_close();
+        return;
+      }
+      link_opened = now;
+      link_sent = 0;
+    }
+    if (now - link_sent >= link::kAliveEveryMs) {
+      link_sent = now;
+      link_send(link::Kind::kAlive, nullptr, 0);
+    }
+    uint8_t in[2048];
+    for (int i = 0; i < 256; ++i) {
+      const int got = static_cast<int>(recv(link_sock, reinterpret_cast<char*>(in), sizeof(in), 0));
+      if (got < 0) break;
+      link_receive(in, static_cast<size_t>(got), link_hub);
+    }
   };
 
   // A chat message from a game: its own line, or the ack of a delivered one.
@@ -4056,10 +4306,16 @@ int main(int argc, char** argv) {
     fd_set rfds;
     FD_ZERO(&rfds);
     FD_SET(sock, &rfds);
+    socket_t widest = sock;
+    link_tick(NowMs());
+    if (link_sock != INVALID_SOCKET) {
+      FD_SET(link_sock, &rfds);
+      widest = (std::max)(widest, link_sock);
+    }
     timeval tv;
     tv.tv_sec = 0;
     tv.tv_usec = rx_count ? 0 : 250000;  // 250 ms; none while packets still wait here
-    int sel = select(static_cast<int>(sock) + 1, &rfds, nullptr, nullptr, &tv);
+    int sel = select(static_cast<int>(widest) + 1, &rfds, nullptr, nullptr, &tv);
 
     if ((sel > 0 && FD_ISSET(sock, &rfds)) || rx_count) {
       // Drain the whole receive queue this wake so a burst can't sit in the
@@ -4098,6 +4354,13 @@ int main(int argc, char** argv) {
         auto* hdr = reinterpret_cast<MsgHeader*>(rbuf);
         if (hdr->magic != kMagic || hdr->version != kProtocolVersion)
           continue;
+
+        if (hdr->type == larecomp::relay_link::kType) {
+          // A spoke hears its hub on the link's own socket only.
+          if (link_end && link_end->role() == larecomp::relay_link::Role::kHub)
+            link_receive(reinterpret_cast<const uint8_t*>(rbuf), static_cast<size_t>(n), src);
+          continue;
+        }
 
         // Nick check: hello -> challenge, proof -> ack. Stateless until a
         // proof checks out; same per-IP budget as the queries below.
@@ -5041,6 +5304,7 @@ int main(int argc, char** argv) {
       last_identity_load = now;
       LoadIdentity(false);
       read_limits();
+      link_read();
     }
 
     // Publish a JSON snapshot for the dashboard every 500 ms.

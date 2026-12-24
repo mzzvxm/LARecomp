@@ -2640,6 +2640,18 @@ else()
     endif()
 
     add_dependencies(larecomp_relay_handover_test larecomp_relay_server)
+
+    # Friends across two linked relays (relay_link.h): runs two relay processes on loopback.
+    add_executable(larecomp_relay_link_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/relay_server/relay_link_test.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    if(WIN32)
+        target_link_libraries(larecomp_relay_link_test PRIVATE ws2_32)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_relay_link_test PRIVATE Threads::Threads)
+    endif()
+    add_dependencies(larecomp_relay_link_test larecomp_relay_server)
     # Load tool for the relay capacity runs: never shipped, built with only
     # the wire protocol header and Linux sockets. It and its loopback relay
     # check are Linux-only (WSL and the VPS); the pure logic check is portable.
