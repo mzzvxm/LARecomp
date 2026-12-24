@@ -73,7 +73,7 @@ class GlassRainPass {
     temporal::Mat4 model_to_clip;
     temporal::Mat4 palette;
     float cam_pos[3] = {};
-    float inv_color_exp_bias = 0.0625f;
+    float color_exp_factor = 16.0f;
     bool is_interior = false;
     car_paint::CarPaintConstants paint_constants{};
   };

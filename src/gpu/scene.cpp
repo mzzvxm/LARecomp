@@ -3392,8 +3392,8 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
               for (int c = 0; c < 3; ++c) {
                 cap.cam_pos[c] = std::bit_cast<float>(LoadBe32(banks.ps.data() + 15 * 16 + c * 4));
               }
-              const float exp_bias = std::bit_cast<float>(LoadBe32(banks.ps.data() + 27 * 16));
-              cap.inv_color_exp_bias = (std::isfinite(exp_bias) && exp_bias > 1e-5f) ? exp_bias : 0.0625f;
+              const int32_t exp_bias = static_cast<int32_t>(d.state.color[0].exp_bias);
+              cap.color_exp_factor = std::ldexp(1.0f, std::clamp(exp_bias, -8, 12));
               cap.is_interior = (ps_id == sp::kInteriorGlass.key);
               cap.paint_constants = block;
               if (glass_rain_->CaptureDraw(cap)) {

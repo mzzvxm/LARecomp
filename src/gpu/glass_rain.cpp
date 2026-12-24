@@ -175,7 +175,7 @@ bool GlassRainPass::CaptureDraw(const CaptureInput& in) {
   out.cam_pos[0] = in.cam_pos[0];
   out.cam_pos[1] = in.cam_pos[1];
   out.cam_pos[2] = in.cam_pos[2];
-  out.cam_pos[3] = in.inv_color_exp_bias;
+  out.cam_pos[3] = in.color_exp_factor;
 
   std::memcpy(out.sun, in.paint_constants.sun, sizeof(out.sun));
   std::memcpy(out.light, in.paint_constants.light, sizeof(out.light));

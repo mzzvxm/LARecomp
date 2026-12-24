@@ -278,52 +278,48 @@ float4 main(GlassRainVaryings input) : SV_Target {
   float bumpStrength = max(d.rain0.w, 0.0f);
   float3 N = RainBumpNormal(worldN, input.world_pos, mask, bumpStrength, viewDist);
   float distFade = smoothstep(45.0f, 10.0f, viewDist);
-  float invExp = max(d.cam_pos.w, 0.0625f);
+  // Host shader writing directly to main_colour (R16G16B16A16_FLOAT) must scale linear HDR values
+  // by main_colour's 2^exp_bias factor (same as clouds_composite_ps.hlsl).
+  float expFactor = max(d.cam_pos.w, 0.0625f);
 
   // Debug view 1: rain mask visualization
   if (d.rain1.w > 0.5f && d.rain1.w < 1.5f) {
-    return float4(float3(mask, trail, 0.35f) * invExp, saturate(mask + 0.30f));
+    return float4(float3(mask, trail, 0.35f) * expFactor, saturate(mask + 0.30f));
   }
 
-  // Physically inspired glassy water-droplet refraction & Fresnel reflection:
-  // - View-independent bead body visibility ensures droplets read clearly straight-on in 3rd person
-  //   as well as at grazing angles in 1st person (never fading out toward the camera).
-  // - Upper dome catches bright refracted sky/cloud caustic (N.y > worldN.y).
-  // - Lower meniscus bends light toward darker road/interior for crisp 3D embossed depth even over bright clouds.
+  // Translucent glassy water droplets on windows:
+  // - Bright upper sky/ambient caustic + crisp grazing edge rim + view-independent liquid sheen
+  // - Direct GTR/GGX specular from sun, moon, and dynamic street/garage/headlight point lights
+  // - Never blends opaque dark ink onto the glass; rain_window_bump smoothly controls 3D emboss & sheen.
   float bumpFactor = saturate(bumpStrength * 0.85f);
   float3 nDelta = N - worldN;
-  float edgeSlope = saturate(length(nDelta) * (2.6f + 1.2f * bumpFactor));
-  float domeUp = saturate(nDelta.y * 3.8f + mask * 0.38f) * (0.50f + 0.60f * bumpFactor);
-  float domeDown = saturate(-nDelta.y * 3.4f) * (0.35f + 0.65f * bumpFactor);
-  float fres = 0.30f + 0.70f * pow(1.0f - saturate(dot(N, V)), 2.2f);
+  float edgeSlope = saturate(length(nDelta) * (2.6f + 1.4f * bumpFactor));
+  float domeUp = saturate(nDelta.y * 3.8f + mask * 0.42f) * (0.50f + 0.65f * bumpFactor);
+  float fres = 0.28f + 0.72f * pow(1.0f - saturate(dot(N, V)), 2.2f);
 
-  float3 skyTint = lerp(float3(0.74f, 0.82f, 0.94f),
-                        saturate(normalize(max(d.light.xyz, float3(0.05f, 0.05f, 0.05f))) * 1.15f + 0.25f),
-                        0.45f);
-  float3 causticRgb = (domeUp * 0.72f + edgeSlope * 0.38f + fres * mask * 0.55f + trail * 0.12f) * skyTint;
-  float3 meniscusRgb = float3(0.06f, 0.08f, 0.11f) * domeDown;
+  // Subtle ambient sky/moon tint (calibrated for MCLA's HDR exposure where ~0.3-0.9 is bright sky sheen).
+  float3 skyTint = lerp(float3(0.55f, 0.62f, 0.72f),
+                        saturate(normalize(max(d.light.xyz, float3(0.05f, 0.05f, 0.05f))) * 0.85f + 0.25f),
+                        0.35f);
+  float3 sheenRgb = (domeUp * 0.42f + edgeSlope * 0.30f + fres * mask * 0.36f + trail * 0.08f) * skyTint;
 
   // Direct sun/moon + dynamic point-light GTR/GGX highlights on each water bead.
   float3 specAdd = float3(0.0f, 0.0f, 0.0f);
   float ggxStrength = d.sun.w;
   if (ggxStrength > 1e-4f) {
     float3 L = normalize(d.sun.xyz + 1e-6f);
-    float3 lightCol = d.light.xyz;
+    float3 lightCol = d.light.xyz * 0.08f;
     float3 dropLobe = GtrLobe(N, V, L, 0.038f, float3(0.045f, 0.045f, 0.045f), 2.0f)
-                    * (mask * (1.15f + 0.75f * bumpFactor));
-    float3 ptSpec = PointLightSpec(input.world_pos, N, V, d.pt0_pos, d.pt0_col, mask)
-                  + PointLightSpec(input.world_pos, N, V, d.pt1_pos, d.pt1_col, mask);
+                    * (mask * (1.15f + 0.85f * bumpFactor));
+    float3 ptSpec = (PointLightSpec(input.world_pos, N, V, d.pt0_pos, d.pt0_col, mask)
+                  + PointLightSpec(input.world_pos, N, V, d.pt1_pos, d.pt1_col, mask)) * 0.08f;
     specAdd = (dropLobe * lightCol + ptSpec) * ggxStrength;
-    specAdd = min(specAdd, float3(14.0f, 14.0f, 14.0f));
+    specAdd = min(specAdd, float3(4.0f, 4.0f, 4.0f));
   }
 
-  // Blend color & alpha:
-  // Meniscus rim provides dark glassy refraction contrast over bright clouds/sky;
-  // caustic + view-independent bead reflection + GTR specular stay crisp in both 1st and 3rd person.
-  float rimAlpha = saturate((domeDown * 0.42f + edgeSlope * 0.24f + mask * 0.22f + trail * 0.06f) * distFade);
-  float brightAlpha = saturate((domeUp * 0.48f + fres * mask * 0.42f) * distFade);
-  float alpha = saturate(max(rimAlpha, brightAlpha) * (0.65f + 0.35f * bumpFactor));
-  float3 finalRgb = (lerp(meniscusRgb, causticRgb, saturate(brightAlpha / max(alpha, 1e-4f))) + specAdd * distFade) * invExp;
+  float alpha = saturate((domeUp * 0.28f + edgeSlope * 0.22f + fres * mask * 0.26f + trail * 0.05f)
+                         * (0.55f + 0.45f * bumpFactor) * distFade);
+  float3 finalRgb = (sheenRgb + specAdd) * distFade * expFactor;
 
   return float4(finalRgb, alpha);
 }
