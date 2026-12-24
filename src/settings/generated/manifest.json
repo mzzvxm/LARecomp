@@ -7996,7 +7996,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/Camera",
-  "help": "\"Fix: the camera shake changes 30 times a second at any frame rate, as on the console, and its turning is scaled by camera_shake_scale. Off: the game's own shake.\"",
+  "help": "\"Fix: the camera shake changes 30 times a second at any frame rate, as on the console, and it is scaled by camera_shake_scale. Off: the game's own shake.\"",
   "traits": [
    "rex::kDebugOnly"
   ],

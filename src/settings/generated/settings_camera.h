@@ -234,7 +234,7 @@ class CameraSettings final : public rex::SettingOwner {
     "(at most 4000 lines). The changes of relative mouse mode are always logged.", rex::kDebugOnly);
 
   // BadassBaboon's Recomp Adjustments: Continuous-time camera shake scaling
-  REX_SETTING(bool, scale_camera_shake, true, "Fix: the camera shake changes 30 times a second at any frame rate, as on the console, and its turning is scaled by camera_shake_scale. Off: the game's own shake.", rex::kDebugOnly);
+  REX_SETTING(bool, scale_camera_shake, true, "Fix: the camera shake changes 30 times a second at any frame rate, as on the console, and it is scaled by camera_shake_scale. Off: the game's own shake.", rex::kDebugOnly);
 
   // BadassBaboon's Recomp Adjustments: Smooth camera transition interpolation & wrap fix
   REX_SETTING(bool, smooth_camera_transitions, true, "Fix: Eliminate camera transition jitter and 180-degree wrap flipping when transitioning between orbit, menu, and gameplay cameras.", rex::kDebugOnly);

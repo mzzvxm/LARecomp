@@ -26988,6 +26988,14 @@ name = "MCLACameraBoomFilters"
 address = 0x8231D820
 registers = ["f13", "f9", "f1"]
 
+# 0x82321014: vsubfp128 v12,v63,v0 in sub_82320298, the boom's position filter:
+# previous (v0) + (target (v63) - previous) * v13, per axis in the car's axes, a
+# fixed share per update. The hook makes it independent of the frame time.
+[[midasm_hook]]
+name = "MCLACameraBoomPosition"
+address = 0x82321014
+registers = ["r31", "f26", "v0", "v13", "v63"]
+
 # BadassBaboon's Recomp Adjustments: Continuous camera shake amplitude scaling
 # 0x82315188: lfs f29, 0x200+var_190(r1) in sub_82315000 (after rotational angles loaded).
 # Scales discrete PRNG shake amplitude to eliminate violent vibrating during drifts, burnouts, and crashes.
@@ -26995,7 +27003,7 @@ registers = ["f13", "f9", "f1"]
 name = "MCLACameraShakeFilter"
 address = 0x82315188
 after_instruction = true
-registers = ["f31", "f30", "f29", "f0", "r1"]
+registers = ["f31", "f30", "f29", "f0", "r1", "v126"]
 
 # Vinyl Editor stick movement: sub_8269D198 applies one fixed step per UI update to the selected
 # layer (or group) attribute. f31 is the shaped stick axis; f13 = f31 / curve(|f31|) is the
