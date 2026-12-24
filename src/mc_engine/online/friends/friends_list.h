@@ -107,12 +107,14 @@ class List {
         }
         return true;
     }
+    // Stands in for a name that is not known.
+    static constexpr const char* kNoName = "Player";
     // Printable ASCII only: it is shown and written to the list file.
     static std::string Clean(const char* field, size_t size) {
         std::string s;
         for (size_t i = 0; i < size && i < kNickSize - 1 && field[i]; ++i)
             if (field[i] >= 32 && field[i] < 127) s += field[i];
-        return s.empty() ? "Player" : s;
+        return s.empty() ? kNoName : s;
     }
 
     size_t Count(Kind kind) const {
@@ -493,7 +495,7 @@ class List {
     std::string NickOf(const Id& id) const {
         if (live.count(id)) return live.at(id).nick;
         if (contacts.count(id)) return contacts.at(id).nick;
-        return recents.count(id) ? recents.at(id).nick : "Player";
+        return recents.count(id) ? recents.at(id).nick : kNoName;
     }
     void Put(const Id& id, Kind kind, int64_t now) {
         // Looked up before the contact exists: a new one, still without a name, would answer for itself.
