@@ -445,6 +445,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/relay_info_config.cpp
     src/mc_engine/online/server_alias_game.cpp
     src/mc_engine/online/server_auto_control.cpp
+    src/mc_engine/online/name_resolver_game.cpp
     src/mc_engine/online/server_auto_game.cpp
     src/mc_engine/online/online_toast.cpp
     src/mc_engine/online/chat/chat.cpp
@@ -3014,6 +3015,8 @@ else()
     if(WIN32)
         target_link_libraries(larecomp_server_alias_test PRIVATE ws2_32)
     endif()
+    # Server names looked up away from the game's thread (name_cache.h): pure logic, about eight seconds.
+    add_executable(larecomp_name_cache_test EXCLUDE_FROM_ALL src/mc_engine/online/name_cache_test.cpp)
     # Which of the two official servers AUTO and Quick Match pick (server_auto.h): pure logic.
     add_executable(larecomp_server_auto_test EXCLUDE_FROM_ALL src/mc_engine/online/server_auto_test.cpp)
     # AUTO against two made-up servers on this machine (server_auto_control.h).

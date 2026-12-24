@@ -99,6 +99,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "mc_engine/hooks/vehicle_rename_ui.h"
 #include "mc_engine/online/identity/identity_ui.h"
 #include "mc_engine/online/friends/friends_ui.h"
+#include "mc_engine/online/name_resolver_game.h"
 #include "mc_engine/online/online_toast.h"
 #include "mc_engine/online/relay_info.h"
 #include "mc_engine/online/server_alias.h"
@@ -948,6 +949,7 @@ void LarecompApp::StartOverlays() {
   }
   // Every session this game registers carries its online version; the relay reads one without it as version 1.
   rex::xam::SetOnlineVersion(larecomp::online_version::kGame);
+  larecomp::online::StartNameResolver();  // the online client never waits long for a name server
   larecomp::StartChat(ui);              // the chat box of an online session (draws nothing outside one)
   larecomp::friends::Start();           // the friend list; idle while offline
   mcla::ui::StartControllerToasts(ui);  // the connect / disconnect panels (always on the screen's list, drawing nothing between pads)
