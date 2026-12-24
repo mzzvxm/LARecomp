@@ -214,6 +214,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/camera.cpp
     src/mc_engine/hooks/vehicle.cpp
     src/mc_engine/hooks/vehicle_records.cpp
+    src/mc_engine/hooks/song_stats.cpp
     src/mc_engine/hooks/car_damage_texture.cpp
     src/mc_engine/hooks/freed_textures.cpp
     src/mc_engine/hooks/showroom.cpp
