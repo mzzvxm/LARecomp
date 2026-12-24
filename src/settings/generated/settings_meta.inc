@@ -26,6 +26,8 @@
 {"car_mesh_fixes", "MCLA/Patches"},
 {"kb_air_lean", "MCLA/Input/Keyboard - driving"},
 {"kb_vinyl_keys", "MCLA/Input/Keyboard - menus"},
+{"race_camera_return", "MCLA/Patches"},
+{"race_camera_test", "MCLA/Diagnostics"},
 {"restore_gtr_r35", "MCLA/Patches"},
 {"check_city_hit", "MCLA/GPU"},
 {"check_city_hit_deep", "MCLA/GPU"},
