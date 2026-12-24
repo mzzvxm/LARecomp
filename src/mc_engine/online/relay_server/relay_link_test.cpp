@@ -189,6 +189,7 @@ struct Player {
   uint64_t sid = 0;
   uint16_t relay_port = 0;
   bool host = false;
+  bool can_move = false;  // a game that can join on the other relay
   socket_t sock = INVALID_SOCKET;
   uint32_t vip = 0, seq = 0, action_seq = 0;
   uint8_t nonce[16]{};
@@ -320,7 +321,7 @@ struct Player {
     nf::SyncHead head{};
     head.seq = ++seq;
     head.parts = 1;
-    head.flags = nf::kSyncCodeEnabled;
+    head.flags = static_cast<uint8_t>(nf::kSyncCodeEnabled | (can_move ? nf::kSyncAcross : 0));
     head.count = static_cast<uint8_t>(entries.size());
     std::vector<uint8_t> body(sizeof(head) + entries.size() * sizeof(nf::SyncEntry));
     std::memcpy(body.data(), &head, sizeof(head));
@@ -584,6 +585,33 @@ void TwoRelays(const fs::path& exe) {
   cara.Act(nf::Op::kJoin, anna);
   Check(Play(all, 6000, [&] { return cara.reply_ok != -1; }) && cara.reply_ok == 0 && !cara.reply_vip,
         "a join across the link is refused");
+
+  // A game that can move to the other relay: the hub's room is offered to it, with no address, and joined there.
+  {
+    Player eve("Eve", 8, 0x1008);
+    eve.can_move = true;
+    all.push_back(&eve);
+    Check(Arrive(eve, spoke_port, false, master_secret, all), "Eve, whose game can move, on the spoke");
+    eve.friends = {anna.id};
+    anna.friends.push_back(eve.id);
+    const uint16_t offered = nf::kRoomOpen | nf::kElsewhere;
+    Check(Play(all, 9000, [&] { return (eve.Flags(anna) & offered) == offered; }), "a room across is offered to it");
+    Check(!(ben.Flags(anna) & (nf::kRoomOpen | nf::kElsewhere)), "and still not to an older game");
+    eve.Act(nf::Op::kJoin, anna);
+    Check(Play(all, 6000, [&] { return eve.reply_ok != -1; }) && eve.reply_ok == 0 && !eve.reply_vip,
+          "but not joined from where it is");
+    anna.Act(nf::Op::kInvite, eve);
+    Check(Play(all, 9000, [&] { return (eve.Flags(anna) & nf::kInvited) != 0; }), "an invite crosses to it");
+    Check(Arrive(eve, hub_port, false, master_secret, all), "Eve moves to the hub");
+    Check(Play(all, 12000,
+               [&] { return (eve.Flags(anna) & (offered | nf::kInvited)) == (nf::kRoomOpen | nf::kInvited); }),
+          "there the room is open and the invite still stands");
+    eve.Act(nf::Op::kJoin, anna);
+    Check(Play(all, 6000, [&] { return eve.reply_ok != -1; }) && eve.reply_ok == 1 && eve.reply_vip == anna.vip,
+          "and the join gives that room");
+    anna.friends.pop_back();
+    all.pop_back();
+  }
 
   // Two friends of the spoke, through the hub.
   Check(Play(all, 9000, [&] { return (ben.Flags(cara) & nf::kRoomOpen) != 0; }),
