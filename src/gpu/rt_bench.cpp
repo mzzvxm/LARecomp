@@ -382,6 +382,9 @@ bool Measure(Device& device, Measurement* out) {
       kStartLimit);
   if (in_time) {
     *out = job->measurement;
+    // Its last submit was waited for, and what was made from the queue is gone: a normal start keeps no second queue.
+    delete g_queue;
+    g_queue = nullptr;
   }
   return in_time;
 }
