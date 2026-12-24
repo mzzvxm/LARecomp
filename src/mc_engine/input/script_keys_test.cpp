@@ -111,8 +111,8 @@ int main() {
   kb.held = {Keyboard::Backspace};
   kb.context = Context::Menu;
   CHECK(kb.Read(5).down);
-  kb.context = Context::Map;
-  CHECK(kb.Read(5).down);
+  kb.context = Context::Map;  // the full map's keys are the map's alone
+  CHECK(!kb.Read(5).down);
   kb.context = Context::Drive;
   CHECK(!kb.Read(5).down);
 
