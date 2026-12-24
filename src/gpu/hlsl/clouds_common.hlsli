@@ -74,6 +74,7 @@ static const uint kO_weather_presets = 416u; // 6 x 5 float4s = 480 bytes (live 
 static const uint kO_pbr_sky0       = 896u;  // float4: enable, strength, palette, turbidity
 static const uint kO_pbr_sky1       = 912u;  // float4: rayleigh, ozone, multiscatter, sun_glow
 static const uint kO_pbr_sky2       = 928u;  // float4: hdr_limit, steps, debug_view, sky_lut_slot (as float bits)
+static const uint kO_pbr_sky3       = 944u;  // float4: exposure, blue_depth, proj_shift_x (P20), proj_shift_y (P21)
 
 float4 CloudF4(uint offset) { return asfloat(g_clouds.Load4(offset)); }
 uint4  CloudU4(uint offset) { return g_clouds.Load4(offset); }
@@ -94,12 +95,15 @@ float4 SampleNoise2D(uint slot, float2 uv) {
 }
 
 // Reconstruct world-space view ray (Y-up) for screen UV in [0..1] (y=0 top).
+// Includes MCLA's oblique frustum shift (P20, P21 in pbr_sky3.zw) so clouds stay glued to
+// the skybox during high-speed camera shake and match ReprojectPrevUV identically.
 float3 CloudRayFromUV(float2 uv) {
   const float4 r = CloudF4(kO_cam_right);
   const float4 u = CloudF4(kO_cam_up);
   const float4 f = CloudF4(kO_cam_fwd);
+  const float4 p3 = CloudF4(kO_pbr_sky3);
   const float2 ndc = float2(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f);
-  return normalize(f.xyz + r.xyz * (ndc.x * r.w) + u.xyz * (ndc.y * u.w));
+  return normalize(f.xyz + r.xyz * ((ndc.x + p3.z) * r.w) + u.xyz * ((ndc.y + p3.w) * u.w));
 }
 
 // ============================================================================

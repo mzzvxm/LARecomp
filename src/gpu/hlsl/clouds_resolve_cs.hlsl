@@ -50,7 +50,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
     }
   }
   const float4 mean = m1 * (1.0f / 9.0f);
-  const float4 sigma = sqrt(max(m2 * (1.0f / 9.0f) - mean * mean, 0.0f)) * 1.5f;
+  const float4 std_dev = sqrt(max(m2 * (1.0f / 9.0f) - mean * mean, 0.0f));
 
   const float2 uv = (float2(tid.xy) + 0.5f) / float2(dim);
   const float3 ray_yup = CloudRayFromUV(uv);
@@ -72,12 +72,15 @@ void main(uint3 tid : SV_DispatchThreadID) {
     g_out0[tid.xy] = cur;
     return;
   }
+
+  // Keep RDR1's smooth 0.90 convergence on steady cameras, and tighten variance + lower inertia
+  // during high-speed camera shake/fast pans so clouds stay locked tightly to the shaking skyline.
+  const float motion_px = length((sample_uv - uv) * float2(dim));
+  const float fast_w = saturate((motion_px - 0.5f) * 0.12f);
+  const float4 sigma = std_dev * lerp(1.5f, 1.0f, fast_w);
   hist = clamp(hist, mean - sigma, mean + sigma);
 
-  // Match RDR1's 0.90 temporal convergence (CLOUD_HISTORY = 0.90) so golden-ratio raymarch
-  // dithering averages ~10 frames cleanly and eliminates horizontal step-slice banding.
-  const float motion_px = length((sample_uv - uv) * float2(dim));
-  const float history = lerp(0.90f, 0.85f, saturate(motion_px * 0.15f));
+  const float history = lerp(0.90f, 0.55f, fast_w);
   float4 o = lerp(cur, hist, history);
   o.rgb = max(o.rgb, 0.0f);
   o.a = saturate(o.a);
