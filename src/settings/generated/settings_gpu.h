@@ -766,9 +766,9 @@ class GPUSettings final : public rex::SettingOwner {
     "Only while Ray Reconstruction is the plan (mcla_gpu_dlss_rr on). Live.",
     rex::kDebugOnly, rex::Range{0, 3});
 
-  REX_SETTING(i32, mcla_gpu_dlss_rr_ssr, 1, "Debug (A/B, Ray Reconstruction): what the screen-space reflections do while Ray Reconstruction takes the frame. "
-    "1 (the default): they hand it their raw one-ray-a-pixel result straight into the colour (no accumulation over frames of their own: Ray Reconstruction is the denoiser) and write how far each ray went into "
-    "its hit distance guide. 0: they keep their own accumulation even then (the picture to compare with). With Ray Reconstruction not the plan (Super Resolution, FSR, no upscaler) nothing changes, "
+  REX_SETTING(i32, mcla_gpu_dlss_rr_ssr, 0, "Debug (A/B, Ray Reconstruction): what the screen-space reflections do while Ray Reconstruction takes the frame. "
+    "0 (the default): they keep their own accumulation even then. 1: they hand it their raw one-ray-a-pixel result straight into the colour (no accumulation over frames of their own: Ray Reconstruction is the denoiser) and write how far each ray went into "
+    "its hit distance guide (the picture to compare with: a wet road's reflection broke into blocks and coloured dots this way while the camera moved). With Ray Reconstruction not the plan (Super Resolution, FSR, no upscaler) nothing changes, "
     "whatever this says. Live.",
     rex::kDebugOnly, rex::Range{0, 1});
 
