@@ -1438,7 +1438,7 @@ void LarecompApp::TryNormalRendererAfterUpdate(const std::filesystem::path& conf
   } else if (trying_normal_renderer_ && outcome.record.starts == 1) {
     LARECOMP_APP_INFO("[renderer] updated while a try of the normal renderer was under way: trying it for this build");
   } else if (trying_normal_renderer_) {
-    LARECOMP_APP_INFO("[renderer] the game was closed before the try of the normal renderer got going: trying again (start {} of {} for this build)",
+    LARECOMP_APP_INFO("[renderer] the last start did not show whether the normal renderer works: trying again (start {} of {} for this build)",
                       outcome.record.starts, retry::kStartsPerBuild);
   }
 #else

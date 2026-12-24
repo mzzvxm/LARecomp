@@ -522,11 +522,25 @@ void CheckWayBack() {
   CHECK(Closed(config) == State::kPlain && Read(config).state == State::kPlain);
   CHECK(start("b2").step == Step::kNothing && start("b3").step == Step::kNothing && ReadAll(config) == plain);
 
-  // Drew pictures and never closed: ended from outside counts as worked, a crash or a lost device does not.
+  // Drew pictures and never closed, with nothing in the log (ended from outside, or a crash that leaves no report): tried again, and a normal
+  // close after pictures settles it.
   older(compat);
   start("b2");
   Presented(config, log_name);
-  CHECK(start("b2").step == Step::kNothing && Read(config).state == State::kPlain && ReadAll(config) == plain);
+  CHECK((start("b2").record == Record{State::kTrying, "b2", "d3d12", 2}) && ReadAll(config) == plain);
+  Presented(config, log_name);
+  CHECK(Closed(config) == State::kPlain && start("b2").step == Step::kNothing && ReadAll(config) == plain);
+  // ... and when it keeps ending like that, the line goes back.
+  older(compat);
+  start("b2");
+  for (int starts = 2; starts <= kStartsPerBuild; ++starts) {
+    Presented(config, log_name);
+    CHECK((start("b2").record == Record{State::kTrying, "b2", "d3d12", starts}) && ReadAll(config) == plain);
+  }
+  Presented(config, log_name);
+  CHECK(start("b2").step == Step::kGoBack && ReadCompat(config) == "d3d12");
+  CHECK(start("b2").step == Step::kNothing && Read(config).state == State::kStayed);
+  // A crash report or a lost device puts it back at once.
   for (const std::string_view failure : kFailureLines) {
     older("gpu.driver = \"vulkan\"\r\n");
     start("b2");
@@ -543,7 +557,7 @@ void CheckWayBack() {
   older(compat);
   start("b2");
   Presented(config, (dir / "gone.log").string());
-  CHECK(start("b2").step == Step::kNothing && ReadAll(config) == plain);
+  CHECK((start("b2").record == Record{State::kTrying, "b2", "d3d12", 2}) && ReadAll(config) == plain);
 
   // A second copy started while the first is still loading touches neither file, and the first one's try still counts.
   older(compat);

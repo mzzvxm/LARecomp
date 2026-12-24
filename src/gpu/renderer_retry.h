@@ -9,8 +9,9 @@
 // game before the frames says nothing about the renderer: the next start tries again, up to kStartsPerBuild starts of one build.
 //
 // A start that presents its frames is written down as having drawn pictures, with the log it writes. A normal close ends the try. If that
-// session never closed normally, the next start reads the log: a crash report or a lost graphics device puts the line back; anything else
-// (the game was ended from outside) counts as worked.
+// session never closed normally, the next start reads the log: a crash report or a lost graphics device puts the line back. With neither, the
+// game was ended from outside or crashed in a way that leaves no report: nothing is known, so the next start tries again, and the line goes
+// back when none of the kStartsPerBuild starts ended in a normal close.
 //
 // Every start without the line is written down too, so that a line typed in later is known to be the player's own choice and left alone
 // (until the next build). Only a file from before this change has a line and nothing written down.
@@ -34,12 +35,12 @@
 namespace mcla::gpu::retry {
 
 inline constexpr std::string_view kRecordName = "renderer_retry.txt";
-// How many starts of one build may try the normal renderer when the player keeps closing the game before it gets going.
+// How many starts of one build may try the normal renderer while none of them has said whether it works.
 inline constexpr int kStartsPerBuild = 3;
 
 enum class State {
   kNone,    // no record: a line in larecomp.toml is an older build's
-  kTrying,  // `build` took the line out to try the normal renderer and has not presented its frames yet
+  kTrying,  // `build` took the line out to try the normal renderer and this start has not presented its frames yet
   kStayed,  // `build` uses the compatibility renderer: it failed to start the normal one, or the player chose it
   kPicked,  // picked on the debug menu's RENDERER row: left alone, whatever the build
   kClosed,  // the player closed the game during `build`'s try, before the frames: nothing is known yet
@@ -91,13 +92,10 @@ inline Decision Decide(const Record& record, std::string_view build, std::string
       if (compat) {  // the line is back (typed again, or it never went): that is the choice
         return {Step::kNothing, stayed};
       }
-      if (record.state == State::kDrew && !failed_later) {
-        return {Step::kNothing, plain};
-      }
       if (record.build != build) {  // updated in between: the new build has its own try
         return {Step::kNothing, {State::kTrying, std::string(build), record.driver, 1}};
       }
-      if (record.state == State::kClosed && record.starts < kStartsPerBuild) {
+      if ((record.state == State::kClosed || (record.state == State::kDrew && !failed_later)) && record.starts < kStartsPerBuild) {
         return {Step::kNothing, {State::kTrying, record.build, record.driver, record.starts + 1}};
       }
       return {Step::kGoBack, {State::kStayed, record.build, record.driver}};
