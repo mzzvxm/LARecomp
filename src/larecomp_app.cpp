@@ -729,6 +729,9 @@ rex::Result<void> LarecompApp::OnInit() {
   // The window is open, the systems run, app.* is frozen. The order below is the order the 0.10 start-up had.
   settings_config_path_ = rex::GetPathSettings().config_file.Get();
   NoteCrashLogFile();  // Linux: the crash reports append to the SDK's log file by name (the second half of the logger is in OnTitleLaunch)
+  // For the record of a try (gpu/renderer_retry.h). Asked now: before this the log is not open, and a copy of the game started later
+  // opens a newer one, which LarecompLogFile would name.
+  session_log_ = larecomp::profiles::Utf8FromPath(LarecompLogFile());
   if (const auto error = larecomp::settings_ui::TakeSettingsUiRefreshError(); !error.empty())
     LARECOMP_APP_WARN("[settings] Could not refresh the settings catalog: {}", error);
   // What the fast exit (exit_fast.h) runs before it ends the process: writers whose destructor used to finish their file. Everything else that
@@ -1417,8 +1420,6 @@ void LarecompApp::TryNormalRendererAfterUpdate(const std::filesystem::path& conf
   if (config.empty()) return;
   const bool launch_sets = larecomp::cli::LastValueOf(cli_options_, "gpu.driver").has_value() ||
                            !rex::platform::GetEnvironmentValue("REX_GPU_DRIVER").value_or(std::string()).empty();
-  // Asked now, while the newest log of the folder is this session's: a copy started later opens a newer one (LarecompLogFile).
-  session_log_ = larecomp::profiles::Utf8FromPath(LarecompLogFile());
   // A restarted game has waited for the one it replaces by now (the constructor), so another copy here is one the player started.
   const bool another_copy = larecomp::marker::OtherRunning();
   if (another_copy) {
