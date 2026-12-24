@@ -26360,6 +26360,13 @@ name = "Hook_PMLodTrafficClick"
 registers = ["r3", "r31"]
 jump_address_on_true = 0x82668704
 
+# In sub_822C0320, right after `bl sub_822AFA30` has returned the player camera's field of view and before it is stored at r1+80:
+# *(r31 + 880) is that camera. Patch_FOVScale needs the class of its active state, and for a move between states what it moves between.
+[[midasm_hook]]
+address = 0x822C0580
+name = "Patch_CameraStateClass"
+registers = ["r31"]
+
 # FOV Scale — hook after FOV is loaded into f1 in the main camera update (sub_822C0320)
 # r24 = camera rig index (1 = POV/cockpit, 2 = static, other = chase/3rd person)
 [[midasm_hook]]
