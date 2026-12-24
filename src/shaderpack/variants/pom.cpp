@@ -118,6 +118,7 @@ struct PomResult
     float2 uv;
     float2 dx;
     float2 dy;
+    float2 maxOffset;
     float  shadow;
     float  height;
     float  steps;
@@ -188,6 +189,7 @@ PomResult PomMarchSingle(
     r.uv = uv;
     r.dx = ddx(uv);
     r.dy = ddy(uv);
+    r.maxOffset = float2(0.0f, 0.0f);
     r.shadow = 1.0f;
     r.height = 0.5f;
     r.steps = 0.0f;
@@ -228,29 +230,28 @@ PomResult PomMarchSingle(
     float cLenSq = dot(crossP, crossP);
     if (cLenSq <= 1e-20f)
         return r;
-    float3 N = crossP * rsqrt(cLenSq);
+    float cLen = sqrt(cLenSq);
+    float3 N = crossP / cLen;
     float3 V = -r.camToPos / r.dist;
     if (dot(V, N) < 0.0f) N = -N;
 
-    // Schueler cotangent frame with D3D/Vulkan handedness sign correction.
+    // Exact metric surface gradients gradU, gradV (in UV per metre) so parallax follows the true 3D
+    // camera ray regardless of anisotropic/stretched road UVs or camera orientation.
     float det = dot(N, crossP);
-    float detSign = (det < 0.0f) ? -1.0f : 1.0f;
-    float3 dp2perp = cross(dp2, N) * detSign;
-    float3 dp1perp = cross(N, dp1) * detSign;
-    float3 T = dp2perp * r.dx.x + dp1perp * r.dy.x;
-    float3 B = dp2perp * r.dx.y + dp1perp * r.dy.y;
-    float tl = dot(T, T);
-    float bl = dot(B, B);
-    if (tl <= 1e-20f || bl <= 1e-20f)
+    float invDetSigned = ((det < 0.0f) ? -1.0f : 1.0f) / max(abs(det), 1e-12f);
+    float3 dp2perp = cross(dp2, N) * invDetSigned;
+    float3 dp1perp = cross(N, dp1) * invDetSigned;
+    float3 gradU = dp2perp * r.dx.x + dp1perp * r.dy.x;
+    float3 gradV = dp2perp * r.dx.y + dp1perp * r.dy.y;
+    if (dot(gradU, gradU) <= 1e-20f && dot(gradV, gradV) <= 1e-20f)
         return r;
-    T *= rsqrt(tl);
-    B *= rsqrt(bl);
 
-    float3 V_ts = normalize(float3(dot(V, T), dot(V, B), dot(V, N)));
+    float VdotN = max(dot(V, N), 0.0f);
+    float3 V_tan = V - N * VdotN;
     float maxSteps = clamp(g_PomParams1.x, 4.0f, 32.0f);
     float grazing = max(g_PomParams1.y, 0.05f);
-    float angleScale = saturate(1.0f - V_ts.z);
-    float numSteps = lerp(4.0f, maxSteps, angleScale * distFade);
+    float angleScale = saturate(1.0f - VdotN);
+    float numSteps = lerp(6.0f, maxSteps, angleScale * distFade);
     r.steps = numSteps;
     float stepSize = 1.0f / numSteps;
 
@@ -263,7 +264,12 @@ PomResult PomMarchSingle(
         lumLow = isRoad2Ch ? lowTap.x : PomLum(lowTap.rgb);
     }
 
-    float2 maxOffset = -V_ts.xy * (effDepth / max(V_ts.z, grazing));
+    // World-space ray displacement in metres, projected onto metric gradU/gradV.
+    float3 deltaP = -V_tan * (effDepth / max(VdotN, grazing));
+    float2 maxOffset = float2(dot(deltaP, gradU), dot(deltaP, gradV));
+    float offLen = length(maxOffset);
+    if (offLen > 0.15f) maxOffset *= (0.15f / offLen);
+    r.maxOffset = maxOffset;
     float2 stepUV = maxOffset * stepSize;
 
     float dither = PomDither(iPos.xy);
@@ -310,7 +316,7 @@ PomResult PomMarchSingle(
     r.height = h1;
     r.hit = true;
 
-    // World-space locked height gradient in (T, B) tangent space (camera-rotation invariant, dither-free).
+    // World-space locked metric height gradient (camera-rotation invariant, dither-free).
     {
         float uvArea = abs(r.dx.x * r.dy.y - r.dx.y * r.dy.x);
         float eps = clamp(sqrt(max(uvArea, 1e-10f)) * 1.5f, 0.0008f, 0.012f);
@@ -323,9 +329,12 @@ PomResult PomMarchSingle(
         float4 dV = tfetch2DLod(diffTex, diffSamp, r.uv + float2(0.0f, eps), float2(0.0f, 0.0f), mip);
         float4 aV = (hasAux && mode == 4) ? tfetch2DLod(auxTex, auxSamp, r.uv + float2(0.0f, eps), float2(0.0f, 0.0f), mip) : float4(0.0f, 0.0f, 0.0f, 0.0f);
         float hV = PomEvalHeight(dV, aV, isRoad2Ch, hasAux, lumLow, mode);
-        float dhDu = clamp((hU - hC) / eps, -25.0f, 25.0f);
-        float dhDv = clamp((hV - hC) / eps, -25.0f, 25.0f);
-        r.worldGrad = (dhDu * T + dhDv * B) * effDepth;
+        float dhDu = (hU - hC) / eps;
+        float dhDv = (hV - hC) / eps;
+        float3 gW = (dhDu * gradU + dhDv * gradV) * effDepth;
+        float gLen = length(gW);
+        if (gLen > 2.0f) gW *= (2.0f / gLen);
+        r.worldGrad = gW;
     }
 
     // 6-step directional self-shadowing against MCLA's live sun (day) or moon (night).
@@ -339,15 +348,17 @@ PomResult PomMarchSingle(
         if (ll > 1e-8f)
         {
             float3 L = sunDir * rsqrt(ll);
-            float3 L_ts = normalize(float3(dot(L, T), dot(L, B), dot(L, N)));
-            float facing = smoothstep(0.0f, 0.15f, L_ts.z);
+            float LdotN = dot(L, N);
+            float facing = smoothstep(0.0f, 0.15f, LdotN);
             float sh = 1.0f;
             if (facing > 0.0f)
             {
                 float remH = max(1.0f - r.height, 0.05f);
                 float invN = 1.0f / 6.0f;
                 float sStepH = remH * invN;
-                float2 sStepUV = L_ts.xy * (effDepth * remH / max(L_ts.z, 0.12f)) * invN;
+                float3 L_tan = L - N * LdotN;
+                float3 deltaPs = L_tan * (effDepth * remH / max(LdotN, 0.12f));
+                float2 sStepUV = float2(dot(deltaPs, gradU), dot(deltaPs, gradV)) * invN;
                 float startBias = 0.25f + dither * 0.75f;
                 float rayH = r.height + sStepH * startBias;
                 float2 sUV = r.uv + sStepUV * startBias;
@@ -404,6 +415,7 @@ PomResult PomMarchTerrain(
     r.uv = uv;
     r.dx = ddx(uv);
     r.dy = ddy(uv);
+    r.maxOffset = float2(0.0f, 0.0f);
     r.shadow = 1.0f;
     r.height = 0.5f;
     r.steps = 0.0f;
@@ -437,32 +449,30 @@ PomResult PomMarchTerrain(
     float cLenSq = dot(crossP, crossP);
     if (cLenSq <= 1e-20f)
         return r;
-    float3 N = crossP * rsqrt(cLenSq);
+    float cLen = sqrt(cLenSq);
+    float3 N = crossP / cLen;
     float3 V = -r.camToPos / r.dist;
     if (dot(V, N) < 0.0f) N = -N;
 
     float det = dot(N, crossP);
-    float detSign = (det < 0.0f) ? -1.0f : 1.0f;
-    float3 dp2perp = cross(dp2, N) * detSign;
-    float3 dp1perp = cross(N, dp1) * detSign;
-    float3 T = dp2perp * r.dx.x + dp1perp * r.dy.x;
-    float3 B = dp2perp * r.dx.y + dp1perp * r.dy.y;
-    float tl = dot(T, T);
-    float bl = dot(B, B);
-    if (tl <= 1e-20f || bl <= 1e-20f)
+    float invDetSigned = ((det < 0.0f) ? -1.0f : 1.0f) / max(abs(det), 1e-12f);
+    float3 dp2perp = cross(dp2, N) * invDetSigned;
+    float3 dp1perp = cross(N, dp1) * invDetSigned;
+    float3 gradU = dp2perp * r.dx.x + dp1perp * r.dy.x;
+    float3 gradV = dp2perp * r.dx.y + dp1perp * r.dy.y;
+    if (dot(gradU, gradU) <= 1e-20f && dot(gradV, gradV) <= 1e-20f)
         return r;
-    T *= rsqrt(tl);
-    B *= rsqrt(bl);
 
     float3 splatW = max(splatRaw, 0.0f);
     float wSum = splatW.x + splatW.y + splatW.z;
     splatW = (wSum > 1e-4f) ? (splatW / wSum) : float3(1.0f, 0.0f, 0.0f);
 
-    float3 V_ts = normalize(float3(dot(V, T), dot(V, B), dot(V, N)));
+    float VdotN = max(dot(V, N), 0.0f);
+    float3 V_tan = V - N * VdotN;
     float maxSteps = clamp(g_PomParams1.x, 4.0f, 32.0f);
     float grazing = max(g_PomParams1.y, 0.05f);
-    float angleScale = saturate(1.0f - V_ts.z);
-    float numSteps = lerp(4.0f, maxSteps, angleScale * fade);
+    float angleScale = saturate(1.0f - VdotN);
+    float numSteps = lerp(6.0f, maxSteps, angleScale * fade);
     r.steps = numSteps;
     float stepSize = 1.0f / numSteps;
 
@@ -477,7 +487,11 @@ PomResult PomMarchTerrain(
         if (splatW.z > 0.01f) lumLow += PomLum(tfetch2DLod(diffC, sampC, uv, float2(0.0f, 0.0f), g_PomParams3.w).rgb) * splatW.z;
     }
 
-    float2 maxOffset = -V_ts.xy * (effDepth / max(V_ts.z, grazing));
+    float3 deltaP = -V_tan * (effDepth / max(VdotN, grazing));
+    float2 maxOffset = float2(dot(deltaP, gradU), dot(deltaP, gradV));
+    float offLen = length(maxOffset);
+    if (offLen > 0.15f) maxOffset *= (0.15f / offLen);
+    r.maxOffset = maxOffset;
     float2 stepUV = maxOffset * stepSize;
     float dither = PomDither(iPos.xy);
     float2 currUV = (uv - maxOffset * 0.5f) + stepUV * dither;
@@ -515,16 +529,19 @@ PomResult PomMarchTerrain(
     r.height = h1;
     r.hit = true;
 
-    // World-space locked height gradient in (T, B) tangent space (camera-rotation invariant, dither-free).
+    // World-space locked metric height gradient (camera-rotation invariant, dither-free).
     {
         float uvArea = abs(r.dx.x * r.dy.y - r.dx.y * r.dy.x);
         float eps = clamp(sqrt(max(uvArea, 1e-10f)) * 1.5f, 0.0008f, 0.012f);
         float hC = PomSampleTerrainHeight(diffA, sampA, diffB, sampB, diffC, sampC, r.uv, mip, splatW, lumLow, mode);
         float hU = PomSampleTerrainHeight(diffA, sampA, diffB, sampB, diffC, sampC, r.uv + float2(eps, 0.0f), mip, splatW, lumLow, mode);
         float hV = PomSampleTerrainHeight(diffA, sampA, diffB, sampB, diffC, sampC, r.uv + float2(0.0f, eps), mip, splatW, lumLow, mode);
-        float dhDu = clamp((hU - hC) / eps, -25.0f, 25.0f);
-        float dhDv = clamp((hV - hC) / eps, -25.0f, 25.0f);
-        r.worldGrad = (dhDu * T + dhDv * B) * effDepth;
+        float dhDu = (hU - hC) / eps;
+        float dhDv = (hV - hC) / eps;
+        float3 gW = (dhDu * gradU + dhDv * gradV) * effDepth;
+        float gLen = length(gW);
+        if (gLen > 2.0f) gW *= (2.0f / gLen);
+        r.worldGrad = gW;
     }
 
     float shadowStr = g_PomSunDir.w;
@@ -537,15 +554,17 @@ PomResult PomMarchTerrain(
         if (ll > 1e-8f)
         {
             float3 L = sunDir * rsqrt(ll);
-            float3 L_ts = normalize(float3(dot(L, T), dot(L, B), dot(L, N)));
-            float facing = smoothstep(0.0f, 0.15f, L_ts.z);
+            float LdotN = dot(L, N);
+            float facing = smoothstep(0.0f, 0.15f, LdotN);
             float sh = 1.0f;
             if (facing > 0.0f)
             {
                 float remH = max(1.0f - r.height, 0.05f);
                 float invN = 1.0f / 6.0f;
                 float sStepH = remH * invN;
-                float2 sStepUV = L_ts.xy * (effDepth * remH / max(L_ts.z, 0.12f)) * invN;
+                float3 L_tan = L - N * LdotN;
+                float3 deltaPs = L_tan * (effDepth * remH / max(LdotN, 0.12f));
+                float2 sStepUV = float2(dot(deltaPs, gradU), dot(deltaPs, gradV)) * invN;
                 float startBias = 0.25f + dither * 0.75f;
                 float rayH = r.height + sStepH * startBias;
                 float2 sUV = r.uv + sStepUV * startBias;
@@ -587,20 +606,21 @@ float3 PomFinalizeColor(float3 color, PomResult p, float2 origUv, float4 iPos)
         color *= p.shadow * cavity;
     }
     if (debugMode <= 0) return color;
-    if (debugMode == 1) return lerp(0.5f, p.height, p.fade).xxx * 0.0625f;
+    const float dbgScale = 0.25f;
+    if (debugMode == 1) return lerp(0.5f, p.height, p.fade).xxx * dbgScale;
     if (debugMode == 2)
     {
-        float maxD = max(g_PomCamPos.w, g_PomParams3.x);
-        float mag = length(p.uv - origUv) / max(maxD / max(g_PomParams1.y, 0.05f), 1e-6f);
-        return float3(saturate((mag - 0.999f) * 1000.0f), saturate(mag), 0.0f) * 0.0625f;
+        float maxLen = max(length(p.maxOffset), 1e-6f);
+        float mag = p.hit ? saturate(length(p.uv - origUv) / maxLen) : 0.0f;
+        return float3(saturate((mag - 0.95f) * 20.0f), mag, 0.0f) * dbgScale;
     }
-    if (debugMode == 3) return saturate(p.steps / max(g_PomParams1.x, 1.0f)).xxx * 0.0625f;
-    if (debugMode == 4) return saturate(p.fade).xxx * 0.0625f;
-    if (debugMode == 5) return p.shadow.xxx * 0.0625f;
+    if (debugMode == 3) return saturate(p.steps / max(g_PomParams1.x, 1.0f)).xxx * dbgScale;
+    if (debugMode == 4) return saturate(p.fade).xxx * dbgScale;
+    if (debugMode == 5) return p.shadow.xxx * dbgScale;
     if (debugMode == 6)
     {
         float sx = (iPos.x - g_PomVpInv.x) * g_PomVpInv.z;
-        if (abs(sx - 0.5f) < 0.0012f) return float3(1.0f, 0.85f, 0.1f) * 0.0625f;
+        if (abs(sx - 0.5f) < 0.0012f) return float3(1.0f, 0.85f, 0.1f) * dbgScale;
     }
     return color;
 }

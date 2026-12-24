@@ -27,10 +27,10 @@ class PomSettingsOwner final : public rex::SettingOwner {
               "Enable Parallax Occlusion Mapping (POM) on MCLA roads, sidewalks/pavements, ground, grass, and terrain. Live.");
   REX_SETTING(bool, mcla_gpu_pom_invert, false,
               "Invert POM heightfield (swaps raised vs recessed relief on all height sources). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pom_road_depth, 0.024,
-              "Road, curb, tunnel & river road POM relief depth in texture-space units (0.0 to 0.12). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_pom_road_depth, 0.025,
+              "Road, tunnel & river road POM relief depth in metres (0.025 = 2.5 cm; 0.0 to 0.15). Live.");
   REX_SETTING(rex::f64, mcla_gpu_pom_ground_depth, 0.030,
-              "Sidewalk, pavement, ground, grass & terrain POM relief depth (0.0 to 0.15). Live.");
+              "Sidewalk, pavement, ground, grass & terrain POM relief depth in metres (0.030 = 3 cm; 0.0 to 0.15). Live.");
 
   REX_SETTING(rex::i32, mcla_gpu_pom_road_source, 5,
               "Road POM height source A/B: 0=DiffLum, 1=InvDiffLum, 2=HighPass, 3=InvHighPass, 4=Spec/HeightMap, 5=Hybrid Raised Tarmac. Live.");
@@ -83,7 +83,7 @@ SettingsSnapshot ReadSettings() {
   SettingsSnapshot s;
   s.enable = o.mcla_gpu_pom.Get();
   s.invert = o.mcla_gpu_pom_invert.Get();
-  s.road_depth = std::clamp(static_cast<float>(o.mcla_gpu_pom_road_depth.Get()), 0.0f, 0.12f);
+  s.road_depth = std::clamp(static_cast<float>(o.mcla_gpu_pom_road_depth.Get()), 0.0f, 0.15f);
   s.ground_depth = std::clamp(static_cast<float>(o.mcla_gpu_pom_ground_depth.Get()), 0.0f, 0.15f);
 
   s.road_source = std::clamp(o.mcla_gpu_pom_road_source.Get(), 0, 5);
