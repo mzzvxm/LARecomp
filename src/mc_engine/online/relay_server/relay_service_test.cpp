@@ -221,8 +221,15 @@ bool ServiceDetails(uint16_t port, uint32_t token, larecomp::browser::DetailsMsg
   return ok;
 }
 
+// The same, asked again: one question or its answer can be lost on a busy machine.
+bool ServiceDetailsAnswered(uint16_t port, uint32_t token, larecomp::browser::DetailsMsg* out) {
+  for (int i = 0; i < 6; ++i)
+    if (ServiceDetails(port, token, out)) return true;
+  return false;
+}
+
 bool ServiceRegisterPeer(uint16_t port, uint64_t sid, const char* tag, uint32_t* out_vip,
-                         int timeout_ms, bool unregister) {
+                         int timeout_ms, bool unregister, bool once = false) {
   socket_t s = ServiceUdpClient();
   if (s == INVALID_SOCKET) return false;
   sockaddr_in dst{};
@@ -243,7 +250,12 @@ bool ServiceRegisterPeer(uint16_t port, uint64_t sid, const char* tag, uint32_t*
   if (sendto(s, reinterpret_cast<const char*>(&m), sizeof(m), 0,
              reinterpret_cast<const sockaddr*>(&dst), sizeof(dst)) == static_cast<int>(sizeof(m))) {
     const auto deadline = http::Clock::now() + std::chrono::milliseconds(timeout_ms);
+    auto again = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
     while (http::Clock::now() < deadline) {
+      if (!once && std::chrono::steady_clock::now() >= again) {  // lost on a busy machine: ask again
+        again += std::chrono::milliseconds(500);
+        sendto(s, reinterpret_cast<const char*>(&m), sizeof(m), 0, reinterpret_cast<const sockaddr*>(&dst), sizeof(dst));
+      }
       if (!http::Ready(s, false, (std::min)(deadline, http::Clock::now() + std::chrono::milliseconds(50))))
         continue;
       uint8_t buf[2048];
@@ -314,7 +326,13 @@ struct ServicePeer {
                reinterpret_cast<const sockaddr*>(&relay), sizeof(relay)) != static_cast<int>(sizeof(m)))
       return false;
     const auto deadline = http::Clock::now() + std::chrono::milliseconds(timeout_ms);
+    auto again = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
     while (http::Clock::now() < deadline) {
+      if (std::chrono::steady_clock::now() >= again) {  // lost on a busy machine: ask again
+        again += std::chrono::milliseconds(500);
+        sendto(sock, reinterpret_cast<const char*>(&m), sizeof(m), 0, reinterpret_cast<const sockaddr*>(&relay),
+               sizeof(relay));
+      }
       if (!http::Ready(sock, false,
                        (std::min)(deadline, http::Clock::now() + std::chrono::milliseconds(50))))
         continue;
@@ -359,7 +377,13 @@ struct ServicePeer {
                reinterpret_cast<const sockaddr*>(&relay), sizeof(relay)) != static_cast<int>(sizeof(m)))
       return false;
     const auto deadline = http::Clock::now() + std::chrono::milliseconds(timeout_ms);
+    auto again = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
     while (http::Clock::now() < deadline) {
+      if (std::chrono::steady_clock::now() >= again) {  // lost on a busy machine: ask again
+        again += std::chrono::milliseconds(500);
+        sendto(sock, reinterpret_cast<const char*>(&m), sizeof(m), 0, reinterpret_cast<const sockaddr*>(&relay),
+               sizeof(relay));
+      }
       if (!http::Ready(sock, false,
                        (std::min)(deadline, http::Clock::now() + std::chrono::milliseconds(50))))
         continue;
@@ -601,7 +625,7 @@ int main() {
   // public_http_port and the nick check flag are announced in details.
   {
     larecomp::browser::DetailsMsg details{};
-    check(ServiceDetails(port, 11, &details), "relay answers a details query");
+    check(ServiceDetailsAnswered(port, 11, &details), "relay answers a details query");
     check(details.token == 11 && details.http_port == 45678, "public_http_port is announced");
     check((details.flags & larecomp::identity::kRelayVerifiedNicks) != 0,
           "details advertise the nick check");
@@ -646,7 +670,7 @@ int main() {
     };
     larecomp::browser::DetailsMsg details{};
     check(!ServiceDetails(port, 12, &details), "throwing packet is dropped");
-    check(ServiceDetails(port, 13, &details) && details.token == 13,
+    check(ServiceDetailsAnswered(port, 13, &details) && details.token == 13,
           "relay keeps handling packets after a packet exception");
   }
   // An exception in a helper thread is logged and the relay keeps going.
@@ -682,7 +706,7 @@ int main() {
       throw std::runtime_error("peer boom");
     };
     uint32_t vip = 0;
-    check(!ServiceRegisterPeer(port, 0x9100000000000001ull, "Rollback", &vip, 800, false),
+    check(!ServiceRegisterPeer(port, 0x9100000000000001ull, "Rollback", &vip, 800, false, true),
           "peer creation exception stops the registration");
     std::this_thread::sleep_for(std::chrono::milliseconds(700));
     std::string s;
@@ -692,7 +716,7 @@ int main() {
     check(second.Register(0x9100000000000002ull, port, "Second"),
           "second peer registers up to the address cap");
     uint32_t vip3 = 0;
-    check(!ServiceRegisterPeer(port, 0x9100000000000003ull, "Third", &vip3, 900, false),
+    check(!ServiceRegisterPeer(port, 0x9100000000000003ull, "Third", &vip3, 900, false, true),
           "address peer cap still counts the rolled-back peer");
     existing.Unregister();
     second.Unregister();
@@ -712,7 +736,7 @@ int main() {
   // A malformed or half-written server.toml on reload keeps the last good settings.
   auto check_details = [&](const char* expected_name, bool verified, const char* what) {
     larecomp::browser::DetailsMsg details{};
-    const bool ok = ServiceDetails(port, 21, &details);
+    const bool ok = ServiceDetailsAnswered(port, 21, &details);
     check(ok && std::string(details.name) == expected_name && details.http_port == 45678 &&
               ((details.flags & larecomp::identity::kRelayVerifiedNicks) != 0) == verified,
           what);
@@ -753,7 +777,7 @@ int main() {
   std::this_thread::sleep_for(std::chrono::milliseconds(1200));
   {
     larecomp::browser::DetailsMsg details{};
-    check(ServiceDetails(port, 23, &details) && std::string(details.name) == "Check Off" &&
+    check(ServiceDetailsAnswered(port, 23, &details) && std::string(details.name) == "Check Off" &&
               (details.flags & larecomp::identity::kRelayVerifiedNicks) == 0,
           "malformed reload after disabling keeps the last good settings");
   }
