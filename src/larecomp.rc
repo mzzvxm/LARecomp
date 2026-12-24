@@ -5,6 +5,11 @@
 // stays number 1. CMakeLists.txt makes this file depend on larecomp.ico (a resource compiler does not report ICON inputs).
 1 ICON "larecomp.ico"
 
+// The application manifest: UTF-8 is the process's code page (Windows 10 1903 and later), so a user name or folder
+// with letters outside the system's own code page works in every narrow path. Without it std::filesystem::path::string()
+// throws on such a path, and the game ends at the start.
+1 24 "larecomp.manifest"
+
 // Achievement metadata embedded in the exe (loaded at boot from the resource,
 // so it does not need to ship as a loose file under assets/).
 ACHIEVEMENTS_TOML RCDATA "achievements.toml"
