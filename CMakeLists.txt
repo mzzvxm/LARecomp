@@ -694,6 +694,11 @@ target_compile_features(larecomp_vehicle_sort_rules_test PRIVATE cxx_std_20)
 
 # The copy of a save made before owned cars of missing models are dropped (src/mc_engine/hooks/save_keep.h) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_save_keep_test, then run <build dir>/larecomp_save_keep_test (exit 0 = passed).
+add_executable(larecomp_profile_store_test EXCLUDE_FROM_ALL
+    src/profile/larecomp_profile_store_test.cpp
+    src/profile/larecomp_profile_store.cpp)
+target_compile_features(larecomp_profile_store_test PRIVATE cxx_std_20)
+
 add_executable(larecomp_save_keep_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/save_keep_test.cpp)
 target_include_directories(larecomp_save_keep_test PRIVATE src/mc_engine/hooks)
