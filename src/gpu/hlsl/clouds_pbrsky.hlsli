@@ -213,7 +213,7 @@ float3 rfx_pbr_sky_calibrate(
   const float3 gz = rdrZen / max(zen, 0.10f * zenLum);
   const float3 gh = rdrHor / max(hor, 0.10f * horLum);
 
-  const float hw = smoothstep(0.00f, 0.11f, saturate(d.y));
+  const float hw = smoothstep(0.00f, 0.24f, saturate(d.y));
   const float3 gRGB = lerp(gh, gz, hw);
   const float gLum = lerp(ghL, gzL, hw);
   float3 pbr = L * lerp(gLum, gRGB, saturate(palette));
@@ -221,7 +221,10 @@ float3 rfx_pbr_sky_calibrate(
   if (debug_view == 1) pbr = L * gLum;
   if (debug_view == 3) pbr = L * (1.0f / max(rfx_sky_lum(zen), 1e-8f)) * 0.25f;
 
-  const float zenithDepth = lerp(1.0f, 0.78f, smoothstep(0.10f, 0.55f, saturate(d.y)));
+  // Real atmosphere has a deep zenith at low/mid sun and a luminous, sun-lit zenith at high noon.
+  const float noon_w = smoothstep(0.50f, 0.88f, sun.y);
+  const float zen_floor = lerp(0.84f, 1.02f, noon_w);
+  const float zenithDepth = lerp(1.0f, zen_floor, smoothstep(0.12f, 0.65f, saturate(d.y)));
   pbr = max(pbr, 0.0f) * zenithDepth;
   pbr = rfx_sky_pbr_shoulder(pbr, max(hdr_limit, 1.0f));
 
