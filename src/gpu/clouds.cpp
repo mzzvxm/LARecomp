@@ -704,44 +704,29 @@ bool VolumetricClouds::EnsureTargets(uint32_t march_w, uint32_t march_h, bool wa
 bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache::Summary& summary,
                                  plume::RenderCommandList* list, uint32_t frame_slot,
                                  UploadRing& upload) {
-  if (!active_this_frame_ || resolve_seen_this_frame_ || !list || !edram_ || !heap_ || !passes_ || !pass_timing_) {
-    return false;
-  }
+  if (!active_this_frame_ || !list || !edram_ || !heap_ || !passes_ || !pass_timing_) return false;
   if ((record.flags & kEventInsideEndTiling) || summary.clears_depth ||
       summary.dest_address != kTriggerDestination || !summary.source || !have_cam_) {
     return false;
   }
-  EdramKey colour_key{};
-  colour_key.base_tiles = temporal::kMainColorBase;
-  colour_key.pitch = temporal::kMainPitch;
-  colour_key.depth = 0;
-  colour_key.format = uint8_t(xe::ColorRenderTargetFormat::k_2_10_10_10_FLOAT);
-  colour_key.samples = summary.source_key.samples;
-  return RunComposite(colour_key, summary.source_key, list, frame_slot, upload);
-}
-
-bool VolumetricClouds::CompositeBeforeGlass(const EdramKey& colour_key, const EdramKey& depth_key,
-                                            plume::RenderCommandList* list, uint32_t frame_slot,
-                                            UploadRing& upload) {
-  if (!ShouldCompositeBeforeGlass() || !list || !edram_ || !heap_ || !passes_ || !pass_timing_) {
-    return false;
-  }
-  return RunComposite(colour_key, depth_key, list, frame_slot, upload);
-}
-
-bool VolumetricClouds::RunComposite(const EdramKey& colour_key, const EdramKey& depth_key,
-                                    plume::RenderCommandList* list, uint32_t frame_slot,
-                                    UploadRing& upload) {
   if (!sky_.ever_seen) return false;
 
   // Classify current 3D view (game, pause/photo, garage, overhead map): skip indoor garage.
-  const bool is_pause_view = temporal::IsPauseView(depth_key.samples);
+  const bool is_pause_view = temporal::IsPauseView(summary.source_key.samples);
   const menu_world::World world =
       menu_world::Classify(is_pause_view, menu_world::LensOf(&cam_cur_), menu_world::GarageLighting());
   if (world == menu_world::World::kGarage) {
     return false;
   }
   resolve_seen_this_frame_ = true;
+
+  // Locate the main HDR colour target & depth target matching this mid-scene depth copy
+  EdramKey colour_key{};
+  colour_key.base_tiles = temporal::kMainColorBase;
+  colour_key.pitch = temporal::kMainPitch;
+  colour_key.depth = 0;
+  colour_key.format = uint8_t(xe::ColorRenderTargetFormat::k_2_10_10_10_FLOAT);
+  colour_key.samples = summary.source_key.samples;
 
   auto get_target = [&](const EdramKey& key) -> EdramTargets::Target* {
     const EdramTargets::Target* found = edram_->Find(key);
@@ -751,7 +736,7 @@ bool VolumetricClouds::RunComposite(const EdramKey& colour_key, const EdramKey& 
   };
 
   EdramTargets::Target* colour_target = get_target(colour_key);
-  EdramTargets::Target* depth_target = get_target(depth_key);
+  EdramTargets::Target* depth_target = get_target(summary.source_key);
   if (!colour_target || !depth_target || !colour_target->texture || !depth_target->texture) return false;
 
   uint32_t depth_slot = 0;
@@ -798,7 +783,7 @@ bool VolumetricClouds::RunComposite(const EdramKey& colour_key, const EdramKey& 
   temporal::Mat4 cur_vp = cam_cur_.view_projection;
   bool used_vs_pose = false;
   if (draw_camera_ && draw_camera_confirmed_ &&
-      draw_camera_samples_ == depth_key.samples) {
+      draw_camera_samples_ == summary.source_key.samples) {
     temporal::Mat4 vs_view{};
     if (temporal::Inverse(draw_camera_->view_inverse, &vs_view)) {
       for (int i = 0; i < 3; ++i) {
@@ -1302,7 +1287,7 @@ bool VolumetricClouds::RunComposite(const EdramKey& colour_key, const EdramKey& 
     probe_last_frame_ = frame_;
     probe_last_sky_ps_ = sky_ps_id_;
     const char* cam_src = (draw_camera_ && draw_camera_confirmed_ &&
-                           draw_camera_samples_ == depth_key.samples)
+                           draw_camera_samples_ == summary.source_key.samples)
                               ? "draw_cam"
                               : (used_vs_pose ? "vs_inv" : "anchor");
     REXLOG_INFO("[clouds-probe] f={} world={} cam={} reads={} conf={} pos=({:.1f},{:.1f},{:.1f}) "

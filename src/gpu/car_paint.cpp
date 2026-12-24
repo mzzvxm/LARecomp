@@ -43,13 +43,13 @@ class CarPaintSettingsOwner final : public rex::SettingOwner {
               "Manual vehicle raindrop amount when rain_auto is off, or minimum rain floor when > 0 (0.0 to 1.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_body_density, 1.00,
               "Car body paint raindrop density multiplier (0.0 to 2.5). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_window_density, 1.00,
+  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_window_density, 0.60,
               "Car windshield and window raindrop density multiplier (0.0 to 2.5). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_running, 1.00,
               "Running raindrop streak intensity on side panels, bumpers, hood, and windows (0.0 to 2.0). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_speed, 0.40,
+  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_speed, 0.20,
               "Raindrop animation speed multiplier (synced to MCLA game clock; 0.05 to 3.0). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_size, 0.40,
+  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_size, 0.60,
               "Raindrop physical size scale on vehicle panels and windows (0.15 to 2.5). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_bump, 0.85,
               "Raindrop surface-gradient normal perturbation strength (0.0 to 2.0). Live.");
@@ -58,7 +58,7 @@ class CarPaintSettingsOwner final : public rex::SettingOwner {
 
   REX_SETTING(rex::i32, mcla_gpu_car_paint_debug, 0,
               "Car paint debug view: 0=Off, 1=Rain Mask, 2=Paint Finish Class, 3=GTR Specular Only. Live.");
-  REX_SETTING(bool, mcla_gpu_car_paint_log, true,
+  REX_SETTING(bool, mcla_gpu_car_paint_log, false,
               "Periodically log [car-paint] telemetry (draw counts, gWorld inverse, DL0/DL1/DL4, sky, weather, rain). Live.");
 };
 
