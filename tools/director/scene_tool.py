@@ -1,4 +1,4 @@
-"""Write, check, preview and render LARecomp scenes. See README.md for examples."""
+"""Write, check, preview and render LARecomp scenes. Run with --help for the commands."""
 import argparse
 import difflib
 import hashlib
