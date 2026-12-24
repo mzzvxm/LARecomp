@@ -6,9 +6,13 @@
 #include <bit>
 #include <cmath>
 
+#include <rex/logging/log_category.h>
+
 #include "draw_decode.h"
 #include "mc_engine/gameplay/time_of_day.h"
 #include "settings/larecomp_settings.h"
+#include "shaderpack/variants/car_paint.h"
+#include "shaderpack/variants/car_selfrefl.h"
 #include "world_clock.h"
 
 namespace mcla::gpu {
@@ -21,26 +25,26 @@ class CarPaintSettingsOwner final : public rex::SettingOwner {
   CarPaintSettingsOwner() : SettingOwner("larecomp") { larecomp::settings::RegisterExtraOwner(*this); }
 
   REX_SETTING(bool, mcla_gpu_car_paint, true,
-              "Enable paint-aware GTR/GGX sun & moon specular and procedural vehicle raindrops. Live.");
+              "Enable paint-aware GTR/GGX sun & moon specular and procedural raindrops on vehicle paint and windows. Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_ggx_strength, 1.00,
-              "GTR/GGX direct sun & moon specular intensity on vehicle paint (0.0 to 3.0). Live.");
+              "GTR/GGX direct sun & moon specular intensity on vehicle paint and glass (0.0 to 3.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_gtr_gamma, 2.00,
               "GTR specular tail exponent (2.0 = GGX, lower = wider clearcoat halo, higher = tighter core; 1.25 to 3.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_flake_spec, 1.00,
               "Metallic / pearlescent / sparkle flake secondary specular boost (0.0 to 3.0). Live.");
 
   REX_SETTING(bool, mcla_gpu_car_paint_rain_enable, true,
-              "Enable procedural object-space raindrops on vehicle bodies during rainy weather. Live.");
+              "Enable procedural object-space raindrops on vehicle bodies and windows during rainy weather. Live.");
   REX_SETTING(bool, mcla_gpu_car_paint_rain_auto, true,
               "Automatically drive vehicle raindrops from MCLA's live Stormy weather weight and road wetness. Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_amount, 0.00,
               "Manual vehicle raindrop amount when rain_auto is off, or minimum rain floor when > 0 (0.0 to 1.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_running, 1.00,
-              "Running raindrop streak intensity on side panels, bumpers, and hood (0.0 to 2.0). Live.");
+              "Running raindrop streak intensity on side panels, bumpers, hood, and windows (0.0 to 2.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_speed, 1.00,
               "Raindrop animation speed multiplier (synced to MCLA game clock; 0.1 to 3.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_size, 1.00,
-              "Raindrop physical size scale on vehicle panels (0.4 to 2.5). Live.");
+              "Raindrop physical size scale on vehicle panels and windows (0.4 to 2.5). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_bump, 0.85,
               "Raindrop surface-gradient normal perturbation strength (0.0 to 2.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_wet_gloss, 1.00,
@@ -48,6 +52,8 @@ class CarPaintSettingsOwner final : public rex::SettingOwner {
 
   REX_SETTING(rex::i32, mcla_gpu_car_paint_debug, 0,
               "Car paint debug view: 0=Off, 1=Rain Mask, 2=Paint Finish Class, 3=GTR Specular Only. Live.");
+  REX_SETTING(bool, mcla_gpu_car_paint_log, true,
+              "Periodically log [car-paint] telemetry (draw counts, gWorld inverse, DL0/DL1/DL4, sky, weather, rain). Live.");
 };
 
 CarPaintSettingsOwner& Owner() {
@@ -77,6 +83,7 @@ SettingsSnapshot ReadSettings() {
   s.wet_gloss = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_wet_gloss.Get()), 0.0f, 2.0f);
 
   s.debug_view = std::clamp(o.mcla_gpu_car_paint_debug.Get(), 0, 3);
+  s.diagnostic_log = o.mcla_gpu_car_paint_log.Get();
   return s;
 }
 
@@ -136,12 +143,88 @@ bool ReadF3(const uint8_t* bank, uint32_t reg, float out[3]) {
   return true;
 }
 
+bool ReadF4(const uint8_t* bank, uint32_t reg, float out[4]) {
+  const float x = BankFloat(bank, reg, 0);
+  const float y = BankFloat(bank, reg, 1);
+  const float z = BankFloat(bank, reg, 2);
+  const float w = BankFloat(bank, reg, 3);
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || !std::isfinite(w)) return false;
+  out[0] = x;
+  out[1] = y;
+  out[2] = z;
+  out[3] = w;
+  return true;
+}
+
 float Smoothstep(float edge0, float edge1, float x) {
   const float t = std::clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
   return t * t * (3.0f - 2.0f * t);
 }
 
+// Inverts MCLA's row-vector gWorld matrix (VS c0..c3):
+//   worldPos = obj.x * r0 + obj.y * r1 + obj.z * r2 + t
+// Produces 3 rows inv_m0..2 such that:
+//   obj.x = dot(inv_m0, float4(worldPos, 1))
+//   obj.y = dot(inv_m1, float4(worldPos, 1))
+//   obj.z = dot(inv_m2, float4(worldPos, 1))
+bool InvertCarWorldMatrix(const uint8_t* vs_bank, size_t vs_size,
+                          float inv_m0[4], float inv_m1[4], float inv_m2[4]) {
+  if (!vs_bank || vs_size < 64) return false;
+  float r0[3], r1[3], r2[3], t[3];
+  if (!ReadF3(vs_bank, 0, r0) || !ReadF3(vs_bank, 1, r1) ||
+      !ReadF3(vs_bank, 2, r2) || !ReadF3(vs_bank, 3, t)) {
+    return false;
+  }
+  // M = [r0; r1; r2] where world = M^T * obj + t -> obj = (M^T)^-1 * (world - t).
+  // Columns of M^T are r0, r1, r2.
+  const double a00 = r0[0], a01 = r1[0], a02 = r2[0];
+  const double a10 = r0[1], a11 = r1[1], a12 = r2[1];
+  const double a20 = r0[2], a21 = r1[2], a22 = r2[2];
+
+  const double c00 = a11 * a22 - a12 * a21;
+  const double c01 = -(a10 * a22 - a12 * a20);
+  const double c02 = a10 * a21 - a11 * a20;
+
+  const double det = a00 * c00 + a01 * c01 + a02 * c02;
+  if (!std::isfinite(det) || std::abs(det) < 1e-5 || std::abs(det) > 1e5) return false;
+
+  const double inv_det = 1.0 / det;
+  // Rows of (M^T)^-1 are transposes of cofactor matrix / det:
+  const double m00 = c00 * inv_det;
+  const double m01 = -(a01 * a22 - a02 * a21) * inv_det;
+  const double m02 = (a01 * a12 - a02 * a11) * inv_det;
+
+  const double m10 = c01 * inv_det;
+  const double m11 = (a00 * a22 - a02 * a20) * inv_det;
+  const double m12 = -(a00 * a12 - a02 * a10) * inv_det;
+
+  const double m20 = c02 * inv_det;
+  const double m21 = -(a00 * a21 - a01 * a20) * inv_det;
+  const double m22 = (a00 * a11 - a01 * a10) * inv_det;
+
+  inv_m0[0] = static_cast<float>(m00);
+  inv_m0[1] = static_cast<float>(m01);
+  inv_m0[2] = static_cast<float>(m02);
+  inv_m0[3] = static_cast<float>(-(m00 * t[0] + m01 * t[1] + m02 * t[2]));
+
+  inv_m1[0] = static_cast<float>(m10);
+  inv_m1[1] = static_cast<float>(m11);
+  inv_m1[2] = static_cast<float>(m12);
+  inv_m1[3] = static_cast<float>(-(m10 * t[0] + m11 * t[1] + m12 * t[2]));
+
+  inv_m2[0] = static_cast<float>(m20);
+  inv_m2[1] = static_cast<float>(m21);
+  inv_m2[2] = static_cast<float>(m22);
+  inv_m2[3] = static_cast<float>(-(m20 * t[0] + m21 * t[1] + m22 * t[2]));
+  return true;
+}
+
 constexpr uint32_t kVsReflectionReg = 43;
+constexpr uint32_t kPsExpBiasReg = 27;
+constexpr uint32_t kPsDl0Reg = 100;
+constexpr uint32_t kPsDl1Reg = 101;
+constexpr uint32_t kPsDl4Reg = 104;
+constexpr uint32_t kLogIntervalFrames = 300;
 
 }  // namespace
 
@@ -150,14 +233,18 @@ CarPaintState::CarPaintState() { car_paint::RegisterSettings(); }
 void CarPaintState::BeginFrame() {
   settings_ = car_paint::ReadSettings();
 
+  if (settings_.diagnostic_log && ++frames_since_log_ >= kLogIntervalFrames) {
+    LogDiagnostics();
+  }
+
   // 1. Live engine weather weights: [0]=Nice, [1]=Cloudy, [2]=Stormy, [3]=Foggy.
   float mw[4] = {};
   if (Weather_GetWeights(mw)) {
+    have_weather_weights_ = true;
     for (int i = 0; i < 4; ++i) weather_w_[i] = std::clamp(mw[i], 0.0f, 1.0f);
   }
 
   // 2. Advance raindrop timer strictly in sync with MCLA's game clock (world_clock::Hour()).
-  // Pausing stops Hour() -> dt_s == 0 -> raindrops freeze cleanly; Zone slow-mo slows dt_s proportionally.
   const uint32_t hour_jumps = world_clock::HourJumps();
   const float cur_hour = world_clock::Hour();
   float dt_s = 0.0f;
@@ -189,15 +276,13 @@ void CarPaintState::BeginFrame() {
     }
   }
 
-  // Smoothly accumulate/evaporate in Auto mode (paused when game clock is paused); respond immediately in manual mode.
   if (!settings_.rain_auto) {
     smooth_rain_ = target_rain;
   } else if (dt_s > 0.0f) {
-    const float rate = (target_rain > smooth_rain_) ? 0.35f : 0.18f;  // rain builds faster than it dries
+    const float rate = (target_rain > smooth_rain_) ? 0.35f : 0.18f;
     const float alpha = 1.0f - std::exp(-dt_s * rate);
     smooth_rain_ += (target_rain - smooth_rain_) * alpha;
   } else if (smooth_rain_ == 0.0f && target_rain > 0.0f) {
-    // Initial frame on a rainy save load: initialize immediately so paused/intro frame already shows rain.
     smooth_rain_ = target_rain;
   }
 }
@@ -205,7 +290,6 @@ void CarPaintState::BeginFrame() {
 void CarPaintState::OnMainDraw(const ConstantBanks::Banks& banks, uint64_t ps_identity) {
   if (!settings_.enable) return;
 
-  // Capture road/world wetness from VS c43.x when valid (dry ~0.095, rainy ~0.5..1.0).
   if (banks.vs.size() >= (kVsReflectionReg + 1) * 16) {
     const float w = BankFloat(banks.vs.data(), kVsReflectionReg, 0);
     if (std::isfinite(w) && w >= 0.0f && w <= 1.0f && w > 0.001f) {
@@ -216,6 +300,7 @@ void CarPaintState::OnMainDraw(const ConstantBanks::Banks& banks, uint64_t ps_id
   const SkyMapEntry* m = FindSkyMap(ps_identity);
   if (!m) return;
 
+  ++sky_draws_interval_;
   const uint8_t* ps = banks.ps.data();
   float sdir[3];
   if (ReadF3(ps, m->sun_dir, sdir)) {
@@ -243,7 +328,6 @@ void CarPaintState::OnMainDraw(const ConstantBanks::Banks& banks, uint64_t ps_id
     const float mv = BankFloat(ps, m->moon_vis, 0);
     if (std::isfinite(mv)) moon_vis_ = std::clamp(mv, 0.0f, 1.0f);
   } else {
-    // Same lunar synthesis as clouds.cpp for xSkyhat ps_main_withstarfield (no moon registers).
     const float mx = -sun_dir_[0];
     const float my = std::max(-sun_dir_[1], 0.28f);
     const float mz = -sun_dir_[2];
@@ -260,16 +344,37 @@ void CarPaintState::OnMainDraw(const ConstantBanks::Banks& banks, uint64_t ps_id
   }
 }
 
-void CarPaintState::FillConstants(car_paint::CarPaintConstants* out) const {
+void CarPaintState::FillConstants(const ConstantBanks::Banks& banks, uint64_t ps_identity,
+                                  car_paint::CarPaintConstants* out) {
   if (!out) return;
   if (!settings_.enable) {
     *out = car_paint::OffConstants();
     return;
   }
 
+  namespace sp = larecomp::shaderpack;
+  if (ps_identity == sp::kCarPaint.key) {
+    ++draws_custom_paint_;
+    if (banks.ps.size() >= (kPsDl4Reg + 1) * 16) {
+      ReadF4(banks.ps.data(), kPsDl0Reg, sample_dl0_);
+      ReadF4(banks.ps.data(), kPsDl1Reg, sample_dl1_);
+      ReadF4(banks.ps.data(), kPsDl4Reg, sample_dl4_);
+      sample_exp_bias_ = BankFloat(banks.ps.data(), kPsExpBiasReg, 0);
+      have_paint_sample_ = true;
+    }
+  } else if (ps_identity == sp::kTrafficPaint.key) {
+    ++draws_traffic_paint_;
+  } else if (ps_identity == sp::kCarGlass.key) {
+    ++draws_car_glass_;
+  } else if (ps_identity == sp::kTrafficGlass.key) {
+    ++draws_traffic_glass_;
+  } else if (ps_identity == sp::kOpaqueGlass.key) {
+    ++draws_opaque_glass_;
+  }
+
   // Overcast weather damping: stormy/cloudy/foggy skies soften direct sun/moon specular naturally.
   const float overcast = std::clamp(weather_w_[1] * 0.55f + weather_w_[2] * 0.85f + weather_w_[3] * 0.65f, 0.0f, 1.0f);
-  const float weather_atten = 1.0f - overcast * 0.76f;
+  const float weather_atten = 1.0f - overcast * 0.72f;
 
   // Choose active celestial light source: sun during day/twilight, moon at night.
   const float sun_elev = Smoothstep(-0.02f, 0.14f, sun_dir_[1]);
@@ -280,9 +385,8 @@ void CarPaintState::FillConstants(car_paint::CarPaintConstants* out) const {
     light_dir[0] = sun_dir_[0];
     light_dir[1] = sun_dir_[1];
     light_dir[2] = sun_dir_[2];
-    // Preserve MCLA's live sun chromaticity (golden dawn/dusk vs crisp LA noon) while keeping peak luminance calibrated.
     const float max_c = std::max({sun_col_[0], sun_col_[1], sun_col_[2], 0.05f});
-    const float scale = (1.65f * sun_elev * weather_atten) / max_c;
+    const float scale = (3.20f * sun_elev * weather_atten) / max_c;
     light_col[0] = std::max(sun_col_[0], 0.0f) * scale;
     light_col[1] = std::max(sun_col_[1], 0.0f) * scale;
     light_col[2] = std::max(sun_col_[2], 0.0f) * scale;
@@ -291,7 +395,7 @@ void CarPaintState::FillConstants(car_paint::CarPaintConstants* out) const {
     light_dir[1] = moon_dir_[1];
     light_dir[2] = moon_dir_[2];
     const float max_c = std::max({moon_col_[0], moon_col_[1], moon_col_[2], 0.05f});
-    const float scale = (0.38f * moon_vis_ * weather_atten) / max_c;
+    const float scale = (0.65f * moon_vis_ * weather_atten) / max_c;
     light_col[0] = std::max(moon_col_[0], 0.0f) * scale;
     light_col[1] = std::max(moon_col_[1], 0.0f) * scale;
     light_col[2] = std::max(moon_col_[2], 0.0f) * scale;
@@ -316,6 +420,54 @@ void CarPaintState::FillConstants(car_paint::CarPaintConstants* out) const {
   out->rain1[1] = settings_.flake_spec;
   out->rain1[2] = settings_.wet_gloss;
   out->rain1[3] = static_cast<float>(settings_.debug_view);
+
+  if (InvertCarWorldMatrix(banks.vs.data(), banks.vs.size(), out->inv_m0, out->inv_m1, out->inv_m2)) {
+    ++gworld_valid_;
+  } else {
+    ++gworld_invalid_;
+    for (int i = 0; i < 4; ++i) {
+      out->inv_m0[i] = 0.0f;
+      out->inv_m1[i] = 0.0f;
+      out->inv_m2[i] = 0.0f;
+    }
+  }
+
+  if (settings_.diagnostic_log && !logged_first_draw_ && draws_custom_paint_ > 0) {
+    logged_first_draw_ = true;
+    LogDiagnostics();
+  }
+}
+
+void CarPaintState::LogDiagnostics() {
+  const uint32_t total_draws = draws_custom_paint_ + draws_traffic_paint_ + draws_car_glass_ +
+                               draws_traffic_glass_ + draws_opaque_glass_;
+  if (total_draws > 0 || sky_draws_interval_ > 0) {
+    REXLOG_INFO(
+        "[car-paint] draws(paint={} traffic={} glass={} tglass={} oglass={}) gWorld(ok={} bad={}) "
+        "sky(seen={} draws={} sun=({:.2f},{:.2f},{:.2f}) col=({:.2f},{:.2f},{:.2f}) moonVis={:.2f}) "
+        "weather(ok={} N={:.2f} C={:.2f} S={:.2f} F={:.2f} wet={:.3f}) "
+        "rain(amt={:.2f} t={:.2f}s hr={:.2f}) "
+        "DL(ok={} DL0.yw=({:.3f},{:.2f}) DL1.yz=({:.3f},{:.3f}) DL4.y={:.3f} expBias={:.4f})",
+        draws_custom_paint_, draws_traffic_paint_, draws_car_glass_, draws_traffic_glass_, draws_opaque_glass_,
+        gworld_valid_, gworld_invalid_,
+        have_sky_ ? 1 : 0, sky_draws_interval_,
+        sun_dir_[0], sun_dir_[1], sun_dir_[2],
+        sun_col_[0], sun_col_[1], sun_col_[2], moon_vis_,
+        have_weather_weights_ ? 1 : 0,
+        weather_w_[0], weather_w_[1], weather_w_[2], weather_w_[3], wetness_,
+        smooth_rain_, rain_time_s_, world_clock::Hour(),
+        have_paint_sample_ ? 1 : 0,
+        sample_dl0_[1], sample_dl0_[3], sample_dl1_[1], sample_dl1_[2], sample_dl4_[1], sample_exp_bias_);
+  }
+  frames_since_log_ = 0;
+  sky_draws_interval_ = 0;
+  draws_custom_paint_ = 0;
+  draws_traffic_paint_ = 0;
+  draws_car_glass_ = 0;
+  draws_traffic_glass_ = 0;
+  draws_opaque_glass_ = 0;
+  gworld_valid_ = 0;
+  gworld_invalid_ = 0;
 }
 
 }  // namespace mcla::gpu

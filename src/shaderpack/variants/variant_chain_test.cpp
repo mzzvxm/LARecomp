@@ -72,7 +72,7 @@ void TestWord() {
 void TestTable_() {
   const char* why = nullptr;
   Check(chain::TableIsValid(chain::kFeatures, &why), std::string("the built-in table is valid ") + (why ? why : ""));
-  Check(chain::kFeatureCount == 20, "twenty built-in features");
+  Check(chain::kFeatureCount == 19, "nineteen built-in features");
   {
     const uint32_t hdr = chain::FeatureBit(sp::kFeatureHdrScene);
     const uint32_t curve = chain::FeatureBit(sp::kFeatureToneCurve);
@@ -112,8 +112,8 @@ void TestTable_() {
   {
     const chain::FeatureInfo* vertex_row = chain::Find(sp::kFeatureGBufferVs);
     Check(sp::kFeatureGBufferVs == 12 && vertex_row && vertex_row->stage == chain::Stage::kVertex && vertex_row->constants_bytes == 0 &&
-              vertex_row->composes_with == chain::FeatureBit(sp::kFeatureCarRainVs) && vertex_row->needs_vs == 0 && vertex_row->spec_twin,
-          "the G-buffer's vertex stage is feature 12: a vertex stage with no block, composing with car_rain_vs and carrying the packed normal twin");
+              vertex_row->composes_with == 0 && vertex_row->needs_vs == 0 && vertex_row->spec_twin,
+          "the G-buffer's vertex stage is feature 12: a vertex stage with no block, no partner and the packed normal twin");
   }
   Check(sp::kFeatureHeadlight == 9 && sp::kFeatureGBuffer == 10 && sp::kFeatureLampShadow == 11 && !chain::Find(sp::kFeatureLampShadow), "the bits 9, 10 and 11 are the headlight's, the G-buffer's and the lamps' shadows' (reserved, no row yet)");
   for (const chain::FeatureInfo& row : chain::kFeatures) {
@@ -128,7 +128,7 @@ void TestTable_() {
                 {sp::kFeatureGlowSoft, 0, false},   {sp::kFeatureCarSelfRefl, 112, false}, {sp::kFeatureLuminanceScale, 0, false},
                 {sp::kFeatureCarChrome, 112, false}, {sp::kFeatureUiSharp, 16, true},   {sp::kFeatureHeadlight, 1072, true}, {sp::kFeatureGBuffer, 48, true},
                 {sp::kFeatureCarChromeCity, 0, false}, {sp::kFeatureRoadMirrorBlur, 0, true}, {sp::kFeatureGlowNeutral, 0, true},
-                {sp::kFeatureToneCurve, 16, false}, {sp::kFeatureToneCapture, 16, false}, {sp::kFeatureCarPaint, 64, false}};
+                {sp::kFeatureToneCurve, 16, false}, {sp::kFeatureToneCapture, 16, false}, {sp::kFeatureCarPaint, 112, false}};
   for (const auto& e : expect) {
     const chain::FeatureInfo* row = chain::Find(e.feature);
     Check(row && row->constants_bytes == e.bytes && row->spec_twin == e.twin && row->stage == chain::Stage::kPixel, "row of feature " + std::to_string(e.feature));
@@ -149,9 +149,7 @@ void TestTable_() {
       partner = chain::FeatureBit(sp::kFeatureHeadlight) | chain::FeatureBit(sp::kFeatureCarSelfRefl) | chain::FeatureBit(sp::kFeatureCarChrome) |
                 chain::FeatureBit(sp::kFeatureCarChromeCity) | chain::FeatureBit(sp::kFeatureRoadMirrorBlur) | chain::FeatureBit(sp::kFeatureCarPaint);
     }
-    if (row.feature == sp::kFeatureGBufferVs) partner = chain::FeatureBit(sp::kFeatureCarRainVs);
     if (row.feature == sp::kFeatureCarPaint) partner = chain::FeatureBit(sp::kFeatureCarSelfRefl) | chain::FeatureBit(sp::kFeatureGBuffer);
-    if (row.feature == sp::kFeatureCarRainVs) partner = chain::FeatureBit(sp::kFeatureGBufferVs);
     Check(row.composes_with == partner && row.needs_vs == 0, std::string(row.name) + (partner ? " composes with its partner(s) only" : " composes with nothing yet"));
   }
   Check(chain::CanCompose(chain::FeatureBit(sp::kFeatureCarSelfRefl) | chain::FeatureBit(sp::kFeatureGBuffer)) && chain::CanCompose(chain::FeatureBit(sp::kFeatureCarChrome) | chain::FeatureBit(sp::kFeatureGBuffer)) &&
@@ -237,7 +235,7 @@ void TestLayout() {
   }
   Check(all_disjoint, "no two blocks overlap in any tested subset of the table's feature bits");
   Check(all_dense, "the layouts are dense: shared constants plus the blocks of the active features, never more than MaxConstantsBytes");
-  Check(chain::MaxConstantsBytes() == 608 + 16 + 16 + 112 + 112 + 16 + 1072 + 48 + 16 + 16 + 64, "the most a draw uploads is every block of the table");
+  Check(chain::MaxConstantsBytes() == 608 + 16 + 16 + 112 + 112 + 16 + 1072 + 48 + 16 + 16 + 112, "the most a draw uploads is every block of the table");
 
   // A table of 31 features with blocks of different sizes, random subsets (a fixed generator).
   std::vector<chain::FeatureInfo> wide;
