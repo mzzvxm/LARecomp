@@ -15,7 +15,7 @@
 //   fade         (the rig's lights) the weight of a picked light steps toward its target by rate x the scene clock's dt: the target is 1, less with the distance (DistanceFade) and, for a car
 //                the game stopped drawing because it left through the picture's edge (a COAST), less as its beam leaves the view and over the end of the coast
 //
-// The MECHANISM is unified, the NUMBERS are today's: HeadlightTuning() is the rig's (keep 1.5, 0.12 a guest frame at 60 FPS = 7.2 a second, linger 6 frames = 0.1 s, drop 24 = 0.4 s,
+// The MECHANISM is unified, the NUMBERS are these: HeadlightTuning() is the rig's (keep 1.5, in by 0.12 a guest frame at 60 FPS = 7.2 a second, out in a quarter of a second, linger 6 frames = 0.1 s, drop 24 = 0.4 s,
 // coast 90 = 1.5 s), ShadowCarTuning() is the shadow views' (keep 1.3, a car's views come and go together, no fade); LampTuning() is the lamps' (RESERVED: the volume's and the lamp
 // shadows' pickers keep their own until the lamps move here: the constants are checked against volumetrics_lamps.h). At the rate the rig ran at (60 guest frames a second) the unified pick
 // is the legacy pick: headlight_rig_test.cpp and local_shadow_rules_test.cpp run every check of the two old pickers through BOTH, and light_pick_test.cpp replays recorded and
@@ -77,7 +77,7 @@ struct Tuning {
   double coast_linger_s = 0.5;       // ... and of one that coasts (30 frames)
   // the fade (the rig's lights)
   double fade_in_per_s = 7.2;        // the weight's step up a second (0.12 a frame at 60 FPS)
-  double fade_out_per_s = 7.2;       // ... and down
+  double fade_out_per_s = 4.0;       // ... and down: a quarter of a second from full to out
   double drop_s = 0.4;               // seconds without a sighting after which a light with no weight left is forgotten (24 frames)
   double fade_near_m = light_influence::kFadeNearMetres;  // a light fades out with its distance from the camera: in full up to here,
   double fade_far_m = light_influence::kFadeFarMetres;    // ... gone from here
@@ -187,8 +187,8 @@ class Picker {
   void SetTuning(const Tuning& tuning) { tuning_ = tuning; }
 
   // FADING PICK (the rig's lights). `dt_s`: the scene clock's step since the last call. Every light the caller still wants kept is in `in`, picked or not; `budget` is how many lights hold a
-  // place (the rig's four). Per entry: it holds a place when it is the best `budget` of those the source reports, or a light that coasts, or one that held a place and still has weight (it
-  // fades out in its slot). The weights step toward their targets by rate x dt. `result->shown` is the lights with weight, best first, at most `budget`.
+  // place (the rig's four). A light is WANTED when it is among the best `budget` of those the source reports or that coast. A light with weight keeps its slot until the weight is out,
+  // wanted or not, and a wanted light with none takes only a slot that is free: a light that loses its place fades out before the one that beat it fades in (no light switches). The weights step toward their targets by rate x dt. `result->shown` is the lights with weight, best first, at most `budget`.
   void PickFading(double dt_s, std::span<const Entry> in, size_t budget, Result* result) {
     const size_t n = in.size();
     const double dt = std::clamp(dt_s, 0.0, kMaxStepSeconds);
@@ -203,22 +203,65 @@ class Picker {
       result->out[i].coasting = in[i].observed ? false : scratch_[i].coasting;
     }
     Rank(in, result);
-    // Who holds a place: a light reported in this frame, a light that coasts, a light that held a place and still has weight.
-    size_t picked = 0;
+    // The player's car as a new track (it jumped farther than a track follows) takes over the weight of the one it was: its beam does not go out and come back.
+    for (size_t i = 0; i < n; ++i) {
+      if (!in[i].player || !in[i].observed || scratch_[i].fade > 0.0f) {
+        continue;
+      }
+      for (size_t j = 0; j < n; ++j) {
+        if (in[j].player && !in[j].observed && scratch_[j].fade > 0.0f) {
+          scratch_[i].fade = scratch_[j].fade;
+          scratch_[j].fade = 0.0f;
+          break;
+        }
+      }
+    }
+    // A light nobody can see gives its weight up at once, so that it holds no place: one the source no longer reports and that does not coast, whose beam is out of the view or which is
+    // past the far distance. After a camera cut or a teleport the new cars are lit from the first frame.
+    for (size_t i = 0; i < n; ++i) {
+      const Entry& e = in[i];
+      if (!e.observed && e.view_known && !CanCoast(e, scratch_[i]) && (e.reach < tuning_.coast_reach_off || e.distance > tuning_.fade_far_m)) {
+        scratch_[i].fade = 0.0f;
+      }
+    }
+    // Who holds a place. The slots that have weight are taken until it is out; the best `budget` of the reported and coasting lights are wanted, and those of them with no weight yet
+    // take the free slots in rank order.
+    size_t lit = 0;
+    for (size_t i = 0; i < n; ++i) {
+      lit += scratch_[i].fade > 0.0f ? 1u : 0u;
+    }
+    // The player's car does not wait: when it has no weight yet and every slot is taken, the lowest ranked of the others gives its slot up.
+    for (size_t i = 0; i < n; ++i) {
+      if (lit < budget || !in[i].player || !in[i].observed || scratch_[i].fade > 0.0f) {
+        continue;
+      }
+      for (size_t k = result->ranked.size(); k-- > 0;) {
+        const uint32_t j = result->ranked[k];
+        if (!in[j].player && scratch_[j].fade > 0.0f) {
+          scratch_[j].fade = 0.0f;
+          --lit;
+          break;
+        }
+      }
+    }
+    size_t free_slots = budget > lit ? budget - lit : 0;
+    size_t wanted = 0;
     for (const uint32_t i : result->ranked) {
       const Entry& e = in[i];
       Out& o = result->out[i];
-      if (picked < budget && e.observed) {
-        o.picked = true;
-        ++picked;
-      } else if (picked < budget && CanCoast(e, scratch_[i])) {
-        o.picked = true;
-        o.coasting = true;
-        ++picked;
-      } else if (picked < budget && scratch_[i].picked && scratch_[i].fade > 0.0f) {
-        o.picked = false;
-        ++picked;
+      const bool coast = !e.observed && CanCoast(e, scratch_[i]);
+      if (wanted >= budget || (!e.observed && !coast)) {
+        continue;
       }
+      ++wanted;
+      if (scratch_[i].fade <= 0.0f) {
+        if (free_slots == 0) {
+          continue;  // it waits for the light it beat to go out
+        }
+        --free_slots;
+      }
+      o.picked = true;
+      o.coasting = o.coasting || coast;
     }
     // The weights, and who counts.
     const float step_up = float(tuning_.fade_in_per_s * dt);

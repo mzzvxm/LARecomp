@@ -883,7 +883,7 @@ struct Tracked {
   double position[3] = {};  // one frame ahead by the track's own velocity
   double forward[3] = {0, 0, 1};
   double up[3] = {0, 1, 0};
-  float fade = 0.0f;        // 0 .. 1: fades in over a few frames, out over as many once the car is gone or not picked
+  float fade = 0.0f;        // 0 .. 1: fades in over a few frames, out over a quarter of a second once the car is gone or not picked
   bool guest = false;       // the game's own light points said whether the lights are on: `on` is that (0 to 1)
   double on = 1.0;
   double half_span = 0.0;   // CarLamp::half_span of the track (smoothed; 0: not known)
@@ -910,7 +910,7 @@ struct TrackerTuning {
   double linger = 6.0;              // frames: a track not seen has its score halved this often
   uint32_t drop_after = 24;         // frames without a sighting before a track is forgotten
   float fade_in = 0.12f;            // a frame's fade step up
-  float fade_out = 0.12f;           // ... and down
+  float fade_out = 1.0f / 15.0f;    // ... and down: a quarter of a second from full to out
 
   // headlight fade at the frame edge (traffic cars' headlights turn off near the frame's edge). With a view (EndFrame's third argument) a car is worth what its BEAM adds to
   // the picture, not where its lamp is, and a car the game stops drawing because it left the frame keeps its light while the beam is in the view.
@@ -981,7 +981,7 @@ class Tracker {
   // `view`: the frame's camera (light_influence.h), or null when this frame has none (no lens draw gave it, the setting is off): with it a car's score is its distance
   // times how much of its BEAM is in the view (ReachWeight), a car is lit by distance (DistanceFade), and a picked car that the game no longer draws because it left through the
   // picture's edge keeps its light, moved on by its own velocity, for up to coast_frames while its beam reaches the view. Without it the first version's rules: the lamp's place
-  // on the screen (Candidate::on_screen) and a fade out of 8 frames as soon as the car is not seen.
+  // on the screen (Candidate::on_screen) and a fade out of a quarter of a second as soon as the car is not seen.
   //
   // `now_s`: the scene clock's time of this frame in seconds (mc::cinematic::SceneClockNowMs / 1000), for the unified mode's ages and fades; NaN (the default) is the frame's number at the
   // reference rate (light_pick.h TimeOfFrame), which is the legacy pick.
@@ -1140,20 +1140,62 @@ class Tracker {
     for (Track& t : tracks_) {
       t.picked_now = false;
     }
-    size_t picked = 0;
+    // The player's car as a new track takes over the weight of the one it was (light_pick.h PickFading).
+    for (Track& fresh : tracks_) {
+      if (!fresh.player || fresh.last_seen != frame || fresh.fade > 0.0f) {
+        continue;
+      }
+      for (Track& old : tracks_) {
+        if (old.player && old.last_seen != frame && old.fade > 0.0f) {
+          fresh.fade = old.fade;
+          old.fade = 0.0f;
+          break;
+        }
+      }
+    }
+    // A light nobody can see gives its weight up at once (light_pick.h PickFading).
+    for (Track& t : tracks_) {
+      if (influence && t.last_seen != frame && !CanCoast(t, influence) && (t.reach < tuning_.coast_reach_off || t.distance > tuning_.fade_far)) {
+        t.fade = 0.0f;
+      }
+    }
+    // A light with weight keeps its slot until the weight is out; a wanted car with none takes only a free one (light_pick.h PickFading: no light switches).
+    size_t lit = 0;
+    for (const Track& t : tracks_) {
+      lit += t.fade > 0.0f ? 1u : 0u;
+    }
+    // The player's car does not wait for a slot: the lowest ranked of the others gives its own up.
+    for (const Track& fresh : tracks_) {
+      if (lit < kMaxLights || !fresh.player || fresh.last_seen != frame || fresh.fade > 0.0f) {
+        continue;
+      }
+      for (size_t k = ranked.size(); k-- > 0;) {
+        Track& other = tracks_[ranked[k]];
+        if (!other.player && other.fade > 0.0f) {
+          other.fade = 0.0f;
+          --lit;
+          break;
+        }
+      }
+    }
+    size_t free_slots = kMaxLights > lit ? kMaxLights - lit : 0;
+    size_t wanted = 0;
     for (const size_t t : ranked) {
       Track& track = tracks_[t];
-      if (picked < kMaxLights && frame == track.last_seen) {  // a car seen this frame is newly picked, or kept
-        track.picked_now = true;
-        ++picked;
-      } else if (picked < kMaxLights && CanCoast(track, influence)) {  // a car picked before that left the frame keeps its light while its beam is in the view
-        track.picked_now = true;
-        track.coasting = true;
-        ++picked;
-      } else if (picked < kMaxLights && track.picked && track.fade > 0.0f) {  // a picked one that is gone fades out in its slot
-        track.picked_now = false;
-        ++picked;
+      const bool seen = frame == track.last_seen;
+      const bool coast = !seen && CanCoast(track, influence);  // a car picked before that left the frame keeps its light while its beam is in the view
+      if (wanted >= kMaxLights || (!seen && !coast)) {
+        continue;
       }
+      ++wanted;
+      if (track.fade <= 0.0f) {
+        if (free_slots == 0) {
+          continue;  // it waits for the light it beat to go out
+        }
+        --free_slots;
+      }
+      track.picked_now = true;
+      track.coasting = track.coasting || coast;
     }
 
     // 3. Fades, and the output: every track with a fade left, the strongest four (the player's first). The target is 1 for a picked car, less with a distance beyond fade_near
