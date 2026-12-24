@@ -1493,6 +1493,61 @@ void PbrLightChecks() {
     Check(hlsl_shim::LpUsesPbr(hlsl_shim::LlUnpack(ShimRow(owned)), ground), "a street lamp the pass owns keeps the model on planting");
   }
 
+  // A tube lights a surface by one law whatever way the surface is turned to it. The known answer: what reaches the point is what a surface facing the tube takes (window over distance
+  // squared plus the near radius), and the model's two lobes share it out, the diffuse one with the law's wrap. Turned through edge on, near the tube and far from it, on every material:
+  // (the model divides the law's facing out of its scale to get that irradiance: with another facing than the law's, the highlight of a surface nearly edge on was thousands of times too bright.)
+  // The underglow as the pass makes it: the neon's own law, 0.8 m of near radius, 5 m of reach.
+  Light tube = neon;
+  tube.law = LightLaw::kNeon;
+  tube.law_a = 0.64f;
+  tube.range = 5.0f;
+  const auto tube_light = hlsl_shim::LlUnpack(ShimRow(tube));
+  for (const uint32_t cls : {GB_CLASS_ROAD, GB_CLASS_WORLD, GB_CLASS_PAINT, GB_CLASS_CHROME}) {
+    for (const float smoothness : {0.05f, 0.5f, 0.9f}) {
+      for (const float distance : {0.002f, 0.02f, 0.1f, 0.4f, 1.0f, 3.0f}) {
+        const auto surface = hlsl_shim::LpMakeMaterial(smoothness, cls, false, true, cls == GB_CLASS_PAINT || cls == GB_CLASS_CHROME);
+        const hlsl_shim::float3 at(10.5f, lamp_pos[1], 0.0f);
+        const hlsl_shim::float3 to_light = tube_light.pos - at;
+        const float length = std::sqrt(to_light.x * to_light.x + to_light.y * to_light.y + to_light.z * to_light.z);
+        const float t[3] = {to_light.x / length, to_light.y / length, to_light.z / length};
+        auto near_light = tube_light;
+        near_light.pos = hlsl_shim::float3(at.x + t[0] * distance, at.y + t[1] * distance, at.z + t[2] * distance);
+        const float h = std::sqrt(t[0] * t[0] + t[2] * t[2]);
+        const float across[3] = {-t[0] * t[1] / h, h, -t[2] * t[1] / h};  // a unit vector at right angles to the way to the light
+        const float irradiance = hlsl_shim::LlLightScale(near_light, at, hlsl_shim::float3(t[0], t[1], t[2]), 1.0f);
+        const float k = irradiance * receiver_globals.night * receiver_globals.gain * receiver_globals.exposure * hlsl_shim::LpOcclusion(receiver_globals.occ, at.y);
+        const float eye[3] = {at.x + across[0] * 3.0f - t[0], at.y + across[1] * 3.0f - t[1], at.z + across[2] * 3.0f - t[2]};
+        auto globals = receiver_globals;
+        globals.position = hlsl_shim::float3(eye[0], eye[1], eye[2]);
+        float off = 0.0f, most = 0.0f, step_most = 0.0f, previous = 0.0f;
+        bool seen = false;
+        for (int i = 0; i <= 1350; ++i) {
+          const float nd = -0.35f + 0.001f * float(i);
+          const float side = std::sqrt(std::max(0.0f, 1.0f - nd * nd));
+          const hlsl_shim::float3 normal(t[0] * nd + across[0] * side, t[1] * nd + across[1] * side, t[2] * nd + across[2] * side);
+          const float got = hlsl_shim::LpLightAt(near_light, globals, at, normal, white, 1.0f, surface).x;
+          const hlsl_shim::float3 v = globals.position - at;
+          const float v_len = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+          const auto lobes = hlsl_shim::PbrSphereLightLobes(hlsl_shim::PbrMakeSurface(normal, white, surface.roughness, surface.metalness, surface.f0),
+                                                            hlsl_shim::float3(v.x / v_len, v.y / v_len, v.z / v_len), (near_light.pos - at) * std::max(1.0f, 1.1f * 0.5f / distance), hlsl_shim::PbrLightRadius(near_light.source));
+          const float wrap = std::clamp((nd + LL_NEON_WRAP) / (1.0f + LL_NEON_WRAP), 0.0f, 1.0f);
+          const float want = (lobes.diffuse.x * wrap + lobes.specular.x * std::clamp((nd + LL_NEON_WRAP) / LL_NEON_WRAP, 0.0f, 1.0f)) * near_light.color.x * 3.14159265f * k;
+          off = std::max(off, std::fabs(got - want) / (std::fabs(want) + 1.0e-3f));
+          // (a normal turned from the camera is no surface it sees: the model's own limit there is not the light's)
+          if ((normal.x * v.x + normal.y * v.y + normal.z * v.z) / v_len < 0.05f) continue;
+          most = std::max(most, got);
+          if (seen) step_most = std::max(step_most, std::fabs(got - previous));
+          seen = true;
+          previous = got;
+        }
+        Check(std::isfinite(most) && most > 0.0f && off < 0.02f, Num("the tube's light at any facing is its irradiance shared by the model (off by %.3g at %g m)", off, distance));
+        if (smoothness < 0.1f) {
+          Check(step_most <= 0.02f * most, Num("the tube's light has no step as a rough surface turns (%.3g of %.3g, %g m)", step_most, most, distance));
+        }
+      }
+    }
+  }
+
   // THE CALIBRATION: a rough dielectric under a lamp or a headlight is the first model's brightness up to the (1 - F) split and a faint highlight; a metal has no diffuse light
   Lcg r2;
   r2.state = 91u;
