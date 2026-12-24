@@ -74,7 +74,7 @@ class InputSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, map_mouse_flip_y, false, "Mirror the vertical axis of the map cursor. See map_mouse_flip_x.", rex::kDebugOnly);
 
-  REX_SETTING(f64, map_mouse_fov, 45.0, "Vertical field of view, in degrees, of the camera the full map is drawn "
+  REX_SETTING(f64, map_mouse_fov, 25.0, "Vertical field of view, in degrees, of the camera the full map is drawn "
     "with. The only number the unprojection cannot read out of the game. Too "
     "small and the cursor lags behind the pointer towards the screen edges; "
     "too large and it runs ahead. The centre of the screen is correct at any "

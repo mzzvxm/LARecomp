@@ -945,6 +945,88 @@ void TestMapMouseOwnership() {
     CHECK(MapOwnershipAfter(true, false, false) && !MapOwnershipAfter(true, true, true));
 }
 
+void TestMapMouseEdgesAndTargets() {
+    using namespace larecomp::mapmouse;
+    // The cursor stays inside the picture, the same rim across and down, at every shape of frame.
+    for (const auto [w, h] : {std::pair<uint32_t, uint32_t>{1920, 1080}, {2560, 1080}, {3840, 1080}, {1920, 1200}, {1440, 1080}, {1280, 800}}) {
+        const int32_t rim = int32_t(float(h) * kMapCursorRim), band = int32_t(float(h) * kMapEdgeBand);
+        const MapPoint low = MapVisiblePointer(-500, -500, w, h), high = MapVisiblePointer(100000, 100000, w, h);
+        CHECK(low.x == rim && low.y == rim && high.x == int32_t(w) - 1 - rim && high.y == int32_t(h) - 1 - rim);
+        const MapPoint mid = MapVisiblePointer(int32_t(w) / 2, int32_t(h) / 3, w, h);
+        CHECK(mid.x == int32_t(w) / 2 && mid.y == int32_t(h) / 3);
+        // The edge bands: nothing just inside them, one direction at each edge, a unit diagonal in a corner.
+        const int32_t cx = int32_t(w) / 2, cy = int32_t(h) / 2, right = int32_t(w) - 1, bottom = int32_t(h) - 1;
+        CHECK(MapEdgePan(cx, cy, w, h).x == 0 && MapEdgePan(cx, cy, w, h).z == 0);
+        CHECK(MapEdgePan(band, band, w, h).x == 0 && MapEdgePan(band, band, w, h).z == 0);
+        CHECK(MapEdgePan(right - band, bottom - band, w, h).x == 0 && MapEdgePan(right - band, bottom - band, w, h).z == 0);
+        CHECK(MapEdgePan(band - 1, cy, w, h).x == -1 && MapEdgePan(band - 1, cy, w, h).z == 0);
+        CHECK(MapEdgePan(right - band + 1, cy, w, h).x == 1);
+        CHECK(MapEdgePan(cx, 0, w, h).z == -1 && MapEdgePan(cx, bottom, w, h).z == 1);
+        const MapPanDir corner = MapEdgePan(right, 0, w, h);
+        CHECK(corner.x > 0.70f && corner.x < 0.71f && corner.z < -0.70f && corner.z > -0.71f);
+    }
+    CHECK(MapEdgePanAllowed(true, true, true, true, true, false));
+    CHECK(!MapEdgePanAllowed(false, true, true, true, true, false));  // a pad or the keys drive the map
+    CHECK(!MapEdgePanAllowed(true, false, true, true, true, false));  // the mouse has not moved since the map opened
+    CHECK(!MapEdgePanAllowed(true, true, false, true, true, false));  // the window lost focus
+    CHECK(!MapEdgePanAllowed(true, true, true, false, true, false));  // the pointer left the window
+    CHECK(!MapEdgePanAllowed(true, true, true, true, false, false));  // the pointer is in a black bar
+    CHECK(!MapEdgePanAllowed(true, true, true, true, true, true));
+    // By time, at the pace of a stick held all the way, whatever the map's zoom has made the cursor's speed.
+    for (const float speed : {2.0f, 40.0f, 300.0f}) {
+        const float slow = 30 * MapPanDistance(1.0f, speed, 1.0f / 30.0f), fast = 144 * MapPanDistance(1.0f, speed, 1.0f / 144.0f);
+        CHECK(slow > speed * 24.9f && slow < speed * 25.1f && fast > speed * 24.9f && fast < speed * 25.1f);
+    }
+    CHECK(MapCursorStillBehind(1000, 424));
+    CHECK(!MapCursorStillBehind(424, 0) && !MapCursorStillBehind(424, 424) && !MapCursorStillBehind(424, 423.8f));
+
+    MapHoverTick tick;
+    CHECK(!tick.Step(0));
+    CHECK(tick.Step(7));                   // comes onto a target
+    CHECK(!tick.Step(7) && !tick.Step(7));  // moves about on it
+    CHECK(tick.Step(9));                   // straight onto the next
+    CHECK(!tick.Step(0) && tick.Step(9));  // leaves and comes back
+    tick.Reset();
+    CHECK(tick.Step(9));
+
+    CHECK(MapClickAccepts(true, true, false, false));
+    CHECK(!MapClickAccepts(false, true, false, false) && !MapClickAccepts(true, false, false, false));
+    CHECK(!MapClickAccepts(true, true, true, false) && !MapClickAccepts(true, true, false, true));
+}
+
+void TestMapMouseSinceOpen() {
+    using namespace larecomp::mapmouse;
+    // Moved and clicked while driving and in the pause menu, then the map opens: none of it is the map's.
+    MapMouseSinceOpen seen;
+    seen.Closed(40, 30, 3, 1);
+    MapMouseNews news = seen.Step(40, 30, 3, 1, true);
+    CHECK(!news.event && !news.click && !news.moved_on_map);
+    // Then the mouse moves: it claims the map, once per movement, and may pan from then on.
+    news = seen.Step(41, 31, 3, 1, true);
+    CHECK(news.event && news.moved_on_map && !news.click);
+    news = seen.Step(41, 31, 3, 1, true);
+    CHECK(!news.event && news.moved_on_map);
+    // A click, seen once.
+    CHECK(seen.Step(43, 31, 4, 1, true).click);
+    CHECK(!seen.Step(43, 31, 4, 1, true).click);
+    // The click that brings the window to the front does not select, whether or not the map ticked while it was away.
+    CHECK(!seen.Step(45, 31, 5, 2, true).click);
+    seen.Step(45, 31, 5, 2, false);
+    CHECK(!seen.Step(47, 31, 6, 2, true).click);
+    CHECK(seen.Step(49, 31, 7, 2, true).click);
+    // Closed again: the movement that was made on the map is forgotten.
+    seen.Closed(60, 50, 9, 2);
+    news = seen.Step(60, 50, 9, 2, true);
+    CHECK(!news.event && !news.moved_on_map && !news.click);
+
+    // A view that looks down and forward: wider at the top of the picture than at the bottom.
+    const std::array<MapWorldPoint, 4> view{{{-100, -80}, {100, -80}, {60, 40}, {-60, 40}}};
+    CHECK(MapInView({0, 0}, view) && MapInView({95, -78}, view) && MapInView({-55, 38}, view));
+    CHECK(!MapInView({95, 35}, view) && !MapInView({0, 60}, view) && !MapInView({0, -90}, view) && !MapInView({-120, -70}, view));
+    const std::array<MapWorldPoint, 4> reversed{view[3], view[2], view[1], view[0]};
+    CHECK(MapInView({0, 0}, reversed) && !MapInView({0, 60}, reversed));
+}
+
 // Photo mode's Pan, Zoom and Rotate prompts are made of pictures in src/keycaps: each must be there at the prompt's 64x64.
 void TestCameraPromptPictures() {
     const auto folder = std::filesystem::path(__FILE__).parent_path() / "../../keycaps";
@@ -988,6 +1070,8 @@ int main() {
     TestSlotBackdrops();
     TestPhotoKeyRouting();
     TestMapMouseOwnership();
+    TestMapMouseEdgesAndTargets();
+    TestMapMouseSinceOpen();
     TestMapKeyPan();
     TestPhotoMousePrompt();
     std::printf("prompt_glyphs_test: %d checks, %d failed\n", g_checks, g_failed);

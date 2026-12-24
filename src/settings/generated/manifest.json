@@ -6883,7 +6883,7 @@
  },
  "map_mouse_fov": {
   "type": "f64",
-  "default": "45.0",
+  "default": "25.0",
   "category": "MCLA/Input",
   "help": "\"Vertical field of view, in degrees, of the camera the full map is drawn \"\n    \"with. The only number the unprojection cannot read out of the game. Too \"\n    \"small and the cursor lags behind the pointer towards the screen edges; \"\n    \"too large and it runs ahead. The centre of the screen is correct at any \"\n    \"value, so calibrate by pointing at a corner.\"",
   "traits": [
