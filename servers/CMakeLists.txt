@@ -285,6 +285,7 @@ foreach(test_target
     larecomp_online_server_compat_test
     larecomp_online_version_test
     larecomp_online_preflight_test
+    larecomp_relay_link_test
     larecomp_online_tool_identity_test
     larecomp_relay_http_test
     larecomp_relay_privacy_test
