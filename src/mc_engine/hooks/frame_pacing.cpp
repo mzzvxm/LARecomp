@@ -80,6 +80,7 @@
 #include "mc_engine/cinematic/scenery_phase.h"
 #include "guest_timing.h"
 #include "frame_pacing_rules.h"
+#include "state_watch.h"
 #include "mc_engine/camera/camera_trace.h"
 #include "../cinematic/capture_mode.h"
 #include "mc_engine/core/logging.h"
@@ -293,6 +294,7 @@ extern "C" REX_FUNC(rex_sub_821BDA90) {
     }
     const int64_t now = PlanFrame(Qpc());
     mc::camtrace::NoteGameClock(now);
+    mc::state_watch::PollLocalCar(base, ctx.r13.u32);
     t_game_clock = true;
     __imp__rex_sub_821BDA90(ctx, base);
     t_game_clock = false;
