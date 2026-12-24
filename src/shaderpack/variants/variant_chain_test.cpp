@@ -293,7 +293,7 @@ void TestPermutations() {
     const chain::PermutationList plan = chain::Permutations(0xF, true, t);
     uint32_t words = 0;
     for (const uint32_t set : plan.sets) words += chain::HasTwin(set, t) ? 2 : 1;
-    Check(words <= chain::kMaxWordsPerShader && words == 16, "four composable stages with twins stay within 16 words (" + std::to_string(words) + ")");
+    Check(words <= chain::kMaxWordsPerShader && words == 30, "four composable stages with twins stay within 32 words (" + std::to_string(words) + ")");
     Check(plan.sets.size() >= 4 && std::vector<uint32_t>(plan.sets.begin(), plan.sets.begin() + 4) == std::vector<uint32_t>({1, 2, 4, 8}),
           "every stage is alone in the list whatever the bound");
     Check(plan.dropped == 15 - plan.sets.size(), "the sets over the bound are counted as dropped");
@@ -319,7 +319,7 @@ void TestPermutations() {
     Check(chain::HasTwin(0x5, mixed) && !chain::HasTwin(0x3, mixed) && !chain::HasTwin(0x7, mixed) && !chain::HasTwin(0, mixed), "HasTwin: all stages or none");
   }
   // The renderer's table holds the same bound.
-  Check(chain::kMaxWordsPerShader == 16 && chain::kMaxStagesPerShader == 4, "the bounds are 4 stages in a text and 16 words a shader");
+  Check(chain::kMaxWordsPerShader == 32 && chain::kMaxStagesPerShader == 4, "the bounds are 4 stages in a text and 32 words a shader");
 }
 
 // ---- the renderer's choice -----------------------------------------------------------------------------------------------------------------
@@ -778,11 +778,13 @@ void TestPackFile() {
     std::vector<sp::VariantPackNewEntry> many;
     // 19 words of one shader: the soloes of nine features, their twins and a pair, in word order.
     std::set<uint32_t> words;
-    for (uint32_t f = 0; f < 9; ++f) {
-      words.insert(chain::Word(chain::FeatureBit(f), 0));
-      words.insert(chain::Word(chain::FeatureBit(f), 1));
+    for (const chain::FeatureInfo& row : chain::kFeatures) {
+      if (row.stage != chain::Stage::kPixel || row.feature == sp::kFeatureToneCurve || row.feature == sp::kFeatureToneCapture) continue;
+      words.insert(chain::Word(chain::FeatureBit(row.feature), 0));
+      words.insert(chain::Word(chain::FeatureBit(row.feature), 1));
     }
     words.insert(chain::Word(chain::FeatureBit(0) | chain::FeatureBit(1), 0));
+    words.insert(chain::Word(chain::FeatureBit(0) | chain::FeatureBit(2), 0));
     for (const uint32_t w : words) {
       sp::VariantPackNewEntry e;
       e.key = 0x77;
@@ -792,8 +794,8 @@ void TestPackFile() {
       many.push_back(e);
     }
     std::vector<uint8_t> file;
-    Check(sp::LayOutVariantPack(many, sp::kDxil | sp::kSpirv, sp::kPackVersion, &Fnv, &file, &error), "19 words of one shader are laid out (the writer does not judge)");
-    refused(file, "more than 16 variants", "a shader with more than 16 variants");
+    Check(sp::LayOutVariantPack(many, sp::kDxil | sp::kSpirv, sp::kPackVersion, &Fnv, &file, &error), "33 words of one shader are laid out (the writer does not judge)");
+    refused(file, "more than 32 variants", "a shader with more than 32 variants");
   }
 }
 

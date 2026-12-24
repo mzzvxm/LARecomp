@@ -58,7 +58,7 @@ namespace larecomp::shaderpack::chain {
 
 inline constexpr uint32_t kSharedConstantsBytes = 608;  // src/gpu/constants.h SharedConstants
 inline constexpr uint32_t kMaxStagesPerShader = 4;      // stages composed in one text
-inline constexpr uint32_t kMaxWordsPerShader = 16;      // variant words (permutations and their twins) one shader has in the pack and in the renderer's table
+inline constexpr uint32_t kMaxWordsPerShader = 32;      // variant words (permutations and their twins) one shader has in the pack and in the renderer's table
 inline constexpr uint32_t kConstantsAlignment = 16;     // the blocks' size and place
 inline constexpr uint32_t kNoFeature = 0xFFFFFFFFu;     // VariantDef::feature before a stage sets it
 
