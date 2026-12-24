@@ -977,6 +977,7 @@ void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
     clouds_->BeginFrame();
   }
   car_paint_.BeginFrame();
+  pom_.BeginFrame();
   if (glass_rain_) {
     glass_rain_->BeginFrame();
   }
@@ -2861,6 +2862,7 @@ void Scene::NoteAmbientOcclusion(const ConstantBanks::Banks& banks, const Prepar
     clouds_->OnMainDraw(draw.match, banks, vs_identity, ps_identity, d.state.color[0].exp_bias);
   }
   car_paint_.OnMainDraw(banks, ps_identity);
+  pom_.OnMainDraw(banks, ps_identity);
   if (vol_ && vol_->wants_draws()) {
     vol_->OnMainDraw(draw.match, banks, vs_identity, ps_identity, draw.stencil_ids);
   }
@@ -3405,6 +3407,14 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
           }
         }
       }
+      std::memcpy(out, &block, sizeof(block));
+      return;
+    }
+    case sp::kFeaturePom: {
+      static_assert(sizeof(pom::PomConstants) ==
+                    sp::chain::LayoutConstants(sp::chain::FeatureBit(sp::kFeaturePom)).windows[0].bytes);
+      pom::PomConstants block = pom::OffConstants();
+      pom_.FillConstants(banks, d.viewport.viewport, last_shared_.pos_scale, last_shared_.pos_offset, &block);
       std::memcpy(out, &block, sizeof(block));
       return;
     }

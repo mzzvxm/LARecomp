@@ -300,6 +300,9 @@ std::string CategoryOf(const rex::SettingBase& setting, std::string_view flat) {
   if (flat == "mcla_gpu_car_paint" || flat.starts_with("mcla_gpu_car_paint_")) {
     return "MCLA/GPU/Car Paint";
   }
+  if (flat == "mcla_gpu_pom" || flat.starts_with("mcla_gpu_pom_")) {
+    return "MCLA/GPU/POM";
+  }
   const std::string& scope = setting.GetOwner().GetScope();
   if (scope == "larecomp") {
     return {};
@@ -671,7 +674,8 @@ std::vector<FlagEntry>& GetRegistry() {
     // layer/lighting/motion controls appear in logical sequence instead of alphabetical scramble.
     std::stable_sort(built.begin(), built.end(), [](const auto& a, const auto& b) {
       if (a.first.category != b.first.category) return a.first.category < b.first.category;
-      if (a.first.category.starts_with("MCLA/GPU/Clouds") || a.first.category.starts_with("MCLA/GPU/Car Paint")) return false;
+      if (a.first.category.starts_with("MCLA/GPU/Clouds") || a.first.category.starts_with("MCLA/GPU/Car Paint") ||
+          a.first.category.starts_with("MCLA/GPU/POM")) return false;
       return a.first.name < b.first.name;
     });
     for (auto& [entry, setting] : built) {
