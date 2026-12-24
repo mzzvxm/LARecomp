@@ -33,7 +33,7 @@ larecomp_online_tool --help
 
 ## Using it from another program
 
-Give each call a timeout of about 30 seconds, don't repeat `servers` more than every 8 seconds, and don't run it while the game is running. Only `rmr rate` changes anything on a server, and it needs `--confirm`.
+Give a `servers` call a timeout of about 30 seconds. The `rmr`, `lb` and `tournament` commands can make many requests in one call and stop starting new ones after a minute (`--deadline-ms`), so give them about 90. Don't repeat `servers` more than every 8 seconds, and don't run it while the game is running. Only `rmr rate` changes anything on a server, and it needs `--confirm`.
 
 ## Tests
 
