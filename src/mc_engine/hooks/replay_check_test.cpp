@@ -58,6 +58,22 @@ int main() {
     Check(Has(race.found().cars, "there were 2 cars, now 1"), "a car that is missing");
 
     race.Clear();
+    race.NoteQuickSteer();  // nothing is being recorded yet
+    race.Add(At(0));
+    race.Add(At(1));
+    race.NoteQuickSteer();
+    race.Add(At(2));
+    Check(!race.QuickSteer(), "no update of the replay has started");
+    bool steer[3];
+    for (int i = 0; i < 3; ++i) {
+        race.Compare(At(i));
+        steer[i] = race.QuickSteer();
+    }
+    Check(!steer[0] && steer[1] && !steer[2], "the replay takes the quick rate in the updates the race did");
+    race.Compare(At(3));
+    Check(!race.QuickSteer(), "and in none past the record");
+
+    race.Clear();
     race.Compare(At(0));
     Check(race.empty() && !race.found().cars, "without a record nothing is claimed");
 

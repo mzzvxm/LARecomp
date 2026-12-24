@@ -1,6 +1,7 @@
 // See keyboard_native.h for the design and what every address below is.
 #include "keyboard_native.h"
 #include "settings/immortal.h"
+#include "mc_engine/hooks/replay_check.h"
 #include "mc_engine/camera/menu_camera.h"
 #include "mc_engine/display/ultrawide.h"
 #include "mc_engine/hooks/run_ready.h"
@@ -2853,12 +2854,21 @@ SteeringControlIdentity ReadSteeringControl(uint8_t* base, uint32_t control) {
 
 void ApplyKeyboardSteeringRate(PPCRegister& rate) {
     auto& source = larecomp::keyboard_steering::frame_source;
+    // A replay takes the rate its race took, whatever is held now.
+    if (mc::replay_check::ReplayedQuickSteer()) {
+        if (larecomp::keyboard_steering::IsPlayerControl(g_steering_control.index, g_steering_control.physics,
+                                                         g_steering_control.player_physics))
+            rate.f64 = larecomp::keyboard_steering::AdjustRate(rate.f64, true);
+        return;
+    }
     // The press may clear after the wrapper starts; avoid guest reads in that case.
     if (!g_keyboard_local_control || !g_steer_pressed.load(std::memory_order_acquire) ||
         !larecomp::keyboard_steering::IsPlayerControl(g_steering_control.index, g_steering_control.physics,
                                                      g_steering_control.player_physics)) return;
     const auto snapshot = larecomp::keyboard::SteeringRateSnapshot(source.Poll(), g_keyboard_local_control,
         g_steering_control.index, g_steering_control.physics, g_steering_control.player_physics);
+    if (larecomp::keyboard_steering::KeyboardOwnsRate(larecomp::keyboard_steering::InputsFromSnapshot(snapshot)))
+        mc::replay_check::NoteQuickSteer();
     rate.f64 = larecomp::keyboard_steering::ApplyRate(rate.f64, snapshot);
 }
 }
@@ -2869,7 +2879,7 @@ extern "C" REX_FUNC(rex_sub_822A1520) {
     const auto previous_control = g_steering_control;
     auto& source = larecomp::keyboard_steering::frame_source;
     g_keyboard_local_control = source.MaybeKeyboard() && g_steer_pressed.load(std::memory_order_acquire);
-    g_steering_control = g_keyboard_local_control ? ReadSteeringControl(base, ctx.r3.u32) : SteeringControlIdentity{};
+    g_steering_control = g_keyboard_local_control || mc::replay_check::ReplayedQuickSteer() ? ReadSteeringControl(base, ctx.r3.u32) : SteeringControlIdentity{};
     if (trace) mc::steering_trace::RampBegin(base, ctx.r3.u32, ctx.f1.f64);
     __imp__rex_sub_822A1520(ctx, base);
     if (trace) mc::steering_trace::RampEnd(ctx.f1.f64);
