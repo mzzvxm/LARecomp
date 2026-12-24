@@ -74,7 +74,7 @@ void TestTable() {
   Check(chain::OffsetOf(selfrefl | paint, sp::kFeatureCarPaint) == 608 + 112, "car_selfrefl+car_paint offset is 720");
   Check(chain::OffsetOf(selfrefl | gbuf | paint, sp::kFeatureCarPaint) == 608 + 112 + 48,
         "car_selfrefl+gbuffer+car_paint offset is 768");
-  Check(chain::LayoutConstants(paint).total_bytes == 608 + 112, "solo car_paint total bytes is 720");
+  Check(chain::LayoutConstants(paint).total_bytes == 608 + 176, "solo car_paint total bytes is 784");
 }
 
 void TestOnRetailShaders(const fs::path& cars_dir, const fs::path& gbuffer_hlsli, const fs::path& out_dir) {
@@ -114,7 +114,7 @@ void TestOnRetailShaders(const fs::path& cars_dir, const fs::path& gbuffer_hlsli
     {
       sp::StageContext ctx;
       ctx.constants_offset = 608;
-      ctx.constants_bytes = 112;
+      ctx.constants_bytes = 176;
       const auto r = sp::TransformCarPaintHlsl(s, orig, ctx);
       Check(r.ok, std::string(c.tag) + " solo: " + r.error);
       if (r.ok) emit(std::string(c.tag) + "_solo.hlsl", r.hlsl);
@@ -130,7 +130,7 @@ void TestOnRetailShaders(const fs::path& cars_dir, const fs::path& gbuffer_hlsli
       if (r_gb.ok) {
         sp::StageContext cp_ctx;
         cp_ctx.constants_offset = 608 + 48;
-        cp_ctx.constants_bytes = 112;
+        cp_ctx.constants_bytes = 176;
         const auto r = sp::TransformCarPaintHlsl(s, r_gb.hlsl, cp_ctx);
         Check(r.ok, std::string(c.tag) + " gbuffer+car_paint: " + r.error);
         if (r.ok) {
@@ -160,7 +160,7 @@ void TestOnRetailShaders(const fs::path& cars_dir, const fs::path& gbuffer_hlsli
         if (r_gb.ok) {
           sp::StageContext cp_ctx;
           cp_ctx.constants_offset = 608 + 112 + 48;
-          cp_ctx.constants_bytes = 112;
+          cp_ctx.constants_bytes = 176;
           const auto r = sp::TransformCarPaintHlsl(s, r_gb.hlsl, cp_ctx);
           Check(r.ok, std::string(c.tag) + " chain car_selfrefl+gbuffer+car_paint: " + r.error);
           if (r.ok) {
