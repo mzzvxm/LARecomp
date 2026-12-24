@@ -26,18 +26,18 @@ mc::state_watch::Change g_damaged_out(false);
 // A script that hits an error is stopped for the rest of the run, and whatever it was in the middle
 // of stays as it was. The game's own message goes to a print function that does nothing.
 extern "C" REX_FUNC(rex_sub_82554590) {
-    const auto thread = ctx.r3;
-    const auto reason = ctx.r4;
-    const auto lr = ctx.lr;
+    const uint32_t thread = ctx.r3.u32;
+    const uint32_t reason = ctx.r4.u32;
+    // Asking for the name runs game code: the whole context goes back, so the game's own stop
+    // starts from what its caller left.
+    const PPCContext saved = ctx;
     rex_sub_825544A0(ctx, base);
     const uint32_t name = ctx.r3.u32;
-    ctx.r3 = thread;
-    ctx.r4 = reason;
-    ctx.lr = lr;
+    ctx = saved;
     LARECOMP_APP_ERROR("[script] the game stopped script '{}' at {}: {}",
                        mc::state_watch::GuestText(base, name),
-                       ReadGuestU32(base, thread.u32 + kThreadPc),
-                       mc::state_watch::GuestText(base, reason.u32));
+                       ReadGuestU32(base, thread + kThreadPc),
+                       mc::state_watch::GuestText(base, reason));
     __imp__rex_sub_82554590(ctx, base);
 }
 
