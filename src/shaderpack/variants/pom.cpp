@@ -19,9 +19,10 @@ namespace {
 
 enum class PomKind : uint8_t {
   kRoad,          // xCityRoad / xCityTunnelRoad (2-ch Diffuse .x=grey, .y=spec + PuddleSampler)
-  kHeightSpec,    // xCityRiverRoad / xCityGroundGrime (Diffuse + HeightSpecularSampler)
+  kHeightSpec,    // xCityRiverRoad / xCityGroundGrime / xCityGroundDecalGrime / xCityGroundGrimeDecal
   kSidewalk,      // xCitySidewalk (RGB Diffuse + spec .w)
   kTerrain,       // xCityTerrain (ChannelMap + 3x DiffuseA/B/C + 3x NormalA/B/C)
+  kGrass,         // xCityGrass (ChannelMap + 3x DiffuseA/B/C, no NormalA/B/C)
 };
 
 struct PomShaderSpec {
@@ -64,12 +65,30 @@ constexpr PomShaderSpec kPomShaders[] = {
     {"xCityGroundGrime__PSMultiLight", PomKind::kHeightSpec, "r4.xy",
      "r15.xyz = tfetch2D(HeightSpecularSampler_Texture2DDescriptorIndex, HeightSpecularSampler_SamplerDescriptorIndex, r4.xy, float2(0, 0)).xyw;",
      "", ""},
+    {"xCityGroundDecalGrime__PSCityGroundDecalGrime", PomKind::kHeightSpec, "r5.xy",
+     "r4.xyzw = tfetch2D(DiffuseSampler_Texture2DDescriptorIndex, DiffuseSampler_SamplerDescriptorIndex, r5.xy, float2(0, 0)).xyzw;",
+     "", ""},
+    {"xCityGroundDecalGrime__PSMultiLight", PomKind::kHeightSpec, "r4.xy",
+     "r8.xyzw = tfetch2D(DiffuseSampler_Texture2DDescriptorIndex, DiffuseSampler_SamplerDescriptorIndex, r4.xy, float2(0, 0)).wxyz;",
+     "", ""},
+    {"xCityGroundGrimeDecal__PSCityGroundGrimeDecal", PomKind::kHeightSpec, "r5.xy",
+     "r8.xyz = tfetch2D(HeightSpecularSampler_Texture2DDescriptorIndex, HeightSpecularSampler_SamplerDescriptorIndex, r5.xy, float2(0, 0)).xyw;",
+     "", ""},
+    {"xCityGroundGrimeDecal__PSMultiLight", PomKind::kHeightSpec, "r4.xy",
+     "r15.xyz = tfetch2D(HeightSpecularSampler_Texture2DDescriptorIndex, HeightSpecularSampler_SamplerDescriptorIndex, r4.xy, float2(0, 0)).xyw;",
+     "", ""},
     {"xCityTerrain__PSCityTerrain", PomKind::kTerrain, "r5.xy",
      "r0.xyz = tfetch2D(ChannelMapSampler_Texture2DDescriptorIndex, ChannelMapSampler_SamplerDescriptorIndex, r5.zw, float2(0, 0)).xyz;",
      "", "r0.xyz"},
     {"xCityTerrain__PSMultiLight", PomKind::kTerrain, "r4.xy",
      "r7.xyz = tfetch2D(ChannelMapSampler_Texture2DDescriptorIndex, ChannelMapSampler_SamplerDescriptorIndex, r4.zw, float2(0, 0)).xyz;",
      "", "r7.xyz"},
+    {"xCityGrass__PSCityGrass", PomKind::kGrass, "r3.xy",
+     "r5.xyz = tfetch2D(ChannelMapSampler_Texture2DDescriptorIndex, ChannelMapSampler_SamplerDescriptorIndex, r3.zw, float2(0, 0)).xyz;",
+     "", "r5.xyz"},
+    {"xCityGrass__PSMultiLight", PomKind::kGrass, "r2.xy",
+     "r4.xyz = tfetch2D(ChannelMapSampler_Texture2DDescriptorIndex, ChannelMapSampler_SamplerDescriptorIndex, r2.zw, float2(0, 0)).xyz;",
+     "", "r4.xyz"},
 };
 
 const PomShaderSpec* FindSpec(std::string_view name) {
@@ -84,14 +103,15 @@ constexpr std::string_view kGBufferNormalAnchor = "oC1 = GbRt1Encode(gbN);";
 
 constexpr std::string_view kPomHelper = R"HLSL(// LARecomp variant pom (src/shaderpack/variants/pom.cpp):
 // RealityFX-ported Parallax Occlusion Mapping for MCLA roads, sidewalks, ground, and terrain.
-// Constants (160 bytes, 10 x float4):
+// Constants (176 bytes, 11 x float4):
 //   g_PomInvVp0..3 : camera-relative NDC->world inverse matrix (maps [ndc,1] -> camToPos)
 //   g_PomVpInv     : x=vp.x, y=vp.y, z=1/vp.width, w=1/vp.height
-//   g_PomCamPos    : xyz=camera world pos, w=active surface depth (0=off)
+//   g_PomCamPos    : xyz=camera world pos, w=road_depth (0=off)
 //   g_PomSunDir    : xyz=active sun/moon dir (toward light), w=shadow_strength
-//   g_PomParams0   : x=height_source(0..5), y=highpass_gain, z=highpass_lod, w=smoothing
+//   g_PomParams0   : x=road_source(0..5), y=ground_source(0..5), z=invert(0/1), w=smoothing
 //   g_PomParams1   : x=max_steps, y=grazing_limit, z=fade_start, w=fade_end
 //   g_PomParams2   : x=tarmac_boost, y=puddle_flatten, z=shadow_fade_end, w=debug_mode(0..6)
+//   g_PomParams3   : x=ground_depth, y=reserved, z=highpass_gain, w=highpass_lod
 
 struct PomResult
 {
@@ -102,6 +122,8 @@ struct PomResult
     float  height;
     float  steps;
     float  dist;
+    float  fade;
+    float3 worldGrad;
     float3 camToPos;
     bool   hit;
 };
@@ -130,30 +152,36 @@ float3 PomReconstructCamToPos(float4 iPos)
     return hp.xyz * invW;
 }
 
-// Evaluates height [0..1] for single-layer materials (roads, sidewalks, river road, ground grime).
+// Evaluates height [0..1] for single-layer materials (roads, sidewalks, river road, ground grime/decals).
 // mode: 0=DiffLum, 1=InvDiffLum, 2=HighPass, 3=InvHighPass, 4=Spec/HeightMap, 5=Hybrid Raised Tarmac.
 float PomEvalHeight(float4 diffTap, float4 auxTap, bool isRoad2Ch, bool hasAux, float lumLow, int mode)
 {
     float lum = isRoad2Ch ? diffTap.x : PomLum(diffTap.rgb);
-    if (mode == 0) return saturate(lum);
-    if (mode == 1) return saturate(1.0f - lum);
-    if (mode == 2) return saturate(0.5f + (lum - lumLow) * g_PomParams3.z);
-    if (mode == 3) return saturate(0.5f - (lum - lumLow) * g_PomParams3.z);
-    if (mode == 4)
+    float h = 0.5f;
+    if (mode == 0) h = lum;
+    else if (mode == 1) h = 1.0f - lum;
+    else if (mode == 2) h = 0.5f + (lum - lumLow) * g_PomParams3.z;
+    else if (mode == 3) h = 0.5f - (lum - lumLow) * g_PomParams3.z;
+    else if (mode == 4)
     {
-        if (hasAux) return saturate(auxTap.x);
-        return saturate(isRoad2Ch ? diffTap.y : diffTap.w);
+        h = hasAux ? auxTap.x : (isRoad2Ch ? diffTap.y : diffTap.w);
     }
-    // Mode 5: Hybrid Asphalt + Raised Black Tarmac Repairs.
-    float baseH = 0.45f + (lum - lumLow) * g_PomParams3.z * 0.75f;
-    float tarMask = smoothstep(0.32f, 0.12f, lum);
-    return saturate(baseH + tarMask * g_PomParams2.x);
+    else
+    {
+        // Mode 5: Hybrid Asphalt + Raised Black Tarmac Repairs.
+        float baseH = 0.45f + (lum - lumLow) * g_PomParams3.z * 0.75f;
+        float tarMask = smoothstep(0.32f, 0.12f, lum);
+        h = baseH + tarMask * g_PomParams2.x;
+    }
+    h = saturate(h);
+    if (g_PomParams0.z > 0.5f) h = 1.0f - h;
+    return h;
 }
 
 PomResult PomMarchSingle(
     uint diffTex, uint diffSamp,
     uint auxTex, uint auxSamp,
-    bool isRoad2Ch, bool hasAux, bool isSidewalk,
+    bool isRoad2Ch, bool hasAux, bool isGround,
     float2 uv, float4 iPos, float puddleMask)
 {
     PomResult r;
@@ -163,6 +191,8 @@ PomResult PomMarchSingle(
     r.shadow = 1.0f;
     r.height = 0.5f;
     r.steps = 0.0f;
+    r.fade = 0.0f;
+    r.worldGrad = float3(0.0f, 0.0f, 0.0f);
     r.hit = false;
 
     // Uniform-control-flow derivatives up front.
@@ -172,7 +202,7 @@ PomResult PomMarchSingle(
     float baseLod = getCompTexLod2D(diffTex, diffSamp, uv).x + g_PomParams0.w;
     r.dist = length(r.camToPos);
 
-    float depth = isSidewalk ? g_PomParams3.x : g_PomCamPos.w;
+    float depth = isGround ? g_PomParams3.x : g_PomCamPos.w;
     float fadeStart = g_PomParams1.z;
     float fadeEnd = g_PomParams1.w;
     int debugMode = int(g_PomParams2.w + 0.5f);
@@ -184,9 +214,12 @@ PomResult PomMarchSingle(
     if (depth <= 1e-5f || fadeEnd <= 0.5f || r.dist >= fadeEnd || r.dist <= 1e-3f)
         return r;
 
-    float fade = 1.0f - smoothstep(fadeStart, max(fadeEnd, fadeStart + 0.01f), r.dist);
+    // Smooth S-curve distance fade so relief, normals, cavity, and shadows all vanish seamlessly.
+    float distFade = 1.0f - smoothstep(fadeStart, max(fadeEnd, fadeStart + 0.01f), r.dist);
+    distFade = distFade * distFade * (3.0f - 2.0f * distFade);
     float wetDamp = 1.0f - saturate(puddleMask) * g_PomParams2.y;
-    float effDepth = depth * fade * wetDamp;
+    r.fade = distFade * wetDamp;
+    float effDepth = depth * r.fade;
     if (effDepth <= 1e-5f)
         return r;
 
@@ -217,11 +250,11 @@ PomResult PomMarchSingle(
     float maxSteps = clamp(g_PomParams1.x, 4.0f, 32.0f);
     float grazing = max(g_PomParams1.y, 0.05f);
     float angleScale = saturate(1.0f - V_ts.z);
-    float numSteps = lerp(4.0f, maxSteps, angleScale * fade);
+    float numSteps = lerp(4.0f, maxSteps, angleScale * distFade);
     r.steps = numSteps;
     float stepSize = 1.0f / numSteps;
 
-    int mode = int((isSidewalk ? g_PomParams0.y : g_PomParams0.x) + 0.5f);
+    int mode = int((isGround ? g_PomParams0.y : g_PomParams0.x) + 0.5f);
     float mip = max(0.0f, baseLod);
     float lumLow = 0.5f;
     if (mode == 2 || mode == 3 || mode == 5)
@@ -277,10 +310,28 @@ PomResult PomMarchSingle(
     r.height = h1;
     r.hit = true;
 
+    // World-space locked height gradient in (T, B) tangent space (camera-rotation invariant, dither-free).
+    {
+        float uvArea = abs(r.dx.x * r.dy.y - r.dx.y * r.dy.x);
+        float eps = clamp(sqrt(max(uvArea, 1e-10f)) * 1.5f, 0.0008f, 0.012f);
+        float4 dC = tfetch2DLod(diffTex, diffSamp, r.uv, float2(0.0f, 0.0f), mip);
+        float4 aC = (hasAux && mode == 4) ? tfetch2DLod(auxTex, auxSamp, r.uv, float2(0.0f, 0.0f), mip) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+        float hC = PomEvalHeight(dC, aC, isRoad2Ch, hasAux, lumLow, mode);
+        float4 dU = tfetch2DLod(diffTex, diffSamp, r.uv + float2(eps, 0.0f), float2(0.0f, 0.0f), mip);
+        float4 aU = (hasAux && mode == 4) ? tfetch2DLod(auxTex, auxSamp, r.uv + float2(eps, 0.0f), float2(0.0f, 0.0f), mip) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+        float hU = PomEvalHeight(dU, aU, isRoad2Ch, hasAux, lumLow, mode);
+        float4 dV = tfetch2DLod(diffTex, diffSamp, r.uv + float2(0.0f, eps), float2(0.0f, 0.0f), mip);
+        float4 aV = (hasAux && mode == 4) ? tfetch2DLod(auxTex, auxSamp, r.uv + float2(0.0f, eps), float2(0.0f, 0.0f), mip) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+        float hV = PomEvalHeight(dV, aV, isRoad2Ch, hasAux, lumLow, mode);
+        float dhDu = clamp((hU - hC) / eps, -25.0f, 25.0f);
+        float dhDv = clamp((hV - hC) / eps, -25.0f, 25.0f);
+        r.worldGrad = (dhDu * T + dhDv * B) * effDepth;
+    }
+
     // 6-step directional self-shadowing against MCLA's live sun (day) or moon (night).
     float shadowStr = g_PomSunDir.w;
     float shadowEnd = max(g_PomParams2.z, 1.0f);
-    float shadowFade = 1.0f - smoothstep(shadowEnd * 0.25f, shadowEnd, r.dist);
+    float shadowFade = (1.0f - smoothstep(shadowEnd * 0.25f, shadowEnd, r.dist)) * r.fade;
     if (shadowStr > 0.001f && shadowFade > 0.001f && r.height < 0.99f)
     {
         float3 sunDir = g_PomSunDir.xyz;
@@ -296,7 +347,7 @@ PomResult PomMarchSingle(
                 float remH = max(1.0f - r.height, 0.05f);
                 float invN = 1.0f / 6.0f;
                 float sStepH = remH * invN;
-                float2 sStepUV = L_ts.xy * (depth * wetDamp * remH / max(L_ts.z, 0.12f)) * invN;
+                float2 sStepUV = L_ts.xy * (effDepth * remH / max(L_ts.z, 0.12f)) * invN;
                 float startBias = 0.25f + dither * 0.75f;
                 float rayH = r.height + sStepH * startBias;
                 float2 sUV = r.uv + sStepUV * startBias;
@@ -320,7 +371,7 @@ PomResult PomMarchSingle(
     return r;
 }
 
-// 3-layer splat-weighted POM for xCityTerrain (displaces DiffuseA/B/C + NormalA/B/C together).
+// 3-layer splat-weighted POM for xCityTerrain & xCityGrass (uses unified ground depth & source).
 float PomSampleTerrainHeight(
     uint diffA, uint sampA, uint diffB, uint sampB, uint diffC, uint sampC,
     float2 uv, float mip, float3 splatW, float lumLow, int mode)
@@ -329,13 +380,20 @@ float PomSampleTerrainHeight(
     if (splatW.x > 0.01f) lum += PomLum(tfetch2DLod(diffA, sampA, uv, float2(0.0f, 0.0f), mip).rgb) * splatW.x;
     if (splatW.y > 0.01f) lum += PomLum(tfetch2DLod(diffB, sampB, uv, float2(0.0f, 0.0f), mip).rgb) * splatW.y;
     if (splatW.z > 0.01f) lum += PomLum(tfetch2DLod(diffC, sampC, uv, float2(0.0f, 0.0f), mip).rgb) * splatW.z;
-    if (mode == 0) return saturate(lum);
-    if (mode == 1) return saturate(1.0f - lum);
-    if (mode == 2) return saturate(0.5f + (lum - lumLow) * g_PomParams3.z);
-    if (mode == 3) return saturate(0.5f - (lum - lumLow) * g_PomParams3.z);
-    float baseH = 0.45f + (lum - lumLow) * g_PomParams3.z * 0.75f;
-    float darkMask = smoothstep(0.32f, 0.12f, lum);
-    return saturate(baseH + darkMask * g_PomParams2.x);
+    float h = 0.5f;
+    if (mode == 0) h = lum;
+    else if (mode == 1) h = 1.0f - lum;
+    else if (mode == 2) h = 0.5f + (lum - lumLow) * g_PomParams3.z;
+    else if (mode == 3) h = 0.5f - (lum - lumLow) * g_PomParams3.z;
+    else
+    {
+        float baseH = 0.45f + (lum - lumLow) * g_PomParams3.z * 0.75f;
+        float darkMask = smoothstep(0.32f, 0.12f, lum);
+        h = baseH + darkMask * g_PomParams2.x;
+    }
+    h = saturate(h);
+    if (g_PomParams0.z > 0.5f) h = 1.0f - h;
+    return h;
 }
 
 PomResult PomMarchTerrain(
@@ -349,6 +407,8 @@ PomResult PomMarchTerrain(
     r.shadow = 1.0f;
     r.height = 0.5f;
     r.steps = 0.0f;
+    r.fade = 0.0f;
+    r.worldGrad = float3(0.0f, 0.0f, 0.0f);
     r.hit = false;
 
     r.camToPos = PomReconstructCamToPos(iPos);
@@ -357,7 +417,7 @@ PomResult PomMarchTerrain(
     float baseLod = getCompTexLod2D(diffA, sampA, uv).x + g_PomParams0.w;
     r.dist = length(r.camToPos);
 
-    float depth = g_PomParams3.y;
+    float depth = g_PomParams3.x;
     float fadeStart = g_PomParams1.z;
     float fadeEnd = g_PomParams1.w;
     int debugMode = int(g_PomParams2.w + 0.5f);
@@ -367,6 +427,8 @@ PomResult PomMarchTerrain(
         return r;
 
     float fade = 1.0f - smoothstep(fadeStart, max(fadeEnd, fadeStart + 0.01f), r.dist);
+    fade = fade * fade * (3.0f - 2.0f * fade);
+    r.fade = fade;
     float effDepth = depth * fade;
     if (effDepth <= 1e-5f)
         return r;
@@ -404,7 +466,7 @@ PomResult PomMarchTerrain(
     r.steps = numSteps;
     float stepSize = 1.0f / numSteps;
 
-    int mode = int(g_PomParams0.z + 0.5f);
+    int mode = int(g_PomParams0.y + 0.5f);
     float mip = max(0.0f, baseLod);
     float lumLow = 0.5f;
     if (mode == 2 || mode == 3 || mode == 5)
@@ -453,9 +515,21 @@ PomResult PomMarchTerrain(
     r.height = h1;
     r.hit = true;
 
+    // World-space locked height gradient in (T, B) tangent space (camera-rotation invariant, dither-free).
+    {
+        float uvArea = abs(r.dx.x * r.dy.y - r.dx.y * r.dy.x);
+        float eps = clamp(sqrt(max(uvArea, 1e-10f)) * 1.5f, 0.0008f, 0.012f);
+        float hC = PomSampleTerrainHeight(diffA, sampA, diffB, sampB, diffC, sampC, r.uv, mip, splatW, lumLow, mode);
+        float hU = PomSampleTerrainHeight(diffA, sampA, diffB, sampB, diffC, sampC, r.uv + float2(eps, 0.0f), mip, splatW, lumLow, mode);
+        float hV = PomSampleTerrainHeight(diffA, sampA, diffB, sampB, diffC, sampC, r.uv + float2(0.0f, eps), mip, splatW, lumLow, mode);
+        float dhDu = clamp((hU - hC) / eps, -25.0f, 25.0f);
+        float dhDv = clamp((hV - hC) / eps, -25.0f, 25.0f);
+        r.worldGrad = (dhDu * T + dhDv * B) * effDepth;
+    }
+
     float shadowStr = g_PomSunDir.w;
     float shadowEnd = max(g_PomParams2.z, 1.0f);
-    float shadowFade = 1.0f - smoothstep(shadowEnd * 0.25f, shadowEnd, r.dist);
+    float shadowFade = (1.0f - smoothstep(shadowEnd * 0.25f, shadowEnd, r.dist)) * r.fade;
     if (shadowStr > 0.001f && shadowFade > 0.001f && r.height < 0.99f)
     {
         float3 sunDir = g_PomSunDir.xyz;
@@ -471,7 +545,7 @@ PomResult PomMarchTerrain(
                 float remH = max(1.0f - r.height, 0.05f);
                 float invN = 1.0f / 6.0f;
                 float sStepH = remH * invN;
-                float2 sStepUV = L_ts.xy * (depth * remH / max(L_ts.z, 0.12f)) * invN;
+                float2 sStepUV = L_ts.xy * (effDepth * remH / max(L_ts.z, 0.12f)) * invN;
                 float startBias = 0.25f + dither * 0.75f;
                 float rayH = r.height + sStepH * startBias;
                 float2 sUV = r.uv + sStepUV * startBias;
@@ -492,46 +566,36 @@ PomResult PomMarchTerrain(
     return r;
 }
 
-// Perturbs G-buffer world normal from POM heightfield gradient (Mikkelsen 2020) so deferred street lamps,
-// car headlights, GI bounce, and SSR react to the 3D POM micro-relief at night and day.
+// Perturbs G-buffer world normal from world-space heightfield gradient (camera-independent, dither-free)
+// so deferred street lamps, car headlights, RTAO, GI bounce, and SSR react to 3D POM relief day and night.
 float3 PomPerturbNormal(float3 worldN, PomResult p)
 {
-    if (!p.hit) return worldN;
-    float fade = 1.0f - smoothstep(g_PomParams1.z, max(g_PomParams1.w, g_PomParams1.z + 0.01f), p.dist);
-    float k = 0.012f * saturate(g_PomCamPos.w * 28.0f) * fade;
-    if (k <= 1e-6f) return worldN;
-    float3 sx = ddx(p.camToPos);
-    float3 sy = ddy(p.camToPos);
-    float hx = ddx(p.height);
-    float hy = ddy(p.height);
-    float3 r1 = cross(sy, worldN);
-    float3 r2 = cross(worldN, sx);
-    float det = dot(sx, r1);
-    float3 grad = ((det >= 0.0f) ? 1.0f : -1.0f) * (hx * r1 + hy * r2);
-    float3 b = abs(det) * worldN - k * grad;
+    if (!p.hit || p.fade <= 1e-5f) return worldN;
+    float3 b = worldN - p.worldGrad * (0.45f * p.fade);
     float len = length(b);
-    if (isnan(len) || isinf(len) || len < 1e-12f || abs(det) < 1e-12f) return worldN;
+    if (isnan(len) || isinf(len) || len < 1e-12f) return worldN;
     return b / len;
 }
 
-// Applies directional POM self-shadowing + subtle micro-cavity depth + optional F4 debug visualizers.
+// Applies directional POM self-shadowing + smooth-faded micro-cavity depth + optional F4 debug visualizers.
 float3 PomFinalizeColor(float3 color, PomResult p, float2 origUv, float4 iPos)
 {
     int debugMode = int(g_PomParams2.w + 0.5f);
-    if (p.hit)
+    if (p.hit && p.fade > 1e-5f)
     {
-        float cavity = lerp(1.0f, 0.78f + 0.22f * p.height, g_PomSunDir.w * 0.45f);
+        float cavity = lerp(1.0f, 0.78f + 0.22f * p.height, g_PomSunDir.w * 0.45f * p.fade);
         color *= p.shadow * cavity;
     }
     if (debugMode <= 0) return color;
-    if (debugMode == 1) return (p.hit ? p.height : 0.5f).xxx * 0.0625f;
+    if (debugMode == 1) return lerp(0.5f, p.height, p.fade).xxx * 0.0625f;
     if (debugMode == 2)
     {
-        float mag = length(p.uv - origUv) / max(g_PomCamPos.w / max(g_PomParams1.y, 0.05f), 1e-6f);
+        float maxD = max(g_PomCamPos.w, g_PomParams3.x);
+        float mag = length(p.uv - origUv) / max(maxD / max(g_PomParams1.y, 0.05f), 1e-6f);
         return float3(saturate((mag - 0.999f) * 1000.0f), saturate(mag), 0.0f) * 0.0625f;
     }
     if (debugMode == 3) return saturate(p.steps / max(g_PomParams1.x, 1.0f)).xxx * 0.0625f;
-    if (debugMode == 4) return saturate(p.dist / max(g_PomParams1.w, 1e-3f)).xxx * 0.0625f;
+    if (debugMode == 4) return saturate(p.fade).xxx * 0.0625f;
     if (debugMode == 5) return p.shadow.xxx * 0.0625f;
     if (debugMode == 6)
     {
@@ -624,11 +688,11 @@ VariantTransformResult TransformPomHlsl(const VariantShader& shader, std::string
                 "\t\tDiffuseSampler_Texture2DDescriptorIndex, DiffuseSampler_SamplerDescriptorIndex,\n"
                 "\t\t0u, 0u, true, false, false, pomOrigUv, iPos, pomPuddle);\n";
   } else if (spec->kind == PomKind::kHeightSpec) {
-    const bool is_sidewalk = spec->name.starts_with("xCityGroundGrime");
+    const bool is_ground = !spec->name.starts_with("xCityRiverRoad");
     pom_call += "\tPomResult pomRes = PomMarchSingle(\n"
                 "\t\tDiffuseSampler_Texture2DDescriptorIndex, DiffuseSampler_SamplerDescriptorIndex,\n"
                 "\t\tHeightSpecularSampler_Texture2DDescriptorIndex, HeightSpecularSampler_SamplerDescriptorIndex,\n"
-                "\t\tfalse, true, " + std::string(is_sidewalk ? "true" : "false") + ", pomOrigUv, iPos, 0.0f);\n";
+                "\t\tfalse, true, " + std::string(is_ground ? "true" : "false") + ", pomOrigUv, iPos, 0.0f);\n";
   } else if (spec->kind == PomKind::kSidewalk) {
     pom_call += "\tPomResult pomRes = PomMarchSingle(\n"
                 "\t\tDiffuseSampler_Texture2DDescriptorIndex, DiffuseSampler_SamplerDescriptorIndex,\n"
@@ -645,9 +709,9 @@ VariantTransformResult TransformPomHlsl(const VariantShader& shader, std::string
   if (anchor_pos == std::string::npos) {
     return fail("pom: anchor not found in " + std::string(spec->name));
   }
-  // For terrain, insert right AFTER the top-level ChannelMapSampler fetch (so splat_reg is populated
+  // For terrain/grass, insert right AFTER the top-level ChannelMapSampler fetch (so splat_reg is populated
   // and pomRes is in top-level function scope, outside per-layer `if (p0)` blocks).
-  if (spec->kind == PomKind::kTerrain) {
+  if (spec->kind == PomKind::kTerrain || spec->kind == PomKind::kGrass) {
     const size_t after_line = anchor_pos + spec->anchor_line.size();
     text.insert(after_line, "\n" + pom_call);
   } else {
@@ -664,7 +728,7 @@ VariantTransformResult TransformPomHlsl(const VariantShader& shader, std::string
         !RewriteFetchToGrad(text, "HeightSpecularSampler", spec->uv_expr)) {
       return fail("pom: Diffuse/HeightSpecular rewrite failed in " + std::string(spec->name));
     }
-  } else {
+  } else if (spec->kind == PomKind::kTerrain) {
     const bool ok = RewriteFetchToGrad(text, "NormalSamplerA", spec->uv_expr) &&
                     RewriteFetchToGrad(text, "DiffuseSamplerA", spec->uv_expr) &&
                     RewriteFetchToGrad(text, "NormalSamplerB", spec->uv_expr) &&
@@ -673,6 +737,13 @@ VariantTransformResult TransformPomHlsl(const VariantShader& shader, std::string
                     RewriteFetchToGrad(text, "DiffuseSamplerC", spec->uv_expr);
     if (!ok) {
       return fail("pom: terrain 3-layer sampler rewrite failed in " + std::string(spec->name));
+    }
+  } else {
+    const bool ok = RewriteFetchToGrad(text, "DiffuseSamplerA", spec->uv_expr) &&
+                    RewriteFetchToGrad(text, "DiffuseSamplerB", spec->uv_expr) &&
+                    RewriteFetchToGrad(text, "DiffuseSamplerC", spec->uv_expr);
+    if (!ok) {
+      return fail("pom: grass 3-layer sampler rewrite failed in " + std::string(spec->name));
     }
   }
 
