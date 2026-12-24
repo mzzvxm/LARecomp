@@ -16,7 +16,7 @@
 // SDL_APP_ID when it starts the game, and this file sets the same in the environment at process start for a game that was started another way (a terminal,
 // a Steam shortcut to the program), unless SDL_APP_ID already holds something (a player's own choice stays).
 // At process start, not at the window's creation: SDL reads the app id when it makes the window, which the SDK does inside Init (its SDL starts before OnInit:
-// wheel_input.cpp explains the same for SDL_GAMECONTROLLER_IGNORE_DEVICES), so a static initialiser of the executable is the early, sure place.
+// SDL takes its snapshot of the environment on its first call), so a static initialiser of the executable is the early, sure place.
 
 namespace rex::ui {
 class IUISystem;

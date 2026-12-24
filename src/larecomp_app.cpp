@@ -572,7 +572,7 @@ void LarecompApp::ApplyStartupDefaults(rex::SettingsRegistry&) {
   // (online_master_server) is on. Rate My Ride, the leaderboards and the weekly tournament go to the same host while online is
   // on. Online itself stays off by default. A mcla_online.server in larecomp.toml, the environment or the command line wins.
   // The SDK's own default is 127.0.0.1; the setting's owner may register later, and the value waits for it.
-  def("mcla_online.server", "62.83.162.74:443");  // the official server's address: see mc_engine/online/server_alias.h
+  def("mcla_online.server", "62.83.235.134:443");  // the official server's address: see mc_engine/online/server_alias.h
 
   // Texture cache limits from the adapter's VRAM (a flat 2560/4096 is the whole of a 4 GB card): half the VRAM for the
   // hard ceiling, three quarters of that for the soft one, floored at the SDK stock and capped at 2560/4096.
@@ -806,8 +806,7 @@ rex::Result<void> LarecompApp::OnInit() {
   larecomp::PrepareProfileChoice(rex::GetPathSettings().user_root.Get());
   larecomp::identity::SetUserDataRoot(rex::GetPathSettings().user_root.Get());
   larecomp::impulse::EarlyInit();  // before anything starts this executable's SDK joystick layer
-  larecomp::wheel::EarlyInit();    // the known wheels went into SDL_GAMECONTROLLER_IGNORE_DEVICES at process start (wheel_input.cpp: the SDK's SDL read
-                                   // the environment when it opened the window, before this); this logs it, adds a wheel named in the settings, starts the thread
+  larecomp::wheel::EarlyInit();    // the wheel settings and the wheel thread
 
   mc::EnableHighResTimer();
   larecomp::os::SetLogCallback([](const std::string& line) { LARECOMP_APP_INFO("{}", line); });
