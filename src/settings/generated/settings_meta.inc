@@ -598,6 +598,7 @@
 {"mcla_gpu_shadow_visible_far", "MCLA/GPU"},
 {"mcla_gpu_shadow_filter_early_out", "MCLA/GPU"},
 {"mcla_gpu_traffic_shadows_reach", "MCLA/GPU"},
+{"mcla_gpu_motion_blur_log", "MCLA/GPU"},
 {"mcla_gpu_pause_car_blur_fix", "MCLA/GPU"},
 {"mcla_gpu_pause_vehicle_vectors", "MCLA/GPU"},
 {"mcla_gpu_garage_fx", "MCLA/GPU"},

@@ -5143,6 +5143,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_motion_blur_log": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"Diagnostic: log one line a frame with the length of the game's motion blur streak as drawn, for the vehicles and for the world, in guest pixels (the paused car effect test reads it). Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_pause_car_blur_fix": {
   "type": "bool",
   "default": "true",

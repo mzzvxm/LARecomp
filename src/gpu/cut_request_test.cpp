@@ -366,6 +366,19 @@ void TestPausedVehicles() {
   }
   Check(still, "every vehicle slot puts a point where this frame has it: zero motion");
   Check(bank[(kBlurFirstRegister + 4 * kBlurSlots) * 4] == 5.0f, "nothing past the last slot is written");
+
+  // The streak the log and the effect test read. A camera at the origin looking along -z with right = x, and w = 1.
+  bank = before;
+  for (int i = 12 * 4; i < 16 * 4; ++i) {
+    bank[i] = 0.0f;
+  }
+  bank[12 * 4 + 0] = 1.0f;
+  bank[14 * 4 + 2] = 1.0f;
+  Check(NeutralizeMotionBlur(bank.data()), "a camera for the streak");
+  Check(BlurStreakPixels(bank.data(), 3) == 0.0, "a neutral slot: no streak");
+  bank[(kBlurFirstRegister + 4 * 3 + 3) * 4 + 0] += 2.5f;  // the slot puts everything 2.5 pixels to the right
+  Check(std::fabs(BlurStreakPixels(bank.data(), 3) - 2.5) < 1e-6, "a slot off by 2.5 pixels: a streak of 2.5");
+  Check(BlurStreakPixels(bank.data(), 2) == 0.0, "the other slots are their own");
 }
 
 int main() {
