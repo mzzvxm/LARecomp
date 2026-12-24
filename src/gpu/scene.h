@@ -127,6 +127,7 @@ class HeadlightRig;
 class CarShadowMap;
 class MirrorView;
 class MirrorOverlay;
+class GlassRainPass;
 class VehicleFxPass;
 class LocalShadow;
 class LightManager;
@@ -203,6 +204,7 @@ class Scene {
   // The side mirror overlay (mirror_overlay.h) gets the frame start and the end marker with the camera used for a fresh view. The overlay runs at the
   // first copy of the main colour after the phase's end, right after the HUD stamp: the car's mirror glasses drawn again with a lookup into the view's picture. Null: none.
   void SetMirrorOverlay(MirrorOverlay* mirror_overlay) { mirror_overlay_ = mirror_overlay; }
+  void SetGlassRain(GlassRainPass* glass_rain) { glass_rain_ = glass_rain; }
   void SetVehicleFx(VehicleFxPass* vehicle_fx) { vehicle_fx_ = vehicle_fx; }
   // The headlight shadow maps (local_shadow.h): offered the main view's colour pass draws while they are on, told of the frame boundary, the
   // anchor and the composite marker, and run at the mid-scene depth copy (before the ambient occlusion's passes, as the car shadow map is). Null: none.
@@ -455,6 +457,7 @@ class Scene {
   EdramTargets::Target* MirrorCopyColour(const ResolveRecord& record, plume::RenderCommandList* list, bool* other_copy, EdramKey* key, bool allow_pause_view = false);
   // The same copy, after the stamp: the side mirrors' glass drawn again into the main colour with the main depth bound (mirror_overlay.h). True when it recorded.
   bool RecordMirrorGlass(const ResolveRecord& record, plume::RenderCommandList* list);
+  bool RecordGlassRain(const ResolveRecord& record, plume::RenderCommandList* list);
   bool RecordVehicleFx(const ResolveRecord& record, plume::RenderCommandList* list);  // vehicle_fx_pass.h
   // EDRAM ownership: how the draw treats what its
   // targets' tiles held, noted in EdramTargets' tile map, and reported when
@@ -618,6 +621,7 @@ class Scene {
   CarShadowMap* car_shadow_ = nullptr;
   MirrorView* mirror_view_ = nullptr;
   MirrorOverlay* mirror_overlay_ = nullptr;
+  GlassRainPass* glass_rain_ = nullptr;
   VehicleFxPass* vehicle_fx_ = nullptr;
   LocalShadow* local_shadow_ = nullptr;
   LightManager* light_manager_ = nullptr;

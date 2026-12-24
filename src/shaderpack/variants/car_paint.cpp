@@ -109,12 +109,11 @@ float CarPaintHash12(float2 p)
     return frac((p3.x + p3.y) * p3.z);
 }
 
-// Exact RealityFX running drops layer (rfx_vrain_layer in rfx_iv_vrain.glsl):
-// uv.y increases UPWARD (+objPos.y), so uv.y += t*0.75*TRAIL_LENGTH moves drops strictly DOWNWARD (-Y).
-// Returns float2(dropAndTrailDroplets, wetTrail).
+// Running drops with organic column spacing warp so streaks never form uniform vertical columns.
 float2 CarRainLayer(float2 uv, float t)
 {
     float2 uv0 = uv;
+    uv.x += 0.14f * sin(uv.x * 5.3f + uv.y * 0.7f + 1.7f);
     uv.y += t * 0.75f * kRfxVRainTrailLen;
     float2 a = float2(6.0f, 1.0f);
     float2 grid = a * 2.0f;
@@ -140,37 +139,53 @@ float2 CarRainLayer(float2 uv, float t)
     return float2(mainDrop + (droplets + CarRainVs(0.3f, 0.0f, dd)) * r * below, trail);
 }
 
-// Exact RealityFX static beads (rfx_vrain_static in rfx_iv_vrain.glsl):
-// Each bead lives 1-5s at a random spot in its cell, popping in and evaporating with per-axis cycle seed.
-float CarRainStatic(float2 uv, float t, float sparsity)
+// Single anti-tiling bead octave with organic jitter and power-law radius distribution.
+float CarRainBeadOctave(float2 p, float t, float sparsity, float maxRad, float seedOff)
 {
-    float2 id = floor(uv * 30.0f);
-    if (CarPaintHash12(id + 45.67f) > sparsity) return 0.0f;
+    float2 id = floor(p);
+    if (CarPaintHash12(id + seedOff) > sparsity) return 0.0f;
     float clock = t * kRfxVRainBeadClock;
-    float life = 0.2f + CarPaintHash12(id + 1.0f) * 0.8f;
-    float tv = clock + CarPaintHash12(id) * 1000.0f;
+    float life = 0.22f + CarPaintHash12(id + seedOff + 1.37f) * 0.88f;
+    float tv = clock + CarPaintHash12(id + seedOff + 7.13f) * 1000.0f;
     float phase = frac(tv / life);
     float k = floor(tv / life);
-    float2 seed = id + float2(k, k * 1.5f);
-    float2 pos = float2(CarPaintHash12(seed + 2.0f), CarPaintHash12(seed + 3.0f)) - 0.5f;
-    float d = length((frac(uv * 30.0f) - 0.5f) - pos * kRfxVRainStaticJit);
-    float radius = kRfxVRainStaticRad * (0.5f + CarPaintHash12(seed + 5.0f) * 0.5f);
-    return CarRainVs(radius, 0.0f, d) * CarRainVs(0.0f, 0.1f, phase) * CarRainVs(1.0f, 0.4f, phase);
+    float2 seed = id + float2(k * 1.13f, k * 1.71f) + seedOff;
+    float rRand = CarPaintHash12(seed + 5.19f);
+    float radius = maxRad * (0.38f + rRand * rRand * 0.62f);
+    float maxJit = max(0.0f, 0.48f - radius);
+    float2 jitter = (float2(CarPaintHash12(seed + 2.31f), CarPaintHash12(seed + 3.73f)) - 0.5f) * (2.0f * maxJit);
+    float d = length((frac(p) - 0.5f) - jitter);
+    return CarRainVs(radius, 0.0f, d) * CarRainVs(0.0f, 0.10f, phase) * CarRainVs(1.0f, 0.42f, phase);
 }
 
-// Exact RealityFX combined projection: static beads + 2 running drop octaves + wake bead absorption.
+// Two-octave rotated, non-commensurate, domain-warped static bead field (breaks up all grid tiling).
+float CarRainStatic(float2 uv, float t, float sparsity)
+{
+    float2 warp = float2(
+        sin(uv.y * 4.7f + 1.1f) * 0.018f + cos(uv.x * 3.1f + uv.y * 2.9f) * 0.012f,
+        cos(uv.x * 5.3f + 2.4f) * 0.018f + sin(uv.x * 2.7f - uv.y * 3.7f) * 0.012f);
+    float2 u = uv + warp;
+    float b1 = CarRainBeadOctave(u * 22.0f, t, saturate(sparsity * 0.72f), 0.31f, 45.67f);
+    float2 uRot = float2(u.x * 0.7986355f - u.y * 0.6018150f,
+                         u.x * 0.6018150f + u.y * 0.7986355f);
+    float b2 = CarRainBeadOctave(uRot * 35.6f + float2(13.7f, 29.3f), t * 1.15f,
+                                 saturate(sparsity * 0.65f), 0.27f, 113.21f);
+    return max(b1, b2 * 0.90f);
+}
+
+// Combined projection: anti-tiling static beads + 2 golden-ratio running drop octaves + wake absorption.
 float2 CarRainCombined(float2 uv, float t, float3 l, float sparsity, float runAmt)
 {
     float s = CarRainStatic(uv, t, sparsity) * l.x;
     float run = saturate(runAmt);
-    if (run <= 0.001f) return float2(CarRainVs(0.3f, 1.0f, s * (1.0f + kRfxVRainMerge * 0.5f)), 0.0f);
+    if (run <= 0.001f) return float2(CarRainVs(0.28f, 1.0f, s * (1.0f + kRfxVRainMerge * 0.5f)), 0.0f);
     float2 d1 = CarRainLayer(uv, t) * (l.y * run);
-    float2 d2 = CarRainLayer(uv * 1.85f, t) * (l.z * run);
+    float2 d2 = CarRainLayer(uv * 1.618f + float2(0.37f, 0.19f), t) * (l.z * run);
     float big = max(d1.x, d2.x);
     float absorbed = CarRainStatic(uv + float2(0.0f, -0.015f), t, sparsity) * l.x * big * 0.85f;
     s = max(0.0f, s - absorbed * kRfxVRainAbsorb);
     float c = s * (1.0f + kRfxVRainMerge * 0.5f) + d1.x + d2.x + absorbed * (1.0f + kRfxVRainMerge);
-    return float2(CarRainVs(0.3f, 1.0f, c), max(d1.y, d2.y));
+    return float2(CarRainVs(0.28f, 1.0f, c), max(d1.y, d2.y));
 }
 
 // Combined triplanar raindrop field in MCLA car-body object space (Y-up, Z-forward).
@@ -519,23 +534,23 @@ float4 CarGlassEvaluate(
 
     float4 res = baseOut;
     float distFade = smoothstep(38.0f, 6.0f, viewDist);
+    float bumpFactor = saturate(g_CarPaintRain0.w * 0.85f);
     if (rainMask.x > 0.01f || rainMask.y > 0.02f)
     {
-        // Translucent backlit water beads on glass: never add dark opaque alpha (which creates black dots
-        // on alpha-blended interior windows). Instead add bright sky-refracted sheen + gentle translucent alpha.
-        float domeSky = saturate((N.y - worldN.y) * 3.2f + rainMask.x * 0.35f);
-        float fres = pow(1.0f - saturate(dot(N, V)), 2.5f);
-        float glint = (domeSky * 0.42f + fres * rainMask.x * 0.45f + rainMask.y * 0.10f) * distFade;
-        res.xyz += glint * float3(0.88f, 0.93f, 1.00f) * invColorExpBias;
+        float3 nDelta = N - worldN;
+        float edgeSlope = saturate(length(nDelta) * (2.4f + 1.2f * bumpFactor));
+        float domeSky = saturate(nDelta.y * 3.6f + rainMask.x * 0.28f) * (0.45f + 0.65f * bumpFactor);
+        float domeShadow = saturate(-nDelta.y * 3.0f) * (0.35f + 0.60f * bumpFactor);
+        float fres = pow(1.0f - saturate(dot(N, V)), 2.4f);
+        float glint = (domeSky * 0.62f + edgeSlope * 0.34f + fres * rainMask.x * 0.55f + rainMask.y * 0.10f) * distFade;
+        res.xyz = res.xyz * (1.0f - domeShadow * 0.22f * distFade) + glint * float3(0.88f, 0.93f, 1.00f) * invColorExpBias;
         if (!flipForInterior)
         {
-            res.w = saturate(res.w + (rainMask.x * 0.10f + rainMask.y * 0.04f) * distFade);
+            res.w = saturate(res.w + (rainMask.x * 0.14f + edgeSlope * 0.12f + rainMask.y * 0.04f) * distFade);
         }
         else
         {
-            // On alpha-blended cockpit interior glass, keep alpha strictly proportional to bright sheen
-            // so droplets glisten cleanly over both sky and bright street signs without blackening.
-            res.w = saturate(res.w + saturate(glint * 0.45f) * 0.14f);
+            res.w = saturate(res.w + saturate(glint * 0.50f + domeShadow * 0.25f) * 0.22f);
         }
     }
 
