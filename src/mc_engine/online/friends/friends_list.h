@@ -496,8 +496,10 @@ class List {
         return recents.count(id) ? recents.at(id).nick : "Player";
     }
     void Put(const Id& id, Kind kind, int64_t now) {
+        // Looked up before the contact exists: a new one, still without a name, would answer for itself.
+        const std::string nick = NickOf(id);
         Contact& c = contacts[id];
-        if (c.nick.empty()) c.nick = NickOf(id);
+        if (c.nick.empty()) c.nick = nick;
         c.kind = kind;
         c.since = now;
         dirty = true;
