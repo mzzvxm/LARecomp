@@ -2481,18 +2481,19 @@ void TestRawSources(const std::string& dir, const std::string& rules, const std:
   Check(Has(temporal, "frame_.raw.plan_rr = rr_plan_.use_rr && effective_ == Upscaler::kDlss;") && Has(temporal, "if (frame_.raw.plan_rr) {\n    frame_.raw.failed = dlss::GetRayReconstructionFacts().failed;") &&
             Has(temporal, "frame_.raw.context_ready = ready && dlss_ && rr_context_asked_ && dlss_->CompanionReady(rr_request_);") && Has(temporal, "frame_.raw.armed = frame_.armed;"),
         "RR-4a: the boundary's facts (plan RR on DLSS, no failure, the context made, the frame armed) are read only while the plan is RR");
-  // the debug switch: debug-only, live, default 1, in the three generated files
+  // the debug switches: debug-only, live, their defaults, in the three generated files
   const std::string rex_setting = std::string("REX_") + "SETTING(";
   bool in_all = true;
   for (const char* name : {"mcla_gpu_dlss_rr_ssr", "mcla_gpu_dlss_rr_car_refl"}) {
     const std::string n = name;
-    const size_t decl = settings.find(rex_setting + "i32, " + n + ", 1,");
+    // The screen-space reflections keep their own accumulation under Ray Reconstruction: raw, the wet road broke into dots while the camera moved.
+    const size_t decl = settings.find(rex_setting + "i32, " + n + (n == "mcla_gpu_dlss_rr_ssr" ? ", 0," : ", 1,"));
     const size_t end = decl == std::string::npos ? std::string::npos : settings.find(");\n", decl);
     const bool tagged = decl != std::string::npos && end != std::string::npos && settings.substr(decl, end - decl).find("rex::kDebugOnly, rex::Range{0, 1}") != std::string::npos;
     const bool restart = decl != std::string::npos && end != std::string::npos && settings.substr(decl, end - decl).find("kRestart") != std::string::npos;
     in_all = in_all && tagged && !restart && Has(settings, "inline auto& " + n + " = g_gpu." + n + ";") && Has(manifest, "\"" + n + "\": {") && Has(meta, "{\"" + n + "\", \"MCLA/GPU\"},");
   }
-  Check(in_all, "the two switches (mcla_gpu_dlss_rr_ssr, mcla_gpu_dlss_rr_car_refl) are debug-only, live, 0 or 1, on by default, in the settings header, its aliases, the manifest and the meta list");
+  Check(in_all, "the two switches (mcla_gpu_dlss_rr_ssr, mcla_gpu_dlss_rr_car_refl) are debug-only, live, 0 or 1, with the reflections' raw mode off and the cars' on by default, in the settings header, its aliases, the manifest and the meta list");
   Check(Has(rules, "kRawReleaseAfter = 120") && Has(rules, "enum class RawWhy : uint8_t {"), "RR-4a: the rules header carries the raw rules");
   (void)trace_ps;
 }
