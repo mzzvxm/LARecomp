@@ -660,20 +660,21 @@ class ViewPicker {
 inline constexpr double kViewFadeSeconds = 0.25;  // a car's shadow goes out over this long before its views pass to another car, whose shadow then comes in
 
 // Which cars hold the views this frame, and how strong each one's shadow is. A light keeps its brightness when the picker moves the views to another car, so
-// without this the loser's shadow is gone, and the winner's is there, from one frame to the next. Never more cars than the budget: the newcomer waits.
+// without this the loser's shadow is gone, and the winner's is there, from one frame to the next. Never more cars than the budget: the newcomer waits for the
+// place and its shadow comes in. A place that was free, or whose car has no light any more, is taken with the shadow in full (new cars after a camera cut are lit at
+// once, and their beams must not pass through walls meanwhile). The player's car never waits.
 class ViewHandover {
  public:
   void Forget() { count_ = 0; }
 
   // `picked`: the picker's cars of this frame. `out` (room for kMaxCars): the cars that hold views, the picked ones in their order, a car on its way out where
-  // it was. Returns how many. `dt`: seconds since the last step. After Forget() the cars picked have their shadows at once.
+  // it was, never ahead of the player's. Returns how many. `dt`: seconds since the last step.
   uint32_t Step(const Light* lights, uint32_t light_count, const Group* picked, uint32_t picked_count, uint32_t max_cars, double dt, Group* out) {
     if (light_count == 0) {
       return 0;  // no lamp lit at the moment: who holds a view is kept, as the picker does
     }
     Group all[4];
     const uint32_t present = BuildGroups(lights, light_count, all);
-    const bool fresh = count_ == 0;
     const float step = float(std::max(dt, 0.0) / kViewFadeSeconds);
     const uint32_t budget = std::min(max_cars, kMaxCars);
 
@@ -681,18 +682,16 @@ class ViewHandover {
     std::array<Slot, kMaxCars> stay{};
     std::array<uint32_t, kMaxCars> was{};
     uint32_t stays = 0;
-    float player_strength = 0.0f;  // the player's car under a new key takes over its shadow
+    uint32_t faded = 0;  // places given up in this step by cars that still have their lights
     for (uint32_t i = 0; i < count_; ++i) {
       Slot slot = slots_[i];
       if (Find(all, present, slot.car_key) == nullptr) {
-        if (slot.player) {
-          player_strength = slot.strength;
-        }
         continue;
       }
       const bool wanted = Find(picked, picked_count, slot.car_key) != nullptr;
       slot.strength = std::min(1.0f, slot.strength + (wanted ? step : -step));
       if (!wanted && slot.strength <= 0.0f) {
+        ++faded;
         continue;
       }
       was[stays] = i;
@@ -714,10 +713,32 @@ class ViewHandover {
       --stays;
     }
 
+    // The player's car does not wait: with every place taken, the car furthest on its way out gives up its place now.
+    for (uint32_t k = 0; k < picked_count && stays == budget && budget > 0; ++k) {
+      if (!picked[k].is_player || std::any_of(stay.begin(), stay.begin() + stays, [&](const Slot& s) { return s.car_key == picked[k].car_key; })) {
+        continue;
+      }
+      uint32_t drop = stays;
+      for (uint32_t i = 0; i < stays; ++i) {
+        if (Find(picked, picked_count, stay[i].car_key) == nullptr && (drop == stays || stay[i].strength < stay[drop].strength)) {
+          drop = i;
+        }
+      }
+      if (drop == stays) {
+        break;
+      }
+      for (uint32_t i = drop + 1; i < stays; ++i) {
+        stay[i - 1] = stay[i];
+        was[i - 1] = was[i];
+      }
+      --stays;
+    }
+
     // The picked cars that hold views or find a free place, in the picker's order.
     std::array<Slot, kMaxCars> next{};
     uint32_t n = 0;
     uint32_t free_places = budget - stays;
+    uint32_t open_places = free_places - std::min(faded, free_places);  // taken with the shadow in full
     for (uint32_t k = 0; k < picked_count && n < budget; ++k) {
       const Slot* held = nullptr;
       for (uint32_t i = 0; i < stays; ++i) {
@@ -729,16 +750,20 @@ class ViewHandover {
         next[n++] = *held;
       } else if (free_places > 0) {
         --free_places;
-        const float strength = fresh ? 1.0f : (picked[k].is_player ? player_strength : 0.0f);
-        next[n++] = {picked[k].car_key, picked[k].is_player, strength};
+        const bool at_once = picked[k].is_player || open_places > 0;
+        if (open_places > 0) {
+          --open_places;
+        }
+        next[n++] = {picked[k].car_key, at_once ? 1.0f : 0.0f};
       }
     }
     // Those on the way out, at the place they had.
+    const uint32_t first = n > 0 && picked_count > 0 && picked[0].is_player && next[0].car_key == picked[0].car_key ? 1u : 0u;
     for (uint32_t i = 0; i < stays && n < budget; ++i) {
       if (Find(picked, picked_count, stay[i].car_key) != nullptr) {
         continue;
       }
-      const uint32_t at = std::min(was[i], n);
+      const uint32_t at = std::clamp(was[i], first, n);
       for (uint32_t j = n; j > at; --j) {
         next[j] = next[j - 1];
       }
@@ -766,7 +791,6 @@ class ViewHandover {
  private:
   struct Slot {
     uint32_t car_key = 0;
-    bool player = false;
     float strength = 0.0f;
   };
   static const Group* Find(const Group* groups, uint32_t count, uint32_t car_key) {

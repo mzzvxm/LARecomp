@@ -1523,10 +1523,10 @@ void CheckHandover() {
   n = h.Step(lit, 3, after, 2, 2, dt, out);
   Check(partly > 0.0f && partly < 1.0f && h.Fade(5) < partly && Same(Keys(out, n), {1, 5}), "handover: a car picked again comes back");
 
-  // A car whose lights are gone gives its place at once; the next one still comes in from nothing.
+  // A car whose lights are gone gives its place at once, and the next one's shadow is there with its light.
   const ls::Light gone[2] = {lit[0], lit[1]};
   n = h.Step(gone, 2, before, 2, 2, dt, out);
-  Check(n == 2 && Same(Keys(out, n), {1, 2}) && h.Fade(2) > 0.8f, "handover: a place with no car left is free at once");
+  Check(n == 2 && Same(Keys(out, n), {1, 2}) && h.Fade(2) == 0.0f, "handover: a place with no car left is taken in full");
 
   // The player's car under another key keeps its shadow.
   const ls::Light rekeyed[2] = {CarLamp(9, 0, 0, true, 0), lit[1]};
@@ -1534,6 +1534,40 @@ void CheckHandover() {
   Check(ls::BuildGroups(rekeyed, 2, again) == 2, "handover: two cars");
   n = h.Step(rekeyed, 2, again, 2, 2, dt, out);
   Check(n == 2 && out[0].car_key == 9 && h.Fade(9) == 0.0f, "handover: the player's new key has the player's shadow");
+
+  // A camera cut: the player stays, every other car is another one, and their shadows are there with their beams.
+  {
+    const ls::Light old[3] = {lit[0], lit[1], lit[2]};
+    const ls::Light cut[3] = {lit[0], CarLamp(21, 4, 20, false, 1), CarLamp(22, -4, 40, false, 2)};
+    ls::Group was[4], now[4];
+    Check(ls::BuildGroups(old, 3, was) == 3 && ls::BuildGroups(cut, 3, now) == 3, "handover: the cars before and after a cut");
+    ls::ViewHandover c;
+    c.Step(old, 3, was, 3, 3, dt, out);
+    n = c.Step(cut, 3, now, 3, 3, dt, out);
+    Check(n == 3 && Same(Keys(out, n), {1, 21, 22}) && c.Fade(1) == 0.0f && c.Fade(21) == 0.0f && c.Fade(22) == 0.0f, "handover: after a cut the new cars have their shadows at once");
+  }
+
+  // The player's car arrives with every place taken: the car on its way out gives up at once, and the player is first.
+  {
+    ls::Group others[2] = {all[1], all[2]}, with[2] = {all[0], all[1]};
+    ls::ViewHandover c;
+    c.Step(lit + 1, 2, others, 0, 2, dt, out);
+    ls::Group seen[4];
+    ls::BuildGroups(lit + 1, 2, seen);
+    n = c.Step(lit + 1, 2, seen, 2, 2, dt, out);
+    Check(n == 2 && c.Fade(2) == 0.0f && c.Fade(5) == 0.0f, "handover: two other cars, both places");
+    n = c.Step(lit, 3, with, 2, 2, dt, out);
+    Check(n == 2 && Same(Keys(out, n), {1, 2}) && c.Fade(1) == 0.0f && c.Fade(2) == 0.0f, "handover: the player's car does not wait for a place");
+    ls::ViewHandover one;
+    one.Step(lit + 1, 2, seen, 1, 1, dt, out);
+    n = one.Step(lit, 3, with, 1, 1, dt, out);
+    Check(n == 1 && out[0].car_key == 1 && one.Fade(1) == 0.0f, "handover: nor with one place");
+    // A car on its way out does not stand ahead of the player's.
+    ls::ViewHandover free;
+    free.Step(lit + 1, 2, seen, 1, 3, dt, out);
+    n = free.Step(lit, 3, with, 1, 3, dt, out);
+    Check(n == 2 && out[0].car_key == 1 && out[0].is_player && out[1].car_key == 2, "handover: the player's car stays first");
+  }
 
   // A smaller budget, and a new start.
   n = h.Step(rekeyed, 2, again, 1, 1, dt, out);
