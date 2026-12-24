@@ -7,6 +7,8 @@
 // Vanik, the Xenia authors, BSD-3-Clause).
 
 #include "pipelines.h"
+
+#include "compat_switches_settings.h"
 #include "depth_offset_rules.h"
 #include "pipeline_startup_samples.h"
 
@@ -380,7 +382,7 @@ void Pipelines::Initialize(Device& device, const GuestLayout& layout, ShaderStor
   device_ = &device;
   layout_ = &layout;
   shaders_ = &shaders;
-  dynamic_depth_bias_ = device.capabilities().dynamicDepthBias;
+  dynamic_depth_bias_ = device.capabilities().dynamicDepthBias && !compat::RunningD3D12().static_depth_bias;
   // Where kD24S8 is kept as D32 float: the guest's constant depth offset counts 2^-24 steps,
   // and a float depth buffer counts steps of 2^(e-23) for depth near 2^e. The shadow atlas
   // holds depth of about 1e-4 to 4e-4 (e is -14 to -12), which asks for 2^11 to 2^13.

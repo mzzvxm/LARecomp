@@ -59,8 +59,47 @@ constexpr bool DiscardsAtCreation(bool enabled, bool d3d12, bool render_or_depth
   return enabled && d3d12 && render_or_depth_target;
 }
 
+// Textures that are only sampled and copied to, on Direct3D 12: whether each gets memory of its
+// own (a committed resource, which comes zeroed) instead of a place in a shared heap (which this
+// renderer's allocator does not zero). Intel's drivers can keep the old memory wherever such an
+// upload is all zero, which shows as black or wrong 4x4 blocks around what is opaque.
+enum class OwnTextures : uint8_t { kAuto, kOn, kOff };
+
+inline OwnTextures ParseOwnTextures(std::string_view text) {
+  if (text == "on") return OwnTextures::kOn;
+  if (text == "off") return OwnTextures::kOff;
+  return OwnTextures::kAuto;
+}
+
+// `sampled_only`: neither a render or depth target nor written by shaders.
+constexpr bool OwnsMemory(OwnTextures mode, bool d3d12, bool intel_arc, bool sampled_only) {
+  if (!d3d12 || !sampled_only || mode == OwnTextures::kOff) return false;
+  return mode == OwnTextures::kOn || intel_arc;
+}
+
+// Switches that act on Direct3D 12 only, for telling apart what it does differently from Vulkan.
+struct D3D12Switches {
+  bool no_mips = false;            // textures and resolved pictures are read at their largest level only
+  bool static_depth_bias = false;  // the depth bias is part of each pipeline, not set on the list
+  bool discard_targets = false;    // mcla_gpu_discard_new_targets
+  bool operator==(const D3D12Switches&) const = default;
+};
+
+// What runs: nothing outside D3D12; `all` turns every one of them on.
+constexpr D3D12Switches EffectiveD3D12(const D3D12Switches& set, bool all, bool d3d12) {
+  if (!d3d12) return {};
+  if (all) return {true, true, true};
+  return set;
+}
+
+// The mip levels a texture's view shows.
+constexpr uint32_t ViewLevels(const D3D12Switches& on, uint32_t levels) {
+  return on.no_mips ? 1u : levels;
+}
+
 // The one line for the log; empty when every switch is at its default.
-inline std::string Describe(CpuDecompress mode, bool coarse_alpha_floor, bool discard_targets) {
+inline std::string Describe(CpuDecompress mode, bool coarse_alpha_floor, bool discard_targets,
+                            const D3D12Switches& set = {}, bool all = false) {
   std::string line;
   const auto add = [&line](std::string_view text) {
     if (!line.empty()) line += ", ";
@@ -71,6 +110,9 @@ inline std::string Describe(CpuDecompress mode, bool coarse_alpha_floor, bool di
   if (mode == CpuDecompress::kAll) add("mcla_gpu_cpu_decompress = all");
   if (coarse_alpha_floor) add("mcla_gpu_alpha_floor_coarse = true");
   if (discard_targets) add("mcla_gpu_discard_new_targets = true");
+  if (set.no_mips) add("mcla_gpu_d3d12_no_mips = true");
+  if (set.static_depth_bias) add("mcla_gpu_d3d12_static_depth_bias = true");
+  if (all) add("mcla_gpu_d3d12_compare_all = true");
   return line;
 }
 
