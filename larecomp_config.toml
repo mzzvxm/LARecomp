@@ -25357,11 +25357,12 @@ registers = ["r9", "r29", "f0"]
 # whole milliseconds at [obj+0xEA4] every frame it runs, dropping the fraction (16 ms for a
 # 16.67 ms frame at 60 FPS: 4% slow; 14% at 144, 28% at 360). 0x822562E8 is the `fctiwz`; f0
 # holds the frame time in milliseconds. The hook hands it the whole part of this frame plus
-# the fractions the earlier frames left, and keeps the rest.
+# the fractions the earlier frames left, and keeps the rest. r11 holds the clock before the add:
+# a value the hook did not leave there was set by the game, and the kept fraction is dropped.
 [[midasm_hook]]
 name = "MCLAGameClockCarry"
 address = 0x822562E8
-registers = ["f0"]
+registers = ["r11", "f0"]
 
 [[midasm_hook]]
 address = 0x82419AA0
