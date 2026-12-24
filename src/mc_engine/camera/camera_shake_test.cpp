@@ -108,6 +108,34 @@ int main() {
         }
     }
 
+    // camera_shake_scale at 0 is the game's own Camera Shake option off: the camera's flag +89 reads clear during an update, and the byte
+    // before it, the Idle Camera option, is never touched.
+    for (const double scale : {0.0, 0.6, 1.0}) {
+        for (const int option : {1, 0}) {
+            uint8_t flags[2] = {1, uint8_t(option)};  // +88, +89
+            {
+                const larecomp::camshake::ShakeFlagOff off(flags[1], scale);
+                const int seen = scale == 0.0 ? 0 : option;
+                Check(flags[1] == seen, "the flag during an update", scale);
+                Check(flags[0] == 1, "the event cameras stay", scale);
+                const larecomp::camshake::ShakeFlagOff nested(flags[1], scale);
+                Check(flags[1] == seen, "the flag during a nested update", scale);
+            }
+            Check(flags[1] == option && flags[0] == 1, "the flag is put back", scale);
+        }
+    }
+
+    // The generator's position offset follows the setting: nothing at 0, the console's at 1.
+    for (const double scale : {0.0, 0.6, 1.0}) {
+        float offset[4] = {0.5f, 0.012f, -0.007f, 0.003f};
+        larecomp::camshake::ScaleShakeOffset(offset, scale);
+        const float s = static_cast<float>(scale);
+        Check(offset[0] == 0.5f, "the lane outside the position is left", offset[0]);
+        Check(std::fabs(offset[1] - 0.012f * s) < 1e-9f && std::fabs(offset[2] + 0.007f * s) < 1e-9f &&
+                  std::fabs(offset[3] - 0.003f * s) < 1e-9f,
+              "the position offset is scaled", scale);
+    }
+
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
