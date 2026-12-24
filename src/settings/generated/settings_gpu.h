@@ -1948,6 +1948,16 @@ class GPUSettings final : public rex::SettingOwner {
     "below 4 processors. 0: the render thread decodes every texture itself, when its draw needs "
     "it. The threads run below the game's.", rex::kDebugOnly, rex::Range{-1, 8}, rex::kRequiresRestart);
 
+  REX_SETTING(std::string, mcla_gpu_cpu_decompress, "off", "For a graphics card that draws block-compressed textures wrongly: "
+    "decompress them to RGBA8 on the processor. off, dxt3, dxt5 or all. Takes several times the texture memory. Read at start.",
+    rex::Allowed("off", "dxt3", "dxt5", "all"), rex::kRequiresRestart, rex::kDebugOnly);
+
+  REX_SETTING(bool, mcla_gpu_alpha_floor_coarse, false, "For comparing: an alpha test of 'greater than zero' compares with "
+    "2^-13 instead of the smallest float. Read at start.", rex::kRequiresRestart, rex::kDebugOnly);
+
+  REX_SETTING(bool, mcla_gpu_discard_new_targets, false, "For comparing, Direct3D 12 only: discard each new render and depth "
+    "target before its first use. Waits for the GPU at each one. Read at start.", rex::kRequiresRestart, rex::kDebugOnly);
+
   REX_SETTING(bool, mcla_gpu_texture_decode_job_wake, true, "Wake only the waiter for each finished texture decode job. Off uses the shared completion wake.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_texture_decode_verify, false, "Test only: every texture level the game uploads is decoded a second time with the plain "
@@ -2638,6 +2648,9 @@ constinit inline auto& mcla_gpu_light_pick_record = g_gpu.mcla_gpu_light_pick_re
 constinit inline auto& mcla_gpu_light_frame = g_gpu.mcla_gpu_light_frame;
 constinit inline auto& mcla_gpu_temporal_jitter_hold = g_gpu.mcla_gpu_temporal_jitter_hold;
 constinit inline auto& mcla_gpu_texture_decode_selftest = g_gpu.mcla_gpu_texture_decode_selftest;
+constinit inline auto& mcla_gpu_cpu_decompress = g_gpu.mcla_gpu_cpu_decompress;
+constinit inline auto& mcla_gpu_alpha_floor_coarse = g_gpu.mcla_gpu_alpha_floor_coarse;
+constinit inline auto& mcla_gpu_discard_new_targets = g_gpu.mcla_gpu_discard_new_targets;
 constinit inline auto& mcla_gpu_texture_decode_threads = g_gpu.mcla_gpu_texture_decode_threads;
 constinit inline auto& mcla_gpu_texture_decode_job_wake = g_gpu.mcla_gpu_texture_decode_job_wake;
 constinit inline auto& mcla_gpu_texture_decode_verify = g_gpu.mcla_gpu_texture_decode_verify;
