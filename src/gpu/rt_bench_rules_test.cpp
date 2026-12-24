@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "driver_version.h"
 #include "rt_bench_rules.h"
 
 namespace rb = mcla::gpu::rt_bench;
@@ -387,10 +388,21 @@ void CheckStartLimit() {
   Check(rb::ActionFor("auto", true) == rb::Action::kUseCache, "and the next start does not run it");
 }
 
+void CheckDriverVersion() {
+  using mcla::gpu::DriverVersionText;
+  const uint64_t d3d = (uint64_t(32) << 48) | (uint64_t(0) << 32) | (uint64_t(101) << 16) | 6314u;
+  Check(DriverVersionText(d3d, false, 0x8086) == "32.0.101.6314", "d3d12: four parts");
+  Check(DriverVersionText((uint64_t(551) << 22) | (86u << 14), true, 0x10DE) == "551.86", "vulkan, NVIDIA");
+  Check(DriverVersionText((101u << 14) | 6314u, true, 0x8086, true) == "101.6314", "vulkan, Intel on Windows");
+  Check(DriverVersionText((25u << 22) | (1u << 12) | 3u, true, 0x8086, false) == "25.1.3", "vulkan, Mesa");
+  Check(DriverVersionText((2u << 22) | (0u << 12) | 302u, true, 0x1002) == "2.0.302", "vulkan, AMD");
+}
+
 }  // namespace
 
 int main() {
   CheckStartLimit();
+  CheckDriverVersion();
   CheckScene();
   CheckWorkload();
   CheckPlan();
