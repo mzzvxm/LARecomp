@@ -1,6 +1,9 @@
 // Buttons that game scripts poll: Start on the title screen and the attract video, and every
 // other place where a script asks "was this pressed in this update".
 //
+// The first two read the controller itself, which the keyboard's keys are not in once the game is entered: the keys that show the
+// button's prompt are added to their answers here (input/script_keys.h).
+//
 // A script asks one of four natives. Each answers yes for exactly one game update, the one in
 // which the button came down:
 //  - IS_PAD_BUTTON_DOWN (sub_822C8AF8) and IS_BUTTON_DOWN (sub_822C8AB0 -> sub_822C7FC8) read the
@@ -43,6 +46,7 @@
 
 #include "hooks.h"
 #include "hooks_internal.h"
+#include "mc_engine/keyboard_native.h"
 #include "larecomp_log.h"
 #include "larecomp_guest.h"
 
@@ -134,6 +138,26 @@ bool ScriptLook(Native native, uint32_t object, uint32_t what, bool down, bool p
     return tell;
 }
 
+// The first presses a script is told, with where each came from: what a report of a dead button needs.
+int g_presses_logged = 0;
+void LogPress(Native native, uint32_t button, bool keys) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_presses_logged >= 40) return;
+    ++g_presses_logged;
+    LARECOMP_APP_INFO("[ScriptPad] {}: button {} pressed ({})", kNativeName[native], button, keys ? "keys" : "controller");
+}
+
+// The answer to a script's controller question: the controller's (`pressed`, `down`), the keyboard's added when `keys` is set.
+void AnswerButton(Native native, uint32_t object, uint32_t button, bool down, bool keys, PPCRegister& answer) {
+    const bool controller = answer.u32 != 0;
+    bool key_down = false;
+    bool key_pressed = false;
+    if (keys) larecomp::keyboard::ScriptButtonKeys(button, key_down, key_pressed);
+    if (key_pressed && !controller) answer.u64 = 1;
+    if (ScriptLook(native, object, button, down || key_down, controller || key_pressed)) answer.u64 = 1;
+    if (answer.u32 != 0) LogPress(native, button, key_down && !down);
+}
+
 // The running script's place asked a native that refused to answer: it is not polling now.
 void ScriptRefused() {
     if (larecomp::settings::script_pad_latch_ms.Get() <= 0) return;
@@ -182,7 +206,7 @@ void ActionAnswered(Native native, PPCRegister& r3) {
 void Hook_ScriptPadRead(PPCRegister& r8, PPCRegister& r5, PPCRegister& r3, PPCRegister& r6) {
     const uint32_t button = r5.u32;
     const bool down = button < 32 && ((r3.u32 >> button) & 1) != 0;
-    if (ScriptLook(kPadButton, r6.u32, button, down, r8.u32 != 0)) r8.u64 = 1;
+    AnswerButton(kPadButton, r6.u32, button, down, r6.u32 == 0, r8);  // the keyboard is the first player's
 }
 
 // 0x822C8030 in sub_822C7FC8 (IS_BUTTON_DOWN(player, button) = sub_822C8AB0 -> this), the
@@ -191,7 +215,7 @@ void Hook_ScriptPadRead(PPCRegister& r8, PPCRegister& r5, PPCRegister& r3, PPCRe
 void Hook_ScriptButtonRead(PPCRegister& r3, PPCRegister& r30, PPCRegister& r7, PPCRegister& r11) {
     const uint32_t button = r30.u32;
     const bool down = button < 32 && ((r7.u32 >> button) & 1) != 0;
-    if (ScriptLook(kPlayerButton, r11.u32, button, down, r3.u32 != 0)) r3.u64 = 1;
+    AnswerButton(kPlayerButton, r11.u32, button, down, true, r3);
 }
 
 // 0x822C7FF4 in sub_822C7FC8, the `li r3,0` taken while a modal scene blocks input.

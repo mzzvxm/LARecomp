@@ -1092,6 +1092,7 @@
 {"rubberband_nitro_start_dist", "MCLA/Difficulty"},
 {"rubberband_shortcut_scale", "MCLA/Difficulty"},
 {"scale_camera_shake", "MCLA/Camera"},
+{"script_keys", "MCLA/Input"},
 {"script_pad_latch_ms", "MCLA/Input"},
 {"segment_trace", "MCLA/Diag"},
 {"server_browser_pending", "MCLA/Multiplayer"},

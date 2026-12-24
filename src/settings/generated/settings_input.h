@@ -155,6 +155,9 @@ class InputSettings final : public rex::SettingOwner {
     "before. Without it the button has to be pressed several times. 0 = the game's own "
     "behaviour: a press is seen only by a script that looks in the update it happened in.", rex::Range{0, 500}, rex::kDebugOnly);
 
+  REX_SETTING(bool, script_keys, true, "Keys answer the game scripts that read the controller itself (the car choice at a wager or pink "
+    "slip hangout). Off = only a controller answers them.", rex::kDebugOnly);
+
   REX_SETTING(i32, trigger_brake, 6, "L2 resistance at the end of its travel, 1 (light) to 8 (firm). Used by trigger_resistance.", rex::Range{1, 8});
 
   REX_SETTING(bool, trigger_resistance, true, "DualSense trigger resistance: a throttle spring on R2 and brake resistance on L2 while a car "
@@ -209,6 +212,7 @@ constinit inline auto& menu_mouse_trust_layouts = g_input.menu_mouse_trust_layou
 constinit inline auto& prompts_glyph_dump = g_input.prompts_glyph_dump;
 constinit inline auto& prompts_ps_map = g_input.prompts_ps_map;
 constinit inline auto& right_stick_deadzone = g_input.right_stick_deadzone;
+constinit inline auto& script_keys = g_input.script_keys;
 constinit inline auto& script_pad_latch_ms = g_input.script_pad_latch_ms;
 constinit inline auto& trigger_brake = g_input.trigger_brake;
 constinit inline auto& trigger_resistance = g_input.trigger_resistance;
