@@ -17,6 +17,9 @@ void GameTick();
 void MenuShown();
 // Quick Match is about to search: the server it should run on instead, if any.
 std::optional<std::string> QuickMatch();
+// Joining a friend on the other official server (friends/friend_visit.h).
+std::optional<std::string> OtherOfficial();
+void Visiting();
 // The player named a server. True when AUTO was on, for ChoiceFailed.
 bool ChooseServer();
 void ChoiceFailed(bool was_auto);

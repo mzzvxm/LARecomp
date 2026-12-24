@@ -7,6 +7,7 @@
 #include <iterator>
 
 #include "../relay_server/friends_service.h"
+#include "friend_visit.h"
 #include "friends_list.h"
 #include "picture_cache.h"
 #include "picture.h"
@@ -512,6 +513,207 @@ int main() {
         met.Round();
         CHECK(asker.list.contacts[other.id].kind == Kind::kPendingOut);
         CHECK(asker.list.contacts[other.id].nick == "Other");
+    }
+
+    // Friends on two linked relays. A game that can move hears of a session on the other one; an older one
+    // sees its friend online and nothing more.
+    {
+        World two;
+        Player here, there, old;
+        two.Join(here, "Here", 51, 1, 0);
+        two.Join(there, "There", 52, 1, 0x0A000034);  // the same numbers, of another relay
+        two.Join(old, "Old", 53, 2, 0);
+        there.member.relay = 1;
+        for (Player* p : {&here, &old}) {
+            p->list.contacts[there.id] = {Kind::kFriend, "There", false, 0, 0};
+            there.list.contacts[p->id] = {Kind::kFriend, p->member.nick, false, 0, 0};
+        }
+        here.list.can_move = there.list.can_move = true;
+        two.Round();
+        CHECK((Flags(here, there) & (kOnline | kRoomOpen | kElsewhere)) == (kOnline | kRoomOpen | kElsewhere));
+        CHECK(!(Flags(here, there) & kInMyRoom));
+        CHECK(Flags(old, there) & kOnline);
+        CHECK(!(Flags(old, there) & (kRoomOpen | kElsewhere | kInvited)));
+        // The join is never answered across: the player moves there first.
+        CHECK(!two.Do(here, "join there").ok);
+        CHECK(!two.Do(old, "join there").ok);
+
+        // Invite only: the invite reaches a game that can move, and holds once it has moved.
+        there.list.policy = JoinPolicy::kInviteOnly;
+        there.list.sync_now = true;
+        two.Round();
+        CHECK(!(Flags(here, there) & kRoomOpen));
+        CHECK(two.Do(there, "invite here").ok == 1);
+        two.Round();
+        CHECK((Flags(here, there) & (kInvited | kRoomOpen)) == (kInvited | kRoomOpen));
+        here.member.relay = 1;
+        here.member.room = 7;
+        two.Round();
+        CHECK((Flags(here, there) & (kInvited | kRoomOpen)) == (kInvited | kRoomOpen));
+        CHECK(!(Flags(here, there) & kElsewhere));
+        const ReplyBody joined = two.Do(here, "join there");
+        CHECK(joined.ok && joined.host_vip == there.member.host_vip);
+    }
+    {
+        World two;
+        Player host, mover, old;
+        two.Join(host, "Host", 61, 1, 0x0A00003D);
+        two.Join(mover, "Mover", 62, 2, 0);
+        two.Join(old, "Old", 63, 3, 0);
+        mover.member.relay = old.member.relay = 1;
+        for (Player* p : {&mover, &old}) {
+            p->list.contacts[host.id] = {Kind::kFriend, "Host", false, 0, 0};
+            host.list.contacts[p->id] = {Kind::kFriend, p->member.nick, false, 0, 0};
+        }
+        mover.list.can_move = true;
+        two.Round();
+        // An invite across goes only to a game that can act on it.
+        CHECK(two.Do(host, "invite mover").ok == 1);
+        CHECK(two.Do(host, "invite old").ok == 1);
+        two.Round();
+        CHECK(Flags(mover, host) & kInvited);
+        CHECK(!(Flags(old, host) & (kInvited | kRoomOpen)));
+        // A full room is not offered.
+        host.member.room_full = true;
+        two.Round();
+        CHECK(!(Flags(mover, host) & kRoomOpen));
+    }
+
+    // The way to a friend on the other server, step by step.
+    {
+        using V = Visit;
+        V::Facts f;
+        f.online = true;
+        const auto at_look = [&](V& v, int64_t& now) {
+            CHECK(v.Start("Bo", now, f).act == V::Do::kAsk);
+            V::Facts fine = f;
+            fine.reach = V::Reach::kFine;
+            const V::Out move = v.Tick(now += 500, fine);
+            CHECK(move.act == V::Do::kMove && move.say == "Moving to Bo's server...");
+            v.Moved(true);
+            V::Facts moving = f;
+            moving.pending = true;
+            CHECK(v.Tick(now += 500, moving).act == V::Do::kNothing);
+            V::Facts there = f;
+            there.on_target = true;
+            CHECK(v.Tick(now += 500, there).act == V::Do::kLook);
+        };
+        V::Facts shown = f;
+        shown.on_target = shown.heard = true;
+        shown.flags = kMutual | kOnline | kRoomOpen;
+        {
+            V v;
+            int64_t now = 1000;
+            at_look(v, now);
+            // Still shown as elsewhere: the server has not yet heard the player here.
+            V::Facts early = shown;
+            early.flags |= kElsewhere;
+            CHECK(v.Tick(now += 1000, early).act == V::Do::kNothing);
+            CHECK(v.Tick(now += V::kLookEveryMs, early).act == V::Do::kLook);
+            CHECK(v.Tick(now += 500, shown).act == V::Do::kJoin);
+            const V::Out done = v.Joined(true, now += 500);
+            CHECK(done.act == V::Do::kNothing && done.say.empty() && !v.Busy());
+        }
+        // Each way it fails has one sentence, and after a move the player goes back.
+        const auto back = [&](V& v, int64_t& now, const V::Out& out, const std::string& say) {
+            CHECK(out.act == V::Do::kReturn && out.say == say);
+            v.Moved(false);
+            CHECK(v.Tick(now += 500, f).act == V::Do::kReturn);
+            v.Moved(true);
+            CHECK(v.Tick(now += 500, f).act == V::Do::kNothing && !v.Busy());
+        };
+        {
+            V v;
+            int64_t now = 1000;
+            at_look(v, now);
+            V::Facts gone = shown;
+            gone.flags = 0;
+            back(v, now, v.Tick(now += V::kLookMs, gone), "Bo is no longer there.");
+        }
+        {
+            V v;
+            int64_t now = 1000;
+            at_look(v, now);
+            V::Facts full = shown;
+            full.flags = kMutual | kOnline;
+            back(v, now, v.Tick(now += V::kLookMs, full), "Bo's room can't be joined now.");
+        }
+        {
+            V v;
+            int64_t now = 1000;
+            at_look(v, now);
+            V::Facts mute = f;
+            mute.on_target = true;
+            back(v, now, v.Tick(now += V::kLookMs, mute), "Could not sign in on Bo's server.");
+        }
+        {
+            V v;
+            int64_t now = 1000;
+            at_look(v, now);
+            CHECK(v.Tick(now += 500, shown).act == V::Do::kJoin);
+            back(v, now, v.Joined(false, now += 500), "Bo's room can't be joined now.");
+        }
+        {
+            V v;
+            int64_t now = 1000;
+            at_look(v, now);
+            CHECK(v.Tick(now += 500, shown).act == V::Do::kJoin);
+            back(v, now, v.Tick(now += V::kJoinMs, shown), "Bo's room can't be joined now.");
+        }
+        // Refused before anything moves.
+        const std::pair<V::Reach, const char*> refusals[] = {
+            {V::Reach::kDown, "Bo's server is not answering."},
+            {V::Reach::kFull, "Bo's server is full."},
+            {V::Reach::kOtherVersion, "Bo's server needs another version of LARecomp. Check for an update."}};
+        for (const auto& [reach, say] : refusals) {
+            V v;
+            v.Start("Bo", 1000, f);
+            V::Facts bad = f;
+            bad.reach = reach;
+            const V::Out out = v.Tick(1500, bad);
+            CHECK(out.act == V::Do::kNothing && out.say == say && !v.Busy());
+        }
+        {
+            V v;
+            v.Start("Bo", 1000, f);
+            CHECK(v.Tick(2000, f).say.empty() && v.Busy());
+            CHECK(v.Tick(1000 + V::kAskMs, f).say == "Bo's server is not answering.");
+        }
+        {
+            V v;
+            V::Facts busy = f;
+            busy.session_up = true;
+            const V::Out out = v.Start("Bo", 1000, busy);
+            CHECK(out.act == V::Do::kNothing && out.say == "Leave your room first, then join Bo again." && !v.Busy());
+        }
+        {
+            // A server that did not answer the move has been left for the one before already.
+            V v;
+            int64_t now = 1000;
+            v.Start("Bo", now, f);
+            V::Facts fine = f;
+            fine.reach = V::Reach::kFine;
+            v.Tick(now += 500, fine);
+            v.Moved(true);
+            const V::Out out = v.Tick(now += 3000, f);
+            CHECK(out.act == V::Do::kNothing && out.say == "Could not reach Bo's server." && !v.Busy());
+        }
+        {
+            // A change that is never taken gives up; switching online off ends it without a word.
+            V v;
+            int64_t now = 1000;
+            v.Start("Bo", now, f);
+            V::Facts fine = f;
+            fine.reach = V::Reach::kFine;
+            v.Tick(now += 500, fine);
+            v.Moved(false);
+            CHECK(v.Tick(now += 500, f).act == V::Do::kMove);
+            CHECK(v.Tick(now += V::kMoveMs, f).say == "Could not reach Bo's server.");
+            V w2;
+            w2.Start("Bo", now, f);
+            const V::Out off = w2.Tick(now + 100, V::Facts{});
+            CHECK(off.act == V::Do::kNothing && off.say.empty() && !w2.Busy());
+        }
     }
 
     std::printf("%d checks, %d failed\n", g_checks, g_failed);

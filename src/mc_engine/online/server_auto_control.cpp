@@ -196,6 +196,20 @@ std::optional<std::string> Control::QuickMatch() {
     return AddressOf(*to);
 }
 
+std::optional<std::string> Control::OtherOfficial() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::optional<Side> current = SideOf(host_.Server());
+    if (!current) return std::nullopt;
+    const Side other = *current == Side::kUs ? Side::kEurope : Side::kUs;
+    if (HostOf(other).empty()) return std::nullopt;
+    return AddressOf(other);
+}
+
+void Control::Visiting() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    held_ = true;
+}
+
 void Control::Choose() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (held_) host_.Release();
