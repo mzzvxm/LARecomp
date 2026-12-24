@@ -72,7 +72,7 @@ void TestWord() {
 void TestTable_() {
   const char* why = nullptr;
   Check(chain::TableIsValid(chain::kFeatures, &why), std::string("the built-in table is valid ") + (why ? why : ""));
-  Check(chain::kFeatureCount == 19, "nineteen built-in features");
+  Check(chain::kFeatureCount == 20, "twenty built-in features");
   {
     const uint32_t hdr = chain::FeatureBit(sp::kFeatureHdrScene);
     const uint32_t curve = chain::FeatureBit(sp::kFeatureToneCurve);
@@ -128,7 +128,7 @@ void TestTable_() {
                 {sp::kFeatureGlowSoft, 0, false},   {sp::kFeatureCarSelfRefl, 112, false}, {sp::kFeatureLuminanceScale, 0, false},
                 {sp::kFeatureCarChrome, 112, false}, {sp::kFeatureUiSharp, 16, true},   {sp::kFeatureHeadlight, 1072, true}, {sp::kFeatureGBuffer, 48, true},
                 {sp::kFeatureCarChromeCity, 0, false}, {sp::kFeatureRoadMirrorBlur, 0, true}, {sp::kFeatureGlowNeutral, 0, true},
-                {sp::kFeatureToneCurve, 16, false}, {sp::kFeatureToneCapture, 16, false}, {sp::kFeatureCarPaint, 176, false}};
+                {sp::kFeatureToneCurve, 16, false}, {sp::kFeatureToneCapture, 16, false}, {sp::kFeatureCarPaint, 176, false}, {sp::kFeaturePom, 176, false}};
   for (const auto& e : expect) {
     const chain::FeatureInfo* row = chain::Find(e.feature);
     Check(row && row->constants_bytes == e.bytes && row->spec_twin == e.twin && row->stage == chain::Stage::kPixel, "row of feature " + std::to_string(e.feature));
@@ -141,15 +141,17 @@ void TestTable_() {
     if (row.feature == sp::kFeatureToneCurve) partner = chain::FeatureBit(sp::kFeatureHdrScene) | chain::FeatureBit(sp::kFeatureToneCapture);
     if (row.feature == sp::kFeatureToneCapture) partner = chain::FeatureBit(sp::kFeatureHdrScene) | chain::FeatureBit(sp::kFeatureToneCurve);
     if (row.feature == sp::kFeatureCarSelfRefl) partner = chain::FeatureBit(sp::kFeatureGBuffer) | chain::FeatureBit(sp::kFeatureCarPaint);
-    if (row.feature == sp::kFeatureHeadlight) partner = chain::FeatureBit(sp::kFeatureGBuffer) | chain::FeatureBit(sp::kFeatureRoadMirrorBlur);
-    if (row.feature == sp::kFeatureRoadMirrorBlur) partner = chain::FeatureBit(sp::kFeatureGBuffer) | chain::FeatureBit(sp::kFeatureHeadlight);
+    if (row.feature == sp::kFeatureHeadlight) partner = chain::FeatureBit(sp::kFeatureGBuffer) | chain::FeatureBit(sp::kFeatureRoadMirrorBlur) | chain::FeatureBit(sp::kFeaturePom);
+    if (row.feature == sp::kFeatureRoadMirrorBlur) partner = chain::FeatureBit(sp::kFeatureGBuffer) | chain::FeatureBit(sp::kFeatureHeadlight) | chain::FeatureBit(sp::kFeaturePom);
     if (row.feature == sp::kFeatureCarChrome) partner = chain::FeatureBit(sp::kFeatureGBuffer) | chain::FeatureBit(sp::kFeatureCarChromeCity);
     if (row.feature == sp::kFeatureCarChromeCity) partner = chain::FeatureBit(sp::kFeatureCarChrome) | chain::FeatureBit(sp::kFeatureGBuffer);
     if (row.feature == sp::kFeatureGBuffer) {
       partner = chain::FeatureBit(sp::kFeatureHeadlight) | chain::FeatureBit(sp::kFeatureCarSelfRefl) | chain::FeatureBit(sp::kFeatureCarChrome) |
-                chain::FeatureBit(sp::kFeatureCarChromeCity) | chain::FeatureBit(sp::kFeatureRoadMirrorBlur) | chain::FeatureBit(sp::kFeatureCarPaint);
+                chain::FeatureBit(sp::kFeatureCarChromeCity) | chain::FeatureBit(sp::kFeatureRoadMirrorBlur) | chain::FeatureBit(sp::kFeatureCarPaint) |
+                chain::FeatureBit(sp::kFeaturePom);
     }
     if (row.feature == sp::kFeatureCarPaint) partner = chain::FeatureBit(sp::kFeatureCarSelfRefl) | chain::FeatureBit(sp::kFeatureGBuffer);
+    if (row.feature == sp::kFeaturePom) partner = chain::FeatureBit(sp::kFeatureHeadlight) | chain::FeatureBit(sp::kFeatureGBuffer) | chain::FeatureBit(sp::kFeatureRoadMirrorBlur);
     Check(row.composes_with == partner && row.needs_vs == 0, std::string(row.name) + (partner ? " composes with its partner(s) only" : " composes with nothing yet"));
   }
   Check(chain::CanCompose(chain::FeatureBit(sp::kFeatureCarSelfRefl) | chain::FeatureBit(sp::kFeatureGBuffer)) && chain::CanCompose(chain::FeatureBit(sp::kFeatureCarChrome) | chain::FeatureBit(sp::kFeatureGBuffer)) &&
@@ -235,7 +237,7 @@ void TestLayout() {
   }
   Check(all_disjoint, "no two blocks overlap in any tested subset of the table's feature bits");
   Check(all_dense, "the layouts are dense: shared constants plus the blocks of the active features, never more than MaxConstantsBytes");
-  Check(chain::MaxConstantsBytes() == 608 + 16 + 16 + 112 + 112 + 16 + 1072 + 48 + 16 + 16 + 176, "the most a draw uploads is every block of the table");
+  Check(chain::MaxConstantsBytes() == 608 + 16 + 16 + 112 + 112 + 16 + 1072 + 48 + 16 + 16 + 176 + 176, "the most a draw uploads is every block of the table");
 
   // A table of 31 features with blocks of different sizes, random subsets (a fixed generator).
   std::vector<chain::FeatureInfo> wide;
