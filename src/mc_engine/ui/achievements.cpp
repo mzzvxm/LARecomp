@@ -55,7 +55,9 @@ class AchievementsDialog final : public PanelDialog {
  private:
   void DrawList() {
     rex::xam::IAchievementManager* manager = g_manager.load(std::memory_order_acquire);
-    const auto list = manager ? manager->ListAchievements() : std::vector<rex::Achievement>{};
+    auto list = manager ? manager->ListAchievements() : std::vector<rex::Achievement>{};
+    // The list says which achievements exist. Which of them the player has earned is asked for one by one.
+    for (auto& a : list) a.unlocked = manager->IsUnlocked(a.id);
     int unlocked = 0;
     unsigned earned = 0;
     unsigned total = 0;
