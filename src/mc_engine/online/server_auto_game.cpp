@@ -41,6 +41,7 @@ class GameHost final : public Host {
     bool OnlineLive() override {
         return larecomp::cvar::GetFlagByName("mcla_online_enable") == "true" || SystemLinkOnlinePending() > 0;
     }
+    bool Connected() override { return SystemLinkOnlineConnected() && SystemLinkOnlinePending() == 0; }
     bool SessionUp() override { return SystemLinkSessionUp(); }
     void Hold(const std::string& address) override {
         SetCvarForScene(kServer, server_alias::DialAddress(address));
@@ -120,6 +121,10 @@ std::optional<std::string> QuickMatch() {
 }
 
 void MenuShown() {
+    if (Control* c = Get()) c->MenuShown();
+}
+
+void BrowserShown() {
     if (Control* c = Get()) c->Refresh(Control::kStaleMs);
 }
 
