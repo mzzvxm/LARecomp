@@ -257,8 +257,8 @@ bool TestFractionalCadence() {
   return true;
 }
 
-// A limit within half a percent of a whole number of blanks counts blanks: every
-// step is the same. A limit further off keeps its own mean.
+// A limit within a fifth of a percent of a whole number of blanks counts blanks: every
+// step is the same. A limit further off keeps its own mean, also one FPS below a fast screen.
 bool TestLimitFollowsScreen() {
   constexpr int64_t frequency = 60'000'000;
   constexpr int64_t ntsc = 1'001'000;  // 59.94 Hz
@@ -272,12 +272,18 @@ bool TestLimitFollowsScreen() {
       for (int i = 0; i < 4000; ++i)
         if (rules::AdvanceRefresh(plan, 1, frequency / c.cap, 1, c.refresh, phase) != c.blanks * c.refresh) return false;
     }
-  rules::Plan below;  // 58 on 60 is not the screen's rate
-  below.latency = 1;
-  rules::AdvanceRefresh(below, 1, frequency / 58, 1, frequency / 60, 1);
-  const int64_t first = below.target;
-  for (int i = 0; i < 5800; ++i) rules::AdvanceRefresh(below, 1, frequency / 58, 1, frequency / 60, 1);
-  return std::abs(below.target - first - 100 * frequency) <= frequency / 60;
+  struct Own { int cap; int hz; };
+  for (const Own c : {Own{58, 60}, Own{239, 240}, Own{359, 360}, Own{30, 144}, Own{30, 165}}) {
+    const int64_t period = frequency / c.cap, refresh = frequency / c.hz;
+    if (rules::FollowRefresh(period, refresh) != period) return false;
+    rules::Plan own;
+    own.latency = 1;
+    rules::AdvanceRefresh(own, 1, period, 1, refresh, 1);
+    const int64_t first = own.target;
+    for (int i = 0; i < 100 * c.cap; ++i) rules::AdvanceRefresh(own, 1, period, 1, refresh, 1);
+    if (std::abs(own.target - first - 100 * c.cap * period) > refresh) return false;
+  }
+  return true;
 }
 
 bool TestRefreshMeasuredPhase() {

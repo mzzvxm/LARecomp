@@ -118,15 +118,16 @@ inline int64_t Advance(Plan& plan, int64_t now, int64_t period, double ticks_per
     return step;
 }
 
-// A limit that is a whole number of blanks to within half a percent follows the
+// A limit that is a whole number of blanks to within a fifth of a percent follows the
 // screen: 30 FPS on 59.94 Hz is two blanks. Kept as its own clock, it would fall a
-// blank out of step every few seconds and show one frame for a different time.
+// blank out of step every few seconds and show one frame for a different time. A limit
+// one FPS below a fast screen (359 on 360) stays what it is: variable refresh needs it.
 inline int64_t FollowRefresh(int64_t period, int64_t refresh) {
     if (refresh <= 0) return period;
     const int64_t blanks = std::max<int64_t>(1, (period + refresh / 2) / refresh);
     const int64_t whole = blanks * refresh;
     const int64_t off = whole > period ? whole - period : period - whole;
-    return off <= whole / 200 ? whole : period;
+    return off <= whole / 500 ? whole : period;
 }
 
 // Quantize the cumulative ideal time, retaining the fractional refresh remainder.
