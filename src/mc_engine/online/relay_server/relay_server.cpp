@@ -3985,6 +3985,9 @@ int main(int argc, char** argv) {
   std::map<larecomp::friends::Id, LinkMember> link_members;
   std::map<std::pair<larecomp::friends::Id, uint32_t>, std::pair<larecomp::friends::Member, int64_t>> link_guests;
   Bucket link_budget;
+  // The hub: when each player of its own last sent a friends message. Of one who is on both relays, the one
+  // heard last counts.
+  std::map<larecomp::friends::Id, int64_t> here_heard;
   // The spoke: where each player passed on is reached, and when it last wrote.
   std::map<larecomp::friends::Id, std::pair<sockaddr_in, int64_t>> link_players;
   auto link_close = [&] {
@@ -4020,6 +4023,7 @@ int main(int argc, char** argv) {
     link_members.clear();
     link_guests.clear();
     link_players.clear();
+    here_heard.clear();
     link_peer_boot = 0;
     link_quiet_since = NowMs();
     link_complained = 0;
@@ -4073,13 +4077,27 @@ int main(int argc, char** argv) {
       if (proof_of(p, now) || nick_of(p).empty()) continue;
       online.push_back(guest_of(p));
     }
-    // The linked relay's players. One who is also here counts as here.
-    std::set<larecomp::friends::Id> here;
-    if (!link_members.empty())
+    // The linked relay's players. One who is also here counts where it was heard last.
+    if (!link_members.empty()) {
+      std::set<larecomp::friends::Id> here, moved;
       for (const auto& m : online)
         if (!m.guest) here.insert(m.id);
-    for (const auto& [id, told] : link_members)
-      if (now - told.heard <= larecomp::friends::kStateStaleMs && !here.count(id)) online.push_back(told.member);
+      std::vector<const larecomp::friends::Member*> there;
+      for (const auto& [id, told] : link_members) {
+        if (now - told.heard > larecomp::friends::kStateStaleMs) continue;
+        if (here.count(id)) {
+          const auto last = here_heard.find(id);
+          if (last != here_heard.end() && last->second >= told.heard) continue;
+          moved.insert(id);
+        }
+        there.push_back(&told.member);
+      }
+      if (!moved.empty())
+        online.erase(std::remove_if(online.begin(), online.end(),
+                                    [&](const auto& m) { return !m.guest && moved.count(m.id); }),
+                     online.end());
+      for (const auto* m : there) online.push_back(*m);
+    }
     for (const auto& [key, guest] : link_guests)
       if (now - guest.second <= larecomp::friends::kStateStaleMs) online.push_back(guest.first);
     return online;
@@ -4168,6 +4186,7 @@ int main(int argc, char** argv) {
       link_players[id] = {src, now};
       return;
     }
+    if (link_end) here_heard[id] = now;
     friends_serve(id, type, body, len, now, reply);
   };
 
@@ -4297,6 +4316,8 @@ int main(int argc, char** argv) {
       it = now - it->second.heard > stale ? link_members.erase(it) : std::next(it);
     for (auto it = link_guests.begin(); it != link_guests.end();)
       it = now - it->second.second > stale ? link_guests.erase(it) : std::next(it);
+    for (auto it = here_heard.begin(); it != here_heard.end();)
+      it = now - it->second > stale ? here_heard.erase(it) : std::next(it);
     for (auto it = link_players.begin(); it != link_players.end();)
       it = now - it->second.second > stale ? link_players.erase(it) : std::next(it);
     if (hub) return;
