@@ -63,6 +63,9 @@ class TemporalMotion {
     uint32_t render_size[2] = {};  // the main view, host pixels
     uint32_t guest_size[2] = {};   // c62
     float jitter[2] = {};          // this frame's, render pixels, +y down (zero when not armed)
+    // For Kept::fg_depth: the stencil IDs of the player's own car in this frame (bit ID; car_frame.h
+    // PlayerDepthStencilMask). 0: FSR frame generation is not chosen or the car is not known.
+    uint32_t own_car_ids = 0;
     const temporal::Camera* camera = nullptr;    // this frame's (valid)
     const temporal::Camera* previous = nullptr;  // the frame before's; null: the history starts again
     // The vehicles' matrices of this frame (vehicle_motion.h), made when `previous` is there: the
@@ -77,6 +80,9 @@ class TemporalMotion {
     uint64_t frame = 0;
     // R32_FLOAT, render size, 1 near / 0 far, SHADER_READ. Null when not valid.
     const HostImage* depth = nullptr;
+    // R32_FLOAT as depth, the player's car nearer while it stays on the screen (temporal_mv_rules.hlsli):
+    // what FSR frame generation reads. Null when not asked for or not made.
+    const HostImage* fg_depth = nullptr;
     // RG16_FLOAT, render size, previous minus current, render pixels, +y down, jitter removed,
     // SHADER_READ.
     const HostImage* motion = nullptr;
@@ -157,6 +163,16 @@ class TemporalMotion {
   // share of the frame's short side (hlsl/temporal_mv_rules.hlsli): a teleported car holds garbage.
   static constexpr float kGuardShare = 0.25f;
 
+  struct FgDepthPush {  // hlsl/temporal_fg_depth_ps.hlsl
+    uint32_t depth;
+    uint32_t motion;
+    uint32_t stencil;
+    uint32_t own_ids;
+    float guard;
+    float near_plane;
+  };
+  static_assert(sizeof(FgDepthPush) == 24);
+
   struct TablePush {  // hlsl/temporal_vehicle_table_ps.hlsl: one row of the vehicle table
     float col_x[4];
     float col_y[4];
@@ -172,6 +188,8 @@ class TemporalMotion {
   bool Prepare();
   bool PrepareSeparate();
   bool PrepareFused();
+  // Kept::fg_depth, after the depth and the vectors. False when it could not be made.
+  bool RecordFrameGenerationDepth(plume::RenderCommandList* list, const Frame& frame, uint32_t stencil);
   // The vehicle table: one draw of 4 x 1 pixels a usable vehicle into its row of table_. False when
   // there is none (the vector pass then gives every pixel the camera's motion).
   bool RecordVehicleTable(plume::RenderCommandList* list, const Frame& frame);
@@ -189,6 +207,11 @@ class TemporalMotion {
   std::unique_ptr<plume::RenderShader> fused_shader_;
   std::unique_ptr<plume::RenderShader> depth_shader_;
   std::unique_ptr<plume::RenderShader> table_shader_;
+  std::unique_ptr<plume::RenderShader> fg_depth_shader_;
+  std::unique_ptr<plume::RenderPipeline> fg_depth_pipeline_;
+  HostImage fg_depth_;
+  bool fg_depth_recorded_ = false;
+  bool fg_depth_failed_ = false;  // the pipeline could not be made: not tried again
   std::unique_ptr<plume::RenderPipeline> motion_pipeline_;
   std::unique_ptr<plume::RenderPipeline> fused_pipeline_;
   std::unique_ptr<plume::RenderPipeline> depth_pipeline_;

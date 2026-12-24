@@ -214,6 +214,7 @@ class ResolveCache;
 class TextureCache;
 
 class MirrorView;
+class CarFrame;
 
 class TemporalSystem {
  public:
@@ -505,6 +506,8 @@ class TemporalSystem {
   void SetRrGuidePass(RrGuides* pass) { rr_pass_ = pass; }
   // The rear view (mirror_view.h): its HUD stamp is drawn again over the upscaler's output. Null: none.
   void SetMirrorView(MirrorView* mirror_view) { mirror_view_ = mirror_view; }
+  // Which stencil IDs are the player's car, for FSR frame generation's depth (temporal_mv.h).
+  void SetCarFrame(CarFrame* cars) { car_frame_ = cars; }
   // The composite marker: the UI starts.
   void OnComposite();
   // The guest's present: the frame ends, the state machine moves on, the log.
@@ -894,6 +897,7 @@ class TemporalSystem {
   const HostImage* rr_bounce_hit_ = nullptr;          // This frame's bounce light hit distance image (NoteRrBounceHit)
   RrGuides* rr_pass_ = nullptr;  // the guide pass (SetRrGuidePass)
   MirrorView* mirror_view_ = nullptr;
+  CarFrame* car_frame_ = nullptr;  // SetCarFrame
   TemporalGuides rr_guides_;
   bool rr_guides_ready_ = false;
   bool rr_plan_logged_ = false;

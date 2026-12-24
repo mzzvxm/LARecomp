@@ -556,6 +556,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
                          edram_);
     temporal_.SetRrGuidePass(&rr_guides_);  // the upscale runs the guide pass where Ray Reconstruction (or a guide view) wants it
     temporal_.SetMirrorView(&mirror_view_);
+    temporal_.SetCarFrame(&car_frame_);
     // Frame generation: probed on a worker thread; the setting is taken at a frame boundary.
     fg_.Initialize(device_, frames_, passes_, pass_timing_, layers_, temporal_, swap_chain_);
     using VramSetting = vram_warning::Setting;

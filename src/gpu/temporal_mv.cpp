@@ -100,6 +100,11 @@ void TemporalMotion::Shutdown() {
   }
   motion_ = HostImage{};
   table_ = HostImage{};
+  fg_depth_ = HostImage{};
+  fg_depth_recorded_ = false;
+  fg_depth_pipeline_.reset();
+  fg_depth_shader_.reset();
+  fg_depth_failed_ = false;
   masks_.Shutdown();
   mask_recorded_ = false;
   table_pipeline_.reset();
@@ -130,6 +135,8 @@ void TemporalMotion::Release() {
   }
   passes_->ReleaseImage(motion_);
   passes_->ReleaseImage(table_);
+  passes_->ReleaseImage(fg_depth_);
+  fg_depth_recorded_ = false;
   masks_.Release();
   mask_recorded_ = false;
   recorded_ = false;
@@ -147,6 +154,7 @@ uint64_t TemporalMotion::HeldBytes() const {
   }
   add(motion_);
   add(table_);
+  add(fg_depth_);
   return bytes;
 }
 
@@ -313,6 +321,11 @@ bool TemporalMotion::Record(plume::RenderCommandList* list, const Frame& f, bool
   }
 
   RecordMotion(list, f, has_previous, stencil, table_slot, fused, separate);
+  fg_depth_recorded_ = f.own_car_ids != 0 && has_previous && channel <= 3 &&
+                       RecordFrameGenerationDepth(list, f, stencil);
+  if (f.own_car_ids == 0) {
+    passes_->ReleaseImage(fg_depth_);
+  }
 
   // The masks of the draws the Scene drew again (they need no previous frame).
   mask_recorded_ = upscaling && masks_.Resolve(list, rw, rh, lean, verify);
@@ -320,6 +333,34 @@ bool TemporalMotion::Record(plume::RenderCommandList* list, const Frame& f, bool
   recorded_ = true;
   recorded_frame_ = f.frame;
   motion_zero_ = !has_previous;
+  return true;
+}
+
+bool TemporalMotion::RecordFrameGenerationDepth(plume::RenderCommandList* list, const Frame& f, uint32_t stencil) {
+  if (!fg_depth_pipeline_ && !fg_depth_failed_) {
+    const HostShaderBlob blob = TemporalFrameGenerationDepthPixelShader();
+    fg_depth_shader_ = passes_->CreateShader(blob.data, blob.size, blob.name);
+    if (fg_depth_shader_) {
+      fg_depth_pipeline_ = passes_->CreatePipeline(*motion_layout_, *fg_depth_shader_, kDepthFormat,
+                                                   "temporal frame generation depth");
+    }
+    fg_depth_failed_ = !fg_depth_pipeline_;
+  }
+  if (!fg_depth_pipeline_ ||
+      !passes_->EnsureImage(fg_depth_, f.render_size[0], f.render_size[1], kDepthFormat,
+                            "temporal frame generation depth")) {
+    return false;
+  }
+  FgDepthPush push{};
+  push.depth = depth_[cur_].slot;
+  push.motion = motion_.slot;
+  push.stencil = stencil;
+  push.own_ids = f.own_car_ids;
+  push.guard = kGuardShare * float(std::min(f.render_size[0], f.render_size[1]));
+  push.near_plane = float(f.camera->near_plane);
+  pass_timing_->Mark(list, "temporal frame generation depth");
+  passes_->DrawInto(list, fg_depth_, fg_depth_pipeline_.get(), &push, sizeof(push), false,
+                    motion_layout_.get());
   return true;
 }
 
@@ -407,6 +448,7 @@ TemporalMotion::Kept TemporalMotion::kept() const {
   k.valid = true;
   k.frame = recorded_frame_;
   k.depth = &depth_[cur_];
+  k.fg_depth = fg_depth_recorded_ ? &fg_depth_ : nullptr;
   k.motion = &motion_;
   k.motion_is_zero = motion_zero_;
   k.mask = mask_recorded_ ? masks_.mask(UpscalerMasks::Layer::kReactive) : nullptr;

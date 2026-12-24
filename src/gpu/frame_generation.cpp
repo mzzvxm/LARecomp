@@ -930,8 +930,9 @@ FrameGeneration::Generated FrameGeneration::Generate(plume::RenderCommandList* l
   in.generation_size[0] = gen_w;
   in.generation_size[1] = gen_h;
   in.color = {color_.texture.get(), gen_w, gen_h, kGenerationFormat, color_.flags};
-  in.depth = {kept.depth->texture.get(), kept.depth->width, kept.depth->height, kept.depth->format,
-              kept.depth->flags};
+  // The vehicles beside uncovered ground are nearer in this one (temporal_mv.h).
+  const HostImage* depth = kept.fg_depth && kept.fg_depth->texture ? kept.fg_depth : kept.depth;
+  in.depth = {depth->texture.get(), depth->width, depth->height, depth->format, depth->flags};
   in.motion = {kept.motion->texture.get(), kept.motion->width, kept.motion->height,
                kept.motion->format, kept.motion->flags};
   in.output = {generated_.texture.get(), gen_w, gen_h, kGenerationFormat, kOutputFlags};
@@ -949,7 +950,7 @@ FrameGeneration::Generated FrameGeneration::Generate(plume::RenderCommandList* l
   }
   plume::RenderTextureBarrier to_read[3] = {
       plume::RenderTextureBarrier(color_.texture.get(), plume::RenderTextureLayout::SHADER_READ),
-      plume::RenderTextureBarrier(kept.depth->texture.get(), plume::RenderTextureLayout::SHADER_READ),
+      plume::RenderTextureBarrier(depth->texture.get(), plume::RenderTextureLayout::SHADER_READ),
       plume::RenderTextureBarrier(kept.motion->texture.get(),
                                   plume::RenderTextureLayout::SHADER_READ)};
   list->barriers(Stage::COMPUTE, to_read, 3);
@@ -961,7 +962,7 @@ FrameGeneration::Generated FrameGeneration::Generate(plume::RenderCommandList* l
                  plume::RenderTextureBarrier(color_.texture.get(),
                                              plume::RenderTextureLayout::SHADER_READ));
   plume::RenderTextureBarrier back[2] = {
-      plume::RenderTextureBarrier(kept.depth->texture.get(), plume::RenderTextureLayout::SHADER_READ),
+      plume::RenderTextureBarrier(depth->texture.get(), plume::RenderTextureLayout::SHADER_READ),
       plume::RenderTextureBarrier(kept.motion->texture.get(),
                                   plume::RenderTextureLayout::SHADER_READ)};
   list->barriers(Stage::GRAPHICS, back, 2);
