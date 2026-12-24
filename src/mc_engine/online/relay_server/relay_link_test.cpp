@@ -171,6 +171,16 @@ std::string Status(uint16_t port) {
   return response;
 }
 
+// Whether a packet waits, without waiting for one: a wait of a millisecond lasts a whole timer tick on Windows,
+// which for sixty players is a second.
+bool Waiting(socket_t sock) {
+  fd_set fds;
+  FD_ZERO(&fds);
+  FD_SET(sock, &fds);
+  timeval none{};
+  return select(static_cast<int>(sock + 1), &fds, nullptr, nullptr, &none) > 0;
+}
+
 // A made-up game: registers, answers pings, proves its name and speaks friends.
 struct Player {
   std::string nick;
@@ -347,7 +357,7 @@ struct Player {
 
   void Receive() {
     for (;;) {
-      if (sock == INVALID_SOCKET || !http::Ready(sock, false, http::Clock::now() + std::chrono::milliseconds(1))) return;
+      if (sock == INVALID_SOCKET || !Waiting(sock)) return;
       uint8_t buf[2048];
       const int n = static_cast<int>(recv(sock, reinterpret_cast<char*>(buf), sizeof(buf), 0));
       if (n < static_cast<int>(sizeof(MsgHeader))) return;
