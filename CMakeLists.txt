@@ -1507,6 +1507,11 @@ endif()
 add_executable(larecomp_prompt_glyphs_test EXCLUDE_FROM_ALL
     src/mc_engine/input/prompt_glyphs_test.cpp)
 target_include_directories(larecomp_prompt_glyphs_test PRIVATE src src/mc_engine)
+# The keys that answer a script's controller question (src/mc_engine/input/script_keys.h):
+#   cmake --build <build dir> --target larecomp_script_keys_test, then run <build dir>/larecomp_script_keys_test (exit 0 = passed).
+add_executable(larecomp_script_keys_test EXCLUDE_FROM_ALL
+    src/mc_engine/input/script_keys_test.cpp)
+target_include_directories(larecomp_script_keys_test PRIVATE src src/mc_engine)
 # The free camera's flight, the pad, the recorder's chords and the raw track file (src/mc_engine/cinematic/freecam.h):
 #   cmake --build <build dir> --target larecomp_freecam_test, then run <build dir>/larecomp_freecam_test (exit 0 = passed).
 add_executable(larecomp_freecam_test EXCLUDE_FROM_ALL
