@@ -976,6 +976,10 @@ void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
   if (clouds_) {
     clouds_->BeginFrame();
   }
+  clouds_after_sky_pending_ = false;
+  clouds_sky_color_ = nullptr;
+  clouds_sky_depth_ = nullptr;
+  clouds_sky_samples_ = 0;
   car_paint_.BeginFrame();
   pom_.BeginFrame();
   if (glass_rain_) {
@@ -4023,6 +4027,24 @@ Scene::Skip Scene::Record(PreparedDraw& d, const DrawRecord& r, plume::RenderCom
     *no_effect = true;
     return Skip::kCount;
   }
+  if (clouds_after_sky_pending_ && clouds_ && upload_ && list && !clouds_->IsSkyFamilyDraw(r.ps_identity)) {
+    // The entire xSkyhat batch has finished; composite PBR Sky + Volumetric Clouds now before the
+    // first post-sky draw (street-lamp cones, coronas, glows, particles, glass) runs.
+    clouds_after_sky_pending_ = false;
+    EdramTargets::Target* sky_col = clouds_sky_color_;
+    EdramTargets::Target* sky_dep = clouds_sky_depth_;
+    const uint32_t sky_samples = clouds_sky_samples_;
+    clouds_sky_color_ = nullptr;
+    clouds_sky_depth_ = nullptr;
+    if (bound_.framebuffer) {
+      list->setFramebuffer(nullptr);
+      bound_.framebuffer = nullptr;
+    }
+    if (clouds_->OnAfterMainSky(list, sky_col, sky_dep, sky_samples, slot_, *upload_)) {
+      ResetListState();
+      marked_framebuffer_ = nullptr;
+    }
+  }
   EdramTargets::Target* colors[kColorTargetCount] = {};
   EdramTargets::Target* depth = nullptr;
   const uint32_t pitch = s.surface_pitch;
@@ -4423,17 +4445,12 @@ Scene::Skip Scene::Record(PreparedDraw& d, const DrawRecord& r, plume::RenderCom
       d.key.color_count >= 1 && colors[0] && depth &&
       !(mirror_view_ && mirror_view_->redirecting()) &&
       temporal::MainColorSamples(ColorEdramKey(d.state, 0)) != 0) {
-    // Composite PBR Sky + Volumetric Clouds right after MCLA's main-view xSkyhat draw so
-    // clouds sit strictly in the sky behind all street-lamp cones, coronas, volumetric lights,
-    // particles, and transparents while still occluding SunShafts at the mid-scene depth copy.
-    if (bound_.framebuffer) {
-      list->setFramebuffer(nullptr);
-      bound_.framebuffer = nullptr;
-    }
-    if (clouds_->OnAfterMainSky(list, colors[0], depth, MsaaSampleCount(s.msaa), slot_, *upload_)) {
-      ResetListState();
-      marked_framebuffer_ = nullptr;
-    }
+    // Arm post-sky composite; it flushes right before the first non-sky draw so multi-draw
+    // xSkyhat batches never overwrite PBR Sky or Volumetric Clouds.
+    clouds_after_sky_pending_ = true;
+    clouds_sky_color_ = colors[0];
+    clouds_sky_depth_ = depth;
+    clouds_sky_samples_ = MsaaSampleCount(s.msaa);
   }
   Lap(Stage::kDraw);
   return Skip::kCount;
@@ -5414,8 +5431,10 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
   bool shafts_ran = false;
   bool vol_ran = false;
   if (clouds_ && clouds_->wants_draws() && upload_) {
-    // Volumetric clouds composite onto the main colour target BEFORE SunShafts::RecordSky()
-    // so dense clouds naturally occlude sun shafts and cloud breaks cast crepuscular rays.
+    clouds_after_sky_pending_ = false;
+    clouds_sky_color_ = nullptr;
+    clouds_sky_depth_ = nullptr;
+    // Fallback if OnAfterMainSky did not run before the mid-scene depth copy.
     if (clouds_->OnResolve(record, summary, list, slot_, *upload_)) {
       ResetListState();
       marked_framebuffer_ = nullptr;
