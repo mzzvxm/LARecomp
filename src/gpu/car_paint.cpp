@@ -482,10 +482,13 @@ void CarPaintState::FillConstants(const ConstantBanks::Banks& banks, uint64_t ps
     light_col[2] = std::max(moon_col_[2], 0.0f) * scale;
   }
 
+  // Gate GTR/GGX specular enhancement behind the in-game "Physically Based Lighting" toggle
+  // (mcla_gpu_pbr) while keeping procedural vehicle & window raindrops active regardless of that setting.
+  const bool pbr_lighting_on = larecomp::settings::mcla_gpu_pbr.Get();
   out->sun[0] = light_dir[0];
   out->sun[1] = light_dir[1];
   out->sun[2] = light_dir[2];
-  out->sun[3] = settings_.ggx_strength;
+  out->sun[3] = pbr_lighting_on ? settings_.ggx_strength : 0.0f;
 
   out->light[0] = light_col[0];
   out->light[1] = light_col[1];
