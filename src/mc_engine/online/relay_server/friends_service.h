@@ -146,9 +146,12 @@ class Service {
                     flags |= kMutual | kOnline;
                     if (other.show_presence) shows = &other;
                     if (other.show_last_seen) flags |= kShowLastSeen;
-                    const bool invited = m.relay == me->relay && Invited(m.id, id, m, now);
+                    // Across two relays only a game that says it can move there hears of a session.
+                    const bool elsewhere = m.relay != me->relay;
+                    if (elsewhere && p.across) flags |= kElsewhere;
+                    const bool invited = (!elsewhere || p.across) && Invited(m.id, id, m, now);
                     if (invited) flags |= kInvited;
-                    if (CanJoin(other, m, *me, invited)) flags |= kRoomOpen;
+                    if (CanJoin(other, m, *me, invited, p.across)) flags |= kRoomOpen;
                 }
             } else if (p.incoming.count(m.id) && other.outgoing.count(id)) {
                 flags |= kIncoming;
@@ -217,7 +220,8 @@ class Service {
         switch (static_cast<Op>(a.op)) {
             case Op::kInvite:
                 reply.ok = 1;
-                if (mutual && me->host_vip && m->relay == me->relay && p.visibility != Visibility::kOffline &&
+                if (mutual && me->host_vip && (m->relay == me->relay || it->second.across) &&
+                    p.visibility != Visibility::kOffline &&
                     it->second.visibility != Visibility::kOffline &&
                     Spend(id, kWindowInvite, kInvitesPerHour, 3600000, now) &&
                     SpendTarget(id, target, kInvitesPerTargetPerMinute, now)) {
@@ -226,7 +230,8 @@ class Service {
                 break;
             case Op::kJoin:
                 if (mutual && Spend(id, kWindowJoin, kJoinsPerHour, 3600000, now) && Visible(it->second, *m) &&
-                    CanJoin(it->second, *m, *me, Invited(target, id, *m, now))) {
+                    // The room is joined on its own relay: whoever is on the other one moves there first.
+                    CanJoin(it->second, *m, *me, Invited(target, id, *m, now), false)) {
                     reply.ok = 1;
                     reply.host_vip = m->host_vip;
                     for (const auto& p : m->props) {
@@ -393,6 +398,7 @@ class Service {
         bool inbox_open = true, code_enabled = true, show_last_seen = false;
         uint32_t code_epoch = 0;
         bool show_presence = true;
+        bool across = false;  // can move to the other relay to join
         uint8_t activity = 0;
         char car[kCarSize] = {};
         std::set<Id> friends, blocked;
@@ -481,8 +487,10 @@ class Service {
     static bool SharesRoom(const Member& m, const Member& me) {
         return m.room && m.relay == me.relay && m.room == me.room;
     }
-    static bool CanJoin(const Player& host, const Member& m, const Member& me, bool invited) {
-        if (!m.host_vip || m.room_full || m.relay != me.relay || m.room == me.room) return false;
+    // `across`: the other relay's sessions count too, for a player who can move there.
+    static bool CanJoin(const Player& host, const Member& m, const Member& me, bool invited, bool across) {
+        const bool elsewhere = m.relay != me.relay;
+        if (!m.host_vip || m.room_full || (elsewhere && !across) || (!elsewhere && m.room == me.room)) return false;
         return host.policy == JoinPolicy::kFriends || (host.policy == JoinPolicy::kInviteOnly && invited);
     }
     // `from` invited `to` to the session it is still in.
@@ -500,6 +508,7 @@ class Service {
         p.show_last_seen = (head.flags & kSyncShowLastSeen) != 0;
         p.code_epoch = head.code_epoch;
         p.show_presence = !(head.flags & kSyncHidePresence);
+        p.across = (head.flags & kSyncAcross) != 0;
         p.activity = head.activity;
         std::memcpy(p.car, head.car, kCarSize);
         Of(id, now).last_sync = head.seq;
