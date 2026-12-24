@@ -9,6 +9,7 @@
 
 #include <cstdlib>
 #include <functional>
+#include <memory>
 
 #include "relay_test_child.h"
 
@@ -647,6 +648,50 @@ void TwoRelays(const fs::path& exe) {
   Check(Play(all, 9000, [&] { return (anna.Flags(ben) & here) == here; }), "and back");
 
   Check(!linked(odd_port, "spoke-up"), "the relay with another key never links");
+
+  // One player with many connections, each sending all it may: the others are served as before.
+  {
+    std::vector<std::unique_ptr<Player>> many;
+    for (int i = 0; i < 60; ++i) many.push_back(std::make_unique<Player>("Max", 7, 0x3000 + i));
+    Player& first = *many.front();
+    Check(Arrive(first, spoke_port, false, master_secret, {&first, &ben, &cara}), "a player with many connections");
+    std::vector<Player*> everyone = all;
+    for (auto& m : many) {
+      if (m.get() != &first) m->Join(spoke_port, false);
+      everyone.push_back(m.get());
+    }
+    Check(Play(everyone, 8000, [&] {
+            return std::all_of(many.begin(), many.end(), [](const auto& m) { return m->vip != 0; });
+          }),
+          "all of them connect");
+    const uint8_t junk[8] = {};
+    int sent = 0, answered = 0;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+    auto next = std::chrono::steady_clock::now();
+    auto ask_at = next + std::chrono::seconds(1);
+    bool waiting = false;
+    while (std::chrono::steady_clock::now() < until) {
+      const auto now = std::chrono::steady_clock::now();
+      if (now >= next) {
+        next += std::chrono::milliseconds(50);
+        for (auto& m : many) m->Message(nf::kSync, junk, sizeof(junk));
+      }
+      if (now >= ask_at) {
+        // Each question is asked once, so that the count is what the hub served.
+        if (waiting && ben.reply_ok != -1) ++answered;
+        ask_at = now + std::chrono::milliseconds(300);
+        ben.Act(nf::Op::kInvite, cara);
+        ben.unanswered = nullptr;
+        waiting = true;
+        ++sent;
+      }
+      Play(everyone, 5, [] { return false; });
+    }
+    --sent;  // the last one had no time to be answered
+    Check(sent >= 15 && answered >= sent - 2, "another player of the spoke is still answered");
+    if (answered < sent - 2) std::printf("answered %d of %d\n", answered, sent);
+    Check((anna.Flags(ben) & here) == here, "and still online at the hub");
+  }
 
   // A player of the spoke who stops playing goes offline.
   Check((cara.Flags(dan) & here) == here, "Dan is online for Cara");

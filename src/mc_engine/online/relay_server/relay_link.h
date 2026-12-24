@@ -51,6 +51,9 @@ constexpr uint64_t kClockStepUs = 5000000;   // our clock went back by more than
 constexpr size_t kMaxLinkPlayers = 1024;     // of the spoke, held by the hub
 constexpr int kPacketsPerSecond = 1000;      // the hub takes from the spoke, keepalives aside
 constexpr int kMessagesPerPlayer = 20;       // friends messages a second, as for a local player
+constexpr int kGuestPacketsPerSecond = 200;  // guest names, apart from the players' packets
+constexpr int kGuestsPerRoom = 16;           // passed on at a time
+constexpr int64_t kGuestsEveryMs = 5000;     // and no more often than this for one room
 
 enum class Kind : uint8_t { kAlive = 1, kMember = 2, kFromPlayer = 3, kToPlayer = 4 };
 enum class Role : uint8_t { kHub = 1, kSpoke = 2 };
