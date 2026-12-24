@@ -1,8 +1,8 @@
 #ifndef LARECOMP_TEMPORAL_MV_RULES_HLSLI
 #define LARECOMP_TEMPORAL_MV_RULES_HLSLI
 
-// The motion vector pass's rule for a vehicle's own vector (temporal_mv_ps.hlsl), shared with the host
-// test (temporal_mv_rules_test.cpp).
+// The temporal passes' rules for vehicle pixels (temporal_mv_ps.hlsl, temporal_fg_depth_ps.hlsl),
+// shared with the host test (temporal_mv_rules_test.cpp).
 #ifdef __cplusplus
 #include <cmath>
 namespace mcla::gpu::temporal_mv {
@@ -21,6 +21,18 @@ TEMPORAL_MV_RULE bool VehicleVectorUsable(float kx, float ky, float cx, float cy
   const bool on_screen = abs(kx) < guard && abs(ky) < guard;
   const bool with_world = abs(kx - cx) < guard && abs(ky - cy) < guard;
   return on_screen || with_world;
+}
+
+// The depth frame generation is given. It rebuilds the previous frame's depth from this frame's, moved
+// by the vectors: ground that came towards the camera is then nearer than it was, nearer than the car
+// that hid it behind and below, so the generation takes the car's picture from the previous frame for
+// the ground uncovered there (a second car under the car). A vehicle that stays on the screen beside
+// such ground therefore says it is nearer than it is. Only between 2 and 10 m: the chase cameras' car,
+// never the cockpit's cabin and not traffic far ahead. `depth` is 1 near, 0 far: near / metres.
+TEMPORAL_MV_RULE float FrameGenerationDepth(float depth, bool vehicle, float mx, float my, float guard, float near_plane) {
+  const bool stays = abs(mx) < guard && abs(my) < guard;
+  const bool in_range = depth > near_plane / 10.0f && depth < near_plane / 2.0f;
+  return vehicle && stays && in_range ? depth * 4.0f : depth;
 }
 
 #ifdef __cplusplus
