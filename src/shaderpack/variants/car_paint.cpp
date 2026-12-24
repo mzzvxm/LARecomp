@@ -194,8 +194,11 @@ float2 CarRainTriplanar(float3 objPos, float3 objN, float3 worldN, float amount,
     float3 l = float3(CarRainVs(-0.5f, 1.0f, rfxAmt) * 2.0f,
                       CarRainVs(0.25f, 0.75f, rfxAmt),
                       CarRainVs(0.0f, 0.5f, rfxAmt));
-    float baseSparsity = isGlass ? 0.42f : 0.22f;
+    // Windows favour dense circular static droplets with lighter, sparser running streaks;
+    // car body paint balances beads with fuller running streaks and wet trails.
+    float baseSparsity = isGlass ? 0.58f : 0.22f;
     float sparsity = saturate(baseSparsity * densityMul * amount);
+    float effRunAmt = isGlass ? (runningAmt * 0.45f) : runningAmt;
 
     float3 p = objPos * (kRfxVRainTile / max(sizeScale, 0.10f));
     float t = timeS * kRfxVRainTimeScale;
@@ -206,12 +209,12 @@ float2 CarRainTriplanar(float3 objPos, float3 objN, float3 worldN, float amount,
     // Roof/hood/trunk (w.y): (p.x, p.z * flow) -> drops run outward along +/-Z.
     float flow = (p.z > 0.0f) ? -1.0f : 1.0f;
     float2 r = float2(0.0f, 0.0f);
-    if (w.x > kRfxVRainPlaneCull) r += CarRainCombined(float2(p.z, p.y), t, l, sparsity, runningAmt) * w.x;
-    if (w.z > kRfxVRainPlaneCull) r += CarRainCombined(float2(p.x, p.y), t, l, sparsity, runningAmt) * w.z;
-    if (w.y > kRfxVRainPlaneCull) r += CarRainCombined(float2(p.x, p.z * flow), t, l, sparsity, runningAmt) * w.y;
+    if (w.x > kRfxVRainPlaneCull) r += CarRainCombined(float2(p.z, p.y), t, l, sparsity, effRunAmt) * w.x;
+    if (w.z > kRfxVRainPlaneCull) r += CarRainCombined(float2(p.x, p.y), t, l, sparsity, effRunAmt) * w.z;
+    if (w.y > kRfxVRainPlaneCull) r += CarRainCombined(float2(p.x, p.z * flow), t, l, sparsity, effRunAmt) * w.y;
 
     float dropW = 1.0f;
-    float trailW = isGlass ? 0.35f : 1.0f;
+    float trailW = isGlass ? 0.22f : 1.0f;
     float mask = saturate((r.x * dropW + r.y * trailW) * upward);
     return float2(mask, saturate(r.y * upward));
 }
