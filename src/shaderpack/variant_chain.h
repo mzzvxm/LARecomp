@@ -119,7 +119,7 @@ inline constexpr FeatureInfo kFeatures[] = {
     // The G-buffer's vertex stage (variants/gbuffer_day.h): a vertex shader that also writes the vertex normal to TEXCOORD15. It composes with nothing, has no block of constants and the
     // vertex shader's spec variant 1 twin. No pixel stage lists it in needs_vs: the G-buffer's pixel words read the export where it is and fall back to a derivative normal where it is
     // not, so they are valid with any vertex shader and the renderer pairs the vertex word by itself (Scene::GBufferKey).
-    {kFeatureGBufferVs, "gbuffer_vs", Stage::kVertex, 0, FeatureBit(kFeatureCarRainVs), true, 0},
+    {kFeatureGBufferVs, "gbuffer_vs", Stage::kVertex, 0, 0, true, 0},
     // The chrome's reflection of the city (variants/car_chrome_city.h): a stage ON TOP OF the chrome's (feature 7: its edits come first, this one rewrites the line the chrome's stage
     // wrote for `env`), so it composes with the chrome and, as the chrome does, with the G-buffer. It has no block of constants: it reads the chrome's (the same 112 bytes). Built alone it leaves the
     // text as the game wrote it (there is no chrome stage in the text for it to rewrite; the pack keeps that entry so that the compositions are built, and nothing draws it: pipelines.cpp
@@ -131,10 +131,8 @@ inline constexpr FeatureInfo kFeatures[] = {
     {kFeatureToneCapture, "tone_capture", Stage::kPixel, 16, FeatureBit(kFeatureHdrScene) | FeatureBit(kFeatureToneCurve), false, 0},
     // The far city's reflection vertex shaders (variants/reflect_marker.h): the stage composes with nothing and has the packed normal twin.
     {kFeatureReflectMarker, "reflect_marker", Stage::kVertex, 0, 0, true, 0},
-    // Paint-aware GTR/GGX sun & moon specular + procedural vehicle raindrops (variants/car_paint.h): composes with car_selfrefl and gbuffer.
-    {kFeatureCarPaint, "car_paint", Stage::kPixel, 64, FeatureBit(kFeatureCarSelfRefl) | FeatureBit(kFeatureGBuffer), false, 0},
-    // Car-body object-space position/normal export for raindrops (variants/car_paint.h): writes TEXCOORD13/14, composes with gbuffer_vs (TEXCOORD15).
-    {kFeatureCarRainVs, "car_rain_vs", Stage::kVertex, 0, FeatureBit(kFeatureGBufferVs), true, 0},
+    // Paint-aware GTR/GGX sun & moon specular + procedural vehicle raindrops on paint & glass (variants/car_paint.h; 112 bytes with CPU-inverted gWorld): composes with car_selfrefl and gbuffer.
+    {kFeatureCarPaint, "car_paint", Stage::kPixel, 112, FeatureBit(kFeatureCarSelfRefl) | FeatureBit(kFeatureGBuffer), false, 0},
 };
 
 constexpr size_t kFeatureCount = sizeof(kFeatures) / sizeof(kFeatures[0]);

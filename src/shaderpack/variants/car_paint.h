@@ -1,28 +1,34 @@
 #pragma once
 // ===========================================================================
-// LARecomp shader pack builder -- variants "car_paint" and "car_rain_vs"
+// LARecomp shader pack builder -- variant "car_paint" (feature 20)
 // ===========================================================================
-// Two cooperating stages for MCLA's vehicle paint shaders:
-//   1. kFeatureCarPaint (feature 20, pixel stage, 64 bytes of constants):
-//      Patches xCarPaintCustomizable::PS_CarPaint (0x439B193A3F675533) and
-//      xAmbientCarPaint::PSAmbientCarPaint (0x9A6BE351ED46662D) with:
-//        - Paint-aware GTR/GGX sun & moon direct specular that reads MCLA's own
-//          material registers (DL0.y/w, DL1.y/z, DL4.y, noiseColoredSampler,
-//          VinylSampler alpha) to distinguish matte, gloss, metallic, pearlescent,
-//          and sparkle finishes, masked by MCLA's sun shadow collector and baked AO.
-//        - Procedural object-space triplanar raindrops (static beads + running
-//          drops with trails & bead absorption + Mikkelsen 2020 surface-gradient
-//          normal perturbation) synced to MCLA's live weather and game clock.
-//      Composes cleanly with kFeatureCarSelfRefl (feature 5) and kFeatureGBuffer
-//      (feature 10), forwarding raindrop-perturbed normals into G-buffer RT1 so
-//      deferred street-lamp/headlight/neon GGX and SSR catch the droplets too.
-//   2. kFeatureCarRainVs (feature 21, vertex stage, 0 constants, spec twin):
-//      Patches xCarPaintCustomizable__VS_CarPaint and
-//      xAmbientCarPaint__VSAmbientCarPaint to export car-body object-space
-//      position (TEXCOORD13) and normal (TEXCOORD14) right after gCarMtxBuffer
-//      skinning so raindrops flow consistently down doors/bumpers (-Y) and along
-//      roof/hood/trunk (+/-Z) regardless of vehicle world orientation.
-//      Composes cleanly with kFeatureGBufferVs (which uses TEXCOORD15).
+// Pixel-only stage (112 bytes of constants, zero vertex shader edits needed)
+// for MCLA's vehicle paint and window shaders:
+//   - xCarPaintCustomizable::PS_CarPaint       (0x439B193A3F675533)
+//   - xAmbientCarPaint::PSAmbientCarPaint      (0x9A6BE351ED46662D)
+//   - xCarGlass::PS_GlassFront                 (0x4594B239C3B63D42)
+//   - xAmbientCarGlass::PSAmbientGlassFront    (0x6C1A3BE6B0509155)
+//   - xBlackOpaqueGlass::PS_GlassFront         (0x67F040F3F685FD68)
+//
+// Because LARecomp controls the host CPU draw path, Scene::FillVariantBlock
+// inverts the car's live gWorld matrix (VS c0..c3) per draw and passes the
+// 3x4 world-to-object inverse (g_CarPaintInvM0..2) directly in the constants.
+// Every car body panel and every windshield/window therefore gets exact
+// car-body object-space raindrop flow without touching any vertex shader.
+//
+// Features:
+//   1. Paint-aware GTR/GGX sun & moon specular reading MCLA's DL0/DL1/DL4,
+//      noiseColoredSampler, and VinylSampler alpha to distinguish matte, gloss,
+//      metallic, pearlescent, sparkle, and vinyl finishes, masked by MCLA's
+//      sun shadow collector and baked AO.
+//   2. Procedural object-space triplanar raindrops (static beads + running
+//      streaks with bead absorption + Mikkelsen 2020 surface-gradient normal
+//      perturbation + overcast bead rim shading) on both vehicle paint and
+//      glass, synced to MCLA's live weather and game clock.
+//   3. Composes cleanly with kFeatureCarSelfRefl (feature 5) and
+//      kFeatureGBuffer (feature 10), forwarding raindrop-perturbed normals into
+//      G-buffer RT1 so deferred street lamps, headlights, neon, and SSR catch
+//      the droplets too.
 
 #include <cstdint>
 #include <string_view>
@@ -31,16 +37,15 @@
 
 namespace larecomp::shaderpack {
 
-inline constexpr uint32_t kCarPaintVersion = 1;
-inline constexpr uint32_t kCarRainVsVersion = 1;
+inline constexpr uint32_t kCarPaintVersion = 2;
 
-// Transform one pixel shader HLSL text for kFeatureCarPaint.
+inline constexpr VariantShader kCarGlass = {"xCarGlass__PS_GlassFront", 0x4594B239C3B63D42ull};
+inline constexpr VariantShader kTrafficGlass = {"xAmbientCarGlass__PSAmbientGlassFront", 0x6C1A3BE6B0509155ull};
+inline constexpr VariantShader kOpaqueGlass = {"xBlackOpaqueGlass__PS_GlassFront", 0x67F040F3F685FD68ull};
+
+// Transform one vehicle paint or glass pixel shader HLSL text for kFeatureCarPaint.
 VariantTransformResult TransformCarPaintHlsl(const VariantShader& shader, std::string_view hlsl, const StageContext& ctx);
 
-// Transform one vertex shader HLSL text for kFeatureCarRainVs.
-VariantTransformResult TransformCarRainVsHlsl(const VariantShader& shader, std::string_view hlsl, const StageContext& ctx);
-
 VariantDef MakeCarPaintVariant();
-VariantDef MakeCarRainVsVariant();
 
 }  // namespace larecomp::shaderpack

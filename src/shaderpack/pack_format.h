@@ -194,14 +194,11 @@ inline constexpr uint32_t kFeatureToneCapture = 18;
 // The VERTEX stage of the far city's reflection shaders (shaderpack/variants/reflect_marker.h): a vertex whose colour holds no reflection height gets no position, instead of a tall dark
 // block in the water. No constants; it has the spec variant 1 twin (the vertex shader's R11G11B10_NORMAL).
 inline constexpr uint32_t kFeatureReflectMarker = 19;
-// Paint-aware GTR/GGX sun & moon specular + procedural object-space vehicle raindrops on MCLA car paint
-// (xCarPaintCustomizable::PS_CarPaint and xAmbientCarPaint::PSAmbientCarPaint; 64 bytes of constants).
-// Composes with car_selfrefl and gbuffer in ascending feature order.
+// Paint-aware GTR/GGX sun & moon specular + procedural object-space vehicle raindrops on MCLA car paint and glass
+// (xCarPaintCustomizable::PS_CarPaint, xAmbientCarPaint::PSAmbientCarPaint, xCarGlass::PS_GlassFront,
+// xAmbientCarGlass::PSAmbientGlassFront, xBlackOpaqueGlass::PS_GlassFront; 112 bytes of constants including
+// CPU-inverted car gWorld matrix so no vertex shader variant is required). Composes with car_selfrefl and gbuffer.
 inline constexpr uint32_t kFeatureCarPaint = 20;
-// The VERTEX stage for vehicle raindrops (shaderpack/variants/car_paint.h): exports car-body object-space position
-// (TEXCOORD13) and normal (TEXCOORD14) after gCarMtxBuffer skinning so raindrops flow consistently across all panels.
-// Composes with gbuffer_vs (TEXCOORD15) and carries the R11G11B10_NORMAL spec twin.
-inline constexpr uint32_t kFeatureCarRainVs = 21;
 
 // Entry flags of the variant pack (the entry's `flags`).
 inline constexpr uint32_t kVariantEntryVertex = 1u << 0;  // the key is a vertex shader's

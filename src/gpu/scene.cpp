@@ -3345,7 +3345,7 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
       static_assert(sizeof(car_paint::CarPaintConstants) ==
                     sp::chain::LayoutConstants(sp::chain::FeatureBit(sp::kFeatureCarPaint)).windows[0].bytes);
       car_paint::CarPaintConstants block = car_paint::OffConstants();
-      car_paint_.FillConstants(&block);
+      car_paint_.FillConstants(banks, d.ps ? d.ps->key : 0, &block);
       std::memcpy(out, &block, sizeof(block));
       return;
     }
@@ -3527,9 +3527,8 @@ PipelineKey Scene::GBufferKey(const XenosState& state, const DrawRecord& r, Prep
       // sidecar keeps its own vertex word (the key below is only used when the draw attaches).
       //
       //
-      if (d.vs) {
-        const uint32_t want_vs = chain::FeaturesOf(out.vs_word) | chain::FeatureBit(larecomp::shaderpack::kFeatureGBufferVs);
-        const uint32_t gb_vs = chain::Word(want_vs, chain::SpecOf(out.vs_word));
+      if (d.vs && chain::FeaturesOf(out.vs_word) == 0) {
+        const uint32_t gb_vs = chain::Word(chain::FeatureBit(larecomp::shaderpack::kFeatureGBufferVs), chain::SpecOf(out.vs_word));
         if (d.vs->HasWord(gb_vs)) {
           out.vs_word = gb_vs;
         }
