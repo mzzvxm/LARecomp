@@ -749,6 +749,22 @@ void PromptBar() {
   Check(!PromptBarAtEdge(true, kAspect21x9), "a menu's prompt bar stays in the middle of a wide picture");
 }
 
+// HUD POSITION: AUTO is the edges on a tall picture and the middle on any other; a saved number is kept on both.
+void HudPosition() {
+  for (double tall : {kAspect16x10, 4.0 / 3.0, 5.0 / 4.0, 9.0 / 16.0}) {
+    Check(HudWidthPercent(kHudWidthAuto, tall) == 100, "AUTO puts the HUD at the edges of a tall picture");
+  }
+  for (double other : {kAspect16x9, kAspect21x9, kAspect32x9}) {
+    Check(HudWidthPercent(kHudWidthAuto, other) == 0, "AUTO keeps the HUD in the middle of a 16:9 or wide picture");
+  }
+  for (double aspect : {4.0 / 3.0, kAspect16x9, kAspect21x9}) {
+    for (int chosen : {0, 50, 60, 100}) {
+      Check(HudWidthPercent(chosen, aspect) == chosen, "a chosen HUD position holds for every shape");
+    }
+    Check(HudWidthPercent(1000, aspect) == 100, "no HUD position is past the edge");
+  }
+}
+
 int main() {
   CheckChoices();
   CheckTable();
@@ -763,6 +779,7 @@ int main() {
   CheckPresentedPicture();
   CardInTheBlock();
   PromptBar();
+  HudPosition();
   if (g_failed != 0) {
     std::printf("%d of %d checks FAILED\n", g_failed, g_checks);
     return 1;

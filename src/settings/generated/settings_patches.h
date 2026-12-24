@@ -63,14 +63,12 @@ class PatchesSettings final : public rex::SettingOwner {
   REX_SETTING(bool, garage_tire_offset, true, "Add a TIRE OFFSET row to the garage wheels > dimensions screen, editing "
     "the per-car TireOffset0/1 bytes retail parses but never uses.", rex::kDebugOnly);
 
-  // Live, and only on a picture wider than 16:9 (mc_engine/ultrawide.h, "the HUD's corner pieces"): the
+  // Live, and only on a picture that is not 16:9 (mc_engine/ultrawide.h, "the HUD's corner pieces"): the
   // guest hooks read it when a piece is drawn and the renderer when it squeezes the piece's draws.
-  // The pause menu (INTERFACE > UI, HUD WIDTH) and the launcher name three steps: CENTERED 0, WIDER 50,
-  // FULL 100.
-  REX_SETTING(i32, hud_width, 0, "On a wide picture, how far the HUD's corner pieces (the minimap, speedometer, race position, lap "
-    "and time, and the phone) move out toward the screen edges, in percent: 0 (Centered) keeps the whole HUD in the "
-    "middle 16:9, 50 (Wider) is halfway, 100 (Full) puts each piece as far from its edge as on a 16:9 "
-    "screen.", rex::Range{0, 100});
+  // The pause menu (INTERFACE > UI, HUD POSITION) and the launcher name four choices: AUTO -1, CENTERED 0,
+  // HALFWAY 50, EDGES 100. AUTO is the default, so a file without the line gets it and a saved number keeps its
+  // meaning (mc::frame::HudWidthPercent).
+  REX_SETTING(i32, hud_width, -1, "Moves the HUD's corner pieces (minimap, speedometer, race position, time) out towards the screen's edges: sideways on wide screens, up and down on tall ones. It does not resize them. -1 (Auto) is Edges on screens taller than 16:9 and Centered on 16:9 and wide ones; 0 (Centered), 50 (Halfway), 100 (Edges).", rex::Range{-1, 100});
 
   REX_SETTING(bool, intro_original_speed, true, "Present the start-up legal screens and logos 30 times a second, as the console does. "
     "They are drawn by a loop that never runs the engine timer, so fps_limit never reached "
