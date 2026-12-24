@@ -710,6 +710,13 @@ add_executable(larecomp_save_keep_test EXCLUDE_FROM_ALL
 target_include_directories(larecomp_save_keep_test PRIVATE src/mc_engine/hooks)
 target_compile_features(larecomp_save_keep_test PRIVATE cxx_std_20)
 
+# The song entries taken out of the saved stats (src/mc_engine/hooks/song_stats.h) have a check that needs no game:
+#   cmake --build <build dir> --target larecomp_song_stats_test, then run <build dir>/larecomp_song_stats_test (exit 0 = passed).
+add_executable(larecomp_song_stats_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/song_stats_test.cpp)
+target_include_directories(larecomp_song_stats_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_song_stats_test PRIVATE cxx_std_20)
+
 # The rules of the string table bridge (src/mc_engine/menus/string_table_rules.h: the guest maps, which replacements are safe) have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_string_table_rules_test, then run <build dir>/larecomp_string_table_rules_test (exit 0 = passed).
 add_executable(larecomp_string_table_rules_test EXCLUDE_FROM_ALL
