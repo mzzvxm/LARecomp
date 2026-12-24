@@ -1636,80 +1636,6 @@ bool Snapshot(WheelFrame& out) {
 
 }  // namespace
 
-#ifdef _WIN32
-namespace {
-
-constexpr const char* kIgnoreVar = "SDL_GAMECONTROLLER_IGNORE_DEVICES";
-
-std::string EnvA(const char* name) {
-    const DWORD n = GetEnvironmentVariableA(name, nullptr, 0);
-    if (n == 0) return {};
-    std::string v(size_t(n), '\0');
-    const DWORD got = GetEnvironmentVariableA(name, v.data(), n);
-    v.resize(got < n ? got : 0);
-    return v;
-}
-
-// What the process-start step did, for the log line EarlyInit writes once logging is up.
-struct IgnoreAtStart {
-    bool ran = false;
-    std::string value;
-    std::string clock;
-    long long ms_after_process_start = -1;
-};
-
-IgnoreAtStart& AtStart() {
-    static IgnoreAtStart& a = larecomp::Leak<IgnoreAtStart>();
-    return a;
-}
-
-// Puts `wheel_device` (when it is a vendor:product pair) and the known wheel models into the environment variable
-// next to whatever the user had there. Returns whether the value changed.
-bool SetIgnoreVariable(const std::string& wheel_device, std::string& value_out) {
-    const std::string before = EnvA(kIgnoreVar);
-    value_out = sdlinst::IgnoreDevicesList(before, wheel_device);
-    if (value_out == before) return false;
-    SetEnvironmentVariableA(kIgnoreVar, value_out.c_str());
-    return true;
-}
-
-// WHEN this runs is the point. SDL reads its hints from the process environment through a snapshot taken on
-// the first SDL call of each SDL copy in the process. On the 0.10 line the SDK's SDL (inside rexruntime.dll)
-// makes that first call when it opens the window, in wWinMain, long before the app exists, so a variable set in
-// SetupEnvironment (EarlyInit) is too late for it (it never hid a wheel from the SDK's gamepad layer); and an
-// SDL_SetHint from this exe cannot reach that copy at all. A static initialiser of the executable runs before
-// wWinMain and after the DLLs are loaded (their loading calls no SDL), so the variable is in the environment
-// when the SDK's SDL takes the snapshot. On the 0.11 line (one SDL, SDL3.dll) the same holds: the SDK's UI and
-// input modules start SDL before OnInit. The settings are not read yet, so only the known models and a
-// --wheel_device given on the command line can be in the list; EarlyInit adds one named in larecomp.toml.
-struct IgnoreDevicesAtProcessStart {
-    IgnoreDevicesAtProcessStart() {
-        IgnoreAtStart& a = AtStart();
-        SetIgnoreVariable(sdlinst::OptionValue(GetCommandLineA(), "wheel_device"), a.value);
-        a.ran = true;
-        SYSTEMTIME st;
-        GetLocalTime(&st);
-        char hms[16];
-        std::snprintf(hms, sizeof hms, "%02u:%02u:%02u.%03u", unsigned(st.wHour), unsigned(st.wMinute),
-                      unsigned(st.wSecond), unsigned(st.wMilliseconds));
-        a.clock = hms;
-        FILETIME created, exited, kernel, user, now_ft;
-        if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
-            GetSystemTimeAsFileTime(&now_ft);
-            ULARGE_INTEGER c, n;
-            c.LowPart = created.dwLowDateTime;
-            c.HighPart = created.dwHighDateTime;
-            n.LowPart = now_ft.dwLowDateTime;
-            n.HighPart = now_ft.dwHighDateTime;
-            a.ms_after_process_start = n.QuadPart >= c.QuadPart ? (long long)((n.QuadPart - c.QuadPart) / 10000) : 0;
-        }
-    }
-};
-const IgnoreDevicesAtProcessStart g_ignore_devices_at_process_start;
-
-}  // namespace
-#endif
-
 void EarlyInit() {
     larecomp::cvar::RegisterChangeCallback("wheel_mode", [](std::string_view, std::string_view value) {
         g_steer_wheel_allowed.store(Lower(std::string(value)) != "gamepad", std::memory_order_release);
@@ -1720,35 +1646,6 @@ void EarlyInit() {
     g_steer_wheel_allowed.store(Lower(larecomp::settings::wheel_mode.Get()) != "gamepad", std::memory_order_release);
     const auto fake = larecomp::settings::wheel_fake.Get();
     g_steer_fake_wheel.store(fake == "pad" || fake == "keys", std::memory_order_release);
-    // Wheels SDL is likely to also map as a gamepad would otherwise be opened twice: by the SDK's SDL input
-    // driver as a stick on user 0, and by us. Known models are hidden from the gamepad layer only; they stay
-    // visible as joysticks. The list went into the environment at process start (above), the one moment before
-    // the SDK's SDL reads it; what is left to do here is the wheel the settings name, for the SDL copies that have
-    // not read the environment yet (this exe's own).
-#ifdef _WIN32
-    const IgnoreAtStart& at_start = AtStart();
-    if (at_start.ran) {
-        // The SDK's SDL reads the environment on its first call, which opens the window; its "SDL video driver:"
-        // line comes right after. This line's time (at {}) is the moment the variable was set: earlier than that
-        // line means the SDK's SDL saw it.
-        LARECOMP_APP_INFO("[wheel] {} set at process start, {} ms after the process began, at {} (the SDK's SDL reads "
-                          "the environment when it opens the window: that is the 'SDL video driver:' line, later than "
-                          "this time): {}",
-                          kIgnoreVar, at_start.ms_after_process_start, at_start.clock, at_start.value);
-    } else {
-        LARECOMP_APP_WARN("[wheel] {} was NOT set at process start: the SDK's SDL has not seen the known wheels", kIgnoreVar);
-    }
-    std::string late;
-    if (SetIgnoreVariable(Lower(larecomp::settings::wheel_device.Get()), late)) {
-        // A wheel named only in the settings file: known now, too late for the SDK's SDL on the 0.10 line (its
-        // snapshot was taken). Hint it into this exe's SDL as well, which is the SDK's own when there is one SDL.
-        SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES, late.c_str());
-        LARECOMP_APP_INFO("[wheel] wheel_device '{}' came from the settings, after process start: added to {} and "
-                          "hinted to this exe's SDL ({}): {}", larecomp::settings::wheel_device.Get(), kIgnoreVar,
-                          sdlinst::kExeSdlIsSdks ? "the SDK's too" : "not the SDK's, which has read the environment",
-                          late);
-    }
-#endif
     EnsureThread();
 }
 
