@@ -3271,8 +3271,10 @@ else()
                     SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/assets/D3D12/LICENCE-MIT.txt")
             endif()
         endif()
+    endif()
 
-        # The Windows executable embeds these as resources.
+    # The Windows executable embeds these as resources; Linux and the Mac read them beside the executable.
+    if(NOT WIN32)
         larecomp_stage(larecomp assets/achievements.toml data SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/achievements.toml")
         larecomp_stage(larecomp keycaps data DIRECTORY SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/keycaps")
     endif()
