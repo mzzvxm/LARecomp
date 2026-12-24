@@ -27,17 +27,17 @@ class PomSettingsOwner final : public rex::SettingOwner {
               "Enable Parallax Occlusion Mapping (POM) on MCLA roads, sidewalks/pavements, ground, grass, and terrain. Live.");
   REX_SETTING(bool, mcla_gpu_pom_invert, false,
               "Invert POM heightfield (swaps raised vs recessed relief on all height sources). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pom_road_depth, 0.025,
+  REX_SETTING(rex::f64, mcla_gpu_pom_road_depth, 0.0250,
               "Road, tunnel & river road POM relief depth in metres (0.025 = 2.5 cm; 0.0 to 0.15). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pom_ground_depth, 0.030,
-              "Sidewalk, pavement, ground, grass & terrain POM relief depth in metres (0.030 = 3 cm; 0.0 to 0.15). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_pom_ground_depth, 0.05450,
+              "Sidewalk, pavement, ground, grass & terrain POM relief depth in metres (0.0545 = 5.45 cm; 0.0 to 0.15). Live.");
 
-  REX_SETTING(rex::i32, mcla_gpu_pom_road_source, 5,
+  REX_SETTING(rex::i32, mcla_gpu_pom_road_source, 4,
               "Road POM height source A/B: 0=DiffLum, 1=InvDiffLum, 2=HighPass, 3=InvHighPass, 4=Spec/HeightMap, 5=Hybrid Raised Tarmac. Live.");
   REX_SETTING(rex::i32, mcla_gpu_pom_ground_source, 2,
               "Ground/Sidewalk/Terrain/Grass POM height source A/B: 0=DiffLum, 1=InvDiffLum, 2=HighPass, 3=InvHighPass, 4=Spec/HeightMap, 5=Hybrid. Live.");
 
-  REX_SETTING(rex::f64, mcla_gpu_pom_highpass_gain, 1.60,
+  REX_SETTING(rex::f64, mcla_gpu_pom_highpass_gain, 2.00,
               "High-pass luminance contrast gain for modes 2, 3, and 5 (0.2 to 5.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_pom_highpass_lod, 3.50,
               "Low-frequency reference mip level for high-pass height extraction (1.0 to 6.0). Live.");
@@ -45,7 +45,7 @@ class PomSettingsOwner final : public rex::SettingOwner {
               "Mip bias for POM height samples to reduce noise/aliasing (0.0 to 3.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_pom_tarmac_boost, 0.35,
               "Raised height boost for black tarmac repairs & tar strips in Hybrid mode 5 (0.0 to 1.0). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pom_puddle_flatten, 0.85,
+  REX_SETTING(rex::f64, mcla_gpu_pom_puddle_flatten, 0.0,
               "How strongly wet road puddles flatten POM relief so puddle reflections stay smooth (0.0 to 1.0). Live.");
 
   REX_SETTING(rex::i32, mcla_gpu_pom_max_steps, 16,
@@ -53,13 +53,13 @@ class PomSettingsOwner final : public rex::SettingOwner {
   REX_SETTING(rex::f64, mcla_gpu_pom_grazing, 0.18,
               "Grazing-angle floor on view Z to prevent UV stretch on flat horizon roads (0.05 to 0.50). Live.");
   REX_SETTING(rex::f64, mcla_gpu_pom_fade_start, 12.0,
-              "Distance in metres where POM begins fading out smoothly (2.0 to 80.0). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pom_fade_end, 40.0,
-              "Distance in metres where POM finishes fading out (5.0 to 120.0). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pom_shadow, 0.65,
+              "Distance in metres where POM begins fading out smoothly (2.0 to 200.0). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_pom_fade_end, 218.0,
+              "Distance in metres where POM finishes fading out (5.0 to 300.0). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_pom_shadow, 1.0,
               "Directional sun/moon self-shadowing & micro-cavity depth strength (0.0 to 1.0). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pom_shadow_fade_end, 24.0,
-              "Distance in metres where POM self-shadowing finishes fading out (4.0 to 80.0). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_pom_shadow_fade_end, 32.0,
+              "Distance in metres where POM self-shadowing finishes fading out (4.0 to 150.0). Live.");
 
   REX_SETTING(rex::i32, mcla_gpu_pom_debug, 0,
               "POM debug view: 0=Off, 1=Height Field, 2=UV Offset, 3=Steps, 4=Dist Fade, 5=Shadow, 6=Split-Screen A/B. Live.");
@@ -97,10 +97,10 @@ SettingsSnapshot ReadSettings() {
 
   s.max_steps = std::clamp(o.mcla_gpu_pom_max_steps.Get(), 4, 32);
   s.grazing_limit = std::clamp(static_cast<float>(o.mcla_gpu_pom_grazing.Get()), 0.05f, 0.50f);
-  s.fade_start = std::clamp(static_cast<float>(o.mcla_gpu_pom_fade_start.Get()), 2.0f, 80.0f);
-  s.fade_end = std::clamp(static_cast<float>(o.mcla_gpu_pom_fade_end.Get()), s.fade_start + 1.0f, 120.0f);
+  s.fade_start = std::clamp(static_cast<float>(o.mcla_gpu_pom_fade_start.Get()), 2.0f, 200.0f);
+  s.fade_end = std::clamp(static_cast<float>(o.mcla_gpu_pom_fade_end.Get()), s.fade_start + 1.0f, 300.0f);
   s.shadow_strength = std::clamp(static_cast<float>(o.mcla_gpu_pom_shadow.Get()), 0.0f, 1.0f);
-  s.shadow_fade_end = std::clamp(static_cast<float>(o.mcla_gpu_pom_shadow_fade_end.Get()), 4.0f, 80.0f);
+  s.shadow_fade_end = std::clamp(static_cast<float>(o.mcla_gpu_pom_shadow_fade_end.Get()), 4.0f, 150.0f);
 
   s.debug_view = std::clamp(o.mcla_gpu_pom_debug.Get(), 0, 6);
   s.diagnostic_log = o.mcla_gpu_pom_log.Get();
