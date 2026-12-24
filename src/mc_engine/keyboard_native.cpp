@@ -2636,6 +2636,7 @@ static larecomp::keyboard_steering::SteeringSnapshot SteeringRateSnapshot(
 }
 
 bool GameEntered() { return g_entered_flag.load(std::memory_order_relaxed); }
+bool SteeringKeysHoldAxis() { return g_steer_gate.Axis(false) != 0; }
 
 void ScriptButtonKeys(uint32_t button, bool& down, bool& pressed) {
     down = pressed = false;

@@ -9504,6 +9504,39 @@
   "comments": [],
   "pp_depth": 0
  },
+ "steering_response": {
+  "type": "std::string",
+  "default": "\"original\"",
+  "category": "MCLA/Input",
+  "help": "\"How a controller's left stick steers. original: the game's own feel, where \"\n    \"the car hardly turns until the stick is well over. smooth: the car answers as soon as the stick moves and stays gentle round the \"\n    \"middle. linear: the car follows the stick. A stick that pulls to one side needs LEFT STICK DEAD ZONE. Wheels and the keyboard \"\n    \"are not changed.\"",
+  "traits": [
+   "rex::Allowed(\"original\", \"smooth\", \"linear\")"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "trigger_response": {
+  "type": "std::string",
+  "default": "\"original\"",
+  "category": "MCLA/Input",
+  "help": "\"How a controller's triggers work the throttle and the brake. original: the \"\n    \"game's own feel, where the first part of a trigger's travel does nothing. linear: throttle and brake follow the trigger from the \"\n    \"start.\"",
+  "traits": [
+   "rex::Allowed(\"original\", \"linear\")"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "pad_response_log": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/Input",
+  "help": "\"Log what the game makes of the stick and the triggers in the player's car when it \"\n    \"changes, at most 4000 lines.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "left_stick_deadzone": {
   "type": "f64",
   "default": "0.0",

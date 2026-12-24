@@ -61,6 +61,18 @@ class InputSettings final : public rex::SettingOwner {
   REX_SETTING(f64, left_stick_deadzone, 0.0, "Dead zone of the left stick, in percent of its range: a stick that rests off centre (drift) "
     "reads as centred inside it. 0 = none.", rex::Range{0.0, 50.0});
 
+  REX_SETTING(std::string, steering_response, "original", "How a controller's left stick steers. original: the game's own feel, where "
+    "the car hardly turns until the stick is well over. smooth: the car answers as soon as the stick moves and stays gentle round the "
+    "middle. linear: the car follows the stick. A stick that pulls to one side needs LEFT STICK DEAD ZONE. Wheels and the keyboard "
+    "are not changed.", rex::Allowed("original", "smooth", "linear"));
+
+  REX_SETTING(std::string, trigger_response, "original", "How a controller's triggers work the throttle and the brake. original: the "
+    "game's own feel, where the first part of a trigger's travel does nothing. linear: throttle and brake follow the trigger from the "
+    "start.", rex::Allowed("original", "linear"));
+
+  REX_SETTING(bool, pad_response_log, false, "Log what the game makes of the stick and the triggers in the player's car when it "
+    "changes, at most 4000 lines.", rex::kDebugOnly);
+
   REX_SETTING(bool, map_mouse, true, "Drive the full map's cursor with the mouse. The pointer position is "
     "unprojected onto the map plane, so the cursor lands where you point "
     "instead of drifting like a stick would.");
@@ -191,6 +203,9 @@ constinit inline auto& input_test_camera_focus = g_input.input_test_camera_focus
 constinit inline auto& keyboard_native = g_input.keyboard_native;
 constinit inline auto& keycaps_dir = g_input.keycaps_dir;
 constinit inline auto& left_stick_deadzone = g_input.left_stick_deadzone;
+constinit inline auto& steering_response = g_input.steering_response;
+constinit inline auto& trigger_response = g_input.trigger_response;
+constinit inline auto& pad_response_log = g_input.pad_response_log;
 constinit inline auto& map_mouse = g_input.map_mouse;
 constinit inline auto& map_mouse_diag = g_input.map_mouse_diag;
 constinit inline auto& map_mouse_flip_x = g_input.map_mouse_flip_x;

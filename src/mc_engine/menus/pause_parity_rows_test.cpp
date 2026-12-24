@@ -125,6 +125,8 @@ void PageWidths() {
                               "XBOX TRIGGER STRENGTH",
                               "LEFT STICK DEAD ZONE",
                               "RIGHT STICK DEAD ZONE",
+                              "STEERING RESPONSE",
+                              "TRIGGER RESPONSE",
                               "BUTTON LAYOUT"};
   size_t widestLabel = 0;
   for (const char* label : controller) widestLabel = std::max(widestLabel, std::string(label).size());

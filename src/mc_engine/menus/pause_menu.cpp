@@ -1647,6 +1647,11 @@ constexpr double kRbNitroStartVals[] = {-1.0, 100.0, 500.0, 1000.0, 2000.0, 4000
 
 constexpr double kStickDeadzoneVals[] = {0.0, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0};
 
+const char* const kSteeringResponseVals[] = {"original", "smooth", "linear"};
+const char* const kSteeringResponseNames[] = {"ORIGINAL", "SMOOTH", "LINEAR"};
+const char* const kTriggerResponseVals[] = {"original", "linear"};
+const char* const kTriggerResponseNames[] = {"ORIGINAL", "LINEAR"};
+
 constexpr double kImpulseStrengthVals[] = {25.0, 50.0, 75.0, 100.0};
 
 // DUALSENSE THROTTLE / BRAKE STRENGTH: 1 (LIGHT), 2 ... 7, 8 (FIRM) (pause_parity_rows.h).
@@ -1738,7 +1743,7 @@ const ItemDef kRecompItems[] = {
 };
 
 // CONTROLLER: everything about the pad, in three runs: the game's vibration, the trigger effects
-// (DualSense, then Xbox), then the sticks, and last the prompts' button set. The page is listed
+// (DualSense, then Xbox), then the sticks and how the car answers them, and last the prompts' button set. The page is listed
 // whether or not a pad is connected (nothing here asks): a keyboard player can set it up before
 // plugging one in, and every row is read live by the code it belongs to, so it takes hold when a pad
 // appears. A row for a pad that is not the one in use does nothing to the others (DUALSENSE rows
@@ -1748,7 +1753,7 @@ const ItemDef kRecompItems[] = {
 // value "PLAYSTATION" (11, BUTTON LAYOUT): 38 together, under the 41 a page can take; no row has a suffix.
 // CHECK: on the SETTINGS tab, CONTROLLER is a new button between GAMEPLAY and INTERFACE (7 buttons
 // with QUIT now, one more than before): the cursor reaches every button including QUIT, nothing is cut
-// off the bottom of the tab's panel, and A opens a page of 10 rows in the order above with the line
+// off the bottom of the tab's panel, and A opens a page of 12 rows in the order above with the line
 // "Vibration, triggers, sticks and buttons." under it (not cut at the right edge). RECOMP SETTINGS has
 // three rows (HIDE MOUSE POINTER, MOUSE IN MENUS, ORIGINAL INTRO SPEED); INTERFACE > UI has the three colour rows and
 // SPEED UNITS, the colour swatches still lined up with their rows.
@@ -1783,6 +1788,11 @@ const ItemDef kControllerItems[] = {
          kStickDeadzoneVals, 7, "%.0f%%", "", "OFF"),
     Dbl ("PM_RxDeadzoneR",   "right_stick_deadzone",     "RIGHT STICK DEAD ZONE: ",
          kStickDeadzoneVals, 7, "%.0f%%", "", "OFF"),
+    // Live, a controller only, in the car (input/pad_response.cpp): how soon the car answers the stick and the triggers.
+    Str ("PM_RxSteerResponse", "steering_response",      "STEERING RESPONSE: ",
+         kSteeringResponseVals, kSteeringResponseNames, 3),
+    Str ("PM_RxTrigResponse",  "trigger_response",       "TRIGGER RESPONSE: ",
+         kTriggerResponseVals, kTriggerResponseNames, 2),
     // Which buttons the prompts show (hooks/ui.cpp): AUTO follows the pad in use. It moved here from
     // the UI page; the keyboard glyph set is for players with no pad, so the row is not pad-only.
     Str ("PM_RxButtonLayout", "button_prompts",          "BUTTON LAYOUT: ",
@@ -3264,7 +3274,7 @@ void ItemSetValueIndex(const ItemDef& it, int i) {
 // built:
 // Display has up to 18 rows. Short status labels keep the page within its 41-column limit.
 // Image Quality, Lighting and Shadows, Reflections and World Detail use the same limit.
-// The CONTROLLER page (kControllerItems, 8 rows, no suffixes): labels at most 21 ("XBOX TRIGGER
+// The CONTROLLER page (kControllerItems, 12 rows, no suffixes): labels at most 21 ("XBOX TRIGGER
 // STRENGTH", "RIGHT STICK DEAD ZONE"), values at most 11 ("PLAYSTATION"): 32. RECOMP SETTINGS has two
 // rows now: 33 ("ORIGINAL INTRO SPEED (NEXT START)") and 3.
 //
