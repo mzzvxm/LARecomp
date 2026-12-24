@@ -1410,13 +1410,12 @@ larecomp::camboom::Frame CarFrame(uint32_t cs) {
 
 void MouseLookBeforeBoomFilter(uint32_t cs, const float (&share)[3], float (&add)[3]) {
     BoomTurn& t = TurnOf(cs);
-    const auto now = std::chrono::steady_clock::now();
-    const bool fresh = now - t.seen < std::chrono::milliseconds(200);
-    t.seen = now;
+    t.seen = std::chrono::steady_clock::now();
     t.share_x = share[0];
     t.share_y = share[1];
     add[0] = add[1] = add[2] = 0.0f;
-    if (!t.turned || !fresh) return;
+    // However long ago the last update was: after a pause or a hitch the turn is still in the position. A cut is WithoutTurn's to notice.
+    if (!t.turned) return;
     t.turned = false;
     const auto move = larecomp::camboom::WithoutTurn(t.turn, ToOrbit(ReadVec3(cs + 64)));
     const auto in_car = larecomp::camboom::ToCar(CarFrame(cs), move);
