@@ -34,6 +34,7 @@
 #include <system_error>
 
 #include "hooks_internal.h"
+#include "photo_folder.h"
 #include "larecomp_guest.h"
 #include "larecomp_log.h"
 #include "mc_engine/cinematic/capture_mode.h"
@@ -169,7 +170,7 @@ void ShowNotice(uint8_t* base, const std::string& text) {
         std::snprintf(reinterpret_cast<char*>(base + name), 32, "%s", kNoticeState);
     }
     mcla_menu::SetGameText(kNoticeTitleKey, TextFor(base).button);
-    mcla_menu::SetGameText(kNoticeTextKey, text.substr(0, 127).c_str());
+    mcla_menu::SetGameText(kNoticeTextKey, larecomp::photo_folder::CutUtf8(text, 127).c_str());
 
     const uint32_t ui = ReadGuestU32(base, kUiManagerPtr);
     const uint32_t nav = ui ? ReadGuestU32(base, ui + 52) : 0;

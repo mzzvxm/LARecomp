@@ -39,7 +39,31 @@ void Windows() {
     p.pictures = "C:\\Users\\ana\\OneDrive\\Pictures";
     EXPECT(pf::DisplayFolder(Choose(p), p), "OneDrive\\Pictures\\LARecomp");
     p.pictures = "D:\\Pictures";
-    EXPECT(pf::DisplayFolder(Choose(p), p), "D:\\Pictures\\LARecomp");
+    EXPECT(pf::DisplayFolder(Choose(p), p), "Pictures\\LARecomp");
+
+    // Outside the home folder only the last two names show, so no user name does.
+    p.pictures = "D:\\Users\\ana\\Pictures";
+    EXPECT(pf::DisplayFolder(Choose(p), p), "Pictures\\LARecomp");
+    p.pictures = "\\\\nas\\homes\\ana\\Pictures";
+    EXPECT(pf::DisplayFolder(Choose(p), p), "Pictures\\LARecomp");
+    // The name is one of the last two: only what follows it.
+    EXPECT(pf::DisplayFolder("D:\\ana\\LARecomp", p), "LARecomp");
+    EXPECT(pf::DisplayFolder("D:\\backup\\Banana", p), "backup\\Banana");  // three letters: whole names only
+    EXPECT(pf::DisplayFolder("\\\\nas\\ANA", p), "...");
+    EXPECT(pf::DisplayFolder("D:\\ana", p), "...");
+
+    // The same folder in other letters' case is still the home folder.
+    p.pictures = "c:\\users\\ANA\\Pictures";
+    EXPECT(pf::DisplayFolder(Choose(p), p), "Pictures\\LARecomp");
+    // USERPROFILE in its short form.
+    p.home = "C:\\Users\\ANADEL~1";
+    p.pictures = "C:\\Users\\Ana Delgado\\Pictures";
+    EXPECT(pf::DisplayFolder(Choose(p), p), "Pictures\\LARecomp");
+    // A longer name counts inside a folder name too.
+    p.home = "C:\\Users\\Delgado";
+    EXPECT(pf::DisplayFolder("D:\\delgado photos\\LARecomp", p), "LARecomp");
+    EXPECT(pf::DisplayFolder("D:\\shots\\delgado photos", p), "...");
+    p.home = "C:\\Users\\ana";
 
     // No Pictures folder at all.
     p.pictures.clear();
@@ -96,11 +120,26 @@ void Linux() {
     p.user_dirs = "XDG_PICTURES_DIR=\"$HOME/a\"\nXDG_PICTURES_DIR=\"$HOME/b\"";
     EXPECT(Choose(p), "/home/deck/b/LARecomp");
 
-    // A long folder outside home keeps its last two names.
+    // Outside home, the last two names.
     EXPECT(pf::DisplayFolder("/run/media/deck/0123456789abcdef0123456789abcdef/Pictures/LARecomp", p),
-           ".../Pictures/LARecomp");
+           "Pictures/LARecomp");
     // A folder that only starts like home is not inside it.
-    EXPECT(pf::DisplayFolder("/home/deckard/Pictures/LARecomp", p), "/home/deckard/Pictures/LARecomp");
+    EXPECT(pf::DisplayFolder("/home/deckard/Pictures/LARecomp", p), "Pictures/LARecomp");
+    // Another path to the same home folder (Fedora's /var/home).
+    p.home = "/home/ana";
+    EXPECT(pf::DisplayFolder("/var/home/ana/Pictures/LARecomp", p), "Pictures/LARecomp");
+    // Too long from home: the last two names.
+    EXPECT(pf::DisplayFolder("/home/ana/a folder with a very long name indeed/another one/shots", p),
+           "another one/shots");
+
+    // Accented names are shown; letters the game's font lacks are not.
+    EXPECT(pf::DisplayFolder("/home/ana/Im\xC3\xA1genes/LARecomp", p), "Im\xC3\xA1genes/LARecomp");
+    EXPECT(pf::DisplayFolder("/home/ana/\xD0\xA4\xD0\xBE\xD1\x82\xD0\xBE/LARecomp", p), "Pictures/LARecomp");
+    EXPECT(pf::DisplayFolder("/home/ana/\xE5\x86\x99\xE7\x9C\x9F/LARecomp", p), "Pictures/LARecomp");
+
+    // A long text is cut between characters.
+    EXPECT(pf::CutUtf8("ab\xC3\xA1", 3), "ab");
+    EXPECT(pf::CutUtf8("ab\xC3\xA1", 4), "ab\xC3\xA1");
 }
 
 }  // namespace
