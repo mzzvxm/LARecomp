@@ -36,7 +36,7 @@
 
 namespace larecomp::shaderpack {
 
-inline constexpr uint32_t kPomVersion = 5;
+inline constexpr uint32_t kPomVersion = 6;
 
 bool IsPomShader(std::string_view name);
 

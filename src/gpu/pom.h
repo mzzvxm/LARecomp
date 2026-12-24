@@ -100,6 +100,7 @@ class PomState {
 
   // Diagnostic telemetry
   bool logged_first_ = false;
+  bool logged_invalid_ = false;
   uint32_t frames_since_log_ = 0;
   uint32_t draws_valid_ = 0;
   uint32_t draws_invalid_ = 0;
