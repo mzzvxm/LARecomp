@@ -7,7 +7,7 @@
 #include "driver_version.h"
 #include "format.h"
 #include "car_rt_scene.h"
-#include "compat_switches.h"
+#include "compat_switches_settings.h"
 #include "gpu_class.h"
 #include "msaa_plan.h"
 #include "output_guard.h"
@@ -198,8 +198,9 @@ bool Device::Initialize(const Options& options) {
     const auto decompress = compat::ParseCpuDecompress(larecomp::settings::mcla_gpu_cpu_decompress.Get());
     const bool coarse = larecomp::settings::mcla_gpu_alpha_floor_coarse.Get();
     compat::g_alpha_floor = coarse ? compat::kAlphaFloorCoarse : compat::kAlphaFloorDefault;
-    const std::string switches =
-        compat::Describe(decompress, coarse, larecomp::settings::mcla_gpu_discard_new_targets.Get());
+    const compat::D3D12Switches set = compat::SetD3D12();
+    const std::string switches = compat::Describe(decompress, coarse, set.discard_targets, set,
+                                                  larecomp::settings::mcla_gpu_d3d12_compare_all.Get());
     if (!switches.empty()) {
       REXLOG_INFO("[gpu] comparison switches set: {}", switches);
     }
@@ -416,6 +417,13 @@ bool Device::Open(const Options& options) {
   // How that budget was made (which heaps or segments, the RAM cap and the floor of a shared-memory
   // GPU), once: the answer to "is the budget the caches trim against the memory the GPU can use".
   REXLOG_INFO("[gpu] {}", backend::DescribeVideoMemory(device_.get()));
+  if (ActiveBackend() == Backend::kD3D12) {
+    const std::string mode = larecomp::settings::mcla_gpu_d3d12_own_textures.Get();
+    const bool own = compat::OwnsMemory(compat::ParseOwnTextures(mode), true,
+                                        IsIntelArc(uint32_t(device_->getDescription().vendor), device_->getDescription().name), true);
+    REXLOG_INFO("[gpu] sampled textures with zeroed memory of their own: {} (mcla_gpu_d3d12_own_textures = {})",
+                own ? "yes" : "no", mode);
+  }
   // What a compatibility report asks of a player's log: one line.
   if (const std::string capabilities = backend::DescribeCapabilities(device_.get());
       !capabilities.empty()) {
@@ -527,7 +535,18 @@ std::unique_ptr<plume::RenderTexture> Device::CreateTexture(const plume::RenderT
   if (Blocked(backoff_key)) {
     return nullptr;
   }
-  auto texture = device_->createTexture(desc);
+  const compat::D3D12Switches compare = compat::RunningD3D12();
+  plume::RenderTextureDesc made = desc;
+  constexpr plume::RenderTextureFlags kWritten = plume::RenderTextureFlag::RENDER_TARGET |
+                                                 plume::RenderTextureFlag::DEPTH_TARGET |
+                                                 plume::RenderTextureFlag::UNORDERED_ACCESS |
+                                                 plume::RenderTextureFlag::STORAGE;
+  made.committed = desc.committed ||
+                   compat::OwnsMemory(compat::ParseOwnTextures(larecomp::settings::mcla_gpu_d3d12_own_textures.Get()),
+                                      ActiveBackend() == Backend::kD3D12,
+                                      IsIntelArc(uint32_t(device_->getDescription().vendor), device_->getDescription().name),
+                                      (desc.flags & kWritten) == 0);
+  auto texture = device_->createTexture(made);
   if (backend::IsNullBacked(texture.get())) {
     if (LogThisFailure()) {
       REXLOG_ERROR("[gpu] texture '{}' failed: {}x{}x{} mips={} fmt={} flags={:#x} samples={}",
@@ -541,8 +560,7 @@ std::unique_ptr<plume::RenderTexture> Device::CreateTexture(const plume::RenderT
   }
   Name(*texture, name);
   const bool depth = (desc.flags & plume::RenderTextureFlag::DEPTH_TARGET) != 0;
-  if (compat::DiscardsAtCreation(larecomp::settings::mcla_gpu_discard_new_targets.Get(),
-                                 ActiveBackend() == Backend::kD3D12,
+  if (compat::DiscardsAtCreation(compare.discard_targets, ActiveBackend() == Backend::kD3D12,
                                  depth || (desc.flags & plume::RenderTextureFlag::RENDER_TARGET) != 0)) {
     DiscardNow(*texture, depth);
   }

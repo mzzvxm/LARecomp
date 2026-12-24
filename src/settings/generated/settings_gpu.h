@@ -1958,6 +1958,15 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(bool, mcla_gpu_discard_new_targets, false, "For comparing, Direct3D 12 only: discard each new render and depth "
     "target before its first use. Waits for the GPU at each one. Read at start.", rex::kRequiresRestart, rex::kDebugOnly);
 
+  REX_SETTING(std::string, mcla_gpu_d3d12_own_textures, "auto", "Direct3D 12 only: give each texture that is only sampled memory of its own, which comes zeroed. auto (on for Intel Arc), on or off. Read at start.",
+    rex::Allowed("auto", "on", "off"), rex::kRequiresRestart, rex::kDebugOnly);
+
+  REX_SETTING(bool, mcla_gpu_d3d12_no_mips, false, "For comparing, Direct3D 12 only: read textures at their largest level only. The distance shimmers. Read at start.", rex::kRequiresRestart, rex::kDebugOnly);
+
+  REX_SETTING(bool, mcla_gpu_d3d12_static_depth_bias, false, "For comparing, Direct3D 12 only: build the depth bias into each pipeline. Read at start.", rex::kRequiresRestart, rex::kDebugOnly);
+
+  REX_SETTING(bool, mcla_gpu_d3d12_compare_all, false, "For comparing, Direct3D 12 only: turn on the mcla_gpu_d3d12_ switches and mcla_gpu_discard_new_targets. Read at start.", rex::kRequiresRestart, rex::kDebugOnly);
+
   REX_SETTING(bool, mcla_gpu_texture_decode_job_wake, true, "Wake only the waiter for each finished texture decode job. Off uses the shared completion wake.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_texture_decode_verify, false, "Test only: every texture level the game uploads is decoded a second time with the plain "
@@ -2651,6 +2660,10 @@ constinit inline auto& mcla_gpu_texture_decode_selftest = g_gpu.mcla_gpu_texture
 constinit inline auto& mcla_gpu_cpu_decompress = g_gpu.mcla_gpu_cpu_decompress;
 constinit inline auto& mcla_gpu_alpha_floor_coarse = g_gpu.mcla_gpu_alpha_floor_coarse;
 constinit inline auto& mcla_gpu_discard_new_targets = g_gpu.mcla_gpu_discard_new_targets;
+constinit inline auto& mcla_gpu_d3d12_own_textures = g_gpu.mcla_gpu_d3d12_own_textures;
+constinit inline auto& mcla_gpu_d3d12_no_mips = g_gpu.mcla_gpu_d3d12_no_mips;
+constinit inline auto& mcla_gpu_d3d12_static_depth_bias = g_gpu.mcla_gpu_d3d12_static_depth_bias;
+constinit inline auto& mcla_gpu_d3d12_compare_all = g_gpu.mcla_gpu_d3d12_compare_all;
 constinit inline auto& mcla_gpu_texture_decode_threads = g_gpu.mcla_gpu_texture_decode_threads;
 constinit inline auto& mcla_gpu_texture_decode_job_wake = g_gpu.mcla_gpu_texture_decode_job_wake;
 constinit inline auto& mcla_gpu_texture_decode_verify = g_gpu.mcla_gpu_texture_decode_verify;
