@@ -262,13 +262,6 @@ struct Control {
     bool operator==(const Control& o) const { return device == o.device && index == o.index; }
 };
 
-struct Env {
-    virtual ~Env() = default;
-    virtual void Update() = 0;  // lets the devices be read again
-    virtual void Sleep(int ms) = 0;
-    virtual int64_t NowMs() = 0;
-};
-
 struct Travel {
     int base = 0;              // where the axis was when watching began
     int extreme = 0;           // the farthest it got from there
@@ -290,43 +283,6 @@ inline void SetDeltas(std::array<Travel, kAxes>& travel, int axes, bool silent) 
     }
     if (!silent || ranged > 0 || jumped != 1) return;
     for (int a = 0; a < axes && a < kAxes; ++a) travel[size_t(a)].delta = std::abs(travel[size_t(a)].extreme - travel[size_t(a)].base);
-}
-
-// Watches every axis of every device for ms. A device that had sent nothing when watching began (every axis
-// still 0) is judged by the range of what it sends afterwards: its first report moves every pedal away from 0
-// at once, pressed or not.
-inline Travels Watch(const std::vector<const Input*>& devs, int ms, Env& env) {
-    Travels out(devs.size());
-    std::vector<bool> silent(devs.size(), true);
-    env.Update();
-    for (size_t d = 0; d < devs.size(); ++d) {
-        for (int a = 0; a < devs[d]->Axes() && a < kAxes; ++a) {
-            Travel& t = out[d][size_t(a)];
-            t.base = t.extreme = devs[d]->Axis(a);
-            if (std::abs(t.base) > kUnread) {
-                silent[d] = false;
-                t.lo = t.hi = t.base;
-            }
-        }
-    }
-    const int64_t t0 = env.NowMs();
-    while (env.NowMs() - t0 < ms) {
-        env.Update();
-        for (size_t d = 0; d < devs.size(); ++d) {
-            for (int a = 0; a < devs[d]->Axes() && a < kAxes; ++a) {
-                Travel& t = out[d][size_t(a)];
-                const int v = devs[d]->Axis(a);
-                if (std::abs(v) > kUnread) {
-                    t.lo = std::min(t.lo, v);
-                    t.hi = std::max(t.hi, v);
-                }
-                if (std::abs(v - t.base) > std::abs(t.extreme - t.base)) t.extreme = v;
-            }
-        }
-        env.Sleep(5);
-    }
-    for (size_t d = 0; d < devs.size(); ++d) SetDeltas(out[d], devs[d]->Axes(), silent[d]);
-    return out;
 }
 
 enum class Found { kOne, kNothing, kTwoAlike };
@@ -354,50 +310,8 @@ inline Found Best(const Travels& t, const std::vector<Control>& taken, int min_d
     return Found::kOne;
 }
 
-// Whether a pedal's rest has to be read again after it is let go: the axis read "nothing yet" when watching
-// began, so that reading is not where it rests.
+// Whether the axis read "nothing yet" when watching began, so that reading is not where the pedal rests.
 inline bool RestUnknown(const Travel& t) { return std::abs(t.base) <= kUnread; }
-
-// The pedal's rest and full travel. released = what the axis reads once let go, only used when RestUnknown.
-inline void RestAndFull(const Travel& t, int released, int& rest, int& full) {
-    if (!RestUnknown(t) || t.hi < t.lo) {
-        rest = t.base;
-        full = t.extreme;
-        return;
-    }
-    rest = released;
-    full = std::abs(t.hi - rest) >= std::abs(t.lo - rest) ? t.hi : t.lo;
-}
-
-// Waits up to ms for a button of any device that was up to go down, then for it to come up again.
-inline bool WaitButton(const std::vector<const Input*>& devs, int ms, const std::vector<Control>& taken, Env& env,
-                       Control& out) {
-    env.Update();
-    std::vector<std::array<bool, kButtons>> was(devs.size());
-    for (size_t d = 0; d < devs.size(); ++d) {
-        for (int i = 0; i < devs[d]->Buttons() && i < kButtons; ++i) was[d][size_t(i)] = devs[d]->Button(i);
-    }
-    const int64_t t0 = env.NowMs();
-    while (env.NowMs() - t0 < ms) {
-        env.Update();
-        for (size_t d = 0; d < devs.size(); ++d) {
-            for (int i = 0; i < devs[d]->Buttons() && i < kButtons; ++i) {
-                if (was[d][size_t(i)] || !devs[d]->Button(i)) continue;
-                const Control c{int(d), i};
-                if (std::find(taken.begin(), taken.end(), c) != taken.end()) continue;
-                const int64_t t1 = env.NowMs();
-                while (devs[d]->Button(i) && env.NowMs() - t1 < 2500) {
-                    env.Update();
-                    env.Sleep(5);
-                }
-                out = c;
-                return true;
-            }
-        }
-        env.Sleep(5);
-    }
-    return false;
-}
 
 // ---------------------------------------------------------------------------
 // wheel_profiles.ini

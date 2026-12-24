@@ -2,6 +2,7 @@
 // The game's side of the lobby chat. The box's layout and history follow the
 // standalone "lobby text chat" module of the LARecomp F6 source port.
 
+#include "mc_engine/wheel/wheel_setup_view.h"
 #include "chat.h"
 
 #include <algorithm>
@@ -125,7 +126,7 @@ void OnTitleMessage(void*, uint8_t type, const uint8_t* body, size_t len) {
 
 bool OtherOverlayOpen() {
     return mcla::ui::SettingsOpen() || ModBrowserCapturesInput() || IdentityCapturesInput() || FriendsCapturesInput() ||
-           VehicleRenameCapturesInput() || ServerBrowserWindowOpen();
+           VehicleRenameCapturesInput() || ServerBrowserWindowOpen() || larecomp::wheel::SetupIsOpen();
 }
 
 class ChatDialog final : public mcla::ui::PanelDialog {
