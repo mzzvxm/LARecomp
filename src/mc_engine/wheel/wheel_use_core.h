@@ -85,6 +85,10 @@ inline bool Counts(std::string_view wheel_mode, bool used, bool test_wheel, bool
     return wheel_mode != "gamepad" && (used || test_wheel || setup_done || wheel_mode == "wheel");
 }
 
+// Whether a key in the wheel's section of wheel_profiles.ini means that someone set the wheel up. Answering no
+// to the setup leaves a section too, with only these two.
+inline bool SetUpKey(std::string_view key) { return key != "name" && key != "setup"; }
+
 // Force feedback starts by pushing the wheel a little to find which way it turns, and a hand on the wheel can
 // spoil that. So it starts as soon as the wheel is found, while the game is loading, except for a listed model
 // nobody has set up: the game did not find those before, so it may only be plugged in. That one waits until it
@@ -115,6 +119,8 @@ public:
     }
     // While the wheel drives: is someone still on it? A gamepad may take over only when not.
     bool Busy(int64_t now_ms) const { return now_ms - moved_at_ < kQuietMs; }
+    // The same for a pedal held steady: further down than it was at the switch.
+    bool PedalDown(float throttle, float brake) const { return throttle - throttle_ > 0.2f || brake - brake_ > 0.2f; }
     // While the gamepad drives: has the wheel changed enough since the switch to take over?
     bool Claimed(float steer, float throttle, float brake) const {
         return std::fabs(steer - steer_) > 0.15f || std::fabs(throttle - throttle_) > 0.2f ||

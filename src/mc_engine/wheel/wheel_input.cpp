@@ -87,7 +87,7 @@ constexpr int kMaxButtons = 32;
 struct Profile {
     std::string name = "generic";
     std::string origin = "built-in defaults";
-    bool own = false;  // this model has values of its own in wheel_profiles.ini
+    bool own = false;  // its owner set this model up (wheel_profiles.ini)
     int steer_axis = 0;
     int throttle_axis = -1;  // -1: found by the rest-position heuristic
     int brake_axis = -1;
@@ -354,7 +354,7 @@ Profile LoadProfile(uint16_t vid, uint16_t pid) {
     }
     for (const auto& kv : def_keys) ApplyKey(p, kv.first, kv.second);
     for (const auto& kv : exact_keys) ApplyKey(p, kv.first, kv.second);
-    p.own = !exact_keys.empty();
+    for (const auto& kv : exact_keys) p.own = p.own || use::SetUpKey(kv.first);
     if (!exact_keys.empty()) p.origin = "wheel_profiles.ini [" + want + "]";
     else if (!def_keys.empty()) p.origin = "wheel_profiles.ini [default]";
     return p;
@@ -1547,7 +1547,7 @@ void WheelThread() {
                         "the wheel's state, so the wheel is ignored and the gamepad drives until it is. If it does not "
                         "come back, start with --wheel_ffb=false (force feedback holds the wheel exclusively) and "
                         "send the log.", sh.dev.name);
-                    if (!sh.dev.virt && !sh.ffb_released) {
+                    if (!sh.dev.virt && !sh.ffb_released && sh.dev.ffb_opened) {
                         sh.ffb_released = true;
                         LARECOMP_APP_WARN("[wheel] ffb: releasing the force-feedback handle to see if it was starving "
                                           "the input; force feedback stays off for this session");
@@ -1848,7 +1848,7 @@ bool ApplyToState(PadIn& pad, bool manual_transmission) {
     if (mode == "wheel") {
         sh.wheel_active = true;
     } else if (now - sh.last_switch > std::chrono::milliseconds(1500)) {
-        if (sh.wheel_active && PadMoved(pad) && !sh.handover.Busy(now_ms) && !wheel_button) {
+        if (sh.wheel_active && PadMoved(pad) && !sh.handover.Busy(now_ms) && !sh.handover.PedalDown(f.throttle, f.brake) && !wheel_button) {
             sh.wheel_active = false;
             sh.last_switch = now;
             sh.handover.Switched(f.steer, f.throttle, f.brake, now_ms);
