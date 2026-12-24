@@ -1049,6 +1049,7 @@ int ExtraIndexOfScancode(uint32_t sc) {
 uint8_t g_prev_state[256] = {};    // per scancode: down at the last poll
 uint8_t g_just_pressed[256] = {};  // scancodes that went down this poll
 larecomp::prompts::Context g_press_context[256] = {};  // ... and, for each scancode, the screen's context when it last went down
+bool g_press_paused[256] = {};     // ... and whether a pause page was up then
 std::vector<uint8_t>& g_down_sc = larecomp::Leak<std::vector<uint8_t>>();  // the scancodes written as down at the last poll
 std::vector<uint8_t>& g_down_next = larecomp::Leak<std::vector<uint8_t>>();  // ... and at this one
 std::vector<uint8_t>& g_just_list = larecomp::Leak<std::vector<uint8_t>>();  // the scancodes g_just_pressed has set
@@ -2412,7 +2413,10 @@ void Hook_KeyboardFeed() {
     PublishZoomKeys(keys, keyboard && !overlay);
     PublishLookBackKey(keys, keyboard && !overlay);
     if (keyboard) FeedKeys(b, keys);
-    for (uint8_t sc : g_just_list) g_press_context[sc] = ScreenContext();
+    for (uint8_t sc : g_just_list) {
+        g_press_context[sc] = ScreenContext();
+        g_press_paused[sc] = g_pause_page;
+    }
     PublishPhotoKeys(keys, keyboard && !overlay && PhotoSnapShotInFront(b));
     PublishMapNavKeys(keys, keyboard && !overlay);
     // The pad's extra buttons work with or without the native keyboard.
@@ -2536,7 +2540,7 @@ void ScriptButtonKeys(uint32_t button, bool& down, bool& pressed) {
             return codes;
         },
         [&](uint8_t sc) { return b[kKeysPending + sc] != 0; }, [&](uint8_t sc) { return g_just_pressed[sc] != 0; },
-        [&](uint8_t sc) { return g_press_context[sc]; });
+        [&](uint8_t sc) { return g_press_context[sc]; }, [&](uint8_t sc) { return g_press_paused[sc]; });
     down = keys.down;
     pressed = keys.pressed;
 }

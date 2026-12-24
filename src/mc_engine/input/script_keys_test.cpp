@@ -33,6 +33,7 @@ struct Keyboard {
   };
   std::set<int> held, fresh;
   bool typing = false;
+  bool paused = false;               // a pause page was up when the held keys went down
   Context context = Context::Drive;  // of the screen when the held keys went down
 
   void Press(int key) { held = {key}, fresh = {key}; }
@@ -43,7 +44,8 @@ struct Keyboard {
           const auto it = bindings.find(cvar);
           return it == bindings.end() ? std::vector<int>() : it->second;
         },
-        [&](int k) { return held.count(k) != 0; }, [&](int k) { return fresh.count(k) != 0; }, [&](int) { return context; });
+        [&](int k) { return held.count(k) != 0; }, [&](int k) { return fresh.count(k) != 0; }, [&](int) { return context; },
+        [&](int) { return paused; });
   }
   // The buttons a script would be told are pressed, as a bit mask.
   uint32_t Pressed(Context ctx) {
@@ -113,6 +115,21 @@ int main() {
   CHECK(kb.Read(5).down);
   kb.context = Context::Drive;
   CHECK(!kb.Read(5).down);
+
+  // On a pause page over the car choice the menu's keys are the menu's alone, Continue's Enter included while it is still held after the
+  // page has closed. The next press counts again.
+  kb.paused = true;
+  for (int key : {Keyboard::Return, Keyboard::Space, Keyboard::Backspace, Keyboard::Left, Keyboard::D}) {
+    kb.Press(key);
+    CHECK(kb.Pressed(Context::Menu) == 0);
+  }
+  kb.held = {Keyboard::Return};
+  kb.fresh.clear();
+  kb.context = Context::Menu;
+  CHECK(!kb.Read(6).down);
+  kb.paused = false;
+  kb.Press(Keyboard::Space);
+  CHECK(kb.Pressed(Context::Drive) == Bit(6));
 
   // Typing in a text box: nothing, whatever is down.
   kb.Press(Keyboard::Control);
