@@ -49,10 +49,10 @@ struct SettingsSnapshot {
   bool rain_enable = true;
   bool rain_auto = true;
   float rain_amount = 0.00f;
-  float rain_density = 1.00f;
-  float rain_static = 1.00f;
+  float rain_body_density = 1.00f;
+  float rain_window_density = 1.00f;
   float rain_running = 1.00f;
-  float rain_speed = 1.00f;
+  float rain_speed = 0.40f;
   float rain_size = 0.40f;
   float rain_bump = 0.85f;
   float wet_gloss = 1.00f;
