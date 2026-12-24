@@ -102,6 +102,19 @@ class MirrorView {
   // Said by the Scene when the first copy came and a stamp was not possible: the frame's stamp is given up.
   void DisarmStamp() { stamp_ = mirror_view::HudStamp::kNone; }
 
+  // ---- the stamp kept sharp ---------------------------------------------------------------------------------------------------------
+  // The stamp is part of the scene colour, so the passes after it treat it as scenery: the game's motion blur smears it along the road's motion, and an upscaler accumulates it with the road's motion
+  // vectors. Two passes undo that, both only in a frame that stamped.
+  bool Stamped() const { return stamped_frame_ == frame_; }
+  // After the game's motion blur draw, into its own target `layer` under `viewport`: the layer's alpha under the stamp is set to zero, so the tone map shows the sharp scene there. The list state is
+  // gone when true.
+  bool RecordBlurCut(plume::RenderCommandList* list, EdramTargets::Target& layer, const plume::RenderViewport& viewport);
+  // The copy of the main colour that carries the stamp (the product the motion blur, the tone map and an upscaler read) and what the copy did to the colour.
+  void NoteSceneCopy(const void* product, const mirror_view::CopyConversion& conversion) { copy_product_ = product; copy_ = conversion; }
+  // After the upscaler, over its output (`twentieths`/20 output pixels per guest pixel): the stamp drawn again from the picture. Only when the upscaler read the stamped copy. The output is left
+  // readable.
+  bool RecordUpscaledStamp(plume::RenderCommandList* list, const void* product, HostImage& output, uint32_t twentieths);
+
   // The side mirrors' glass overlay (mirror_overlay.h) reads the same picture, including its completeness, bindless slot and age in milliseconds and renderer frames.
   // The end marker arms the overlay and the first copy of the main colour consumes it. An empty phase can reuse the last whole picture with the HUD visible or hidden.
   struct Picture {
@@ -139,6 +152,8 @@ class MirrorView {
     uint64_t phases_without_clear = 0;
     uint64_t stamps = 0;
     uint64_t stamp_failed = 0;
+    uint64_t blur_cuts = 0;
+    uint64_t upscaled_stamps = 0;
     uint64_t images_made = 0;
     uint64_t image_failures = 0;
   };
@@ -152,10 +167,12 @@ class MirrorView {
   // try again in the next frame: the render thread never waits for a compile) or when it failed.
   plume::RenderPipeline* ResolvePipeline(plume::RenderFormat format, bool* pending);
   plume::RenderPipeline* StampPipeline(plume::RenderFormat format, uint32_t host_samples, bool* pending);
+  plume::RenderPipeline* SharpPipeline(plume::RenderFormat format, uint32_t host_samples, bool* pending);
   plume::RenderPipeline* Pipeline(uint32_t variant, bool* pending);
   std::unique_ptr<plume::RenderPipeline> MakeVariant(uint32_t variant);
   static uint32_t ResolveVariant(plume::RenderFormat format);
   static uint32_t StampVariant(plume::RenderFormat format, uint32_t host_samples);
+  static uint32_t SharpVariant(plume::RenderFormat format, uint32_t host_samples);
   void ListBase();
   void ListLive(plume::RenderFormat color, uint32_t samples);
   uint32_t PictureSlot() const;
@@ -170,6 +187,7 @@ class MirrorView {
   PassTiming* pass_timing_ = nullptr;
   std::unique_ptr<plume::RenderShader> resolve_shader_;
   std::unique_ptr<plume::RenderShader> stamp_shader_;
+  std::unique_ptr<plume::RenderShader> sharp_shader_;
   bool shaders_failed_ = false;
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> pipelines_;  // by variant (ResolveVariant, StampVariant): the colour format and, for the stamp, the host samples
   std::unordered_set<uint32_t> listed_;                                           // with the host precache (at the start, or in the background)
@@ -215,6 +233,15 @@ class MirrorView {
   plume::RenderQueryPool* capture_coverage_ = nullptr;
   HostImage capture_;
   mirror_view::HudStamp stamp_ = mirror_view::HudStamp::kNone;
+  // This frame's stamp, for the two passes that keep it sharp.
+  uint64_t stamped_frame_ = ~uint64_t(0);
+  mirror_draws::Rect stamped_rect_;
+  bool stamped_picture_ = false;  // the picture, not the black clear
+  uint32_t stamped_slot_ = 0;
+  mirror_view::Crop stamped_crop_;
+  const void* copy_product_ = nullptr;
+  mirror_view::CopyConversion copy_;
+  HostImage upscaled_stamp_;
   bool capture_take_ = false;    // sampled at the start of this renderer frame
   bool overlay_armed_ = false;   // the end marker of this frame came with a whole picture and the overlay's copy has not
   mirror_view::Lifetime life_;
