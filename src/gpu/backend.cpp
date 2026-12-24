@@ -87,24 +87,26 @@ Backend ChooseAutoBackend(const std::string& preferred_adapter, std::string& ada
   // (uncapped, or vsync on a fast display); Vulkan does not. Players on hybrid laptops reported a
   // shaking camera on D3D12 that Vulkan fixed. A GPU with no output is how DXGI shows that it is
   // not driving the display. Only NVIDIA: on AMD, Vulkan's GPU time was about 20% longer than
-  // D3D12's here, so AMD and Intel keep D3D12.
+  // D3D12's here, so AMD keeps D3D12. Intel Arc goes to Vulkan for what D3D12 draws wrongly on
+  // it (AutoVulkan, backend_choice.h); Intel's other graphics keep D3D12.
   const backend::RenderingAdapter gpu = backend::d3d12::DescribeRenderingAdapter(preferred_adapter);
   if (!gpu.found) {
     REXLOG_INFO("[gpu] graphics_backend auto: D3D12 (DXGI lists no adapter to look at)");
     return Backend::kD3D12;
   }
-  const bool hybrid_nvidia = gpu.vendor_id == kVendorNvidia && !gpu.has_outputs;
+  const AutoVulkan reason = AutoVulkanFor(gpu.vendor_id, gpu.name, gpu.has_outputs);
+  const bool vulkan = reason != AutoVulkan::kNo;
   const char* why = "";
-  if (hybrid_nvidia) {
+  if (reason == AutoVulkan::kHybridNvidia) {
     why = ": it renders for a display driven by another GPU, where D3D12 presents with pauses";
-  } else if (!gpu.has_outputs) {
-    why = ": Vulkan is only chosen for NVIDIA";
+  } else if (reason == AutoVulkan::kIntelArc) {
+    why = ": Intel Arc draws textures and foliage wrongly with D3D12";
   }
   REXLOG_INFO("[gpu] graphics_backend auto: {} (GPU '{}', vendor {:#06x} {}, {}{})",
-              hybrid_nvidia ? "Vulkan" : "D3D12", gpu.name, gpu.vendor_id,
+              vulkan ? "Vulkan" : "D3D12", gpu.name, gpu.vendor_id,
               VendorName(gpu.vendor_id),
               gpu.has_outputs ? "has a display output" : "no display output", why);
-  if (!hybrid_nvidia) {
+  if (!vulkan) {
     return Backend::kD3D12;
   }
   adapter = gpu.name;
