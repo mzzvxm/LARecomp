@@ -193,6 +193,11 @@ struct Player {
   // What the player's list holds.
   std::vector<nf::Id> friends, blocked, wanted;
   std::vector<std::string> codes;
+  // Whom the game trades data with: both ways, and the two are in one room.
+  std::vector<const Player*> talks;
+
+  // A question without an answer yet, asked again with each sync: it or the answer can be lost.
+  std::function<bool()> unanswered;
 
   Player(const char* name, uint8_t seed_byte, uint64_t session) : nick(name), sid(session) {
     uint8_t seed[32];
@@ -226,6 +231,17 @@ struct Player {
     std::snprintf(m.session.gamertag, sizeof(m.session.gamertag), "%s", nick.c_str());
     Send(&m, sizeof(m));
   }
+  void Talk(uint32_t to) {
+    uint8_t out[sizeof(RelayMsg) + 4]{};
+    auto* m = reinterpret_cast<RelayMsg*>(out);
+    m->hdr.magic = kMagic;
+    m->hdr.version = kProtocolVersion;
+    m->hdr.type = static_cast<uint8_t>(MsgType::kRelay);
+    m->addr = to;
+    m->src_port = 31000;
+    m->inner_len = 4;
+    Send(out, sizeof(out));
+  }
   void Join(uint16_t port, bool hosting) {
     if (sock != INVALID_SOCKET) LARECOMP_CLOSESOCK(sock);
     sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -253,21 +269,19 @@ struct Player {
     q.token = 2;
     std::memcpy(q.nonce, nonce, 16);
     std::snprintf(q.relay, sizeof(q.relay), "127.0.0.1:%u", unsigned(relay_port));
-    q.ticket.body.version = ident::kTicketVersion;
-    q.ticket.body.nick_len = static_cast<uint8_t>(nick.size());
-    std::memcpy(q.ticket.body.nick, nick.data(), nick.size());
-    std::memcpy(q.ticket.body.pubkey, id.data(), 32);
-    q.ticket.body.expires = static_cast<uint64_t>(ident::NowUnix()) + 3600;
-    const std::string t = ident::TicketMessage(q.ticket.body);
-    crypto_eddsa_sign(q.ticket.sig, master_secret, reinterpret_cast<const uint8_t*>(t.data()), t.size());
+    q.ticket = TicketFor(nick, master_secret);
     const std::string p = ident::ProofMessage(q.nonce, q.relay, q.ticket);
     crypto_eddsa_sign(q.sig, secret, reinterpret_cast<const uint8_t*>(p.data()), p.size());
     Send(&q, sizeof(q));
   }
 
-  void Message(uint8_t type, const void* data, size_t len) {
+  std::vector<uint8_t> Signed(uint8_t type, const void* data, size_t len) const {
     std::vector<uint8_t> body(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + len);
     nf::SignBody(type, body, secret);
+    return body;
+  }
+  void Message(uint8_t type, const void* data, size_t len) {
+    const std::vector<uint8_t> body = Signed(type, data, len);
     std::vector<uint8_t> out(sizeof(MsgHeader) + body.size());
     auto* h = reinterpret_cast<MsgHeader*>(out.data());
     h->magic = kMagic;
@@ -277,6 +291,10 @@ struct Player {
     Send(out.data(), out.size());
   }
   void Sync() {
+    const std::vector<uint8_t> body = SyncBody();
+    Message(nf::kSync, body.data(), body.size());
+  }
+  std::vector<uint8_t> SyncBody() {
     std::vector<nf::SyncEntry> entries;
     auto add = [&](nf::EntryKind kind, const uint8_t* who, size_t n) {
       nf::SyncEntry e{};
@@ -297,7 +315,19 @@ struct Player {
     std::memcpy(body.data(), &head, sizeof(head));
     if (!entries.empty())
       std::memcpy(body.data() + sizeof(head), entries.data(), entries.size() * sizeof(nf::SyncEntry));
-    Message(nf::kSync, body.data(), body.size());
+    return body;
+  }
+  // The nick server's ticket for this player, under `name`.
+  ident::Ticket TicketFor(const std::string& name, const uint8_t (&master_secret)[64]) const {
+    ident::Ticket t{};
+    t.body.version = ident::kTicketVersion;
+    t.body.nick_len = static_cast<uint8_t>(name.size());
+    std::memcpy(t.body.nick, name.data(), name.size());
+    std::memcpy(t.body.pubkey, id.data(), 32);
+    t.body.expires = static_cast<uint64_t>(ident::NowUnix()) + 3600;
+    const std::string m = ident::TicketMessage(t.body);
+    crypto_eddsa_sign(t.sig, master_secret, reinterpret_cast<const uint8_t*>(m.data()), m.size());
+    return t;
   }
   void Act(nf::Op op, const Player& target) {
     nf::ActionBody a{};
@@ -306,7 +336,12 @@ struct Player {
     std::memcpy(a.id, target.id.data(), 32);
     reply_ok = -1;
     reply_vip = 0;
-    Message(nf::kAction, &a, sizeof(a));
+    unanswered = [this, a] {
+      if (reply_ok != -1) return false;
+      Message(nf::kAction, &a, sizeof(a));  // the same number: it is done once
+      return true;
+    };
+    unanswered();
   }
 
   void Receive() {
@@ -362,17 +397,83 @@ struct Player {
   }
 };
 
+// The test in the place of the spoke: it has the key and can send what it likes.
+struct FakeSpoke {
+  rl::End end;
+  socket_t sock = INVALID_SOCKET;
+  sockaddr_in hub{};
+  uint64_t hub_boot = 0;
+  int answers = 0, replies = 0;
+
+  FakeSpoke(const rl::Key& key, uint16_t port) : end(key, rl::Role::kSpoke) {
+    sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    hub.sin_family = AF_INET;
+    hub.sin_addr.s_addr = htonl(0x7f000001);
+    hub.sin_port = htons(port);
+  }
+  ~FakeSpoke() { LARECOMP_CLOSESOCK(sock); }
+
+  static uint64_t Now() {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                     std::chrono::system_clock::now().time_since_epoch())
+                                     .count());
+  }
+  void Send(rl::Kind kind, const void* data, size_t len) {
+    const auto out = end.Seal(kMagic, kProtocolVersion, kind, data, len, Now(), hub_boot);
+    sendto(sock, reinterpret_cast<const char*>(out.data()), static_cast<int>(out.size()), 0,
+           reinterpret_cast<const sockaddr*>(&hub), sizeof(hub));
+  }
+  void Receive() {
+    while (http::Ready(sock, false, http::Clock::now() + std::chrono::milliseconds(1))) {
+      uint8_t buf[2048];
+      const int n = static_cast<int>(recv(sock, reinterpret_cast<char*>(buf), sizeof(buf), 0));
+      if (n <= 0) return;
+      rl::Kind kind{};
+      rl::From from;
+      std::vector<uint8_t> body;
+      if (!end.Open(buf, static_cast<size_t>(n), Now(), kind, body, from) || !from.current) continue;
+      hub_boot = from.boot;
+      nf::Id id{};
+      uint8_t type = 0;
+      const uint8_t* data = nullptr;
+      size_t len = 0;
+      if (kind == rl::Kind::kAlive)
+        ++answers;
+      else if (rl::UnpackPlayer(body, false, id, type, data, len) && type == nf::kReply)
+        ++replies;
+    }
+  }
+  void Member(const Player& p, const std::string& name, const ident::Ticket* ticket) {
+    nf::Member m;
+    m.id = p.id;
+    m.nick = name;
+    m.room = 900;
+    const auto packed = rl::PackMember(m, ticket);
+    Send(rl::Kind::kMember, packed.data(), packed.size());
+  }
+  void From(const Player& p, uint8_t type, const std::vector<uint8_t>& signed_body) {
+    const auto packed = rl::PackPlayer(p.id, type, signed_body.data(), signed_body.size());
+    Send(rl::Kind::kFromPlayer, packed.data(), packed.size());
+  }
+};
+
+// When the players next speak: kept between calls, so that a test of many short waits does not send more syncs
+// than a player may.
+std::chrono::steady_clock::time_point g_next_beat{};
+
 // Runs the players until `done` or `ms` are over: each keeps itself registered and syncs, as a game does, only
 // more often.
 bool Play(const std::vector<Player*>& players, int ms, const std::function<bool()>& done) {
   const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
-  auto next = std::chrono::steady_clock::now();
   while (std::chrono::steady_clock::now() < end) {
-    if (std::chrono::steady_clock::now() >= next) {
-      next = std::chrono::steady_clock::now() + std::chrono::milliseconds(2500);
+    if (std::chrono::steady_clock::now() >= g_next_beat) {
+      g_next_beat = std::chrono::steady_clock::now() + std::chrono::milliseconds(2500);
       for (Player* p : players) {
         if (p->vip) p->Register(MsgType::kHeartbeat);
+        for (const Player* other : p->talks)
+          if (p->vip && other->vip) p->Talk(other->vip);
         if (p->proof_status == ident::kProofOk) p->Sync();
+        if (p->unanswered && !p->unanswered()) p->unanswered = nullptr;
       }
     }
     for (Player* p : players) p->Receive();
@@ -384,11 +485,17 @@ bool Play(const std::vector<Player*>& players, int ms, const std::function<bool(
 
 bool Arrive(Player& p, uint16_t port, bool host, const uint8_t (&master)[64], const std::vector<Player*>& all) {
   p.Join(port, host);
-  if (!Play(all, 4000, [&] { return p.vip != 0; })) return false;
-  p.Hello();
-  if (!Play(all, 4000, [&] { return p.challenged; })) return false;
-  p.Prove(master);
-  if (Play(all, 4000, [&] { return p.proof_status == ident::kProofOk; })) return true;
+  // Each step is asked again a few times, as a game does: a busy machine can lose a packet.
+  auto step = [&](const std::function<void()>& ask, const std::function<bool()>& done) {
+    for (int i = 0; i < 4; ++i) {
+      ask();
+      if (Play(all, 1000, done)) return true;
+    }
+    return false;
+  };
+  if (!step([&] { p.Register(MsgType::kRegister); }, [&] { return p.vip != 0; })) return false;
+  if (!step([&] { p.Hello(); }, [&] { return p.challenged; })) return false;
+  if (step([&] { p.Prove(master); }, [&] { return p.proof_status == ident::kProofOk; })) return true;
   std::printf("%s: proof answered %d\n", p.nick.c_str(), p.proof_status);
   return false;
 }
@@ -459,9 +566,42 @@ void TwoRelays(const fs::path& exe) {
   Check(Play(all, 6000, [&] { return anna.reply_ok == 1; }), "an invite answers as always");
   Check(!Play(all, 3500, [&] { return (ben.Flags(anna) & nf::kInvited) != 0; }),
         "but is held back across the link");
-  ben.Act(nf::Op::kJoin, anna);
-  Check(Play(all, 6000, [&] { return ben.reply_ok != -1; }) && ben.reply_ok == 0 && !ben.reply_vip,
+  // Cara hosts, so her room's number differs from Anna's and only the relay check refuses this.
+  Check(!(cara.Flags(anna) & nf::kRoomOpen), "nor is it offered to a player who hosts");
+  cara.Act(nf::Op::kJoin, anna);
+  Check(Play(all, 6000, [&] { return cara.reply_ok != -1; }) && cara.reply_ok == 0 && !cara.reply_vip,
         "a join across the link is refused");
+
+  // Two friends of the spoke, through the hub.
+  Check(Play(all, 9000, [&] { return (ben.Flags(cara) & nf::kRoomOpen) != 0; }),
+        "a friend's room on the spoke is open to join");
+  cara.Act(nf::Op::kInvite, ben);
+  Check(Play(all, 6000, [&] { return cara.reply_ok == 1; }) &&
+            Play(all, 9000, [&] { return (ben.Flags(cara) & nf::kInvited) != 0; }),
+        "an invite between players of the spoke arrives");
+  ben.Act(nf::Op::kJoin, cara);
+  Check(Play(all, 6000, [&] { return ben.reply_ok != -1; }) && ben.reply_ok == 1 && ben.reply_vip == cara.vip,
+        "and the join gives that room");
+
+  // A player without a proven name is still among the recent players of its room on the spoke.
+  Player gus("Gus", 9, 0x1009);
+  gus.Join(spoke_port, false);
+  all.push_back(&gus);
+  Check(Play(all, 4000, [&] { return gus.vip != 0; }), "Gus joins the spoke without proving a name");
+  gus.talks = {&cara};
+  cara.talks = {&gus};
+  nf::Id gus_id{};
+  const std::string stand_in = "guestGus";
+  crypto_blake2b(gus_id.data(), gus_id.size(), reinterpret_cast<const uint8_t*>(stand_in.data()), stand_in.size());
+  Check(Play(all, 9000,
+             [&] {
+               const auto it = cara.state.find(gus_id);
+               return it != cara.state.end() && it->second.flags == (nf::kInMyRoom | nf::kGuest);
+             }),
+        "a guest of the room is listed");
+  Check(!anna.state.count(gus_id), "and only for that room");
+  all.pop_back();
+  cara.talks.clear();
 
   nf::ProfileBody mine{};
   mine.seq = 1;
@@ -471,15 +611,35 @@ void TwoRelays(const fs::path& exe) {
   ask.seq = 1;
   std::memcpy(ask.id, anna.id.data(), 32);
   Play(all, 500, [] { return false; });
-  ben.Message(nf::kProfileGet, &ask, sizeof(ask));
-  Check(Play(all, 6000, [&] { return ben.have_card; }) && ben.card.known &&
+  ben.unanswered = [&ben, ask, &anna, mine] {
+    if (ben.have_card && ben.card.known && std::string(ben.card.about) == "Night racer") return false;
+    anna.Message(nf::kProfile, &mine, sizeof(mine));
+    ben.Message(nf::kProfileGet, &ask, sizeof(ask));
+    return true;
+  };
+  ben.unanswered();
+  Check(Play(all, 12000, [&] { return ben.have_card && std::string(ben.card.about) == "Night racer"; }) && ben.card.known &&
             std::string(ben.card.about) == "Night racer",
         "a friend's card is read across the link");
 
   // A code typed on one relay finds its player on the other.
+  // Dan played on the hub first and left without a word, so the hub still has that connection.
+  Player dan_before("Dan", 4, 0x1005);
+  all.push_back(&dan_before);
+  Check(Arrive(dan_before, hub_port, false, master_secret, all), "Dan on the hub");
+  Play(all, 3000, [] { return false; });
+  all.pop_back();
   Check(Arrive(dan, spoke_port, false, master_secret, all), "Dan on the spoke");
   dan.codes = {anna.code};
   Check(Play(all, 9000, [&] { return (dan.Flags(anna) & nf::kFromCode) != 0; }), "a friend code crosses");
+  dan.codes.clear();
+  dan.friends = {cara.id};
+  cara.friends.push_back(dan.id);
+  Check(Play(all, 9000, [&] { return (dan.Flags(cara) & nf::kRoomOpen) != 0; }),
+        "a player who moved to the spoke is served as one of the spoke");
+  dan.Act(nf::Op::kJoin, cara);
+  Check(Play(all, 6000, [&] { return dan.reply_ok != -1; }) && dan.reply_ok == 1 && dan.reply_vip == cara.vip,
+        "and joins there");
 
   ben.blocked = {anna.id};
   Check(Play(all, 9000, [&] { return (anna.Flags(ben) & nf::kOnline) == 0; }), "blocked across the link");
@@ -487,6 +647,11 @@ void TwoRelays(const fs::path& exe) {
   Check(Play(all, 9000, [&] { return (anna.Flags(ben) & here) == here; }), "and back");
 
   Check(!linked(odd_port, "spoke-up"), "the relay with another key never links");
+
+  // A player of the spoke who stops playing goes offline.
+  Check((cara.Flags(dan) & here) == here, "Dan is online for Cara");
+  all.erase(std::find(all.begin(), all.end(), &dan));
+  Check(Play(all, 45000, [&] { return (cara.Flags(dan) & nf::kOnline) == 0; }), "and offline after leaving");
 
   // The hub goes away: the spoke's own players still have friends.
   hub.Kill();
@@ -506,6 +671,11 @@ void TwoRelays(const fs::path& exe) {
   Check(Play(all, 9000, [&] { return (ben.Flags(anna) & here) == here && (anna.Flags(cara) & here) == here; }),
         "friends across again");
 
+#ifndef _WIN32
+  kill(again.process, SIGUSR1);
+  Check(Play(all, 14000, [&] { return linked(spoke_port, "spoke-down"); }) && again.WaitExit(0) == -999,
+        "a draining hub goes quiet on the link while it still serves its players");
+#endif
   again.Kill();
   spoke.Kill();
   odd.Kill();
@@ -518,6 +688,119 @@ void TwoRelays(const fs::path& exe) {
     }
   }
   std::error_code ec;
+  fs::remove_all(root, ec);
+}
+
+// A hub alone, spoken to by the test.
+void HubAlone(const fs::path& exe) {
+  uint8_t master_secret[64], master_public[32], seed[32], other_secret[64], other_public[32];
+  std::memset(seed, 42, sizeof(seed));
+  crypto_eddsa_key_pair(master_secret, master_public, seed);
+  std::memset(seed, 43, sizeof(seed));
+  crypto_eddsa_key_pair(other_secret, other_public, seed);
+  const auto root = fs::temp_directory_path() /
+                    ("larecomp_relay_alone_" +
+                     std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  const uint16_t lone_port = FreePort({});
+  const uint16_t shy_port = FreePort({lone_port});
+  const uint16_t typo_port = FreePort({lone_port, shy_port});
+  const uint16_t short_port = FreePort({lone_port, shy_port, typo_port});
+  const std::string common = "identity_master_key = \"" + ident::ToHex(master_public, 32) +
+                             "\"\nidentity_master = \"127.0.0.1:1\"\nlink_key_file = \"link.key\"\n";
+  const std::string key_text(64, 'a');
+  for (const char* name : {"lone", "shy", "typo", "short"}) {
+    fs::create_directories(root / name);
+    Write(root / name / "link.key", key_text + "\n");
+  }
+  Write(root / "lone" / "server.toml", common);
+  Write(root / "shy" / "server.toml", common + "link_from = \"127.0.0.2\"\n");
+  Write(root / "typo" / "server.toml", common + "link_hub = \"example:443\"\n");
+  Write(root / "short" / "server.toml", common);
+  Write(root / "short" / "link.key", "abcd\n");
+
+  RelayChild lone, shy, typo, shortened;
+  Check(lone.Start(exe, lone_port, root / "lone", "lone") && shy.Start(exe, shy_port, root / "shy", "shy") &&
+            typo.Start(exe, typo_port, root / "typo", "typo") &&
+            shortened.Start(exe, short_port, root / "short", "short"),
+        "the lone relays start");
+  std::vector<Player*> all;
+  auto says = [&](uint16_t port, const char* what) {
+    return Play(all, 5000, [&] {
+      return Status(port).find(std::string("\"link\":\"") + what + "\"") != std::string::npos;
+    });
+  };
+  Check(says(lone_port, "hub-down") && says(shy_port, "hub-down"), "a hub waits for its spoke");
+  Check(says(typo_port, "off"), "a link_hub that is no address turns the link off");
+  Check(says(short_port, "off"), "so does a key that is too short");
+
+  rl::Key key{}, wrong{};
+  key.fill(0xaa);
+  wrong.fill(0xbb);
+  FakeSpoke stranger(wrong, lone_port), fake(key, lone_port), elsewhere(key, shy_port);
+  stranger.Send(rl::Kind::kAlive, nullptr, 0);
+  auto greet = [&](FakeSpoke& f) {
+    for (int i = 0; i < 40 && f.answers < 2; ++i) {
+      f.Send(rl::Kind::kAlive, nullptr, 0);
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      f.Receive();
+    }
+    return f.answers >= 2;
+  };
+  Check(greet(fake), "the hub answers a spoke with the key");
+  Check(!greet(elsewhere), "but not from another address than link_from");
+
+  Player eve("Eve", 5, 0x2001), fay("Fay", 6, 0x2002), forged("Max", 7, 0x2003), renamed("Zed", 8, 0x2004);
+  all = {&eve};
+  Check(Arrive(eve, lone_port, false, master_secret, all), "Eve on the lone hub");
+  eve.friends = {fay.id, forged.id, renamed.id};
+  fay.friends = forged.friends = renamed.friends = {eve.id};
+  const ident::Ticket good = fay.TicketFor("Fay", master_secret);
+  const ident::Ticket unsigned_by_master = forged.TicketFor("Max", other_secret);
+  const ident::Ticket for_another_name = renamed.TicketFor("Zed", master_secret);
+  std::error_code ec;
+  int64_t turn = 0;
+  Play(all, 7000, [&] {
+    fake.Receive();
+    if (turn++ % 100 == 0) {
+      fake.Send(rl::Kind::kAlive, nullptr, 0);
+      auto speak = [&](Player& p, const std::string& name, const ident::Ticket& t) {
+        fake.Member(p, name, &t);
+        const std::vector<uint8_t> body = p.SyncBody();
+        fake.From(p, nf::kSync, p.Signed(nf::kSync, body.data(), body.size()));
+      };
+      speak(fay, "Fay", good);
+      speak(forged, "Max", unsigned_by_master);
+      speak(renamed, "Eve", for_another_name);
+    }
+    return false;
+  });
+  Check((eve.Flags(fay) & nf::kOnline) != 0, "a player with the nick server's ticket is online at the hub");
+  Check(!eve.state.count(forged.id) || !(eve.Flags(forged) & nf::kOnline),
+        "one with a ticket of another signer is not taken");
+  Check(!(eve.Flags(renamed) & nf::kOnline), "nor one under a name the ticket does not give");
+
+  fake.replies = 0;
+  for (int i = 0; i < 100; ++i) {
+    nf::ActionBody a{};
+    a.seq = 1000 + static_cast<uint32_t>(i);
+    a.op = static_cast<uint8_t>(nf::Op::kInvite);
+    std::memcpy(a.id, eve.id.data(), 32);
+    fake.From(fay, nf::kAction, fay.Signed(nf::kAction, &a, sizeof(a)));
+  }
+  Play(all, 1500, [&] {
+    fake.Receive();
+    return false;
+  });
+  Check(fake.replies > 0 && fake.replies <= 45, "each player of the spoke has a budget of messages");
+
+  lone.Kill();
+  shy.Kill();
+  typo.Kill();
+  shortened.Kill();
+  std::ifstream log(root / "lone" / "relay.log");
+  const std::string text((std::istreambuf_iterator<char>(log)), std::istreambuf_iterator<char>());
+  Check(text.find("link: refused a packet") != std::string::npos, "a packet with the wrong key is in the log");
+  log.close();
   fs::remove_all(root, ec);
 }
 
@@ -541,6 +824,7 @@ int main(int argc, char** argv) {
   }
   Packets();
   TwoRelays(exe);
+  HubAlone(exe);
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }
