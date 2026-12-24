@@ -28,8 +28,8 @@ class CarPaintSettingsOwner final : public rex::SettingOwner {
               "Enable paint-aware GTR/GGX sun & moon specular and procedural raindrops on vehicle paint and windows. Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_ggx_strength, 1.00,
               "GTR/GGX direct sun & moon specular intensity on vehicle paint and glass (0.0 to 3.0). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_car_paint_gtr_gamma, 2.00,
-              "GTR specular tail exponent (2.0 = GGX, lower = wider clearcoat halo, higher = tighter core; 1.25 to 3.0). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_car_paint_gtr_gamma, 1.85,
+              "GTR specular tail exponent (2.0 = GGX, 1.85 = automotive clearcoat halo, higher = tighter core; 1.25 to 3.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_flake_spec, 1.00,
               "Metallic / pearlescent / sparkle flake secondary specular boost (0.0 to 3.0). Live.");
 
@@ -251,7 +251,7 @@ void ExtractCarPointLight(const uint8_t* vs_bank, size_t vs_size, uint32_t pos_r
   out_pos[2] = pos[2];
   out_pos[3] = 1.0f / range;
   // Scale MCLA's light color + intensity weight to balanced linear HDR specular radiance.
-  const float gain = std::min(weight, 4.0f) * 2.25f;
+  const float gain = std::min(weight, 4.0f) * 5.50f;
   out_col[0] = std::max(col[0], 0.0f) * gain;
   out_col[1] = std::max(col[1], 0.0f) * gain;
   out_col[2] = std::max(col[2], 0.0f) * gain;
@@ -399,7 +399,7 @@ void CarPaintState::FillConstants(const ConstantBanks::Banks& banks, uint64_t ps
     }
   } else if (ps_identity == sp::kTrafficPaint.key) {
     ++draws_traffic_paint_;
-  } else if (ps_identity == sp::kCarGlass.key) {
+  } else if (ps_identity == sp::kCarGlass.key || ps_identity == sp::kInteriorGlass.key) {
     ++draws_car_glass_;
   } else if (ps_identity == sp::kTrafficGlass.key) {
     ++draws_traffic_glass_;
@@ -417,20 +417,36 @@ void CarPaintState::FillConstants(const ConstantBanks::Banks& banks, uint64_t ps
   float light_col[3];
 
   if (sun_elev > 0.01f) {
-    light_dir[0] = sun_dir_[0];
-    light_dir[1] = sun_dir_[1];
-    light_dir[2] = sun_dir_[2];
-    const float max_c = std::max({sun_col_[0], sun_col_[1], sun_col_[2], 0.05f});
-    const float scale = (3.20f * sun_elev * weather_atten) / max_c;
-    light_col[0] = std::max(sun_col_[0], 0.0f) * scale;
-    light_col[1] = std::max(sun_col_[1], 0.0f) * scale;
-    light_col[2] = std::max(sun_col_[2], 0.0f) * scale;
+    const float max_c = std::max({sun_col_[0], sun_col_[1], sun_col_[2]});
+    if (max_c > 0.015f) {
+      light_dir[0] = sun_dir_[0];
+      light_dir[1] = sun_dir_[1];
+      light_dir[2] = sun_dir_[2];
+      // Real direct sunlight is ~10-15x ambient sky; calibrated for dielectric F0=0.04..0.07 & EDRAM expBias.
+      const float scale = (12.5f * sun_elev * weather_atten) / max_c;
+      light_col[0] = std::max(sun_col_[0], 0.0f) * scale;
+      light_col[1] = std::max(sun_col_[1], 0.0f) * scale;
+      light_col[2] = std::max(sun_col_[2], 0.0f) * scale;
+    } else {
+      // Stormy / heavily overcast sky where MCLA zeroes sun_col: provide soft overhead cool-sky specular so wet paint & raindrops glint.
+      const float ox = sun_dir_[0] * 0.25f;
+      const float oy = 0.96f;
+      const float oz = sun_dir_[2] * 0.25f;
+      const float olen = std::sqrt(ox * ox + oy * oy + oz * oz);
+      light_dir[0] = ox / olen;
+      light_dir[1] = oy / olen;
+      light_dir[2] = oz / olen;
+      const float overcast_gain = 2.6f * sun_elev;
+      light_col[0] = 0.78f * overcast_gain;
+      light_col[1] = 0.86f * overcast_gain;
+      light_col[2] = 0.98f * overcast_gain;
+    }
   } else {
     light_dir[0] = moon_dir_[0];
     light_dir[1] = moon_dir_[1];
     light_dir[2] = moon_dir_[2];
     const float max_c = std::max({moon_col_[0], moon_col_[1], moon_col_[2], 0.05f});
-    const float scale = (0.65f * moon_vis_ * weather_atten) / max_c;
+    const float scale = (2.10f * moon_vis_ * weather_atten) / max_c;
     light_col[0] = std::max(moon_col_[0], 0.0f) * scale;
     light_col[1] = std::max(moon_col_[1], 0.0f) * scale;
     light_col[2] = std::max(moon_col_[2], 0.0f) * scale;
