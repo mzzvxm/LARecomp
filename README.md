@@ -1,268 +1,196 @@
-# LARecomp
+<p align="center">
+  <a href="https://larecomp.com">
+    <picture>
+      <source media="(prefers-color-scheme: light)" srcset=".github/images/logo-black.png">
+      <img src=".github/images/logo.png" alt="LARecomp" width="640">
+    </picture>
+  </a>
+</p>
 
-> [!CAUTION]
-> LARecomp's code is not free to take. It is licensed under GPL-3.0-only with additional terms: if you use any of it in your own recomp, your whole project must be released under the same licence with its source published, and LARecomp must be credited. Copying it into private or uncredited projects is a licence violation. See [License](#license).
-> Contributions to the repository are welcome.
+<p align="center">
+  An unofficial PC port project for Windows, Linux and Mac. Bring your own copy of the game.
+</p>
 
-A static recompilation of **Midnight Club: Los Angeles (Complete Edition)** for Windows and Linux (x86-64) and the Mac (Apple silicon), built on the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk).
-
-The launcher turns your own Xbox 360 copy into a game that runs directly on your computer. LARecomp's renderer uses Direct3D 12 or Vulkan on Windows, Vulkan on Linux and Metal on Mac through [Plume](https://github.com/mzzvxm/plume).
-
-You supply the game data. Nothing from the disc is included here. [How to dump your own disc](https://github.com/mzzvxm/LARecomp/wiki/Dumping-Your-Game).
+<p align="center">
+  <a href="https://github.com/mzzvxm/LARecomp/releases"><b>Download</b></a> &nbsp;·&nbsp;
+  <a href="https://github.com/mzzvxm/LARecomp/wiki">Wiki</a> &nbsp;·&nbsp;
+  <a href="https://larecomp.com">Website</a> &nbsp;·&nbsp;
+  <a href="https://discord.gg/ARdmCzT8e4">Discord</a>
+</p>
 
 ---
 
-## Install and play
+LARecomp is a static recompilation project built on the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk). It translates the code from your own Xbox 360 copy to run on your PC, with a new renderer on Direct3D 12, Vulkan or Metal.
 
-[Download the launcher](https://github.com/mzzvxm/LARecomp/releases) from the latest stable release. Open **Assets** and pick the file for your system. The launcher is unsigned. Only continue past a warning if you trust the download.
+> [!IMPORTANT]
+> **LARecomp does not distribute any game assets.** You must bring your own legally obtained copy of the game. We do not provide game files or links to them, so please do not ask for them. [How to dump your disc](https://github.com/mzzvxm/LARecomp/wiki/Dumping-Your-Game).
 
-| System | File and first start |
+## Install
+
+Get the launcher from the [latest release](https://github.com/mzzvxm/LARecomp/releases).
+
+| System | File |
 |---|---|
-| Windows | Open `LARecompLauncher.exe`. If SmartScreen warns you, choose **More info** then **Run anyway** if offered. Smart App Control has no one-time exception. |
-| Linux and Steam Deck | Download the file ending in `-x86_64.AppImage`. In its properties, allow it to run as a program, then open it. Steam Deck hardware is unverified. |
-| Mac (Apple silicon, macOS 26 or later) | Unzip `LARecomp-Launcher-macOS-arm64.zip` and open **LARecomp Launcher**. If macOS cannot verify the developer, go to **System Settings > Privacy & Security > Open Anyway** and confirm. |
+| Windows | `LARecompLauncher.exe` |
+| Linux | the `-x86_64.AppImage` file, marked as executable |
+| Mac (Apple silicon, macOS 26+) | `LARecomp-Launcher-macOS-arm64.zip` |
 
-1. Select **Start**. Use **Choose the disc image** for your Xbox 360 Complete Edition `.iso` (USA and Europe), or **Choose a folder** for the extracted files. Pick the folder containing `default.xex`.
-2. Select **Next**, choose an install folder and check the space shown. Allow about 6 GB, plus room for the game files. Select **Next**.
-3. Choose **Stable**, then **Next** and **Install**. Stay connected while the launcher downloads what it needs and builds the game on your computer. On Mac, install Apple's Command Line Tools if prompted.
-4. Select **Play**. The game finishes any graphics preparation left over from setup. In the game, choose **+ NEW PROFILE**, enter a name and select **PLAY**. If the game finds a Xenia or RPCS3 save, you can import it or start fresh.
+1. Press **Start** and pick your Complete Edition `.iso` (USA or Europe), or the folder with `default.xex`.
+2. Choose where to install. It takes about 6 GB plus the game files.
+3. Choose **Stable** and press **Install**. The launcher downloads what it needs and builds the game on your machine.
+4. Press **Play** and create a profile. Xenia and RPCS3 saves can be imported here.
 
-See [Getting Started](https://github.com/mzzvxm/LARecomp/wiki/Getting-Started) for the full steps and [Troubleshooting](https://github.com/mzzvxm/LARecomp/wiki/Troubleshooting) if setup stops.
+The launcher is not signed, so Windows and macOS will warn you the first time. On Windows use **More info > Run anyway**. On Mac use **System Settings > Privacy & Security > Open Anyway**.
 
----
+Stuck? Try [Getting Started](https://github.com/mzzvxm/LARecomp/wiki/Getting-Started) and [Troubleshooting](https://github.com/mzzvxm/LARecomp/wiki/Troubleshooting), or ask on [Discord](https://discord.gg/ARdmCzT8e4).
 
-## What you get
+## What's in it
 
-**One window for online play and mods.** Press **F6** to open **LARECOMP ONLINE**. On a Mac, hold **Fn** or **Globe** with **F6** if needed. With a controller, choose **SERVER BROWSER** or **FRIENDS** under **SYSTEM LINK** or **XBOX LIVE**. Use the shoulder buttons to switch between **Servers**, **Friends**, **My profile** and **Mods**. Add a friend with their code or from **Recent**. Rooms hold up to 31 players, or 16 on servers that accept online version 1. A race takes up to 16.
+<table>
+<tr><td><b>Frame rate</b></td><td>30, 60, 120 or 144 FPS with physics, traffic and camera at the right speed</td></tr>
+<tr><td><b>Screens</b></td><td>Ultrawide, 16:10, 4:3 and portrait, with a HUD you can move to the edges</td></tr>
+<tr><td><b>Graphics</b></td><td>HDR, ambient occlusion, volumetric light, ray traced shadows and reflections</td></tr>
+<tr><td><b>Upscaling</b></td><td>DLSS, FSR, XeSS and MetalFX, with frame generation where the card supports it</td></tr>
+<tr><td><b>Online</b></td><td>Server browser, friends, rooms of up to 31 players and races of up to 16</td></tr>
+<tr><td><b>Mods</b></td><td>Cars, wheels, maps, textures and your own MP3s on the radio</td></tr>
+<tr><td><b>Garage</b></td><td>Carbon fiber on any group of parts, saved with the car</td></tr>
+<tr><td><b>Controls</b></td><td>Keyboard and mouse, controllers, wheels and DualSense triggers</td></tr>
+</table>
 
-**Your car and camera.** In the paint shop, open **CARBON FIBER** to choose a finish for each group of parts. The choices stay with that car. Motorcycles have one choice for the tail, tank and cowl together. Under **SETTINGS > GAMEPLAY > CAMERA**, adjust the chase camera or move your seat in the cockpit. Each view has its own **FOV** setting.
+Press **F6** in game for servers, friends and mods. Everything else is under **SETTINGS** in the pause menu. What the graphics menu offers depends on your card.
 
-The game boots to the menu, free roam and races work, and saves load. On top of that:
+More on the wiki: [online play](https://github.com/mzzvxm/LARecomp/wiki/Online-Play), [mod loader](https://github.com/mzzvxm/LARecomp/wiki/Mod-Loader), [custom music](https://github.com/mzzvxm/LARecomp/wiki/Custom-Music), [photo mode](https://github.com/mzzvxm/LARecomp/wiki/Photo-Mode), [all settings](https://github.com/mzzvxm/LARecomp/wiki/Settings-Reference).
 
-**Its own renderer.** It adds HDR, ambient occlusion, upscalers (FSR, DLSS), frame generation, ray traced effects and texture mods; what is offered depends on the graphics card. The old Xenia GPU emulation is kept as a hidden compatibility renderer for PCs where the native one will not start ([documentation/RUNNING.md](documentation/RUNNING.md#pause-menu)).
+## Building
 
-**Runs properly above 30 FPS.** The original code locks the simulation to a fixed 30 Hz timestep, and the well-known Xenia unlock makes the game run at double speed. LARecomp feeds the simulation the real measured frame time instead, so physics, camera and traffic behave the same at 30, 60, 120 and 144 FPS.
+Only needed if you want to work on the code.
 
-**Smooth frame pacing.** Frame times used to land on a 15.625 ms grid, which is Windows' default timer resolution rather than anything about the display. Raising timer resolution and taking presentation off vsync removed it and gained about 30% throughput.
+- [LAR-RXSDK](https://github.com/mzzvxm/LAR-RXSDK), branch `LARecomp`. The official ReXGlue releases will not work.
+- CMake 3.25+ and Ninja
+- Clang 23.1.7 on Windows and Linux, or Apple Clang 17+ with the macOS 26 SDK. MSVC will not build it.
 
-**Camera and suspension that do not break at high frame rates.** Chase camera lag, chassis roll and the ground depth filter step with continuous-time exponential decay calibrated against the 30 FPS console curve, so they behave identically at any frame rate.
-
-**Ultrawide and tall windows.** A 21:9 or 32:9 window gets a wider view instead of black bars (the vertical field of view stays the game's), and a taller one (16:10 such as 1920x1200 or the Steam Deck's 1280x800, 4:3, 5:4, even a portrait window) shows more above and below instead (the width of the view stays the game's), with the HUD at 16:9 in the middle either way. HUD WIDTH (pause menu, INTERFACE > UI; `hud_width`, applies at once) moves the HUD's corner pieces (minimap, speedometer, race position, lap and time, the phone) out toward the screen edges (the sides of a wide picture, the top and bottom of a tall one): CENTERED (the default) keeps them in the middle, WIDER moves them halfway, FULL puts each as far from its edge as on a 16:9 screen. The file takes any number from 0 to 100 (50 and 100 are WIDER and FULL). ASPECT RATIO (pause menu, DISPLAY; `aspect_ratio`, applies at once) is AUTO by default, the window's own shape; 16:9, 16:10, 21:9 and 32:9 keep that shape whatever the window is and leave pure black bars where the window is not that shape (21:9 on a 16:9 monitor has bars above and below, 16:9 on an ultrawide one at the sides). The Xenia renderer keeps 16:9 with bars in a window taller than that.
-
-**A settings menu inside the game.** Press Start or Escape and open the SETTINGS tab: RECOMP SETTINGS, GRAPHICS, GAMEPLAY, CONTROLLER, INTERFACE and EXTRAS ([documentation/RUNNING.md](documentation/RUNNING.md#pause-menu) lists what each holds). Changes apply immediately and save when you leave the submenu.
-
-**Quality of life.** An ISO install wizard if game files are missing, save import from Xenia and RPCS3, custom MP3 radio, Discord Rich Presence, a mod loader, a speedometer that switches between mph and km/h, and a language picker for the five translations on the disc: English, Spanish, French, German and Italian (Portuguese too, once a mod supplies its text).
-
----
-
-## Building from source for contributors
-
-### You need
-
-- The ReXGlue SDK from [LAR-RXSDK](https://github.com/mzzvxm/LAR-RXSDK), branch `LARecomp` (version 0.15.0). Use the fork, not an official ReXGlue release: up to 0.14.0, their code generator refuses some of LARecomp's hooks (for example, hooks that read the stack pointer `r1`), which the fork supports.
-- CMake 3.25 or newer
-- Clang 23.1.7 on Windows or Linux. MSVC will not build this. On Apple silicon, use Apple Clang 17 or newer with the macOS 26 SDK or newer.
-- Ninja
-- Your own copy of the game, [dumped from your disc](https://github.com/mzzvxm/LARecomp/wiki/Dumping-Your-Game)
-
-### Game data
-
-Point LARecomp at a folder holding `default.xex` and the `xarchive_*.rpf` archives:
-
-```
-MCLA_Game_Files/
-  default.xex
-  xarchive_cache.rpf
-  xarchive_audio.rpf
-  ...
-```
-
-It looks for that folder on its own, in this order:
-
-1. `--game_data_root` on the command line
-2. The `MCLA_GAME_DATA` environment variable
-3. The folder remembered from an earlier ISO install
-4. Walking up from the executable, checking `MCLA_Game_Files/`, `game/`, `assets/` and the directory itself at each level
-
-A directory only counts if it has `default.xex` **and** at least one of `xarchive_cache.rpf`, `xarchive_audio.rpf` or `xarchive_audlo.rpf` next to it. The startup check requires all three archives. If game files are missing or incomplete, the ISO install wizard offers to set them up.
-
-For code generation, copy your disc's `default.xex` to `out/build/win-amd64-release/assets/default.xex` under the repository root. Create the folders if needed. This is the input path in `larecomp_manifest.toml` even when you build a different preset. Keep the full game folder for play.
-
-### Build
-
-The example below uses Windows. The release presets for Linux and Mac are `linux-amd64-release` and `mac-arm64-release`.
-
-Point CMake at the SDK with `-DCMAKE_PREFIX_PATH=<sdk-install>` (an installed SDK) or `-DREXSDK_DIR=<LAR-RXSDK checkout>` (builds the SDK with the project). `generated/` is not in the repository, so run codegen before the first configure:
+Copy your `default.xex` to `out/build/win-amd64-release/assets/default.xex`. Codegen reads it from there on every system. Then:
 
 ```powershell
 git submodule update --init --recursive
-<sdk-install>\bin\rexglue.exe codegen larecomp_manifest.toml
-cmake --preset win-amd64-relwithdebinfo -DCMAKE_PREFIX_PATH=<sdk-install>
+<sdk>\bin\rexglue.exe codegen larecomp_manifest.toml
+cmake --preset win-amd64-relwithdebinfo -DCMAKE_PREFIX_PATH=<sdk>
 cmake --build out/build/win-amd64-relwithdebinfo
 ```
 
-The executable lands in `out/build/win-amd64-relwithdebinfo/larecomp.exe`.
+The release presets are `win-amd64-release`, `linux-amd64-release` and `mac-arm64-release`. To build the SDK together with the game, use `-DREXSDK_DIR=<LAR-RXSDK checkout>` instead of `CMAKE_PREFIX_PATH`.
 
-`LARECOMP_CPU_LEVEL` selects the host code and prebuilt package level: `baseline` (the default,
-compatible with x86-64-v2), `x86-64-v3`, or `x86-64-v4`. `LARECOMP_TRANSLATED_CPU` selects the
-translated game code separately. Its default, `same`, uses the package level; `native` asks Clang
-for the build PC's CPU and features. A build for another PC can use the explicit form
-`CPU:+feature,-feature,...`, with the complete signed feature list from Clang's native target
-probe. The game checks the required CPU and operating system features at startup. It reads CPUID on
-the starting thread because x86 hybrid processors expose the same usable instruction features across
-their cores; use Repair to
-rebuild after moving an installation to an incompatible PC. Native and explicit targets require
-Clang or clang-cl. The native target explicitly disables `xsaves`, `shstk`, `uintr`, `enqcmd`,
-`sgx`, `kl`, `widekl`, `pconfig`, `invpcid`, `wbnoinvd`, `hreset`, `rdpru`, `usermsr`,
-`waitpkg`, `lwp`, `fsgsbase`, `ptwrite` and every `amx-*` feature: these instructions need
-privileged execution, operating-system setup beyond the startup guard, or a check stricter than
-Clang's native probe. The same filter applies to an explicit target. Reported features record the disabled values, and
-explicit disable flags cover the entire list even when the compiler omits a feature from its answer.
-If Clang reports a feature the startup guard cannot check, the resolver disables that feature and
-keeps the other native features. The configure output names each feature disabled for this reason;
-the game log and `machine.json` record the resulting target.
+Set `REX_LOG_LEVEL=warn` before running a non-release build. The default log level writes enough to disk to make the game stutter.
 
-The build ID records the channel, eight-digit Git commit, and UTC configure date. CMake adds `+dirty` when it configures a modified checkout. Reconfigure after an unstaged edit to update that marker. The channel defaults to `DEV`. Set `-DLARECOMP_BUILD_CHANNEL=PREVIEW` for a preview or `-DLARECOMP_RELEASE_VERSION=1.0.0` for a `v1.0.0` release. Set `SOURCE_DATE_EPOCH` to reproduce the date. When Git HEAD is unavailable, `-DLARECOMP_BUILD_COMMIT=<full-hash>` identifies a source archive.
+<details>
+<summary>Where the game looks for its files</summary>
 
-In Visual Studio, open the repo folder, pick **Windows AMD64 RelWithDebInfo**, and run.
+<br>
 
-### Play on Windows
+The folder needs `default.xex` and the `xarchive_*.rpf` files. It is searched in this order:
 
-```powershell
-cd out\build\win-amd64-relwithdebinfo
-$env:REX_LOG_LEVEL="warn"; Start-Process larecomp.exe
-```
+1. `--game_data_root` on the command line
+2. The `MCLA_GAME_DATA` environment variable
+3. The folder used by the last ISO install
+4. `MCLA_Game_Files/`, `game/` or `assets/` next to the executable, then in each folder above it
 
-**Set `REX_LOG_LEVEL=warn`.** Non-Release builds log at `trace`, which is roughly 7,500 lines and 1.4 MB of synchronous disk writes per second during gameplay. That is enough to cause stutter on its own.
+If nothing is found, the game offers to install from an ISO.
 
-Everything else is in the pause menu. It defaults to 60 FPS with real frame delta on and vsync off.
+</details>
 
-The first start builds any missing shaders from your game files. A progress window appears while it works. The shaders go in `cache\shaders` next to the executable and are built again only when the game files, the shader compiler or LARecomp's builder change. The Xenia backend does not need them. `larecomp.exe --build_shader_packs` builds them without starting the game (no window; progress on the console, exit code 0 when they are in place): an installer can run it so the first start has nothing to build. After it, `larecomp.exe --precache_pipelines` does the pipelines the game would otherwise compile while the title starts, for your saved MSAA and upscaler choice: it fills your graphics driver's own cache for the game's API (add `--precache_pipelines_backend=vulkan` or `d3d12` for the other one) and, when nothing changed since (same driver, graphics card, settings and files), finishes in about a second.
+<details>
+<summary>Build options</summary>
 
-**Ray traced shadows** (RT SHADOWS, LIGHTING AND SHADOWS; a graphics card with ray queries, on by itself on a fast one) trace the sun's shadows from the city's own triangles, which are built from your game files as well: about 250 MB in `cache\shaders\city`, a few seconds of work once, started by the game in the background the first time they are wanted. `larecomp.exe --build_city_pack` builds it ahead (no window, progress on the console, exit code 0 when it is in place); an installer can run it after `--build_shader_packs`.
+<br>
 
-### Linux and the Steam Deck
+| Option | Values |
+|---|---|
+| `LARECOMP_CPU_LEVEL` | `baseline` (default, x86-64-v2), `x86-64-v3`, `x86-64-v4` |
+| `LARECOMP_TRANSLATED_CPU` | `same` (default), `native`, or `CPU:+feature,-feature,...` |
+| `LARECOMP_BUILD_CHANNEL` | `DEV` (default), `PREVIEW` |
+| `LARECOMP_RELEASE_VERSION` | a version such as `1.0.0` |
+| `LARECOMP_BUILD_COMMIT` | full commit hash, for source archives without Git |
 
-LARecomp uses Vulkan on Linux. The launcher's Linux build kit brings its own C++ library (libc++). A build made with the system's compiler (by hand, or by the launcher where its kit cannot start) links the system's libstdc++ instead, and that must be **version 13 or newer**. These have it:
+A `native` build only runs on machines with the same CPU features. The game checks this when it starts.
 
-- SteamOS 3.5 or newer (the Steam Deck)
-- Ubuntu 24.04 or newer
-- Fedora 39 or newer
-- Arch Linux, kept up to date (and distributions based on it)
+</details>
 
-Older ones, such as Ubuntu 22.04 and Debian 12, do not. A build that links the system's library then refuses to start and the terminal says something like:
+<details>
+<summary>Building caches ahead of time</summary>
 
-```
-./larecomp: /lib/x86_64-linux-gnu/libstdc++.so.6: version `GLIBCXX_3.4.31' not found (required by ./larecomp)
-```
+<br>
 
-The GLIBCXX number in that line can differ. Update the system to a version in the list above, or use a newer distribution.
-<!-- CHECK: the exact GLIBCXX number was not read from a Linux binary (none on this PC); on a Linux build, `objdump -T larecomp | grep -o 'GLIBCXX_[0-9.]*' | sort -V | tail -1` gives it. -->
+The game makes these by itself the first time it needs them. To make them earlier:
 
-LARecomp needs no GTK. Where it asks for a file (the ISO of the first-run setup, a save to import) it opens the system's file chooser (the desktop portal, or zenity) and, on a system that has neither, shows a box to type the path in.
+| Command | Builds |
+|---|---|
+| `larecomp --build_shader_packs` | shaders, from your game files |
+| `larecomp --precache_pipelines` | the graphics driver's pipeline cache |
+| `larecomp --build_city_pack` | city geometry for ray tracing, about 250 MB |
 
-#### DLSS on Linux
+</details>
 
-On Linux, LARecomp uses NVIDIA NGX with Vulkan for DLSS Super Resolution, DLAA and DLSS Ray Reconstruction. It requires an RTX card with NVIDIA's proprietary driver. Vulkan also supports NVIDIA Reflex and AMD Anti-Lag 2 when the driver provides the corresponding feature. DLSS Frame Generation is available on Windows.
+<details>
+<summary>Linux notes</summary>
 
-CMake fetches and verifies the pinned NVIDIA DLSS SDK during configuration. The build copies the Super Resolution and Ray Reconstruction runtimes and their licence next to `larecomp`. Without a network connection or a verified copy in the build folder, CMake builds without DLSS.
+<br>
 
-In the pause menu, choose DLSS under Upscaling. To use DLAA, choose it as the DLSS mode. The DLSS Ray Reconstruction row is available when DLSS and a compatible reflection or ray-tracing effect are active. The game log reports `[gpu] dlss (ngx): NGX started on '...'` when the backend starts.
+- Builds made with the system compiler need libstdc++ 13 or newer: SteamOS 3.5, Ubuntu 24.04, Fedora 39 or an up to date Arch. An error about a missing `GLIBCXX` version means yours is older.
+- DLSS needs an RTX card and NVIDIA's proprietary driver. DLSS Frame Generation is Windows only.
+- Steam Deck has not been tested on real hardware yet.
 
----
+</details>
 
-## Documentation
+[Working on the code](https://github.com/mzzvxm/LARecomp/wiki/Working-on-the-Code) explains the hooks and the source layout. Pull requests are welcome.
 
-The [wiki](https://github.com/mzzvxm/LARecomp/wiki) has the rest:
+## Credits
 
-- [Dumping your game](https://github.com/mzzvxm/LARecomp/wiki/Dumping-Your-Game): getting the game files from your own disc
-- [Getting started](https://github.com/mzzvxm/LARecomp/wiki/Getting-Started): first launch, and where settings and logs live
-- [Settings reference](https://github.com/mzzvxm/LARecomp/wiki/Settings-Reference): every setting, environment variable and menu row
-- [Working on the code](https://github.com/mzzvxm/LARecomp/wiki/Working-on-the-Code): hooks, codegen and the source layout
-- [Troubleshooting](https://github.com/mzzvxm/LARecomp/wiki/Troubleshooting)
+**[mzzvxm](https://github.com/mzzvxm)** started LARecomp in 2025 and maintains it: the ReXGlue port and [SDK fork](https://github.com/mzzvxm/LAR-RXSDK), most of the engine hooks, the pause menu and settings, the ISO installer, save import, custom music and the mod loader.
 
----
+**[BadassBaboon](https://github.com/BadassBaboon)** made the game run right above 30 FPS, first in [a separate fork](https://github.com/BadassBaboon/midnightclub): real frame delta, frame pacing, the frame limiter, camera and suspension smoothing, and traffic density. Also a long list of performance and crash fixes here.
 
-## Credits & Acknowledgments
+**[RenanQueiroz](https://github.com/RenanQueiroz)** wrote most of the renderer and its graphics features, the Linux and Mac versions, keyboard and mouse support, much of online play and its servers, and the launcher.
 
-**[mzzvxm](https://github.com/mzzvxm)**, author and maintainer of **[LARecomp](https://github.com/mzzvxm/larecomp)**, the original static recompilation of Midnight Club: Los Angeles, in development since 2025. This repository is the LARecomp project: the ReXGlue port, the in-game pause menu and settings system, the ISO install wizard, save porting from Xenia and RPCS3, custom music, Discord Rich Presence, the mod loader, and the bulk of the engine hook work.
+**Graine25** contributed code.
 
-Also the custom ReXGlue build LARecomp is developed against, published as [LAR-RXSDK](https://github.com/mzzvxm/LAR-RXSDK). Its rendering fixes are what removed the broken car body reflections and the intermittent HUD glitches.
+**[Foxxyyy](https://github.com/Foxxyyy)** reverse engineered the game's file formats for [CodeX](https://github.com/Foxxyyy/CodeX.Games.MCLA). The mod loader's texture code is ported from it.
 
-**[BadassBaboon](https://github.com/BadassBaboon)** and the **[midnightclub fork](https://github.com/BadassBaboon/midnightclub)**.
+**ARC DTrade** made the logo font and the app icon.
 
-Frame timing and high-frame-rate work, developed in the fork and carried into LARecomp:
+Thanks to the [ReXGlue team](https://github.com/rexglue/rexglue-sdk) for the recompiler and runtime, and to Rockstar San Diego for the game.
 
-- Real frame delta injection. The 2x speed bug needed hooks on **two** fixed-timestep paths, not the one the Xenia patch addresses, and it had to keep the timer reset guard that the Xenia patch skips. Dropping that guard caused a loud audio blowout.
-- Frame pacing. Identifying the 15.625 ms grid as Windows timer granularity, and establishing that both `timeBeginPeriod(1)` and vsync off are required.
-- The wall-clock frame limiter, deliberately not vblank-based so pacing stays continuous.
-- Continuous-time chase camera, chassis roll and ground depth smoothing.
-- Ambient traffic and pedestrian density tuning, with the corrected `mcAmbientDensityTuning` field offsets.
-- Texture cache sizing that takes `texture_cache_misses` to zero.
+<details>
+<summary>Third-party software</summary>
 
-Fixes made directly in LARecomp:
+<br>
 
-- **Unclickable setup wizards.** ReXGlue moved windowing and input to SDL3, but the ISO installer and the save import wizard still pumped messages with Win32 `PeekMessageW`, which never drains SDL3's event queue. ImGui received no mouse events at all, so the buttons did nothing.
-- **Access violation on the aspect ratio patch.** `flt_8201E7EC` sits in `.rdata`, which the XEX loader maps read-only. Once `g_guest_mem` was actually populated, the patch stopped exiting early and wrote straight into a read-only page. It now unprotects the page first.
-- **Ambient density tuning did nothing.** The hook was placed after the `density_tuning.xml` parse, on a code path that never executes. Moved to the constructor epilogue at `0x826F5CA0`, where all 32 zones apply.
-- **Pause menu crash on SAVE SETTINGS.** The custom row installer clears the list's table-source pointer, and the game's menu update path dereferences it without a null check.
-- **Settings that disabled each other.** The FPS cap and the city LOD slider were gated behind the frame delta option, so turning that off silently switched both off too. The option was also named "60 FPS" while sitting directly above "FPS LIMIT"; it is now REAL FRAME DELTA.
-- **Save button replaced with auto-save**, since every setting already applied immediately and the button existed only to write the file.
-- **Log noise.** A routine "entry not found, create it" branch logged at warning level, producing about 180 warnings per session and burying the real ones. Now 10.
-- **Clean builds were broken.** `enable_language(RC)` picked Microsoft `rc.exe`, which cannot parse clang's line markers and fails with `RC2019`.
-- Frame-time instrumentation, and the diagnosis of the vblank interrupt storm behind the long-session frame rate collapse.
-- **D3D fence spin-wait throttling (`Patch_FenceSpinThrottle`).** Replaced the unconstrained PowerPC pipeline NOP busy-wait loop (`mr r31, r31`) in `sub_82412F98` (called by `D3DDevice_BlockOnFence`) with host CPU yielding (`YieldProcessor()` and adaptive `SwitchToThread()`), dropping Render Thread CPU load from 98.8% to 82.2% during fence waits.
-- **Single-tile un-tiled rendering (`Patch_SingleTile` & `Patch_EdramLimit`).** Raised the internal EDRAM budget clamp from 2,048 tiles (10 MB console limit) to 4,096 tiles (20 MB ReXGlue limit). Guarded `Patch_SingleTile` to strictly target the main scene framebuffer (`r17 == 0`) while leaving offscreen passes native (`r17 != 0`), eliminating 2–3× multi-tile splitting overhead and yielding a 1.5× to 1.6× FPS boost (+15 to +27 FPS in dense areas) without breaking the pause menu or orbital camera. Single tile is now off by default (`single_tile`).
-- **Elimination of PM4 profiler overhead in ReXGlue SDK.** Identified and eliminated ~480,000 `QueryPerformanceCounter` calls per second (`PROFILE_SCOPE_US`) issued on every PM4 packet in `rexgpu-xenos`, which consumed 25.1% CPU of the bottleneck `GPU Commands` thread. Compiling out perf counters recovered this overhead, lifting dense area framerates into the 80–88+ FPS bracket.
-- **Adaptive texture cache limits & D3D12 primary buffer submission.** Replaced hardcoded texture cache overrides with a universally safe 2560 MB soft / 4096 MB hard baseline that prevents VRAM exhaustion on 6 GB and 8 GB GPUs while respecting user TOML overrides on high-VRAM cards (12 GB–24 GB). Enabled `d3d12_submit_on_primary_buffer_end` to allow asynchronous overlap of GPU rendering with CPU command recording; it was later measured about 7% slower on a GTX 1650 and is now off by default.
-- **Guest profiler 144 FPS / GPU Commands call-stack sampling.** Added `profile_gpu_commands.ps1` helper for targeting `GPU Commands` with `RtlVirtualUnwind` stack sampling at 144 FPS / 7.0ms threshold.
+| Project | Used for | License |
+|---|---|---|
+| [Plume](https://github.com/mzzvxm/plume) | Direct3D 12, Vulkan and Metal | MIT |
+| NVIDIA DLSS, Reflex | upscaling, ray reconstruction, frame generation, latency | NVIDIA, copied next to the game |
+| [NVIDIA NRD](https://github.com/NVIDIA-RTX/NRD) | optional denoiser, built on your PC | NVIDIA, installed in `nrd/` |
+| AMD FidelityFX, Anti-Lag 2 | FSR, sharpening, latency | MIT (FidelityFX), copied next to the game |
+| Intel XeSS, XeLL | upscaling, frame generation, latency | Intel, copied next to the game |
+| [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross) | shaders for Metal and MetalFX | Apache 2.0 |
+| DirectX Shader Compiler, Agility SDK | shaders on Windows | in `D3D12/` |
+| [Bend Studio](https://www.bendstudio.com/blog/inside-bend-screen-space-shadows/) screen-space shadows | contact shadows, © 2023 Sony Interactive Entertainment | Apache 2.0, `thirdparty/bend-sss` |
+| [libmspack](https://github.com/kyz/libmspack) by Stuart Caie | reading the game's files, as a separate library you can replace | LGPL 2.1, `LICENSES/` |
+| [Zstandard](https://github.com/facebook/zstd), © Meta Platforms, Inc. | compressing ray tracing data | BSD 3-Clause |
+| [SDL GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) | controller mappings | zlib |
+| [Baking Lab](https://github.com/TheRealMJP/BakingLab/tree/c3868af50d72afc13cdfe513a1e0c6a4fafdac8c) by Stephen Hill, MJP and David Neubelt | ACES tone curve | [MIT](LICENSES/bakinglab_mit.txt) |
+| [GT7 tone mapper](https://blog.selfshadow.com/publications/s2025-shading-course/pdi/supplemental/gt7_tone_mapping.cpp) by Polyphony Digital | tone mapping | [MIT](LICENSES/gt7_mit.txt) |
+| [Minimal AgX](https://iolite-engine.com/blog_posts/minimal_agx_implementation) by Benjamin Wrensch, from Troy Sobotka's AgX | tone mapping | [MIT](LICENSES/minimal_agx_mit.txt) |
 
-**[RenanQueiroz](https://github.com/RenanQueiroz)**, LARecomp developer since October 2026:
+NVIDIA, NVIDIA RTX, DLSS and Reflex are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries. AMD FidelityFX, FSR and Radeon are trademarks of Advanced Micro Devices, Inc. Intel, XeSS and XeLL are trademarks of Intel Corporation or its subsidiaries.
 
-- Most of LARecomp's own renderer, which replaces the emulated Xbox 360 GPU with Direct3D 12, Vulkan and Metal, and the builder that makes its shaders from your game files.
-- The graphics features on top of it, among them HDR, ambient occlusion, reflections, volumetric light, ray tracing, upscaling and frame generation, and pictures for ultrawide and taller screens.
-- The native Linux and Mac versions.
-- Keyboard and mouse support, controller switching and prompts, and DualSense triggers.
-- Much of online play and its servers, on the foundation mzzvxm laid, and play between Windows, Linux and Mac.
-- The settings groundwork behind the menus, crash reports on Linux and Mac, and the scene and camera tools the renderer is tested with.
-- The LARecomp launcher.
+[NOTICE](NOTICE) has the full list.
 
-**[Foxxyyy](https://github.com/Foxxyyy)**, for reverse-engineering work on **[CodeX.Games.MCLA](https://github.com/Foxxyyy/CodeX.Games.MCLA)**: the RAGE `RSC5` resource format, type layouts and string databases behind the typed structures used here, and the texture tiling and size maths the mod loader ports from its code (`RPF3/Rpf3Crypto.cs`).
-
-**[ReXGlue Team](https://github.com/rexglue/rexglue-sdk)**, for the Xbox 360 static recompilation toolkit and runtime.
-
-**[Bend Studio](https://www.bendstudio.com/blog/inside-bend-screen-space-shadows/)**, for the screen-space shadows implementation. Copyright 2023 Sony Interactive Entertainment, licensed under Apache 2.0; the source and licence are in `thirdparty/bend-sss`.
-
-**NVIDIA DLSS** and **NVIDIA Reflex**. LARecomp uses NVIDIA DLSS Super Resolution and Ray Reconstruction through Streamline on Windows and NGX on Linux. It uses NVIDIA Reflex through the driver and through Streamline for DLSS Frame Generation on Windows. NVIDIA, NVIDIA RTX, DLSS and Reflex are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries. NVIDIA's licences are copied next to the executable with the runtime files (`nvngx_dlss_license.txt`, `reflex_license.txt`, `streamline_license.txt`, `streamline_third_party_licenses.md` on Windows and `nvidia_dlss_license.txt` on Linux).
-
-**NVIDIA Real-Time Denoisers (NRD)**. LARecomp can use NRD to filter ray-traced lighting and shadows. CMake fetches the pinned NRD sources from NVIDIA, verifies their SHA-256 hashes and builds the optional component on your PC. Its licence and dependency notices are installed beside the local library in `nrd/`. [NVIDIA NRD source](https://github.com/NVIDIA-RTX/NRD) · [Notice files](NOTICE)
-
-**AMD FidelityFX** and **AMD Anti-Lag 2**. LARecomp uses FidelityFX Super Resolution (FSR 1, FSR 3.1, FSR 4) and CAS for upscaling and sharpening, and AMD Anti-Lag 2. The FidelityFX SDK is under the MIT licence, copied next to the exe with its files (`amd_fidelityfx_license.md`). AMD FidelityFX, FSR and Radeon are trademarks of Advanced Micro Devices, Inc.
-
-**Intel XeSS** and **Intel Xe Low Latency (XeLL)**. On Windows, LARecomp supports XeSS Super Resolution, XeSS Frame Generation and XeLL on compatible hardware. Intel, XeSS and XeLL are trademarks of Intel Corporation or its subsidiaries. The build copies Intel's licence and third-party notices next to the runtime files (`xess_license.txt`, `xess_third_party_programs.txt`).
-
-**Apple MetalFX**. On supported Macs, LARecomp uses MetalFX for upscaling and frame generation. It uses [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross) to translate shaders to Metal under the Apache 2.0 licence.
-
-**Microsoft DirectX Shader Compiler**. The shader compiler's notices are in `D3D12/` (`LICENSE-LLVM.txt` and `LICENCE-MIT.txt`). Windows builds also include Microsoft's terms for DXIL and the Direct3D 12 Agility SDK (`LICENSE-MS.txt` and `LICENSE-MS-D3D12.txt`).
-
-**[SDL GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB)**, for the controller mappings in `assets/gamecontrollerdb.txt`, under the zlib licence.
-
-**Stephen Hill**, MJP and David Neubelt. The ACES fitted tone curve is adapted from [Baking Lab](https://github.com/TheRealMJP/BakingLab/tree/c3868af50d72afc13cdfe513a1e0c6a4fafdac8c), under the MIT licence ([licence](LICENSES/bakinglab_mit.txt)).
-
-**Polyphony Digital Inc.** The GT7 tone mapper is adapted from the [SIGGRAPH 2025 course reference](https://blog.selfshadow.com/publications/s2025-shading-course/pdi/supplemental/gt7_tone_mapping.cpp), under the MIT licence ([licence](LICENSES/gt7_mit.txt)).
-
-**Benjamin Wrensch (Missing Deadlines)**. The AgX tone mapper is adapted from [Minimal AgX](https://iolite-engine.com/blog_posts/minimal_agx_implementation), under the MIT licence ([licence](LICENSES/minimal_agx_mit.txt)). Its values originate in Troy Sobotka's AgX configuration.
-
-**libmspack**, by Stuart Caie (v1.12, [kyz/libmspack](https://github.com/kyz/libmspack)). LARecomp reads the game's compressed files with libmspack's LZX decoder. libmspack is under the GNU LGPL 2.1 and is a separate DLL, `larecomp_mspack.dll` (`liblarecomp_mspack.so` on Linux), next to the exe, so you can replace it with a build of your own. Its licence and a short notice are copied next to it (`larecomp_mspack_license.txt`, `larecomp_mspack_notice.txt`; the repository keeps them in `LICENSES/`), and the library's source is the submodule `thirdparty/libmspack`.
-
-**Zstandard (zstd)**, by Meta Platforms, Inc. and affiliates ([facebook/zstd](https://github.com/facebook/zstd), v1.5.7). LARecomp compresses the ray tracing data it builds on your PC from your game files with zstd, under its BSD 3-Clause licence (Copyright (c) Meta Platforms, Inc. and affiliates; the licence text is `thirdparty/LAR-XenosRecomp/thirdparty/zstd/LICENSE`, and the library is built into the exe).
-
-**ARC DTrade**, who made the LARecomp logo font for the project: the word mark and the LAR app icon.
-
-**Rockstar San Diego**, who made the game.
+</details>
 
 ## License
 
-LARecomp is free software under [GPL-3.0-only](LICENSE) with
-[additional terms](LICENSE-ADDITIONAL-TERMS.md).
-See [NOTICE](NOTICE) for attribution and third-party license information.
+[GPL-3.0-only](LICENSE) with [additional terms](LICENSE-ADDITIONAL-TERMS.md).
+
+If you use code from LARecomp, your whole project has to be released under the same license, with its source published and LARecomp credited. Private and uncredited copies break the license.
+
+Not affiliated with or endorsed by Rockstar Games or Take-Two Interactive. All trademarks belong to their owners.
