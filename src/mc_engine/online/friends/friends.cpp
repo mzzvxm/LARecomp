@@ -37,6 +37,7 @@
 #include "mc_engine/online/server_alias.h"
 #include "mc_engine/online/server_auto_control.h"
 #include "mc_engine/online/server_auto_game.h"
+#include "mc_engine/online/server_browser/browser_join.h"
 #include "mc_engine/online/system_link.h"
 
 static larecomp::friends::InviteJoin g_invite_join;
@@ -90,6 +91,7 @@ struct Shared {
 };
 Shared& g_shared = larecomp::Leak<Shared>();
 std::atomic<bool> g_active{false};  // a relay with friends has answered
+std::atomic<int64_t> g_box_seen{0};  // when the game last showed a message box, on NowMs's clock
 
 size_t ListFriends(void*, rex::xam::Friend* out, size_t max) {
     std::lock_guard lock(g_shared.mutex);
@@ -261,8 +263,7 @@ class Worker {
                 for (const Event& e : list_.TakeState(m.body.data(), m.body.size(), UnixNow())) {
                     LARECOMP_APP_INFO("[friends] {} {}", e.nick, What(e.type));
                     // A change of server for a join hears of everybody again: that is not news.
-                    if ((e.type == Event::Type::kOnline || e.type == Event::Type::kInvite) &&
-                        std::chrono::steady_clock::now() < quiet_until_)
+                    if (ReportedAgainAfterAMove(e.type) && std::chrono::steady_clock::now() < quiet_until_)
                         continue;
                     Notify(e.nick + " " + What(e.type) + ".");
                 }
@@ -530,11 +531,15 @@ class Worker {
 #else
     void StartVisit(const Id& id, const std::string& nick) {
         const std::optional<std::string> other = server_auto::OtherOfficial();
-        if (!other || visit_.Busy()) return;
-        std::string host;
-        uint16_t port = 0;
-        relay_info::ConfiguredServer(host, port);
-        visit_from_ = server_alias::ShownHost(host) + ":" + std::to_string(port);
+        // Still at the game's box from the last one: the server to go back to is the first.
+        const bool again = visit_.step() == Visit::Step::kEntering;
+        if (!other || (visit_.Busy() && !again)) return;
+        if (!again) {
+            std::string host;
+            uint16_t port = 0;
+            relay_info::ConfiguredServer(host, port);
+            visit_from_ = server_alias::ShownHost(host) + ":" + std::to_string(port);
+        }
         visit_to_ = *other;
         visit_id_ = id;
         Carry(visit_.Start(nick, NowMs(), VisitFacts()));
@@ -554,6 +559,7 @@ class Worker {
         f.pending = SystemLinkOnlinePending() != 0;
         f.on_target = SystemLinkOnlineConnected() && OnServer(visit_to_);
         f.heard = server_ == Server::kOk;
+        f.box = NowMs() - g_box_seen.load() < 3000;
         const auto live = list_.live.find(visit_id_);
         f.flags = live == list_.live.end() ? 0 : live->second.flags;
         if (reach_) f.reach = static_cast<Visit::Reach>(reach_->load());
@@ -863,6 +869,8 @@ void Start() {
 void GuestTick() {
     static auto next = std::chrono::steady_clock::time_point{};
     const auto now = std::chrono::steady_clock::now();
+    if (browser::ModalMessageUp())
+        g_box_seen.store(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
     if (now < next) return;
     next = now + std::chrono::seconds(2);
     Activity activity = Activity::kMenu;

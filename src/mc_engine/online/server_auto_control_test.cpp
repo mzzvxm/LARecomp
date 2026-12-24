@@ -298,8 +298,11 @@ void Offline() {
     control.MenuShown();
     Check(pair.rounds == 0, "nor does switching the box");
     control.Refresh(au::Control::kStaleMs);
+    Check(pair.rounds == 0, "nor the server browser");
+    host.online = true;
+    control.Refresh(au::Control::kStaleMs);
     Settle();
-    Check(pair.rounds == 2, "the server browser asks");
+    Check(pair.rounds == 2, "online, the server browser asks");
 }
 
 void Switches() {

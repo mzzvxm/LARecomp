@@ -579,6 +579,11 @@ int main() {
         CHECK(!(Flags(mover, host) & kRoomOpen));
     }
 
+    // After a change of server the list is empty, so everything about everybody is reported again.
+    CHECK(ReportedAgainAfterAMove(Event::Type::kOnline) && ReportedAgainAfterAMove(Event::Type::kInvite) &&
+          ReportedAgainAfterAMove(Event::Type::kRequest));
+    CHECK(!ReportedAgainAfterAMove(Event::Type::kAccepted));
+
     // The way to a friend on the other server, step by step.
     {
         using V = Visit;
@@ -612,7 +617,36 @@ int main() {
             CHECK(v.Tick(now += V::kLookEveryMs, early).act == V::Do::kLook);
             CHECK(v.Tick(now += 500, shown).act == V::Do::kJoin);
             const V::Out done = v.Joined(true, now += 500);
-            CHECK(done.act == V::Do::kNothing && done.say.empty() && !v.Busy());
+            CHECK(done.act == V::Do::kNothing && done.say.empty() && v.step() == V::Step::kEntering);
+            // The game's session is up: the visit is over and the player stays.
+            V::Facts in = shown;
+            in.session_up = true;
+            CHECK(v.Tick(now += 5000, in).act == V::Do::kNothing && !v.Busy());
+        }
+        {
+            // At the game's box for as long as they like; declined there, or failed after it, they go back without a word.
+            V v;
+            int64_t now = 1000;
+            at_look(v, now);
+            CHECK(v.Tick(now += 500, shown).act == V::Do::kJoin);
+            v.Joined(true, now += 500);
+            V::Facts asked = shown;
+            asked.box = true;
+            CHECK(v.Tick(now += V::kEnterMs * 4, asked).act == V::Do::kNothing);
+            CHECK(v.Tick(now += V::kEnterMs - 1, shown).act == V::Do::kNothing);
+            const V::Out out = v.Tick(now += 1, shown);
+            CHECK(out.act == V::Do::kReturn && out.say.empty());
+            v.Moved(true);
+            CHECK(v.Tick(now += 500, f).act == V::Do::kNothing && !v.Busy());
+        }
+        {
+            // Asking to join again while the box's answer is still awaited starts over.
+            V v;
+            int64_t now = 1000;
+            at_look(v, now);
+            v.Tick(now += 500, shown);
+            v.Joined(true, now += 500);
+            CHECK(v.Start("Cy", now += 500, f).act == V::Do::kAsk && v.step() == V::Step::kAsking);
         }
         // Each way it fails has one sentence, and after a move the player goes back.
         const auto back = [&](V& v, int64_t& now, const V::Out& out, const std::string& say) {

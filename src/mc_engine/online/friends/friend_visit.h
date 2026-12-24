@@ -3,7 +3,8 @@
 //
 // Joining a friend who plays on the other official server: the game asks that server whether it can take the player,
 // moves there, waits until the friend's session shows on it, and joins. Anything that fails puts the player back on
-// the server it came from, with one sentence saying why.
+// the server it came from, with one sentence saying why. A join the player declines at the game's box, or that the
+// game does not finish, puts them back too, without a word.
 //
 // Only the rules and the timing: no sockets, settings or game. friends.cpp says how things stand and does what
 // comes out. One thread.
@@ -24,8 +25,9 @@ public:
     static constexpr int64_t kLookEveryMs = 3000;
     static constexpr int64_t kJoinMs = 10000;   // for the answer to the join
     static constexpr int64_t kReturnMs = 20000;
+    static constexpr int64_t kEnterMs = 30000;   // for the session to come up once no box asks the player
 
-    enum class Step { kIdle, kAsking, kMoving, kLooking, kJoining, kReturning };
+    enum class Step { kIdle, kAsking, kMoving, kLooking, kJoining, kEntering, kReturning };
     enum class Reach { kUnknown, kFine, kDown, kFull, kOtherVersion };
 
     struct Facts {
@@ -34,6 +36,7 @@ public:
         bool pending = false;     // a switch or a change of server is under way
         bool on_target = false;   // the server in use is the friend's, and the game is connected to it
         bool heard = false;       // that server has answered about friends
+        bool box = false;         // the game shows a message box
         uint16_t flags = 0;       // the friend's, from the server in use
         Reach reach = Reach::kUnknown;
     };
@@ -55,7 +58,8 @@ public:
     bool Busy() const { return step_ != Step::kIdle; }
 
     Out Start(const std::string& nick, int64_t now, const Facts& f) {
-        if (Busy() || !f.online) return {};
+        // A join that is waiting at the game's box gives way: the server to go back to is still the first one.
+        if ((Busy() && step_ != Step::kEntering) || !f.online) return {};
         if (f.session_up) return {Do::kNothing, "Leave your room first, then join " + nick + " again."};
         nick_ = nick;
         Enter(Step::kAsking, now);
@@ -103,6 +107,10 @@ public:
             return {};
         case Step::kJoining:
             return now - since_ >= kJoinMs ? Back(now, nick_ + "'s room can't be joined now.") : Out{};
+        case Step::kEntering:
+            // A session ends the visit above. The player may take any time at the box.
+            if (f.box) since_ = now;
+            return now - since_ >= kEnterMs ? Back(now, {}) : Out{};
         case Step::kReturning:
             if (moved_) return End({});
             return now - since_ >= kReturnMs ? End({}) : Out{Do::kReturn, {}};
@@ -116,7 +124,10 @@ public:
     // The server's answer to the join.
     Out Joined(bool ok, int64_t now) {
         if (step_ != Step::kJoining) return {};
-        if (ok) return End({});
+        if (ok) {
+            Enter(Step::kEntering, now);
+            return {};
+        }
         return Back(now, nick_ + "'s room can't be joined now.");
     }
 
