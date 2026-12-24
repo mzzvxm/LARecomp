@@ -1458,6 +1458,11 @@ add_executable(larecomp_camera_orbit_test EXCLUDE_FROM_ALL
     src/mc_engine/camera/camera_orbit_test.cpp)
 target_include_directories(larecomp_camera_orbit_test PRIVATE src src/mc_engine)
 
+# The mouse's turn kept out of the camera boom's position filter (camera/boom_unturn_core.h), against a model of that filter.
+add_executable(larecomp_boom_unturn_test EXCLUDE_FROM_ALL
+    src/mc_engine/camera/boom_unturn_test.cpp)
+target_include_directories(larecomp_boom_unturn_test PRIVATE src src/mc_engine)
+
 # The mouse in the menus' pure part (src/mc_engine/input/menu_mouse_core.h, header only: the window -> stage mapping, the instance matrices, the row boxes and their hit test, the settings rows'
 # arrow zones, the click / hover / wheel plans, the press pacing, the highlight walk) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_menu_mouse_test, then run <build dir>/larecomp_menu_mouse_test (exit 0 = passed).

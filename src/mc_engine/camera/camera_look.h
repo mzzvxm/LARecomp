@@ -214,4 +214,8 @@ void CameraProbeRun();
 // the menu appends to the end of that tab; `count` comes back as its length,
 // and 0 with a null pointer is a valid answer.
 namespace mcla_menu { struct ItemDef; }
+
+// The camera boom's position filter (hooks/camera.cpp), once per update of boom `cs` before it runs: what to add to the position it
+// starts from, in the car's axes, so that the mouse's turn of the last update is not filtered. `share` is the filter's k per car axis.
+void MouseLookBeforeBoomFilter(uint32_t cs, const float (&share)[3], float (&add)[3]);
 const mcla_menu::ItemDef* CameraLookMenuItems(int& count);

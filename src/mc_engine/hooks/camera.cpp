@@ -26,6 +26,7 @@
 #include "hooks_internal.h"
 #include "mc_engine/camera/camera_orbit_core.h"
 #include "mc_engine/camera/camera_boom_filter_core.h"
+#include "mc_engine/camera/camera_look.h"
 #include "mc_engine/camera/camera_shake_core.h"
 #include "mc_engine/camera/final_camera.h"
 #include "mc_engine/camera/menu_camera.h"
@@ -335,6 +336,13 @@ void MCLACameraBoomFilters(PPCRegister& f13, PPCRegister& f9, PPCRegister& f1) {
 // r31 is the boom, its car frame at +256 (right, up, back, position); f26 is the dt sub_8271F020 returned at the top of the function,
 // the time step the car's movement of this update was made with.
 void MCLACameraBoomPosition(PPCRegister& r31, PPCRegister& f26, PPCVRegister& v0, PPCVRegister& v13, PPCVRegister& v63) {
+    // Vector lanes are reversed in the host's registers: x is f32[3].
+    if (r31.u32) {
+        const float share[3] = {v13.f32[3], v13.f32[2], v13.f32[1]};
+        float add[3];
+        MouseLookBeforeBoomFilter(r31.u32, share, add);
+        for (uint32_t axis = 0; axis < 3; ++axis) v0.f32[3 - int(axis)] += add[axis];
+    }
     if (!larecomp::settings::smooth_chase_cam.Get()) return;
     auto* base = larecomp::guest::Membase();
     const uint32_t cs = r31.u32;
