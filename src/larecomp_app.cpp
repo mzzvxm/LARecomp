@@ -27,6 +27,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include <rex/kernel/runtime_settings.h>
 #endif
 #include <rex/kernel/title_paths.h>
+#include <rex/filesystem/xdbf.h>
 #include <rex/kernel/title_runtime.h>
 #include <rex/kernel/title_exit.h>
 #include <rex/logging/log_category.h>
@@ -1129,7 +1130,8 @@ rex::Result<void> LarecompApp::OnTitleLaunch(rex::kernel::TitleRuntime& title) {
 
   // The achievement labels from the resource embedded in the exe, layered over the XDBF ones by id.
   // (LoadAchievementMetadata works on rex::xam::IAchievementManager: it lists the catalog the XDBF filled and registers
-  // the layered entries back.)
+  // the layered entries back.) In a language the game itself speaks, its own texts stay.
+  const bool own_texts = larecomp::TitleHasPlayersLanguage(title.GetTitleXDBF().get());
 #ifdef _WIN32
   if (HMODULE mod = GetModuleHandleW(nullptr)) {
     if (HRSRC res = FindResourceA(mod, "ACHIEVEMENTS_TOML", RT_RCDATA)) {
@@ -1137,7 +1139,7 @@ rex::Result<void> LarecompApp::OnTitleLaunch(rex::kernel::TitleRuntime& title) {
       const DWORD size = SizeofResource(mod, res);
       const char* bytes = handle ? static_cast<const char*>(LockResource(handle)) : nullptr;
       if (bytes && size) {
-        larecomp::LoadAchievementMetadata(title.GetAchievementManager(), std::string_view(bytes, size),
+        larecomp::LoadAchievementMetadata(title.GetAchievementManager(), std::string_view(bytes, size), own_texts,
                                           "<embedded achievements.toml>");
       }
     }
@@ -1147,7 +1149,7 @@ rex::Result<void> LarecompApp::OnTitleLaunch(rex::kernel::TitleRuntime& title) {
     std::ifstream in(rex::platform::GetExecutableFolder() / "assets" / "achievements.toml", std::ios::binary);
     if (in) {
       const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-      larecomp::LoadAchievementMetadata(title.GetAchievementManager(), text, "assets/achievements.toml");
+      larecomp::LoadAchievementMetadata(title.GetAchievementManager(), text, own_texts, "assets/achievements.toml");
     }
   }
 #endif
