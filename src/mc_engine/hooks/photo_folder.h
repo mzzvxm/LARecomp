@@ -7,8 +7,10 @@
 
 #pragma once
 
+#include <algorithm>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace larecomp::photo_folder {
 
@@ -93,34 +95,105 @@ std::string ExportFolder(const Places& places, Writable&& writable) {
     return BesideSaves(places);
 }
 
-// The folder as a player finds it in Explorer, Finder or a file manager: from the home
-// folder when it is inside it ("Pictures/LARecomp"), in full when it is not. A hidden
-// folder keeps the "~" in front, and a long one is cut to its last two names, because the
-// whole path does not fit the game's box.
+// Upper and lower case ASCII letters count as the same, which is as far as this needs to go.
+inline bool SameText(std::string_view left, std::string_view right) {
+    if (left.size() != right.size()) return false;
+    for (size_t i = 0; i < left.size(); ++i) {
+        const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; };
+        if (lower(left[i]) != lower(right[i])) return false;
+    }
+    return true;
+}
+
+// Whether a folder name carries the name of the home folder, which is the user's name.
+// "Pictures" and "LARecomp" never count, and a name of three letters or fewer only as a
+// whole, or half the folders there are would count.
+inline bool CarriesName(std::string_view folder, std::string_view user) {
+    if (user.empty() || SameText(folder, "Pictures") || SameText(folder, "LARecomp")) return false;
+    if (user.size() <= 3) return SameText(folder, user);
+    for (size_t at = 0; at + user.size() <= folder.size(); ++at)
+        if (SameText(folder.substr(at, user.size()), user)) return true;
+    return false;
+}
+
+// The names in a path, without separators and without a drive letter.
+inline std::vector<std::string_view> Names(Os os, std::string_view path) {
+    std::vector<std::string_view> names;
+    size_t start = 0;
+    for (size_t i = 0; i <= path.size(); ++i) {
+        if (i < path.size() && !IsSeparator(os, path[i])) continue;
+        const std::string_view name = path.substr(start, i - start);
+        const bool drive = os == Os::kWindows && start == 0 && name.size() == 2 && name[1] == ':';
+        if (!name.empty() && !drive) names.push_back(name);
+        start = i + 1;
+    }
+    return names;
+}
+
+// Cuts at a character boundary.
+inline std::string CutUtf8(std::string text, size_t max_bytes) {
+    if (text.size() <= max_bytes) return text;
+    size_t n = max_bytes;
+    while (n > 0 && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) --n;
+    text.resize(n);
+    return text;
+}
+
+// The folder as a player finds it in Explorer, Finder or a file manager. Inside the home
+// folder it is named from there ("Pictures/LARecomp"; a hidden folder keeps the "~" in
+// front). Anywhere else, and when that is too long for the game's box, only the last two
+// names are shown. The box ends up in screenshots, so the user's name never appears in it.
+// The game's font has no letters beyond Latin-1; a folder that needs them is called
+// "Pictures/LARecomp" here, and the log has the real path.
 inline std::string DisplayFolder(std::string_view folder, const Places& places, size_t max_bytes = 48) {
     const Os os = places.os;
-    const char separator = os == Os::kWindows ? '\\' : '/';
+    const std::string separator(1, os == Os::kWindows ? '\\' : '/');
     std::string path(folder);
     if (os == Os::kWindows)
         for (char& c : path)
             if (c == '/') c = '\\';
-    while (path.size() > 1 && path.back() == separator) path.pop_back();
+    while (path.size() > 1 && path.back() == separator[0]) path.pop_back();
 
     std::string home = places.home;
     while (home.size() > 1 && IsSeparator(os, home.back())) home.pop_back();
-    std::string shown = path;
-    if (!home.empty() && path.size() > home.size() + 1 && path.compare(0, home.size(), home) == 0 &&
-        path[home.size()] == separator) {
-        shown = path.substr(home.size() + 1);
-        if (shown.front() == '.') shown = std::string("~") + separator + shown;
-    }
-    if (shown.size() <= max_bytes) return shown;
+    const std::vector<std::string_view> home_names = Names(os, home);
+    const std::string_view user = home_names.empty() ? std::string_view() : home_names.back();
+    const auto carries = [&](std::string_view name) { return CarriesName(name, user); };
 
-    const size_t last = path.rfind(separator);
-    if (last == std::string::npos || last == 0) return shown;
-    const size_t before = path.rfind(separator, last - 1);
-    if (before == std::string::npos) return shown;
-    return std::string("...") + separator + path.substr(before + 1);
+    std::string shown;
+    if (!home.empty() && path.size() > home.size() + 1 && path[home.size()] == separator[0]) {
+        const std::string_view start = std::string_view(path).substr(0, home.size());
+        std::string wanted = home;
+        if (os == Os::kWindows)
+            for (char& c : wanted)
+                if (c == '/') c = '\\';
+        if (os == Os::kWindows ? SameText(start, wanted) : start == wanted) {
+            const std::string_view rest = std::string_view(path).substr(home.size() + 1);
+            const std::vector<std::string_view> names = Names(os, rest);
+            if (std::none_of(names.begin(), names.end(), carries)) {
+                shown = rest;
+                if (shown.front() == '.') shown = "~" + separator + shown;
+                if (shown.size() > max_bytes) shown.clear();
+            }
+        }
+    }
+    if (shown.empty()) {
+        const std::vector<std::string_view> names = Names(os, path);
+        const size_t count = names.size();
+        if (count == 1 && !carries(names[0])) {
+            shown = path;  // "E:\shots"
+        } else if (count >= 2 && !carries(names[count - 2]) && !carries(names[count - 1])) {
+            shown = std::string(names[count - 2]) + separator + std::string(names[count - 1]);
+        } else if (count >= 1 && !carries(names[count - 1])) {
+            shown = names[count - 1];
+        } else {
+            shown = "...";
+        }
+    }
+    // In UTF-8 every letter beyond Latin-1 starts with a byte of 0xC4 or more.
+    for (char c : shown)
+        if (static_cast<unsigned char>(c) >= 0xC4) return "Pictures" + separator + "LARecomp";
+    return shown;
 }
 
 }  // namespace larecomp::photo_folder
