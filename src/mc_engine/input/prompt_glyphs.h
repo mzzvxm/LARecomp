@@ -37,8 +37,8 @@ namespace larecomp::prompts {
 
 using Family = larecomp::input::GlyphFamily;
 
-enum class Slot : uint8_t { A, B, X, Y, LB, RB, LT, RT, Start, Back, Phone, Dpad, Stick };
-constexpr int kSlotCount = 13;
+enum class Slot : uint8_t { A, B, X, Y, LB, RB, LT, RT, Start, Back, Phone, Dpad, Stick, StickCap };
+constexpr int kSlotCount = 14;
 
 // What a slot's glyph sits on, as a luma (0..255): the prompt bars of the menus, the garage, the pop-ups and the map are dark; the Sidekick phone's bar is light grey. It is the surface the
 // original's marks are read against (prompt_art.h, the ink of the rule): the phone's bitmap is a light disc with a dark rim and a dark arrow that the movie draws darkened, so its marks are far
@@ -59,6 +59,7 @@ inline constexpr SlotInfo kSlots[kSlotCount] = {
     {Slot::LB, "LB", 64, 64, kDarkBackdrop},    {Slot::RB, "RB", 64, 64, kDarkBackdrop},     {Slot::LT, "LT", 64, 64, kDarkBackdrop},       {Slot::RT, "RT", 64, 64, kDarkBackdrop},
     {Slot::Start, "Start", 64, 32, kDarkBackdrop}, {Slot::Back, "Back", 64, 32, kDarkBackdrop}, {Slot::Phone, "Phone", 64, 64, kPhoneBackdrop},
     {Slot::Dpad, "Dpad", 128, 128, kDarkBackdrop}, {Slot::Stick, "Stick", 128, 128, kDarkBackdrop},
+    {Slot::StickCap, "StickCap", 128, 64, kDarkBackdrop},  // the stick seen from the side, under the movie's arrows
 };
 
 inline const SlotInfo& Info(Slot s) { return kSlots[size_t(s)]; }
@@ -82,7 +83,7 @@ inline bool SlotFromName(std::string_view name, Slot* out) {
 
 // ---- context: menu keys or driving keys --------------------------------------------------------------------------------------------
 
-enum class Context : uint8_t { Menu, Drive, Map };
+enum class Context : uint8_t { Menu, Drive, Map, VinylEdit };  // VinylEdit: a menu where the direction keys are the left stick
 
 // The keyboard's prompts show the key of the menu while a menu (a pause menu, a garage, a message box) is open, and before the game is entered (the title and the sign-in:
 // the mapper that answers there is the menu's); on the road they show the driving key. The pad is the same in both.
@@ -167,7 +168,7 @@ inline std::string DescribeUi(const UiSignals& ui, std::string_view movie_name) 
 // both contexts: a Flash movie answers through the menu's mapper). The road's table has one for the buttons that do something on the road; an empty name or an empty value
 // there means "the menu's key".
 inline constexpr std::string_view kMenuCvar[kSlotCount] = {
-    "kb_ui_accept", "kb_ui_back", "kb_ui_x", "kb_ui_y", "kb_ui_lb", "kb_ui_rb", "kb_ui_lt", "kb_ui_rt", "kb_ui_start", "kb_ui_select", "kb_ui_select", "kb_ui_up", "kb_ui_down",
+    "kb_ui_accept", "kb_ui_back", "kb_ui_x", "kb_ui_y", "kb_ui_lb", "kb_ui_rb", "kb_ui_lt", "kb_ui_rt", "kb_ui_start", "kb_ui_select", "kb_ui_select", "kb_ui_up", "kb_ui_down", "kb_ui_up",
 };
 inline constexpr std::string_view kRoadCvar[kSlotCount] = {
     "kb_drive_handbrake",  // A: the handbrake
@@ -181,7 +182,7 @@ inline constexpr std::string_view kRoadCvar[kSlotCount] = {
     "",                    // Start: the menu's Start key
     "kb_drive_map",        // Back: the map
     "",                    // Phone: the menu's Back key
-    "", "",                // Dpad and Stick: the four arrow direction keys
+    "", "", "",            // Dpad, Stick and StickCap: the direction keys
 };
 
 // The cvars to try, in order, for `slot` in `ctx`: at most two (the road's own, then the menu's).
@@ -250,6 +251,7 @@ inline constexpr PsSource kPsSources[kSlotCount] = {
     {Slot::LT, nullptr, "ps_l2"},              {Slot::RT, nullptr, "ps_r2"},            {Slot::Start, nullptr, "ps_options"},
     {Slot::Back, nullptr, "ps_share"},         {Slot::Phone, nullptr, "ps_share"},
     {Slot::Dpad, nullptr, ""},                 {Slot::Stick, nullptr, ""},
+    {Slot::StickCap, nullptr, ""},
 };
 
 // "LB=shared_8.dds, RB=shared_32.dds" -> [(LB, "shared_8.dds"), ...]; unknown slots and empty names are skipped.
@@ -291,6 +293,19 @@ Art PlayStationArt(Slot slot, const std::vector<std::pair<Slot, std::string>>& o
   return {};
 }
 
+// The vinyl editor's stick picture: the keys a player tries first, W A over S D. Each direction takes the last key of its binding
+// ("Up,W" gives W), so a rebound key shows. The movie writes the stick's name across the picture, so the painter draws the caps dark.
+inline Art VinylStickCapArt(const std::string& up, const std::string& left, const std::string& down, const std::string& right) {
+  std::string id = "stick_keys:";
+  const std::string* lists[] = {&up, &left, &down, &right};
+  for (int i = 0; i < 4; ++i) {
+    const std::string key = lists[i]->substr(lists[i]->find_last_of(',') + 1);
+    if (key.empty()) return {};
+    id += i == 0 ? key : "," + key;
+  }
+  return {ArtKind::File, id};
+}
+
 // What `family` shows in `slot` in `ctx`. `key_of(cvar)` = the key a binding cvar gives ("" = none).
 template <class HasBitmap, class HasFile, class KeyOf>
 Art Decide(Family family, Context ctx, Slot slot, const std::vector<std::pair<Slot, std::string>>& overrides, HasBitmap&& has_bitmap, HasFile&& has_file, KeyOf&& key_of) {
@@ -298,7 +313,13 @@ Art Decide(Family family, Context ctx, Slot slot, const std::vector<std::pair<Sl
     case Family::Xbox: return {};
     case Family::PlayStation: return PlayStationArt(slot, overrides, has_bitmap, has_file);
     case Family::Keyboard: {
-      if (slot == Slot::Dpad || slot == Slot::Stick) {
+      if (slot == Slot::Dpad || slot == Slot::Stick || slot == Slot::StickCap) {
+        // The vinyl editor: its d-pad pictures raise and lower the camera, which the wheel does, and its
+        // stick is the direction keys. Elsewhere only the map's d-pad pictures carry keys.
+        if (ctx == Context::VinylEdit && slot != Slot::StickCap)
+          return has_file(std::string("mouse_wheel")) ? Art{ArtKind::File, "mouse_wheel"} : Art{};
+        // Its four keys are filled in by the painter (VinylStickCapArt).
+        if (slot == Slot::StickCap) return ctx == Context::VinylEdit ? Art{ArtKind::File, "stick_keys"} : Art{};
         if (ctx != Context::Map) return {};
         const std::string_view cvars[] = {"kb_ui_up", "kb_ui_down", "kb_ui_left", "kb_ui_right"};
         std::string id = "arrow_keys";
