@@ -37,7 +37,7 @@
 
 namespace larecomp::shaderpack {
 
-inline constexpr uint32_t kCarPaintVersion = 2;
+inline constexpr uint32_t kCarPaintVersion = 3;
 
 inline constexpr VariantShader kCarGlass = {"xCarGlass__PS_GlassFront", 0x4594B239C3B63D42ull};
 inline constexpr VariantShader kTrafficGlass = {"xAmbientCarGlass__PSAmbientGlassFront", 0x6C1A3BE6B0509155ull};
