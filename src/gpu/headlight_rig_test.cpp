@@ -2258,6 +2258,57 @@ void CheckSetColor() {
   Check(rig.find("rules::LightColor(t, scale, h.color);") != std::string::npos && rig.find("h.color[c] =") == std::string::npos, "the rig writes the set's colour with LightColor: " + path);
 }
 
+// A camera cut or a teleport with four lights on: the old cars are not drawn any more and their beams are not in the new view, so they give up their places at once and the
+// cars of the new place fade in from the first frame.
+void CheckCut() {
+  TestCamera before, after;
+  before.eye[0] = -20.0;
+  before.eye[1] = after.eye[1] = 3.0;
+  before.forward[0] = after.forward[0] = 1.0;
+  before.forward[2] = after.forward[2] = 0.0;
+  after.eye[0] = 980.0;
+  before.Build();
+  after.Build();
+  hr::Tracker tracker;
+  std::array<hr::Tracked, hr::kMaxLights> out{};
+  size_t n = 0;
+  for (uint64_t frame = 1; frame <= 20; ++frame) {
+    for (int k = 0; k < 4; ++k) tracker.Observe(Car(5.0 * k, -6.0 + 4.0 * k, 25.0 + 5.0 * k));
+    n = tracker.EndFrame(frame, &out, &before.frustum);
+  }
+  Check(n == 4 && out[3].fade > 0.999f, "four lights before the cut");
+  for (int k = 0; k < 4; ++k) tracker.Observe(Car(1000.0 + 5.0 * k, -6.0 + 4.0 * k, 25.0 + 5.0 * k));
+  n = tracker.EndFrame(21, &out, &after.frustum);
+  size_t fresh = 0;
+  for (size_t i = 0; i < n; ++i) fresh += out[i].position[0] > 900.0 && out[i].fade > 0.1f ? 1u : 0u;
+  Check(n == 4 && fresh == 4, "after a cut the four new cars are lit from the first frame (" + std::to_string(fresh) + " of " + std::to_string(n) + ")");
+}
+
+// The player's car appears (its lamps were not known before) while four other cars hold the four places: it does not wait for a place.
+void CheckPlayerAppears() {
+  hr::Tracker tracker;
+  std::array<hr::Tracked, hr::kMaxLights> out{};
+  size_t n = 0;
+  for (uint64_t frame = 1; frame <= 20; ++frame) {
+    for (int k = 0; k < 4; ++k) tracker.Observe(Car(100.0 * (k + 1), 0.0, 10.0 + 4.0 * k));
+    tracker.EndFrame(frame, &out);
+  }
+  float player = 0.0f;
+  size_t others = 0;
+  tracker.Observe(Car(0.0, 0.0, 6.0, true));
+  for (int k = 0; k < 4; ++k) tracker.Observe(Car(100.0 * (k + 1), 0.0, 10.0 + 4.0 * k));
+  n = tracker.EndFrame(21, &out);
+  for (size_t i = 0; i < n; ++i) {
+    if (out[i].player) {
+      player = out[i].fade;
+    } else {
+      others += out[i].fade > 0.999f ? 1u : 0u;
+    }
+  }
+  Check(player > 0.1f, "the player's beam starts in the first frame it is known (" + std::to_string(player) + ")");
+  Check(others == 3, "and takes one place only: the three best others keep theirs in full (" + std::to_string(others) + ")");
+}
+
 int main() {
   const hr::LensBoxStamps stamps{7, 11};
   Check(stamps.Matches({7, 11}), "unchanged vertex and index ranges reuse the lens box");
@@ -2279,6 +2330,8 @@ int main() {
     CheckTracker();
     CheckFifthCar();
     CheckPlayerJump();
+    CheckCut();
+    CheckPlayerAppears();
     CheckFrustum();
     CheckBeamReach();
     CheckTrackerView();
