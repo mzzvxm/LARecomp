@@ -3416,12 +3416,17 @@ constexpr bool kFallbackWindows = false;
 
 // Whether the player took the failure box's offer (StartupChoseCompatibilityRenderer). Set once, on the UI thread, before Startup returns.
 std::atomic<bool> g_compatibility_chosen{false};
+std::atomic<bool> g_refuse_without_asking{false};
 
 // The box for a native renderer that could not start: what each graphics API said, why the game needs what it needs, and one plain way on
 // (renderer_fallback.h): a button that starts the game with the compatibility renderer, or, where a button cannot do it (a launch option
 // sets gpu.driver and beats larecomp.toml; the box with buttons cannot be shown), the line to use instead. True when the player pressed
 // the button.
 bool ShowRefusalBox(rex::ui::IUISystem& ui, const std::string& refusals) {
+  if (g_refuse_without_asking.load(std::memory_order_acquire)) {
+    REXLOG_ERROR("[gpu] the try of the normal renderer after an update was refused: {}", refusals);
+    return true;
+  }
 #if defined(__APPLE__)
   (void)ui;
   REXLOG_ERROR("[gpu] Metal renderer could not start: {}", refusals);
@@ -3467,6 +3472,7 @@ bool ShowRefusalBox(rex::ui::IUISystem& ui, const std::string& refusals) {
 }  // namespace
 
 bool StartupChoseCompatibilityRenderer() { return g_compatibility_chosen.load(std::memory_order_acquire); }
+void RefuseWithoutAsking() { g_refuse_without_asking.store(true, std::memory_order_release); }
 
 bool Startup(rex::ui::IUISystem& ui, const rex::NativeWindow& window) {
   if (!Enabled()) {

@@ -132,6 +132,9 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "saveporter/larecomp_save_porter.h"
 #include "spdlog_console.h"
 #include "title_memory.h"
+#include "crash_options.h"  // LARECOMP_NO_CRASH_DIALOG: an unattended run
+#include "gpu/renderer_retry.h"     // one try of the normal renderer after an update
+#include "mc_engine/ui/renderer_notice.h"  // the pop-up on the compatibility renderer
 #include "gpu/renderer_fallback.h"  // the hidden way to the XENIA renderer; standard library only, so it is here in every build
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/choice_box.h"  // the two-button box that fits its labels (Windows; its code is in the gpu library)
@@ -430,6 +433,10 @@ rex::Result<void> LarecompApp::OnConfigure(rex::SettingsRegistry& settings) {
   // values whose meaning changed converted. The command line is not applied yet; main hands over a --config_file it saw.
   const std::filesystem::path config =
       config_file_hint_.empty() ? rex::GetPathSettings().config_file.Get() : config_file_hint_;
+  // Before the file is read: a new build takes the compatibility renderer's line out once, and a try that failed puts it back.
+  if (batch_ == BatchMode::kNone) {
+    TryNormalRendererAfterUpdate(config);
+  }
   preset_file_facts_ = ls::ApplyPlayerConfig(settings, config);
 
   // The setting options of the command line, at the layer the SDK would have used (it parses the rest, which has none of them).
@@ -846,6 +853,9 @@ rex::Result<void> LarecompApp::OnInit() {
     if (!window) {
       return rex::Err(rex::ErrorCategory::kRuntime, "the Plume renderer needs the window and it is not open");
     }
+    if (trying_normal_renderer_) {
+      mcla::gpu::RefuseWithoutAsking();  // the try after an update goes back by itself
+    }
     // CHECK (L5/L6): mcla::gpu::Startup(IUISystem&, const NativeWindow&) is the new signature (was window, app_context, drawer).
     if (!mcla::gpu::Startup(GetUI(), *window)) {
       // The box (renderer.cpp Startup) has told the player why: no second one from the SDK, and this is not a crash. A player who took
@@ -1023,6 +1033,25 @@ bool LarecompApp::RunSetupFrame() {
   };
   // "done" callbacks come from a dialog's own draw: they only set a flag, the step is left here, outside the draw.
   switch (step_) {
+    case SetupStep::kRendererNotice:
+      if (!step_started_) {
+        step_started_ = true;
+        if (!ShowRendererNotice()) step_done_ = true;
+      }
+      if (step_done_) {
+        if (renderer_notice_answer_ == 1) {
+          renderer_notice_answer_ = 0;
+          if (mcla::gpu::retry::BackToNormal(ConfigFilePath(), ls::FileCompatibilityDriver) && mcla::RelaunchGame()) {
+            LARECOMP_APP_INFO("[renderer] back to the normal renderer as asked; starting the game again");
+            rex::app::RequestShutdown(0);
+            return false;
+          }
+          LARECOMP_APP_ERROR("[renderer] could not change larecomp.toml or start the game again");
+          ui.ShowMessage(rex::MessageType::kError, "LARecomp", mcla::gpu::fallback::kNoticeCouldNotWrite);
+        }
+        advance(SetupStep::kProfile);
+      }
+      break;
     case SetupStep::kProfile:
       if (!step_started_) {
         step_started_ = true;
@@ -1238,6 +1267,10 @@ bool LarecompApp::RunBootBuild(rex::kernel::TitleRuntime& title) {
     if (!retry) return false;
   }
 
+  if (ls::mcla_renderer_notice_preview.Get()) {
+    larecomp::ShowRendererNotice(GetUI(), true, [](bool) {});  // over the running game, so that a take can picture it
+  }
+
   LARECOMP_Discord_Init();
   InitPauseMenuHooks();
   larecomp::StartOnlineToast(GetUI());
@@ -1289,6 +1322,7 @@ bool LarecompApp::SwitchToCompatibilityRenderer() {
     GetUI().ShowMessage(rex::MessageType::kError, "LARecomp", fb::ManualText(driver, false));
     return false;
   }
+  mcla::gpu::retry::Stayed(config, driver, larecomp::kBuildCommit);
   LARECOMP_APP_INFO("[renderer] the compatibility renderer is set ({} in {}); starting the game again", fb::ConfigLine(driver),
                     larecomp::profiles::Utf8FromPath(config));
   if (!mcla::RelaunchGame()) {
@@ -1306,6 +1340,13 @@ bool LarecompApp::SwitchToCompatibilityRenderer() {
 bool LarecompApp::OfferCompatibilityRendererAfterCrashes() {
   namespace fb = mcla::gpu::fallback;
   const std::filesystem::path start_file = LarecompLogFolder() / std::string(fb::kStartFileName);
+  if (trying_normal_renderer_) {
+    fb::ClearUnfinished(start_file);  // the try has its own way back: no offer on top of it
+    fb::Watch().OnPresented([config = ConfigFilePath()] {
+      mcla::gpu::retry::Presented(config);
+      LARECOMP_APP_INFO("[renderer] the normal renderer works after the update");
+    });
+  }
   const int unfinished = fb::Watch().Arm(start_file);
   if (unfinished > 0) {
     LARECOMP_APP_WARN("[renderer] {} start(s) of the native renderer before this one never finished ({})", unfinished,
@@ -1351,6 +1392,54 @@ bool LarecompApp::OfferCompatibilityRendererAfterCrashes() {
   }
   fb::Watch().CountAgain();
   return false;
+}
+
+// -----------------------------------------------------------------------------------------------------------------
+// The way back from the compatibility renderer.
+
+std::filesystem::path LarecompApp::ConfigFilePath() const {
+  return settings_config_path_.empty() ? rex::GetPathSettings().config_file.Get() : settings_config_path_;
+}
+
+void LarecompApp::TryNormalRendererAfterUpdate(const std::filesystem::path& config) {
+  namespace retry = mcla::gpu::retry;
+#if defined(LARECOMP_HAS_GPU) && !defined(__APPLE__)
+  if (config.empty()) return;
+  const bool launch_sets = larecomp::cli::LastValueOf(cli_options_, "gpu.driver").has_value() ||
+                           !rex::platform::GetEnvironmentValue("REX_GPU_DRIVER").value_or(std::string()).empty();
+  const retry::Outcome outcome = retry::AtStart(config, larecomp::kBuildCommit, launch_sets, ls::FileCompatibilityDriver);
+  trying_normal_renderer_ = !launch_sets && outcome.record.state == retry::State::kTrying;
+  if (outcome.failed) {
+    LARECOMP_APP_WARN("[renderer] a new build would try the normal renderer, but the files beside larecomp.toml could not be written");
+  } else if (outcome.step == retry::Step::kTry) {
+    LARECOMP_APP_INFO("[renderer] first start of this build on a PC set to the compatibility renderer ({}): trying the normal renderer once",
+                      outcome.record.driver);
+  } else if (outcome.step == retry::Step::kGoBack) {
+    LARECOMP_APP_WARN("[renderer] the try of the normal renderer never got going: back to the compatibility renderer ({}) until the next update",
+                      outcome.record.driver);
+  }
+#else
+  (void)config;
+#endif
+}
+
+// At every start on the compatibility renderer, however it was chosen. Only unattended runs (LARECOMP_NO_CRASH_DIALOG, crash_options.h) and
+// the batch actions, which never get here, go without it.
+bool LarecompApp::ShowRendererNotice() {
+#if defined(LARECOMP_HAS_GPU) && !defined(__APPLE__)
+  if (mcla::gpu::Enabled() || larecomp::cvar::Query<bool>("headless") || !GetUI().HasWindow() ||
+      !rex::platform::GetEnvironmentValue(larecomp::crash::kNoDialogEnv).value_or(std::string()).empty()) {
+    return false;
+  }
+  LARECOMP_APP_WARN("[renderer] running on the compatibility renderer; telling the player");
+  larecomp::ShowRendererNotice(GetUI(), !LaunchSetsRendererDriver(), [this](bool back) {
+    renderer_notice_answer_ = back ? 1 : 0;
+    step_done_ = true;
+  });
+  return true;
+#else
+  return false;
+#endif
 }
 
 // -----------------------------------------------------------------------------------------------------------------
