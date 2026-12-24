@@ -1153,10 +1153,30 @@ class Tracker {
         }
       }
     }
+    // A light nobody can see gives its weight up at once (light_pick.h PickFading).
+    for (Track& t : tracks_) {
+      if (influence && t.last_seen != frame && !CanCoast(t, influence) && (t.reach < tuning_.coast_reach_off || t.distance > tuning_.fade_far)) {
+        t.fade = 0.0f;
+      }
+    }
     // A light with weight keeps its slot until the weight is out; a wanted car with none takes only a free one (light_pick.h PickFading: no light switches).
     size_t lit = 0;
     for (const Track& t : tracks_) {
       lit += t.fade > 0.0f ? 1u : 0u;
+    }
+    // The player's car does not wait for a slot: the lowest ranked of the others gives its own up.
+    for (const Track& fresh : tracks_) {
+      if (lit < kMaxLights || !fresh.player || fresh.last_seen != frame || fresh.fade > 0.0f) {
+        continue;
+      }
+      for (size_t k = ranked.size(); k-- > 0;) {
+        Track& other = tracks_[ranked[k]];
+        if (!other.player && other.fade > 0.0f) {
+          other.fade = 0.0f;
+          --lit;
+          break;
+        }
+      }
     }
     size_t free_slots = kMaxLights > lit ? kMaxLights - lit : 0;
     size_t wanted = 0;

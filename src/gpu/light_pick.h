@@ -216,11 +216,33 @@ class Picker {
         }
       }
     }
+    // A light nobody can see gives its weight up at once, so that it holds no place: one the source no longer reports and that does not coast, whose beam is out of the view or which is
+    // past the far distance. After a camera cut or a teleport the new cars are lit from the first frame.
+    for (size_t i = 0; i < n; ++i) {
+      const Entry& e = in[i];
+      if (!e.observed && e.view_known && !CanCoast(e, scratch_[i]) && (e.reach < tuning_.coast_reach_off || e.distance > tuning_.fade_far_m)) {
+        scratch_[i].fade = 0.0f;
+      }
+    }
     // Who holds a place. The slots that have weight are taken until it is out; the best `budget` of the reported and coasting lights are wanted, and those of them with no weight yet
     // take the free slots in rank order.
     size_t lit = 0;
     for (size_t i = 0; i < n; ++i) {
       lit += scratch_[i].fade > 0.0f ? 1u : 0u;
+    }
+    // The player's car does not wait: when it has no weight yet and every slot is taken, the lowest ranked of the others gives its slot up.
+    for (size_t i = 0; i < n; ++i) {
+      if (lit < budget || !in[i].player || !in[i].observed || scratch_[i].fade > 0.0f) {
+        continue;
+      }
+      for (size_t k = result->ranked.size(); k-- > 0;) {
+        const uint32_t j = result->ranked[k];
+        if (!in[j].player && scratch_[j].fade > 0.0f) {
+          scratch_[j].fade = 0.0f;
+          --lit;
+          break;
+        }
+      }
     }
     size_t free_slots = budget > lit ? budget - lit : 0;
     size_t wanted = 0;
