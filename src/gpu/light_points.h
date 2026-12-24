@@ -94,6 +94,8 @@ inline constexpr float Level(Family f, float intensity) {
 // ---------------------------------------------------------------------------
 
 inline constexpr uint32_t kObjectSets = 16;       // the object's sets from here, a pointer each (object + 16 + 4 kind)
+inline constexpr uint32_t kObjectColors = 96;     // the colour of each kind, four floats (object + 96 + 16 kind, red green blue first): the game's sub_823523C0 writes it from the car's
+                                                  // data (the player's garage choice included) and the glow in sub_8237AC90 draws with it
 inline constexpr uint32_t kOwnerLink = 12;        // [[object] + 12] - 16 is the vehicle
 inline constexpr uint32_t kSetPoints = 20;        // the set's array of point pointers
 inline constexpr uint32_t kPointRight = 0, kPointUp = 16, kPointDirection = 32, kPointPosition = 48;  // the point's matrix rows
@@ -122,6 +124,8 @@ struct Point {
   float right[3] = {};    // rows 0 and 1: [I] the lamp's own frame (CHECK: the car's right and up, where the lamp was authored with the car's)
   float up[3] = {};
   bool has_dir = false;   // owned: read from the point; ownerless: read from the buffer sub_8237A698 made ([I]: the row below the position)
+  float color[3] = {};    // the light object's colour of this kind (kObjectColors), when `has_color`
+  bool has_color = false;
   float intensity = 0.0f; // the latest, `table x value`
   float peak = 0.0f;      // the largest of the submissions of the last kPeakWindow before the latest: what a lamp's state is told by
   float age_ms = 0.0f;    // filled by Recent: how long ago the latest was seen
@@ -136,6 +140,16 @@ struct Regs {
   uint32_t table_ptr = 0;  // r17
   uint32_t value_ptr = 0;  // r20
 };
+
+// A colour the game could draw a lamp with: finite, no channel below zero by more than rounding, one channel above black.
+inline bool UsableColor(const float c[3]) {
+  float most = 0.0f;
+  for (int i = 0; i < 3; ++i) {
+    if (!std::isfinite(c[i]) || c[i] < -0.01f || c[i] > 64.0f) return false;
+    most = c[i] > most ? c[i] : most;
+  }
+  return most > 0.02f;
+}
 
 // The hook's decode: the point the registers name, read exactly where the guest reads it (every pointer is one the guest dereferences itself at this place, so no VirtualQuery).
 // False when something is not a plausible pointer (the hook then notes nothing).
@@ -177,6 +191,8 @@ inline bool ReadPoint(const Mem& mem, const Regs& r, uint32_t player_vehicle, Po
     p.has_dir = true;  // [I]: CHECK in a run (the traffic probe prints it)
   }
   if (!PlausiblePtr(r.table_ptr) || !PlausiblePtr(r.value_ptr)) return false;
+  for (uint32_t i = 0; i < 3; ++i) p.color[i] = mem.F32(r.object + kObjectColors + 16u * kind + 4u * i);
+  p.has_color = UsableColor(p.color);
   p.intensity = mem.F32(r.table_ptr) * mem.F32(r.value_ptr);
   p.peak = p.intensity;
   p.player = p.vehicle != 0 && p.vehicle == player_vehicle;
@@ -194,6 +210,8 @@ inline HeadlightPointT ToHeadlightPoint(const Point& p) {
     h.dir[i] = p.owned ? p.dir[i] : 0.0f;
   }
   h.has_dir = p.owned;
+  for (int i = 0; i < 3; ++i) h.color[i] = p.color[i];
+  h.has_color = p.has_color;
   h.intensity = p.intensity;
   h.player = p.player;
   h.vehicle = p.vehicle;

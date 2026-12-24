@@ -784,6 +784,15 @@ void HeadChecks(const Probe& probe) {
   std::vector<Light> g;
   lp::MakeHeadLight(car2, frame, tier, 2.0f, &g);
   CheckNear(g[0].color[0], 2.0 * l.color[0], 1.0e-5, "the cars' gain multiplies it");
+  // a car whose lamps the game draws blue: its head lamp light is blue
+  cl::Car blue = car2;
+  for (uint32_t i = 0; i < blue.lamp_count; ++i) {
+    blue.lamps[i].color[2] = 1.0f;
+    blue.lamps[i].has_color = true;
+  }
+  std::vector<Light> b;
+  lp::MakeHeadLight(blue, frame, tier, 1.0f, &b);
+  Check(b.size() == 1 && b[0].color[2] > 2.0f * b[0].color[0], "a blue lamp makes a blue head lamp light");
 
   // covered: a frame light where the rig puts one (the middle of the pair, the nudge in front)
   LightFrame covered;
