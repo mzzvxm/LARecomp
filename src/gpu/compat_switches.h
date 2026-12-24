@@ -72,9 +72,9 @@ inline OwnTextures ParseOwnTextures(std::string_view text) {
 }
 
 // `sampled_only`: neither a render or depth target nor written by shaders.
-constexpr bool OwnsMemory(OwnTextures mode, bool d3d12, bool intel, bool sampled_only) {
+constexpr bool OwnsMemory(OwnTextures mode, bool d3d12, bool intel_arc, bool sampled_only) {
   if (!d3d12 || !sampled_only || mode == OwnTextures::kOff) return false;
-  return mode == OwnTextures::kOn || intel;
+  return mode == OwnTextures::kOn || intel_arc;
 }
 
 // Switches that act on Direct3D 12 only, for telling apart what it does differently from Vulkan.

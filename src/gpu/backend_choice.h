@@ -36,11 +36,16 @@ enum class AutoVulkan : uint8_t {
   kIntelArc,
 };
 
+// An Intel Arc adapter, by the name DXGI or Vulkan gives. The one rule for what is done for Arc.
+constexpr bool IsIntelArc(uint32_t vendor_id, std::string_view name) {
+  return vendor_id == 0x8086 && name.find("Arc") != std::string_view::npos;
+}
+
 constexpr AutoVulkan AutoVulkanFor(uint32_t vendor_id, std::string_view name, bool has_outputs) {
   if (vendor_id == 0x10DE && !has_outputs) {
     return AutoVulkan::kHybridNvidia;
   }
-  if (vendor_id == 0x8086 && name.find("Arc") != std::string_view::npos) {
+  if (IsIntelArc(vendor_id, name)) {
     return AutoVulkan::kIntelArc;
   }
   return AutoVulkan::kNo;

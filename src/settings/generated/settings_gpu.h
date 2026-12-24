@@ -1958,7 +1958,7 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(bool, mcla_gpu_discard_new_targets, false, "For comparing, Direct3D 12 only: discard each new render and depth "
     "target before its first use. Waits for the GPU at each one. Read at start.", rex::kRequiresRestart, rex::kDebugOnly);
 
-  REX_SETTING(std::string, mcla_gpu_d3d12_own_textures, "auto", "Direct3D 12 only: give each texture that is only sampled memory of its own, which comes zeroed. auto (on for Intel), on or off. Read at start.",
+  REX_SETTING(std::string, mcla_gpu_d3d12_own_textures, "auto", "Direct3D 12 only: give each texture that is only sampled memory of its own, which comes zeroed. auto (on for Intel Arc), on or off. Read at start.",
     rex::Allowed("auto", "on", "off"), rex::kRequiresRestart, rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_d3d12_no_mips, false, "For comparing, Direct3D 12 only: read textures at their largest level only. The distance shimmers. Read at start.", rex::kRequiresRestart, rex::kDebugOnly);

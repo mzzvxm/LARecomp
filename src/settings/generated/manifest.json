@@ -5585,7 +5585,7 @@
   "type": "std::string",
   "default": "\"auto\"",
   "category": "MCLA/GPU",
-  "help": "\"Direct3D 12 only: give each texture that is only sampled memory of its own, which comes zeroed. auto (on for Intel), on or off. Read at start.\"",
+  "help": "\"Direct3D 12 only: give each texture that is only sampled memory of its own, which comes zeroed. auto (on for Intel Arc), on or off. Read at start.\"",
   "traits": [
    "rex::Allowed(\"auto\", \"on\", \"off\")",
    "rex::kRequiresRestart",
