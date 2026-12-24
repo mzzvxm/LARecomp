@@ -243,8 +243,6 @@ void VolumetricClouds::BeginFrame() {
   detail_offset_moved_ = false;
   vs_view_inverse_draws_ = 0;
   draw_camera_.reset();
-  sky_camera_.reset();
-  sky_camera_samples_ = 0;
   draw_camera_reads_ = 0;
   draw_camera_bank_ = 0;
   draw_camera_samples_ = 0;
@@ -406,18 +404,8 @@ void VolumetricClouds::OnMainDraw(const temporal::MainMatch& match,
       ++vs_view_inverse_draws_;
     }
   }
-  if (const SkyRegMap* sm = FindSkyMap(ps_identity)) {
+  if (FindSkyMap(ps_identity)) {
     sky_vs_id_ = vs_identity;
-    if (sm->is_main_view && match.color) {
-      std::array<float, 64> vs_floats;
-      for (uint32_t i = 0; i < 64u; ++i) {
-        vs_floats[i] = BankFloat(banks.vs.data(), i / 4u, i % 4u);
-      }
-      if (const auto cand = volumetrics::ReadDrawCamera(vs_floats)) {
-        sky_camera_ = cand;
-        sky_camera_samples_ = match.samples;
-      }
-    }
   }
   NoteSkyDraw(banks, ps_identity);
   OnFogDraw(banks, ps_identity);
@@ -785,15 +773,8 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   if (!EnsureBuffers(frame_slot)) return false;
   if (!EnsureTargets(march_w, march_h, want_pano, clouds_on, pbr_on)) return false;
 
-  // Prefer THIS frame's exact live camera from the main xSkyhat draw itself (or confirmed DrawCamera)
-  // so clouds stay glued 1:1 to the skybox during high-speed camera shake, nitro FOV kicks, and pauses.
-  const volumetrics::DrawCamera* active_draw_cam = nullptr;
-  if (sky_camera_ && sky_camera_samples_ == summary.source_key.samples) {
-    active_draw_cam = &*sky_camera_;
-  } else if (draw_camera_ && draw_camera_confirmed_ &&
-             draw_camera_samples_ == summary.source_key.samples) {
-    active_draw_cam = &*draw_camera_;
-  }
+  // Use THIS frame's exact verified world DrawCamera (VS c0-c15 corroborated across two world draws;
+  // never xSkyhat whose camera-centered skydome gWorld skews DeriveCamera).
   double live_pos[3] = {cam_cur_.position[0], cam_cur_.position[1], cam_cur_.position[2]};
   double live_right[3] = {cam_cur_.right[0], cam_cur_.right[1], cam_cur_.right[2]};
   double live_up[3] = {cam_cur_.up[0], cam_cur_.up[1], cam_cur_.up[2]};
@@ -801,18 +782,21 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   temporal::Mat4 live_proj = cam_cur_.projection;
   temporal::Mat4 cur_vp = cam_cur_.view_projection;
   bool used_vs_pose = false;
-  if (active_draw_cam) {
+  if (draw_camera_ && draw_camera_confirmed_ &&
+      draw_camera_samples_ == summary.source_key.samples) {
     temporal::Mat4 vs_view{};
-    if (temporal::Inverse(active_draw_cam->view_inverse, &vs_view)) {
+    if (temporal::Inverse(draw_camera_->view_inverse, &vs_view)) {
       for (int i = 0; i < 3; ++i) {
-        live_right[i] = active_draw_cam->volume.right[i];
-        live_up[i] = active_draw_cam->volume.up[i];
-        live_fwd[i] = active_draw_cam->volume.forward[i];
-        live_pos[i] = active_draw_cam->volume.pos[i];
+        live_right[i] = draw_camera_->volume.right[i];
+        live_up[i] = draw_camera_->volume.up[i];
+        live_fwd[i] = draw_camera_->volume.forward[i];
+        live_pos[i] = draw_camera_->volume.pos[i];
       }
       // Preserve MCLA's oblique frustum shift (m[2][0], m[2][1]) used for high-speed camera shake!
       // CloudRayFromUV reads it from pbr_sky3[2..3] so marching and reprojection stay exact inverses.
-      live_proj = active_draw_cam->projection;
+      live_proj = draw_camera_->projection;
+      if (std::fabs(live_proj.m[2][0]) > 0.25 || !std::isfinite(live_proj.m[2][0])) live_proj.m[2][0] = 0.0;
+      if (std::fabs(live_proj.m[2][1]) > 0.25 || !std::isfinite(live_proj.m[2][1])) live_proj.m[2][1] = 0.0;
       cur_vp = temporal::Mul(vs_view, live_proj);
       used_vs_pose = true;
     }
