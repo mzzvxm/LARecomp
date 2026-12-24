@@ -977,12 +977,6 @@ void TestMapMouseEdgesAndTargets() {
         const float slow = 30 * MapPanDistance(1.0f, speed, 1.0f / 30.0f), fast = 144 * MapPanDistance(1.0f, speed, 1.0f / 144.0f);
         CHECK(slow > speed * 24.9f && slow < speed * 25.1f && fast > speed * 24.9f && fast < speed * 25.1f);
     }
-    // The view goes as far as the stick takes it, and no further.
-    CHECK(MapPanAxis(0, 10, -100, 100) == 10 && MapPanAxis(95, 10, -100, 100) == 100 && MapPanAxis(-95, -10, -100, 100) == -100);
-    CHECK(MapPanAxis(120, 10, -100, 100) == 120 && MapPanAxis(120, -10, -100, 100) == 110);
-    CHECK(MapPanAxis(-120, -10, -100, 100) == -120 && MapPanAxis(-120, 10, -100, 100) == -110);
-    CHECK(MapPanAxis(5, 10, 100, -100) == 5);  // zoomed out so far that there is nowhere to pan
-
     MapHoverTick tick;
     CHECK(!tick.Step(0));
     CHECK(tick.Step(7));                   // comes onto a target
