@@ -105,8 +105,6 @@ void CancelKey(int id);
 // MenuScreenUp: a menu screen is up (the pause menu, the garage, a pop-up, the full map's movie, ...) or the game is not entered yet (the title, the sign-in steps).
 // PhoneScreenUp: the Sidekick phone is the current movie (it is the road's, not a menu: the driving keys work with it up).
 bool MenuScreenUp();
-// RoadTakenByScreen: as MenuScreenUp, but not for a message box on its own while the game runs (a tutorial hint): the car is still being driven.
-bool RoadTakenByScreen();
 bool PhoneScreenUp();
 // Any of kb_ui_up/down/left/right is held (the map's change-target keys): the map
 // mouse gives the selection back to the pad/keys while it is true. Any thread.

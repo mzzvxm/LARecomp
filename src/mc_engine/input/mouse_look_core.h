@@ -78,7 +78,7 @@ struct Facts {
   bool keyboard_mouse = false;  // the active device is the keyboard and mouse (input_state.h)
   bool focused = false;         // the game window has the focus
   bool driving = false;         // a car is on the road: the race HUD is updating and the game is not paused
-  bool menu = false;            // a screen takes the road (the pause menu, the garage, the map's movie ...; not a hint's box)
+  bool menu = false;            // a menu screen is up (the pause menu, the garage, a pop-up, the map's movie ...)
   bool phone = false;           // the Sidekick phone is up
   bool map = false;             // the full map has the pointer
   bool overlay = false;         // an overlay (F4, a browser) wants the mouse
