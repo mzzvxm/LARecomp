@@ -263,7 +263,7 @@ void ExtractCarPointLight(const uint8_t* vs_bank, size_t vs_size, uint32_t pos_r
   out_pos[2] = pos[2];
   out_pos[3] = 1.0f / range;
   // Scale MCLA's light color + intensity weight to balanced linear HDR specular radiance.
-  const float gain = std::min(weight, 4.0f) * 5.50f;
+  const float gain = std::min(weight, 4.0f) * 12.0f;
   out_col[0] = std::max(col[0], 0.0f) * gain;
   out_col[1] = std::max(col[1], 0.0f) * gain;
   out_col[2] = std::max(col[2], 0.0f) * gain;
@@ -302,7 +302,7 @@ void CarPaintState::BeginFrame() {
     if (prev_world_hour_ >= 0.0f) {
       const float dt_h = world_clock::HourStep(prev_world_hour_, cur_hour);
       if (dt_h > 0.0f && dt_h < 0.05f) {
-        dt_s = dt_h * 120.0f;  // 1 MCLA game hour ~= 120 real seconds
+        dt_s = dt_h * 360.0f;  // 1 MCLA game hour ~= 360 real seconds (1:1 real-time synced to game clock)
       }
     }
     prev_world_hour_ = cur_hour;
@@ -435,13 +435,13 @@ void CarPaintState::FillConstants(const ConstantBanks::Banks& banks, uint64_t ps
       light_dir[0] = sun_dir_[0];
       light_dir[1] = sun_dir_[1];
       light_dir[2] = sun_dir_[2];
-      // Real direct sunlight is ~10-15x ambient sky; calibrated for dielectric F0=0.04..0.07 & EDRAM expBias.
-      const float scale = (12.5f * sun_elev * weather_atten) / max_c;
+      // Calibrated for MCLA's EDRAM expBias (0.0625) and dielectric clearcoat F0=0.04..0.07.
+      const float scale = (24.0f * sun_elev * weather_atten) / max_c;
       light_col[0] = std::max(sun_col_[0], 0.0f) * scale;
       light_col[1] = std::max(sun_col_[1], 0.0f) * scale;
       light_col[2] = std::max(sun_col_[2], 0.0f) * scale;
     } else {
-      // Stormy / heavily overcast sky where MCLA zeroes sun_col: provide soft overhead cool-sky specular so wet paint & raindrops glint.
+      // Stormy / heavily overcast sky where MCLA zeroes sun_col: soft overhead cool-sky specular.
       const float ox = sun_dir_[0] * 0.25f;
       const float oy = 0.96f;
       const float oz = sun_dir_[2] * 0.25f;
@@ -449,7 +449,7 @@ void CarPaintState::FillConstants(const ConstantBanks::Banks& banks, uint64_t ps
       light_dir[0] = ox / olen;
       light_dir[1] = oy / olen;
       light_dir[2] = oz / olen;
-      const float overcast_gain = 2.6f * sun_elev;
+      const float overcast_gain = 5.5f * sun_elev;
       light_col[0] = 0.78f * overcast_gain;
       light_col[1] = 0.86f * overcast_gain;
       light_col[2] = 0.98f * overcast_gain;
@@ -459,7 +459,7 @@ void CarPaintState::FillConstants(const ConstantBanks::Banks& banks, uint64_t ps
     light_dir[1] = moon_dir_[1];
     light_dir[2] = moon_dir_[2];
     const float max_c = std::max({moon_col_[0], moon_col_[1], moon_col_[2], 0.05f});
-    const float scale = (2.10f * moon_vis_ * weather_atten) / max_c;
+    const float scale = (6.50f * moon_vis_ * (0.45f + 0.55f * weather_atten)) / max_c;
     light_col[0] = std::max(moon_col_[0], 0.0f) * scale;
     light_col[1] = std::max(moon_col_[1], 0.0f) * scale;
     light_col[2] = std::max(moon_col_[2], 0.0f) * scale;

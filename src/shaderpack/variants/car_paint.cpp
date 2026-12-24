@@ -87,18 +87,19 @@ float CarRainStaticLayer(float2 uv, float scale, float amount, float timeS, floa
     float appear = CarPaintHash12(id * 1.37f + seed * 7.13f);
     if (appear > amount) return 0.0f;
 
-    // Animated per-droplet lifecycle (materializes, swells, evaporates; freezes cleanly when timeS stops).
-    float rate = lerp(0.11f, 0.27f, rnd.y);
-    float phase = frac(timeS * rate + appear * 6.17f + rnd.x * 3.71f);
-    float life = smoothstep(0.0f, 0.12f, phase) * smoothstep(1.0f, 0.78f, phase);
+    // Animated per-droplet lifecycle (materializes, swells, gently shifts, evaporates; freezes when timeS stops).
+    float rate = lerp(0.32f, 0.72f, rnd.y);
+    float tCycle = timeS * rate + appear * 6.17f + rnd.x * 3.71f;
+    float phase = frac(tCycle);
+    float life = smoothstep(0.0f, 0.14f, phase) * smoothstep(1.0f, 0.72f, phase);
     if (life <= 0.01f) return 0.0f;
 
-    // Cycle cell center subtly per lifecycle generation so new drops appear in fresh spots.
-    float gen = floor(timeS * rate + appear * 6.17f + rnd.x * 3.71f);
+    // Cycle cell center per lifecycle generation + gentle downward micro-slip as droplet swells.
+    float gen = floor(tCycle);
     float2 rndGen = CarPaintHash22(id + gen * 19.31f + seed);
-    float2 center = (rndGen - 0.5f) * 0.62f;
+    float2 center = (rndGen - 0.5f) * 0.58f + float2(0.0f, phase * 0.08f);
     float2 d = f - center;
-    float r = lerp(0.085f, 0.22f, rndGen.x) * lerp(0.65f, 1.0f, saturate((amount - appear) * 3.0f)) * lerp(0.70f, 1.05f, life);
+    float r = lerp(0.085f, 0.21f, rndGen.x) * lerp(0.65f, 1.0f, saturate((amount - appear) * 3.0f)) * lerp(0.60f, 1.05f, life);
     float distSq = dot(d, d);
     float rSq = r * r;
     if (distSq >= rSq) return 0.0f;
@@ -513,13 +514,22 @@ float4 CarGlassEvaluate(
     float distFade = smoothstep(38.0f, 6.0f, viewDist);
     if (rainMask.x > 0.01f || rainMask.y > 0.02f)
     {
-        float domeSky = saturate((N.y - worldN.y) * 3.0f);
-        float domeDark = saturate((worldN.y - N.y) * 2.0f);
-        float fres = pow(1.0f - saturate(dot(N, V)), 3.0f);
-        float beadRim = saturate(rainMask.x * 0.45f + rainMask.y * 0.20f);
-        res.xyz = res.xyz * (1.0f - domeDark * 0.22f * distFade)
-                + (domeSky * 0.22f + fres * rainMask.x * 0.16f + beadRim * 0.06f) * distFade * invColorExpBias;
-        res.w = saturate(res.w + (rainMask.x * 0.26f + rainMask.y * 0.09f) * distFade);
+        // Translucent backlit water beads on glass: never add dark opaque alpha (which creates black dots
+        // on alpha-blended interior windows). Instead add bright sky-refracted sheen + gentle translucent alpha.
+        float domeSky = saturate((N.y - worldN.y) * 3.2f + rainMask.x * 0.35f);
+        float fres = pow(1.0f - saturate(dot(N, V)), 2.5f);
+        float glint = (domeSky * 0.42f + fres * rainMask.x * 0.45f + rainMask.y * 0.10f) * distFade;
+        res.xyz += glint * float3(0.88f, 0.93f, 1.00f) * invColorExpBias;
+        if (!flipForInterior)
+        {
+            res.w = saturate(res.w + (rainMask.x * 0.10f + rainMask.y * 0.04f) * distFade);
+        }
+        else
+        {
+            // On alpha-blended cockpit interior glass, keep alpha strictly proportional to bright sheen
+            // so droplets glisten cleanly over both sky and bright street signs without blackening.
+            res.w = saturate(res.w + saturate(glint * 0.45f) * 0.14f);
+        }
     }
 
     float ggxStrength = g_CarPaintSun.w;
