@@ -329,6 +329,8 @@ class List {
                 if (c != contacts.end() && c->second.kind == Kind::kBlocked) continue;
                 Live& l = next[id];
                 l.nick = nick;
+                if (c != contacts.end() && c->second.nick == kNoName && nick != kNoName)
+                    c->second.nick = nick, dirty = true;
                 l.flags |= e.flags;
                 l.activity = static_cast<Activity>(e.activity <= 4 ? e.activity : 0);
                 l.car.clear();
