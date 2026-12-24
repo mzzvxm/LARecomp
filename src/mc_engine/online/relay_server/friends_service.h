@@ -37,6 +37,9 @@ struct Member {
     bool room_full = false;
     bool guest = false;          // no proven key: only shown to who shares its room
     std::vector<browser::Prop> props;  // of the host's session
+    // Which relay the player is on: 0 this one, else one linked to it. Rooms and hosts are numbered by their
+    // own relay, so only players of one relay can share a room, invite or join.
+    uint8_t relay = 0;
 };
 
 class Service {
@@ -126,7 +129,7 @@ class Service {
 
         for (const Member& m : online) {
             if (m.guest) {
-                if (m.room && m.room == me->room) add(m, kInMyRoom | kGuest, {});
+                if (SharesRoom(m, *me)) add(m, kInMyRoom | kGuest, {});
                 continue;
             }
             if (m.id == id || done.count(m.id) || p.blocked.count(m.id)) continue;
@@ -143,14 +146,14 @@ class Service {
                     flags |= kMutual | kOnline;
                     if (other.show_presence) shows = &other;
                     if (other.show_last_seen) flags |= kShowLastSeen;
-                    const bool invited = Invited(m.id, id, m, now);
+                    const bool invited = m.relay == me->relay && Invited(m.id, id, m, now);
                     if (invited) flags |= kInvited;
                     if (CanJoin(other, m, *me, invited)) flags |= kRoomOpen;
                 }
             } else if (p.incoming.count(m.id) && other.outgoing.count(id)) {
                 flags |= kIncoming;
             }
-            if (m.room && m.room == me->room && other.visibility != Visibility::kOffline && other.inbox_open) {
+            if (SharesRoom(m, *me) && other.visibility != Visibility::kOffline && other.inbox_open) {
                 flags |= kInMyRoom;
             }
             if (!flags) continue;
@@ -214,7 +217,7 @@ class Service {
         switch (static_cast<Op>(a.op)) {
             case Op::kInvite:
                 reply.ok = 1;
-                if (mutual && me->host_vip && p.visibility != Visibility::kOffline &&
+                if (mutual && me->host_vip && m->relay == me->relay && p.visibility != Visibility::kOffline &&
                     it->second.visibility != Visibility::kOffline &&
                     Spend(id, kWindowInvite, kInvitesPerHour, 3600000, now) &&
                     SpendTarget(id, target, kInvitesPerTargetPerMinute, now)) {
@@ -475,8 +478,11 @@ class Service {
     static bool Visible(const Player& p, const Member& m) {
         return p.visibility == Visibility::kOnline || (p.visibility == Visibility::kSessionOnly && m.host_vip);
     }
+    static bool SharesRoom(const Member& m, const Member& me) {
+        return m.room && m.relay == me.relay && m.room == me.room;
+    }
     static bool CanJoin(const Player& host, const Member& m, const Member& me, bool invited) {
-        if (!m.host_vip || m.room_full || m.room == me.room) return false;
+        if (!m.host_vip || m.room_full || m.relay != me.relay || m.room == me.room) return false;
         return host.policy == JoinPolicy::kFriends || (host.policy == JoinPolicy::kInviteOnly && invited);
     }
     // `from` invited `to` to the session it is still in.

@@ -66,6 +66,8 @@
 #include "mc_engine/input/keyboard_steering_policy.h"
 #include "mc_engine/input/steering_trace.h"
 #include "mc_engine/input/prompt_glyphs.h"
+#include "mc_engine/gameplay/air_pitch.h"
+#include "mc_engine/gameplay/wheel_slip.h"
 #include "mc_engine/input/script_keys.h"
 #include "mc_engine/cinematic/scene_runtime.h"
 #include "sdk_access.h"
@@ -777,6 +779,7 @@ bool g_menu_was_open = false;
 bool g_pause_page = false;  // prompts::PausePageUp as of this poll (PollPrompts runs before UpdateNavEntries)
 std::vector<uint8_t>& g_disarmed = larecomp::Leak<std::vector<uint8_t>>();  // scancodes held when a menu opened, off until released
 larecomp::prompts::PhotoKeyRouting g_photo_routing;
+std::atomic<bool> g_vinyl_edit{false};          // a vinyl is being edited: the menu direction keys are the left stick
 
 // Which of W, S, A and D pan the full map with the player's bindings: map_mouse_core.h has the rule.
 std::array<bool, 4> MapPanKeysNow() {
@@ -840,6 +843,7 @@ void UpdateNavEntries(uint8_t* b, uint64_t camera_clicks) {
     if (g_nav_mapper == 0 || g_nav_keys.empty()) return;
     const bool open = MenuOpen(b) || g_pause_page;
     const bool photo_front = PhotoSnapShotInFront(b);
+    const bool vinyl = g_vinyl_edit.load(std::memory_order_relaxed);
     if (open != g_menu_was_open) {
         MC_INFO("[kbnative] menu {}", open ? "opened" : "closed");  // an edge, a few a minute at most: the tests read it (a pause the game opened by itself shows here)
         // A menu opened or closed: keys held right now (the Esc/Enter that did it) must go
@@ -864,7 +868,8 @@ void UpdateNavEntries(uint8_t* b, uint64_t camera_clicks) {
             k.photo_action == 0 ? larecomp::prompts::PhotoNavKey::None
             : k.photo_action <= 4 ? larecomp::prompts::PhotoNavKey::Pan
                                   : larecomp::prompts::PhotoNavKey::ZoomTrigger;
-        if (larecomp::prompts::PhotoSuppressesNav(photo_front, kind, g_photo_routing) || (k.map_pan && MapScreenTakesInput())) {
+        if (larecomp::prompts::PhotoSuppressesNav(photo_front, kind, g_photo_routing) || (k.map_pan && MapScreenTakesInput()) ||
+            (vinyl && kind == larecomp::prompts::PhotoNavKey::Pan)) {
             if (KeyDown(b, k.sc)) k.photo_latch = true;
             live = false;
         } else if (k.photo_latch) {
@@ -1283,6 +1288,7 @@ const std::vector<GlyphTarget>& kGlyphs = *new const std::vector<GlyphTarget>{
     // four arrow-key caps instead of the directions the pad glyph shows.
     {"Dpad", 128, 128, {"shared_27.dds", "shared_35.dds"}, 0, -1, P(larecomp::prompts::Slot::Dpad)},
     {"Stick", 128, 128, {"shared_50.dds"}, 0, -1, P(larecomp::prompts::Slot::Stick)},
+    {"StickCap", 128, 64, {"shared_0.dds", "shared_16.dds"}, 0, -1, P(larecomp::prompts::Slot::StickCap)},
     // Four spare glyphs for the Custom Controls screen: the PlayStation cross, circle, square and triangle (iconID 50..53, 32x32). The platform flag is pinned to 0, so no
     // movie draws them as a PlayStation button: they are free to carry the cap of whichever other key a row is bound to (the screen draws a binding as "iconID" text, so a key
     // with no glyph of its own gets one of these). They are also the source of the PlayStation faces: the originals kept below are what is copied, never the live pixels.
@@ -1298,6 +1304,12 @@ uint32_t g_photo_zoom_icon = 0;
 uint32_t g_photo_pan_icon = 0;
 std::atomic<int16_t> g_photo_pan_x{0}, g_photo_pan_y{0};
 std::atomic<int> g_photo_key_zoom{0};
+std::atomic<int16_t> g_vinyl_x{0}, g_vinyl_y{0};
+std::atomic<int> g_air_pitch{0};  // +1 the left stick forward, -1 back (air_pitch.h)
+std::atomic<int> g_vinyl_height{0};  // the d-pad that raises (+1) or lowers (-1) the vinyl editor's camera
+std::mutex g_height_mutex;
+larecomp::prompts::CameraHeightHold g_height_hold;  // under g_height_mutex: the wheel's notches
+int64_t SteadyMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 std::atomic<bool> g_map_nav_held{false};
 std::atomic<int16_t> g_map_pan_x{0}, g_map_pan_y{0};
 std::atomic<bool> g_look_back_held{false};
@@ -1641,10 +1653,11 @@ bool HaveBitmap(const uint8_t* b, const std::string& name) {
 // originals kept at the scan (never the live pixels). Empty when it cannot be made.
 larecomp::prompts::Bitmap SourceBitmap(const larecomp::prompts::Art& art, uint32_t width, uint32_t height) {
     using larecomp::prompts::ArtKind;
-    if (art.kind == ArtKind::File && art.id.rfind("arrow_keys:", 0) == 0) {
+    const bool dark = art.id.rfind("stick_keys:", 0) == 0;
+    if (art.kind == ArtKind::File && (dark || art.id.rfind("arrow_keys:", 0) == 0)) {
         larecomp::prompts::Bitmap cluster = larecomp::prompts::MakeBitmap(width, height);
         std::vector<std::string> names;
-        const std::string keys = art.id.substr(11);
+        const std::string keys = art.id.substr(art.id.find(':') + 1);
         size_t pos = 0;
         while (pos <= keys.size()) {
             const size_t comma = keys.find(',', pos);
@@ -1661,6 +1674,9 @@ larecomp::prompts::Bitmap SourceBitmap(const larecomp::prompts::Art& art, uint32
             if (cap.empty()) return {};
             larecomp::prompts::Over(cluster, larecomp::prompts::Resample(cap, cw, ch), int(i % 2) * int(cw), int(i / 2) * int(ch));
         }
+        if (dark)  // dark caps with light letters: the movie's black "LS" over the picture then does not show
+            for (size_t p = 0; p + 3 < cluster.rgba.size(); p += 4)
+                for (int c = 0; c < 3; ++c) cluster.rgba[p + c] = static_cast<uint8_t>(255 - cluster.rgba[p + c]);
         return cluster;
     }
     if (art.kind == ArtKind::GameBitmap) {
@@ -1698,7 +1714,9 @@ const std::vector<uint8_t>& TiledArt(const larecomp::prompts::Art& art, const st
     if (it != g_cap_cache.end()) return it->second;
     std::vector<uint8_t> tiled;
     const larecomp::prompts::Bitmap source = SourceBitmap(art, t.width, t.height);
-    larecomp::prompts::Fitted fitted = larecomp::prompts::FitArt(source, larecomp::prompts::ShapeOf(art.kind), t.ink, t.backdrop, t.width, t.height);
+    larecomp::prompts::Ink ink = t.ink;
+    if (art.id.rfind("stick_keys:", 0) == 0) ink.box = {int(t.width) / 8, 0, int(t.width) - int(t.width) / 8 - 1, int(t.height) - 1};  // the stick fills little of its bitmap: four letters need more, short of the words beside it
+    larecomp::prompts::Fitted fitted = larecomp::prompts::FitArt(source, larecomp::prompts::ShapeOf(art.kind), ink, t.backdrop, t.width, t.height);
     if (!fitted.bitmap.empty()) {
         LogFit(tex_name, art, t, fitted.bitmap);
         mc::modloader::Image img;
@@ -1777,10 +1795,13 @@ std::string KeyOfCvar(std::string_view cvar, uint32_t width, uint32_t height) {
 
 larecomp::prompts::Art DecideFor(const uint8_t* b, const GlyphTarget& g, larecomp::prompts::Family family, larecomp::prompts::Context ctx) {
     const auto overrides = larecomp::prompts::ParsePsMap(larecomp::settings::prompts_ps_map.Get());
-    return larecomp::prompts::Decide(
+    const larecomp::prompts::Art art = larecomp::prompts::Decide(
         family, ctx, static_cast<larecomp::prompts::Slot>(g.pslot), overrides, [&](const std::string& name) { return HaveBitmap(b, name); },
         [&](const std::string& stem) { return CapExists(stem, g.width, g.height); },
         [&](std::string_view cvar) { return KeyOfCvar(cvar, g.width, g.height); });
+    if (art.id != "stick_keys") return art;
+    return larecomp::prompts::VinylStickCapArt(larecomp::settings::kb_ui_up.Get(), larecomp::settings::kb_ui_left.Get(),
+                                               larecomp::settings::kb_ui_down.Get(), larecomp::settings::kb_ui_right.Get());
 }
 
 // The glyph family the pixels follow. With prompts_live off the movies' platform flag shows the PlayStation set (the older way), so the pixels stay the Xbox ones for it.
@@ -1856,7 +1877,9 @@ larecomp::prompts::UiSignals UiSignalsOf(const uint8_t* b) {
 // The menu's keys while a screen is up and before the game is entered, the map's while NAVSYSMOVIE is up, and the road's otherwise.
 // Uses what the last poll saw (PollPrompts reads it once per poll, before anything asks).
 larecomp::prompts::Context ScreenContext() {
-    return larecomp::prompts::ContextForScreen(g_game_entered, g_ui_signals, g_ui_movie_name);
+    const auto ctx = larecomp::prompts::ContextForScreen(g_game_entered, g_ui_signals, g_ui_movie_name);
+    if (ctx == larecomp::prompts::Context::Menu && g_vinyl_edit.load(std::memory_order_relaxed)) return larecomp::prompts::Context::VinylEdit;
+    return ctx;
 }
 
 std::string UiReason() { return g_game_entered ? larecomp::prompts::DescribeUi(g_ui_signals, g_ui_movie_name) : std::string("game not entered"); }
@@ -1883,9 +1906,10 @@ void WarmArt(const uint8_t* b) {
     warm(Family::Keyboard, Context::Menu);
     warm(Family::Keyboard, Context::Drive);
     warm(Family::Keyboard, Context::Map);
+    warm(Family::Keyboard, Context::VinylEdit);
     warm(Family::PlayStation, Context::Menu);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    MC_INFO("[prompts] art ready: {} surfaces built in {:.1f} ms (key caps for the menu, map and road, the PlayStation set)", g_cap_cache.size() - before, ms);
+    MC_INFO("[prompts] art ready: {} surfaces built in {:.1f} ms (key caps for the menu, map, vinyl editor and road, the PlayStation set)", g_cap_cache.size() - before, ms);
 }
 
 uint32_t g_prompts_repaints = 0;
@@ -2306,6 +2330,95 @@ void PublishPhotoKeys(const larecomp::kbm::KeySnapshot& keys, bool photo_front) 
     g_photo_key_zoom.store(zoom, std::memory_order_relaxed);
 }
 
+// In the vinyl editor the menu direction keys are the left stick (VinylStickAxes). The camera's height, which
+// those keys changed there, goes to the page keys and the wheel.
+void PublishVinylKeys(const larecomp::kbm::KeySnapshot& keys, bool editing) {
+    struct Lists {
+        uint32_t gen = 0;
+        std::vector<uint8_t> dir[4];
+        std::vector<uint8_t> height[2];
+        std::vector<uint8_t> tabs;
+    };
+    static Lists lists;
+    static std::chrono::steady_clock::time_point since;
+    static larecomp::prompts::FreshHold fresh;
+    static bool was_editing = false, moving = false, tab_down = false;
+    g_vinyl_edit.store(editing, std::memory_order_relaxed);
+    const uint32_t gen = BindingsGen();
+    if (lists.gen != gen) {
+        lists.gen = gen;
+        auto list = [](const std::string& names, std::vector<uint8_t>& out) {
+            for (const KeyRef& k : ParseKeyList(names)) out.push_back(k.vk);
+        };
+        for (auto& d : lists.dir) d.clear();
+        for (auto& h : lists.height) h.clear();
+        lists.tabs.clear();
+        list(larecomp::settings::kb_ui_up.Get(), lists.dir[0]);
+        list(larecomp::settings::kb_ui_down.Get(), lists.dir[1]);
+        list(larecomp::settings::kb_ui_left.Get(), lists.dir[2]);
+        list(larecomp::settings::kb_ui_right.Get(), lists.dir[3]);
+        list(larecomp::settings::kb_ui_lt.Get(), lists.height[0]);
+        list(larecomp::settings::kb_ui_rt.Get(), lists.height[1]);
+        list(larecomp::settings::kb_ui_lb.Get(), lists.tabs);
+        list(larecomp::settings::kb_ui_rb.Get(), lists.tabs);
+    }
+    auto held = [&](const std::vector<uint8_t>& vks) {
+        for (uint8_t vk : vks) if (keys.Test(vk)) return true;
+        return false;
+    };
+    const bool tab = held(lists.tabs);
+    uint8_t down = 0;
+    for (int i = 0; i < 4; ++i) down |= static_cast<uint8_t>(held(lists.dir[i]) << i);
+    down = fresh.Step(down, !was_editing || (tab && !tab_down));
+    was_editing = editing;
+    tab_down = tab;
+
+    int16_t x = 0, y = 0;
+    const bool any = editing && down != 0;
+    if (any) {
+        const auto now = std::chrono::steady_clock::now();
+        if (!moving) since = now;
+        larecomp::prompts::VinylStickAxes(down & 4, down & 8, down & 1, down & 2,
+                                          std::chrono::duration<float>(now - since).count(), x, y);
+    }
+    moving = any;
+    g_vinyl_x.store(x, std::memory_order_relaxed);
+    g_vinyl_y.store(y, std::memory_order_relaxed);
+
+    int height = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_height_mutex);
+        if (editing) height = g_height_hold.At(held(lists.height[0]), held(lists.height[1]), SteadyMs());
+        else g_height_hold = {};
+    }
+    g_vinyl_height.store(height, std::memory_order_relaxed);
+}
+
+// The throttle and brake keys with the weight transfer key lean the car while it is in the air (air_pitch.h).
+void PublishAirPitch(const larecomp::kbm::KeySnapshot& keys, bool driving) {
+    struct Lists {
+        uint32_t gen = 0;
+        std::vector<uint8_t> gas, brake, weight;
+    };
+    static Lists lists;
+    const uint32_t gen = BindingsGen();
+    if (lists.gen != gen) {
+        lists.gen = gen;
+        lists.gas.clear();
+        lists.brake.clear();
+        lists.weight.clear();
+        for (const KeyRef& k : ParseKeyList(larecomp::settings::kb_drive_gas.Get())) lists.gas.push_back(k.vk);
+        for (const KeyRef& k : ParseKeyList(larecomp::settings::kb_drive_brake.Get())) lists.brake.push_back(k.vk);
+        for (const KeyRef& k : ParseKeyList(larecomp::settings::kb_drive_weight.Get())) lists.weight.push_back(k.vk);
+    }
+    auto held = [&](const std::vector<uint8_t>& vks) {
+        for (uint8_t vk : vks) if (keys.Test(vk)) return true;
+        return false;
+    };
+    const int lean = larecomp::slip::AirLean(driving && larecomp::slip::Airborne(), held(lists.weight), held(lists.gas), held(lists.brake));
+    if (g_air_pitch.exchange(lean, std::memory_order_relaxed) != lean && lean) MC_INFO("[kbnative] in the air, leaning {}", lean > 0 ? "forward" : "back");  // a few a jump at most
+}
+
 void PublishMapNavKeys(const larecomp::kbm::KeySnapshot& keys, bool enabled) {
     struct Lists {
         uint32_t gen = 0;
@@ -2418,7 +2531,9 @@ void Hook_KeyboardFeed() {
         g_press_paused[sc] = g_pause_page;
     }
     PublishPhotoKeys(keys, keyboard && !overlay && PhotoSnapShotInFront(b));
+    PublishVinylKeys(keys, keyboard && !overlay && larecomp::settings::kb_vinyl_keys.Get() && g_ui_movie_name == "GARAGEMOVIE" && VinylEditInFront(b));
     PublishMapNavKeys(keys, keyboard && !overlay);
+    PublishAirPitch(keys, keyboard && !overlay && larecomp::settings::kb_air_lean.Get() && !g_steer_stopped.load(std::memory_order_relaxed));
     // The pad's extra buttons work with or without the native keyboard.
     FeedExtras(b, keys);
     if (!keyboard) {
@@ -2546,7 +2661,15 @@ void ScriptButtonKeys(uint32_t button, bool& down, bool& pressed) {
 }
 mcla::gpu::gbuffer::MenuState CurrentMenuState() { return g_menu_state.load(std::memory_order_relaxed); }
 
-void PressMenuKey(larecomp::kbm::MenuKey key) { g_keys.Pulse(larecomp::kbm::MenuKeyId(key)); }
+void PressMenuKey(larecomp::kbm::MenuKey key) {
+    // The wheel in the vinyl editor: the camera moves only while the d-pad is held, which one press does not do.
+    if (g_vinyl_edit.load(std::memory_order_relaxed) && (key == larecomp::kbm::MenuKey::Up || key == larecomp::kbm::MenuKey::Down)) {
+        std::lock_guard<std::mutex> lock(g_height_mutex);
+        g_height_hold.Notch(key == larecomp::kbm::MenuKey::Up ? 1 : -1, SteadyMs());
+        return;
+    }
+    g_keys.Pulse(larecomp::kbm::MenuKeyId(key));
+}
 bool MouseMenuBound(int id) {
     for (const UiBind& bind : kUiBinds)
         for (const KeyRef& key : ParseKeyList(bind.cvar())) if (key.vk == id) return true;
@@ -2658,23 +2781,32 @@ KeySteerScope::~KeySteerScope() {
         py = g_photo_pan_y.load(std::memory_order_relaxed);
         key_zoom = g_photo_key_zoom.load(std::memory_order_relaxed);
     }
+    if (g_vinyl_edit.load(std::memory_order_relaxed)) {
+        px = g_vinyl_x.load(std::memory_order_relaxed);
+        py = g_vinyl_y.load(std::memory_order_relaxed);
+    }
     int16_t mx = 0, my = 0;
     if (MapScreenTakesInput()) {
         mx = g_map_pan_x.load(std::memory_order_relaxed);
         my = g_map_pan_y.load(std::memory_order_relaxed);
     }
+    int pitch = g_air_pitch.load(std::memory_order_relaxed);
+    if (pitch && base_ && !larecomp::keyboard_steering::AllowKeyboardAxis(ReplayPlayback(base_))) pitch = 0;
+    const int height = g_vinyl_height.load(std::memory_order_relaxed);
     if (!base_ || state_ == 0) return;
     const uint32_t u = user_ & 0xFF;
     if (u != 0 && u != 0xFF) return;
     if ((result_ & 0xFFFFFFFFull) != 0) return;  // no pad answered (a lost controller's "not connected", a failed call)
     uint8_t* p = base_ + state_ + 8;              // X_INPUT_STATE: be32 packet, be16 buttons, u8 LT, u8 RT, then be16 LX, LY, RX, RY
-    if (key == 0 && !drag && !zoom && !px && !py && !mx && !my && key_zoom == 0) return;
+    if (key == 0 && !drag && !zoom && !px && !py && !mx && !my && key_zoom == 0 && !pitch && !height) return;
     if (zoom > 0 || key_zoom > 0) p[-1] = 255;  // RT: zoom in
     if (zoom < 0 || key_zoom < 0) p[-2] = 255;  // LT: zoom out
     if (px || py) {
         MergeStateAxis(p, px);
         MergeStateAxis(p + 2, py);
     }
+    if (height) p[-3] |= height > 0 ? 0x01 : 0x02;  // d-pad up, down (the low byte of the buttons)
+    if (pitch) MergeStateAxis(p + 2, static_cast<int16_t>(pitch * 32767));
     if (mx || my) {  // the right stick pans the full map's view; the left one moves its cursor
         MergeStateAxis(p + 4, mx);
         MergeStateAxis(p + 6, my);

@@ -5,6 +5,7 @@
 #undef main
 #include "../test_log_capture.h"
 
+#include <functional>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -219,13 +220,38 @@ static bool SendRegister(Raw& c, const SessionInfo& s, uint8_t type = static_cas
   return c.Send(&m, sizeof(m));
 }
 
-static bool WaitAck(Raw& c, SessionInfo* ack, int timeout_ms = 2000) {
+// An answer over UDP can be lost on a busy machine, so a test that waits for one asks again now and then, as a
+// game does. A test that expects silence sends once and listens.
+constexpr auto kAskAgain = std::chrono::milliseconds(500);
+
+// The answer `take` accepts to a question that `ask` sends, asked again until it comes.
+template <class Ask, class Take>
+static bool Answered(Raw& c, const Ask& ask, const Take& take, int timeout_ms = 3000) {
   const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  auto again = std::chrono::steady_clock::now();
   while (std::chrono::steady_clock::now() < end) {
-    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(end - std::chrono::steady_clock::now());
+    if (std::chrono::steady_clock::now() >= again) {
+      again = std::chrono::steady_clock::now() + kAskAgain;
+      if (!ask()) return false;
+    }
+    uint8_t buf[2048] = {};
+    const int n = WaitRecv(c.s, buf, sizeof(buf), 50);
+    if (n > 0 && take(buf, n)) return true;
+  }
+  return false;
+}
+
+// `ask` sends the register once more; without it this only waits.
+static bool WaitAck(Raw& c, SessionInfo* ack, const std::function<bool()>& ask = {}, int timeout_ms = 3000) {
+  const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  auto again = std::chrono::steady_clock::now() + kAskAgain;
+  while (std::chrono::steady_clock::now() < end) {
+    if (ask && std::chrono::steady_clock::now() >= again) {
+      again = std::chrono::steady_clock::now() + kAskAgain;
+      ask();
+    }
     uint8_t buf[1024] = {};
-    const int n = WaitRecv(c.s, buf, sizeof(buf), int(left.count()));
-    if (n <= 0) break;
+    const int n = WaitRecv(c.s, buf, sizeof(buf), 50);
     if (n < int(sizeof(MsgHeader))) continue;
     MsgHeader h{};
     std::memcpy(&h, buf, sizeof(h));
@@ -262,7 +288,7 @@ static bool RegisterNew(Raw& c, uint64_t sid, int game_props, bool with_version,
   SessionInfo s = BaseSession(sid, true);
   SetProps(s, game_props, with_version, version, with_marker);
   if (!SendRegister(c, s)) return false;
-  return WaitAck(c, ack);
+  return WaitAck(c, ack, [&] { return SendRegister(c, s); });
 }
 
 static bool QueryList(Raw& c, uint64_t want_sid, SessionInfo* out) {
@@ -270,10 +296,19 @@ static bool QueryList(Raw& c, uint64_t want_sid, SessionInfo* out) {
   q.magic = kMagic;
   q.version = kProtocolVersion;
   q.type = static_cast<uint8_t>(MsgType::kQuery);
-  if (!c.Send(&q, sizeof(q))) return false;
-  uint8_t buf[1400] = {};
-  const int n = WaitRecv(c.s, buf, sizeof(buf), 1000);
-  if (n < int(sizeof(ListMsg))) return false;
+  uint8_t buf[2048] = {};
+  int n = 0;
+  if (!Answered(c, [&] { return c.Send(&q, sizeof(q)); },
+                [&](const uint8_t* got, int len) {
+                  MsgHeader h{};
+                  if (len < int(sizeof(ListMsg))) return false;
+                  std::memcpy(&h, got, sizeof(h));
+                  if (h.type != static_cast<uint8_t>(MsgType::kList)) return false;
+                  std::memcpy(buf, got, size_t(len));
+                  n = len;
+                  return true;
+                }))
+    return false;
   ListMsg lm{};
   std::memcpy(&lm, buf, sizeof(lm));
   if (lm.hdr.magic != kMagic || lm.hdr.version != kProtocolVersion ||
@@ -308,17 +343,14 @@ static bool QueryRooms(Raw& c, uint32_t token, br::RoomsMsg* out) {
   q.hdr.type = br::kRoomsQuery;
   q.token = token;
   q.page = 0;
-  if (!c.Send(&q, sizeof(q))) return false;
-  uint8_t buf[1400] = {};
-  const int n = WaitRecv(c.s, buf, sizeof(buf), 1000);
-  if (n != int(sizeof(br::RoomsMsg))) return false;
   br::RoomsMsg a{};
-  std::memcpy(&a, buf, sizeof(a));
-  if (a.hdr.magic != kMagic || a.hdr.version != kProtocolVersion || a.hdr.type != br::kRooms ||
-      a.token != token)
-    return false;
-  if (out) *out = a;
-  return true;
+  const bool answered = Answered(c, [&] { return c.Send(&q, sizeof(q)); }, [&](const uint8_t* got, int n) {
+    if (n != int(sizeof(br::RoomsMsg))) return false;
+    std::memcpy(&a, got, sizeof(a));
+    return a.hdr.magic == kMagic && a.hdr.version == kProtocolVersion && a.hdr.type == br::kRooms && a.token == token;
+  });
+  if (answered && out) *out = a;
+  return answered;
 }
 
 // The pre-existing 73-byte relay info message (relay_info.cpp), read by its old layout.
@@ -471,7 +503,7 @@ int main() {
     Raw new4(port);
     SessionInfo ns = BaseSession(0x4002, true);
     SetProps(ns, 1, true, 4, true);
-    Check(SendRegister(new4, ns) && WaitAck(new4, &ns), "guard: new in-range register accepted after reload");
+    Check(SendRegister(new4, ns) && WaitAck(new4, &ns, [&] { return SendRegister(new4, ns); }), "guard: new in-range register accepted after reload");
   }
 
   // The default starts at 2. A missing number counts as baseline 1.
@@ -487,7 +519,7 @@ int main() {
     Raw any(port);
     SessionInfo as = BaseSession(0x5001, true);
     SetProps(as, 1, true, 99, false);
-    Check(SendRegister(any, as) && WaitAck(any, &as), "guard: absent range accepts a high number");
+    Check(SendRegister(any, as) && WaitAck(any, &as, [&] { return SendRegister(any, as); }), "guard: absent range accepts a high number");
   }
   WriteFile(data_dir / "server.toml", base_cfg + "online_version_max = 1\n");
   Check(WaitRange(port, 1, 1), "maximum alone reloads as version 1");
@@ -495,7 +527,7 @@ int main() {
     Raw none(port);
     SessionInfo ns = BaseSession(0x6001, true);
     SetProps(ns, 1, false, 0, false);
-    Check(SendRegister(none, ns) && WaitAck(none, &ns), "guard: missing number counts as baseline");
+    Check(SendRegister(none, ns) && WaitAck(none, &ns, [&] { return SendRegister(none, ns); }), "guard: missing number counts as baseline");
   }
 
   // Old readers: 469-byte details and 73-byte info layouts unchanged.
@@ -508,9 +540,15 @@ int main() {
     dh->type = br::kDetailsQuery;
     const uint32_t token = 0x7777u;
     std::memcpy(dq + sizeof(br::Header), &token, 4);
-    Check(c.Send(dq, sizeof(dq)), "old details query sent");
-    uint8_t buf[600] = {};
-    const int n = WaitRecv(c.s, buf, sizeof(buf), 1000);
+    uint8_t buf[2048] = {};
+    int n = 0;
+    Check(Answered(c, [&] { return c.Send(dq, sizeof(dq)); },
+                   [&](const uint8_t* got, int len) {
+                     std::memcpy(buf, got, size_t(len));
+                     n = len;
+                     return true;
+                   }),
+          "old details query answered");
     Check(n == int(sizeof(br::DetailsMsg)), "guard: old 469-byte details reader size unchanged");
     if (n == int(sizeof(br::DetailsMsg))) {
       br::DetailsMsg d{};
@@ -523,9 +561,17 @@ int main() {
     iq.version = 5;
     iq.type = 20;
     iq.token = 0x8888u;
-    Check(c.Send(&iq, sizeof(iq)), "old info query sent");
-    uint8_t ibuf[128] = {};
-    const int in = WaitRecv(c.s, ibuf, sizeof(ibuf), 1000);
+    uint8_t ibuf[2048] = {};
+    int in = 0;
+    Check(Answered(c, [&] { return c.Send(&iq, sizeof(iq)); },
+                   [&](const uint8_t* got, int len) {
+                     // A details answer to a repeated question may still be on its way.
+                     if (len == int(sizeof(br::DetailsMsg))) return false;
+                     std::memcpy(ibuf, got, size_t(len));
+                     in = len;
+                     return true;
+                   }),
+          "old info query answered");
     Check(in == int(sizeof(OldInfoMsg)), "guard: old 73-byte info reader size unchanged");
     if (in == int(sizeof(OldInfoMsg))) {
       OldInfoMsg ia{};

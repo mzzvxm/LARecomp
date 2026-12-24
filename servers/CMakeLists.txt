@@ -169,6 +169,11 @@ larecomp_servers_target(larecomp_relay_state_test
     "${LARECOMP_ONLINE_DIR}/relay_server/relay_state_test.cpp"
     "${LARECOMP_MONOCYPHER}"
 )
+larecomp_servers_target(larecomp_relay_link_test
+    "${LARECOMP_ONLINE_DIR}/relay_server/relay_link_test.cpp"
+    "${LARECOMP_MONOCYPHER}"
+)
+add_dependencies(larecomp_relay_link_test larecomp_relay_server)
 larecomp_servers_target(larecomp_rmr_log_test
     "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_log_test.cpp"
     "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_net.cpp"
@@ -280,6 +285,7 @@ foreach(test_target
     larecomp_online_server_compat_test
     larecomp_online_version_test
     larecomp_online_preflight_test
+    larecomp_relay_link_test
     larecomp_online_tool_identity_test
     larecomp_relay_http_test
     larecomp_relay_privacy_test

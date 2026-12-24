@@ -37,6 +37,8 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "wheel_slip.h"
 
+#include "air_pitch.h"
+
 #include "settings/larecomp_settings.h"
 #include <rex/ppc/context.h>
 #include <rex/kernel/title_runtime.h>
@@ -103,6 +105,7 @@ struct WheelSlot {
     float slip = 0.0f;    // +304, for the log
     float spin = 0.0f;
     float lock = 0.0f;
+    bool grounded = false;  // +529
 };
 
 std::mutex g_mutex;
@@ -121,6 +124,20 @@ void NotePlayer(uint32_t player) {
     g_car.store(car, std::memory_order_relaxed);
     g_body.store(ReadGuestU32(base, car + kCarBody), std::memory_order_relaxed);
     g_player_ms.store(NowMs(), std::memory_order_relaxed);
+}
+
+bool Airborne() {
+    const int64_t now = NowMs();
+    const int64_t player = g_player_ms.load(std::memory_order_relaxed);
+    if (player == 0 || now - player > kPlayerFreshMs) return false;
+    int fresh = 0, grounded = 0;
+    std::lock_guard<std::mutex> lock(g_mutex);
+    for (const WheelSlot& slot : g_slots) {
+        if (slot.wheel == 0 || now - slot.ms > kWheelFreshMs) continue;
+        ++fresh;
+        grounded += slot.grounded;
+    }
+    return AirborneFrom(fresh, grounded);
 }
 
 Amounts Current() {
@@ -207,5 +224,6 @@ void Hook_WheelSlip(PPCRegister& r31) {
     slot->slip = slip;
     slot->spin = spin;
     slot->lock = lock;
+    slot->grounded = base[wheel + kOnGround] != 0;
 }
 #endif  // REXGLUE_HAS_XEO3_TARGET
