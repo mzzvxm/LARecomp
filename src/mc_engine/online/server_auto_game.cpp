@@ -6,7 +6,7 @@
 #include <cstdlib>
 #include <vector>
 
-#include <rex/filesystem.h>
+#include <rex/platform/file.h>
 
 #include "mc_engine/core/config_save.h"
 #include "larecomp_log.h"
