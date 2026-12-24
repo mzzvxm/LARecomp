@@ -471,18 +471,18 @@ thread_local uint32_t t_open_piece = 0;
 // with a prompt bar, PROMPTMOVIE's `allprompts` is the one drawn straight onto the screen; PAUSEMOVIE's is
 // inside the pause menu's card, NAVSYSMOVIE's and POPUPMOVIE's belong to their own panels). It sits at the
 // screen's right edge on a wide picture (the bottom edge on a tall one), as far from it as on a 16:9 screen,
-// whatever hud_width is (centred, it looked out of place under the wide title view). Only until the game is
-// entered (NoteGameEntered: the player's control map is first built, after the title and the sign-in steps;
-// the driving HUD's movie is no sign of it, it is drawn hidden from the first title frame): later prompts of
-// the same movie belong to screens whose menus stay in the middle.
+// whatever hud_width is (centred, it looked out of place under the wide title view). Once the game is entered
+// (NoteGameEntered: the player's control map is first built, after the title and the sign-in steps; the driving
+// HUD's movie is no sign of it, it is drawn hidden from the first title frame) a wide picture keeps the bar in
+// the middle with the menus; a tall one keeps it at the bottom edge (mc::frame::PromptBarAtEdge).
 
 std::atomic<bool> g_game_entered{false};
 std::atomic<bool> g_title_prompt_logged{false};
 
 // `instance` is PROMPTMOVIE's `screen` (the root's child that holds the whole bar: the player draws a movie's
-// root's children through sub_825FB348, not the root itself) and the game has not been entered yet.
-bool IsTitlePrompt(const uint8_t* base, uint32_t instance) {
-  if (!PlausibleEa(instance) || g_game_entered.load(std::memory_order_relaxed) ||
+// root's children through sub_825FB348, not the root itself).
+bool IsPromptBar(const uint8_t* base, uint32_t instance) {
+  if (!PlausibleEa(instance) ||
       !GuestNameIs(base, ReadGuestU32(base, instance + kInstName), "screen")) {
     return false;
   }
@@ -494,13 +494,19 @@ bool IsTitlePrompt(const uint8_t* base, uint32_t instance) {
   return larecomp::swf::FindMovie(base, "PROMPTMOVIE", movie) && movie.root == parent;
 }
 
+// The same, on the title screen (the game has not been entered yet).
+bool IsTitlePrompt(const uint8_t* base, uint32_t instance) {
+  return !g_game_entered.load(std::memory_order_relaxed) && IsPromptBar(base, instance);
+}
+
 }  // namespace
 
 void NoteGameEntered() {
   if (run_ready::Pending(run_ready::Event::Roam)) run_ready::NoteEntered();
   if (!g_game_entered.exchange(true, std::memory_order_relaxed) &&
       g_title_prompt_logged.load(std::memory_order_relaxed)) {
-    LARECOMP_APP_INFO("ultrawide: the game is entered: the prompt bar stays in the middle from now on");
+    LARECOMP_APP_INFO("ultrawide: the game is entered: from now on the prompt bar is at the edge of a tall "
+                      "picture only");
   }
 }
 
@@ -530,16 +536,15 @@ void NoteUiPiece(uint32_t instance, bool begin) {
   if (!base) {
     return;
   }
-  if (!g_game_entered.load(std::memory_order_relaxed)) {
-    if (IsTitlePrompt(base, instance)) {
-      if (!g_title_prompt_logged.exchange(true, std::memory_order_relaxed)) {
-        LARECOMP_APP_INFO("ultrawide: the title's prompt bar (PROMPTMOVIE) is at the {} edge until the game is entered",
-                          Tall() ? "bottom" : "right");
-      }
-      t_open_piece = instance;
-      mcla::gpu::OnGuestSceneComposited(Tall() ? kUiEdgeBottom : kUiEdgeRight);
-      return;
+  const bool entered = g_game_entered.load(std::memory_order_relaxed);
+  if (mc::frame::PromptBarAtEdge(entered, DisplayAspect()) && IsPromptBar(base, instance)) {
+    if (!entered && !g_title_prompt_logged.exchange(true, std::memory_order_relaxed)) {
+      LARECOMP_APP_INFO("ultrawide: the prompt bar (PROMPTMOVIE) is at the {} edge on the title screen",
+                        Tall() ? "bottom" : "right");
     }
+    t_open_piece = instance;
+    mcla::gpu::OnGuestSceneComposited(Tall() ? kUiEdgeBottom : kUiEdgeRight);
+    return;
   }
   if (g_hud_width.load(std::memory_order_relaxed) == 0) {
     return;

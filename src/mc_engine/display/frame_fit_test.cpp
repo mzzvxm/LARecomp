@@ -741,6 +741,14 @@ void CardInTheBlock() {
   CheckNear(CardFov(fov, 1.0, 4.0 / 3.0), fov, 0.0, "a camera of another shape than the picture is left as it was");
 }
 
+void PromptBar() {
+  Check(PromptBarAtEdge(false, kAspect16x9), "the title's prompt bar is at the edge");
+  Check(PromptBarAtEdge(true, kAspect16x10), "a menu's prompt bar is at the bottom of a 16:10 picture");
+  Check(PromptBarAtEdge(true, 4.0 / 3.0), "a menu's prompt bar is at the bottom of a 4:3 picture");
+  Check(!PromptBarAtEdge(true, kAspect16x9), "a menu's prompt bar stays where the game has it at 16:9");
+  Check(!PromptBarAtEdge(true, kAspect21x9), "a menu's prompt bar stays in the middle of a wide picture");
+}
+
 int main() {
   CheckChoices();
   CheckTable();
@@ -754,6 +762,7 @@ int main() {
   CheckLiveSwitch();
   CheckPresentedPicture();
   CardInTheBlock();
+  PromptBar();
   if (g_failed != 0) {
     std::printf("%d of %d checks FAILED\n", g_failed, g_checks);
     return 1;
