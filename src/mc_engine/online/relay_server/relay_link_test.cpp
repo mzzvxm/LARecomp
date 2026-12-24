@@ -31,33 +31,59 @@ void Packets() {
   const uint64_t now = 1'800'000'000'000'000ull;
   rl::End hub(key, rl::Role::kHub), spoke(key, rl::Role::kSpoke), stranger(other, rl::Role::kSpoke);
   rl::Kind kind{};
+  rl::From from;
   std::vector<uint8_t> body;
   const char text[] = "who is playing";
-  const auto sent = spoke.Seal(kMagic, kProtocolVersion, rl::Kind::kMember, text, sizeof(text), now);
+  auto seal = [&](rl::End& end, rl::Kind k, const void* data, size_t len, uint64_t at, uint64_t echo = 0) {
+    return end.Seal(kMagic, kProtocolVersion, k, data, len, at, echo);
+  };
+  auto open = [&](rl::End& end, const std::vector<uint8_t>& packet, uint64_t at) {
+    return end.Open(packet.data(), packet.size(), at, kind, body, from);
+  };
+  const auto sent = seal(spoke, rl::Kind::kMember, text, sizeof(text), now);
   Check(std::search(sent.begin(), sent.end(), text, text + sizeof(text) - 1) == sent.end(),
         "the body does not travel in the clear");
-  Check(hub.Open(sent.data(), sent.size(), now, kind, body) && kind == rl::Kind::kMember &&
-            body.size() == sizeof(text) && !std::memcmp(body.data(), text, sizeof(text)),
+  Check(open(hub, sent, now) && kind == rl::Kind::kMember && body.size() == sizeof(text) &&
+            !std::memcmp(body.data(), text, sizeof(text)),
         "the other end opens it");
-  Check(!hub.Open(sent.data(), sent.size(), now, kind, body), "the same packet again is dropped");
-  Check(!spoke.Open(sent.data(), sent.size(), now, kind, body), "a packet sent back to its sender is dropped");
-  const auto foreign = stranger.Seal(kMagic, kProtocolVersion, rl::Kind::kAlive, nullptr, 0, now);
-  Check(!hub.Open(foreign.data(), foreign.size(), now, kind, body), "another key opens nothing");
-  auto changed = spoke.Seal(kMagic, kProtocolVersion, rl::Kind::kAlive, nullptr, 0, now);
-  for (size_t at = 0; at < changed.size(); ++at) {
+  Check(from.boot == spoke.boot() && !from.current, "it names its sender's run and no run of the receiver yet");
+  Check(open(hub, seal(spoke, rl::Kind::kAlive, nullptr, 0, now, hub.boot()), now) && from.current,
+        "and one that answers this run says so");
+  Check(!open(hub, sent, now), "the same packet again is dropped");
+  Check(!open(spoke, sent, now), "a packet sent back to its sender is dropped");
+  Check(!open(hub, seal(stranger, rl::Kind::kAlive, nullptr, 0, now), now), "another key opens nothing");
+  auto changed = seal(spoke, rl::Kind::kAlive, nullptr, 0, now);
+  for (size_t at = 9; at < changed.size(); ++at) {
+    // The first nine bytes are the relay's header, which the relay reads before the link does.
     auto bad = changed;
     bad[at] ^= 1;
-    // The first nine bytes are the relay's header, which the relay reads before the link does.
-    if (at >= 9) Check(!hub.Open(bad.data(), bad.size(), now, kind, body), "a changed byte is dropped");
+    Check(!open(hub, bad, now), "a changed byte is dropped");
   }
-  Check(!hub.Open(changed.data(), changed.size(), now + 121'000'000, kind, body), "an old packet is dropped");
-  Check(hub.Open(changed.data(), changed.size(), now + 60'000'000, kind, body),
-        "clocks a minute apart are fine");
-  const auto first = spoke.Seal(kMagic, kProtocolVersion, rl::Kind::kAlive, nullptr, 0, now);
-  const auto second = spoke.Seal(kMagic, kProtocolVersion, rl::Kind::kAlive, nullptr, 0, now);
-  Check(hub.Open(second.data(), second.size(), now, kind, body) &&
-            hub.Open(first.data(), first.size(), now, kind, body),
-        "two packets of one moment, out of order, both arrive");
+  auto newer = changed;
+  newer[offsetof(rl::Head, link)] = rl::kLinkVersion + 1;
+  Check(rl::OtherVersion(newer.data(), newer.size()) && !rl::OtherVersion(changed.data(), changed.size()) &&
+            !open(hub, newer, now),
+        "another version of the link is told apart and refused");
+  Check(!open(hub, changed, now + 121'000'000), "an old packet is dropped");
+  Check(open(hub, changed, now + 60'000'000), "clocks a minute apart are fine");
+  const auto first = seal(spoke, rl::Kind::kAlive, nullptr, 0, now);
+  const auto second = seal(spoke, rl::Kind::kAlive, nullptr, 0, now);
+  Check(open(hub, second, now) && open(hub, first, now), "two packets of one moment, out of order, both arrive");
+
+  // More packets than are remembered one by one: an older one is still refused.
+  const auto early = seal(spoke, rl::Kind::kAlive, nullptr, 0, now + 1000);
+  for (size_t i = 0; i < rl::kRemembered + 10; ++i)
+    open(hub, seal(spoke, rl::Kind::kAlive, nullptr, 0, now + 2000 + i), now + 2000);
+  Check(!open(hub, early, now + 3000), "a packet older than all that are remembered is dropped");
+
+  // A clock set back by ten minutes on both machines: the link goes on.
+  const uint64_t set_back = now - 600000000;
+  const uint64_t run = spoke.boot();
+  const auto after = seal(spoke, rl::Kind::kAlive, nullptr, 0, set_back);
+  Check(spoke.boot() != run && open(hub, after, set_back), "after the clock went back the link goes on");
+  rl::End restarted(key, rl::Role::kSpoke);
+  Check(open(hub, seal(restarted, rl::Kind::kAlive, nullptr, 0, set_back - 30000000), set_back),
+        "a restarted relay whose clock is a little behind is heard");
 
   nf::Member m;
   m.id.fill(3);

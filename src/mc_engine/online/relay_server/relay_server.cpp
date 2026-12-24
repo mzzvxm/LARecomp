@@ -3929,8 +3929,9 @@ int main(int argc, char** argv) {
   socket_t link_sock = INVALID_SOCKET;  // the spoke's own; the hub uses the relay's
   sockaddr_in link_hub{};               // the spoke's hub
   sockaddr_in link_peer{};              // the hub's spoke, as last heard
+  uint64_t link_peer_boot = 0;          // the run of the other relay that last answered this one
   uint32_t link_from = 0;
-  int64_t link_heard = 0, link_sent = 0, link_opened = 0;
+  int64_t link_heard = 0, link_sent = 0, link_opened = 0, link_quiet_since = 0, link_complained = 0;
   bool link_up = false;
   // The hub: the spoke's players, and when each was last told.
   std::map<larecomp::friends::Id, std::pair<larecomp::friends::Member, int64_t>> link_members;
@@ -3944,6 +3945,13 @@ int main(int argc, char** argv) {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
                                      std::chrono::system_clock::now().time_since_epoch())
                                      .count());
+  };
+  // Why the link is not up, for the log, at most once in ten minutes.
+  auto link_complain = [&](const char* why) {
+    const int64_t now = NowMs();
+    if (link_complained && now - link_complained < 600000) return;
+    link_complained = now;
+    LogInfo("link: %s\n", why);
   };
   // Takes up the configured link, again after a change.
   auto link_read = [&] {
@@ -3961,6 +3969,9 @@ int main(int argc, char** argv) {
     link_end.reset();
     link_members.clear();
     link_players.clear();
+    link_peer_boot = 0;
+    link_quiet_since = NowMs();
+    link_complained = 0;
     link_heard = link_sent = 0;
     link_up = false;
     link_peer = {};
@@ -3978,15 +3989,19 @@ int main(int argc, char** argv) {
     LogInfo("link: this relay is the %s; friends are its own until the other answers\n",
             role == link::Role::kHub ? "hub" : "spoke");
   };
-  auto link_send = [&](link::Kind kind, const void* data, size_t len) {
+  auto link_send_to = [&](link::Kind kind, const void* data, size_t len, const sockaddr_in& dst, uint64_t echo) {
     if (!link_end) return;
-    const std::vector<uint8_t> out = link_end->Seal(kMagic, kProtocolVersion, kind, data, len, link_wall_us());
+    const std::vector<uint8_t> out =
+        link_end->Seal(kMagic, kProtocolVersion, kind, data, len, link_wall_us(), echo);
     if (link_end->role() == link::Role::kHub) {
-      if (link_peer.sin_port) send_to(out.data(), static_cast<int>(out.size()), link_peer);
+      if (dst.sin_port) send_to(out.data(), static_cast<int>(out.size()), dst);
     } else if (link_sock != INVALID_SOCKET) {
       send(link_sock, reinterpret_cast<const char*>(out.data()), static_cast<int>(out.size()),
            larecomp::online::SendFlags());
     }
+  };
+  auto link_send = [&](link::Kind kind, const void* data, size_t len) {
+    link_send_to(kind, data, len, link_peer, link_peer_boot);
   };
   link_read();
 
@@ -4118,8 +4133,21 @@ int main(int argc, char** argv) {
     // A draining hub goes quiet, so that the spoke finds the relay that takes over.
     if (hub && (g_drain_active.load() || (link_from && src.sin_addr.s_addr != link_from))) return;
     link::Kind kind{};
+    link::From from;
     std::vector<uint8_t> body;
-    if (!link_end->Open(data, size, link_wall_us(), kind, body)) return;
+    if (!link_end->Open(data, size, link_wall_us(), kind, body, from)) {
+      if (!link_up)
+        link_complain(link::OtherVersion(data, size)
+                          ? "the other relay has another version of the link; update both"
+                          : "refused a packet; check that both relays have the same key and that their clocks agree");
+      return;
+    }
+    // The first word of a new run of the other relay, or a packet meant for an earlier run of this one. A
+    // keepalive is answered, so that its sender learns this run; nothing else is taken from it.
+    if (!from.current) {
+      if (hub && kind == link::Kind::kAlive) link_send_to(link::Kind::kAlive, nullptr, 0, src, from.boot);
+      return;
+    }
     const int64_t now = NowMs();
     link_heard = now;
     if (!link_up) {
@@ -4127,13 +4155,17 @@ int main(int argc, char** argv) {
       g_status_link.store(hub ? 2 : 4);
       LogInfo("link: up\n");
     }
+    const bool new_run = from.boot != link_peer_boot;
+    link_peer_boot = from.boot;
     if (hub) link_peer = src;
     larecomp::friends::Id id{};
     uint8_t type = 0;
     const uint8_t* what = nullptr;
     size_t len = 0;
-    if (hub && kind == link::Kind::kAlive) {
-      link_send(link::Kind::kAlive, nullptr, 0);
+    if (kind == link::Kind::kAlive) {
+      // The hub answers each one. The spoke speaks again at once to a new run of the hub, which otherwise
+      // would hear it only with the next keepalive.
+      if (hub || new_run) link_send(link::Kind::kAlive, nullptr, 0);
     } else if (hub && kind == link::Kind::kMember) {
       larecomp::friends::Member m;
       if (!link::UnpackMember(body, m)) return;
@@ -4171,9 +4203,12 @@ int main(int argc, char** argv) {
     const bool hub = link_end->role() == link::Role::kHub;
     if (link_up && now - link_heard > link::kDownAfterMs) {
       link_up = false;
+      link_quiet_since = now;
       g_status_link.store(hub ? 1 : 3);
       LogInfo("link: down; friends are this relay's own\n");
     }
+    if (!hub && !link_up && now - link_quiet_since > 30000)
+      link_complain("no answer from the hub; check link_hub, the key and both clocks");
     for (auto it = link_members.begin(); it != link_members.end();)
       it = now - it->second.second > larecomp::friends::kStateStaleMs ? link_members.erase(it) : std::next(it);
     for (auto it = link_players.begin(); it != link_players.end();)
