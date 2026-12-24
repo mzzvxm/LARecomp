@@ -2,7 +2,10 @@
 // and a made-up DirectInput reader for the fallback. It runs the setup as the window does, then drives with the
 // saved profile, unplugs the pedals and plugs them in again. No wheel, window or game.
 //
-//   wheel_io_test <an empty folder to work in>        exit 0 = passed
+//   larecomp_wheel_io_test [folder to work in]        exit 0 = passed
+//
+// Without a folder it works in one of its own under the temporary folder: it writes and deletes
+// wheel_profiles.ini there.
 //
 // Built with SDL_IsJoystickVirtual renamed to TestIsVirtual, so that the virtual joysticks count as real ones,
 // and with io_test/ ahead of src/ on the include path for the stand-ins of the game's settings and log.
@@ -257,10 +260,14 @@ void ThroughDirectInput() {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc > 1) std::filesystem::current_path(argv[1]);
+    const std::filesystem::path folder = argc > 1 ? std::filesystem::path(argv[1])
+                                                  : std::filesystem::temp_directory_path() / "larecomp_wheel_io_test";
+    std::filesystem::create_directories(folder);
+    std::filesystem::current_path(folder);
     std::filesystem::remove("wheel_profiles.ini");
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
-    if (!SDL_InitSubSystem(SDL_INIT_JOYSTICK)) {
+    // The gamepad layer too: with a shared SDL the wheel thread waits for the pad driver to start it.
+    if (!SDL_InitSubSystem(SDL_INIT_JOYSTICK) || !SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
         std::printf("SDL: %s\n", SDL_GetError());
         return 1;
     }
