@@ -649,6 +649,9 @@ add_executable(larecomp_backend_choice_test EXCLUDE_FROM_ALL src/gpu/backend_cho
 add_executable(larecomp_compat_switches_test EXCLUDE_FROM_ALL src/gpu/compat_switches_test.cpp)
 target_include_directories(larecomp_compat_switches_test PRIVATE thirdparty/plume)
 target_compile_features(larecomp_compat_switches_test PRIVATE cxx_std_20)
+# Where the exported photos go, on all three systems (no game, no SDK).
+add_executable(larecomp_photo_folder_test EXCLUDE_FROM_ALL src/mc_engine/hooks/photo_folder_test.cpp)
+target_compile_features(larecomp_photo_folder_test PRIVATE cxx_std_20)
 # Wire format and delivery rules of the lobby chat (no game, no SDK, no network).
 add_executable(larecomp_session_address_test EXCLUDE_FROM_ALL src/mc_engine/online/session_address_test.cpp)
 add_executable(larecomp_room_leader_test EXCLUDE_FROM_ALL src/mc_engine/online/room_leader_test.cpp)

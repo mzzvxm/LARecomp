@@ -119,6 +119,8 @@ bool PhotoSnapShotActive(const uint8_t* base);           // photo_album.cpp
 bool GarageSpinInFront(const uint8_t* base);             // photo_album.cpp
 bool VinylEditInFront(const uint8_t* base);              // photo_album.cpp
 std::string PhotoExportDirUtf8();                        // photo_export.cpp
+// The folder as the game's boxes name it ("Pictures/LARecomp").
+std::string PhotoExportShownDirUtf8(const std::string& folder_utf8);
 // vinyl.cpp: the export's name window and message box.
 void VinylExportTick(uint8_t* base);
 

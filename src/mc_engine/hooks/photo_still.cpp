@@ -118,7 +118,7 @@ void HideUi(bool hidden) {
 #endif
 }
 
-// Pictures\LARecomp\MCLA_20261214_183000.png, with _2, _3... when it is taken.
+// Pictures/LARecomp/MCLA_20261214_183000.png, with _2, _3... when it is taken.
 std::string NewPhotoPath() {
     const std::string dir_utf8 = PhotoExportDirUtf8();
     const fs::path dir(std::u8string(dir_utf8.begin(), dir_utf8.end()));
@@ -184,14 +184,13 @@ void ShowNotice(uint8_t* base, const std::string& text) {
     CallAt(ReadGuestU32(base, vtable + kStateShow), state, 1u);
 }
 
-// The folder and the file on a line each, the folder by its last two names
-// ("Pictures\LARecomp"): the whole path does not fit the box.
+// The folder and the file on a line each.
 std::string Where(const std::string& path_utf8) {
     const fs::path path(std::u8string(path_utf8.begin(), path_utf8.end()));
-    const fs::path dir = path.parent_path();
-    const std::u8string shown = (dir.parent_path().filename() / dir.filename()).u8string();
+    const std::u8string dir = path.parent_path().u8string();
     const std::u8string file = path.filename().u8string();
-    return std::string(shown.begin(), shown.end()) + "\r" + std::string(file.begin(), file.end());
+    return PhotoExportShownDirUtf8(std::string(dir.begin(), dir.end())) + "\r" +
+           std::string(file.begin(), file.end());
 }
 
 void Finish(const uint8_t* base, const std::string& saved_path) {
