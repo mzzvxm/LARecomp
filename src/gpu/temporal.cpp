@@ -323,6 +323,7 @@ bool TemporalSystem::RecordAnchorPasses(plume::RenderCommandList* list) {
   const bool upscaling = frame_.upscaler != Upscaler::kOff && frame_.backend_ready;
   const bool lean = upscaling && larecomp::settings::mcla_gpu_upscaler_inputs_lean.Get();
   const bool verify = lean && larecomp::settings::mcla_gpu_upscaler_inputs_verify.Get();
+  pending_.frame_generation_depth = larecomp::settings::mcla_gpu_frame_generation.Get() == "fsr31";
   if (!motion_.Record(list, pending_, upscaling, lean, verify)) {
     if (frame_.upscaler != Upscaler::kOff && frame_.backend_ready) {
       // The upscaler cannot be fed this session: the passes themselves could not be made.
