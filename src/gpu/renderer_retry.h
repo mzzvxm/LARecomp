@@ -8,10 +8,10 @@
 // was ended from outside or hung): the line goes back, with the player's own driver, and stays until the next build. A player who closes the
 // game before the frames says nothing about the renderer: the next start tries again, up to kStartsPerBuild starts of one build.
 //
-// A start that presents its frames is written down as having drawn pictures, with the log it writes. A normal close ends the try. If that
+// A start that presents its frames is written down as having drawn pictures, with the log it writes. A normal close after that settles it: the normal renderer works. If that
 // session never closed normally, the next start reads the log: a crash report or a lost graphics device puts the line back. With neither, the
 // game was ended from outside or crashed in a way that leaves no report: nothing is known, so the next start tries again, and the line goes
-// back when none of the kStartsPerBuild starts ended in a normal close.
+// back when none of the kStartsPerBuild starts ended in a normal close after pictures.
 //
 // Every start without the line is written down too, so that a line typed in later is known to be the player's own choice and left alone
 // (until the next build). Only a file from before this change has a line and nothing written down.
