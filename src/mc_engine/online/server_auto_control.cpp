@@ -204,6 +204,8 @@ void Control::BeforeOnline() {
 
 void Control::Refresh(long long older_than_ms) {
     std::lock_guard<std::mutex> lock(mutex_);
+    // With online off the browser says so and lists nothing: nobody is asked for it either.
+    if (!host_.OnlineLive()) return;
     const long long age = watcher_.AgeMs();
     if ((auto_ || SideOf(host_.Server())) && (age < 0 || age > older_than_ms)) watcher_.Request();
 }

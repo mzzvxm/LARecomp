@@ -15,7 +15,7 @@ void BeforeOnline();
 void GameTick();
 // SYSTEM LINK is up: the counts are kept fresh while online.
 void MenuShown();
-// The server browser is up: answers that have grown old are asked for again, online or not.
+// The server browser is up: while online is on, answers that have grown old are asked for again.
 void BrowserShown();
 // Quick Match is about to search: the server it should run on instead, if any.
 std::optional<std::string> QuickMatch();

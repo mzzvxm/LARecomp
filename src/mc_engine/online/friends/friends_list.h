@@ -56,6 +56,11 @@ struct Event {
     std::string nick;
 };
 
+// What the list reports again for everybody once it has been cleared for a change of server: not news then.
+inline bool ReportedAgainAfterAMove(Event::Type type) {
+    return type == Event::Type::kOnline || type == Event::Type::kInvite || type == Event::Type::kRequest;
+}
+
 struct Command {
     std::string reply;          // what to show
     std::optional<Op> op;       // an action to send

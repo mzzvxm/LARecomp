@@ -88,7 +88,7 @@ class Control {
     // Online is about to be switched on: waits for the answers (at most kLongestWaitMs from asking) and sets
     // the server. A move made for one Quick Match ends here.
     void BeforeOnline();
-    // The server browser is up: asks again when the answers are older than `older_than_ms`.
+    // The server browser is up, and online is on: asks again when the answers are older than `older_than_ms`.
     void Refresh(long long older_than_ms);
     // SYSTEM LINK is up: keeps the counts fresh while online, and asks nobody while offline.
     void MenuShown();
