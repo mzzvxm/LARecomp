@@ -106,6 +106,26 @@ void TestContext() {
     CHECK(ContextFor(true, false) == Context::Drive);  // the road
 }
 
+void TestRoadTaken() {
+  const UiSignals road{}, box{.layer = true}, pause{.form = true, .movie = true}, garage{.movie = true}, over_pause{.form = true, .movie = true, .layer = true};
+  CHECK(!ScreenTakesRoad(true, road, false, ""));
+  // A tutorial hint: its box takes the menu's keys and prompts, and the car goes on being steered.
+  CHECK(ContextForScreen(true, box, "") == Context::Menu);
+  CHECK(!ScreenTakesRoad(true, box, false, ""));
+  CHECK(!ScreenTakesRoad(true, box, false, "HUDMOVIE"));
+  // A box over a game that is paused asks its question with the menu's keys alone.
+  CHECK(ScreenTakesRoad(true, box, true, ""));
+  CHECK(ScreenTakesRoad(true, over_pause, true, "PAUSEMOVIE"));
+  CHECK(ScreenTakesRoad(true, pause, true, "PAUSEMOVIE"));
+  // Screens take the road whether the game runs or not (online it does not pause).
+  CHECK(ScreenTakesRoad(true, pause, false, "PAUSEMOVIE"));
+  CHECK(ScreenTakesRoad(true, over_pause, false, "PAUSEMOVIE"));
+  CHECK(ScreenTakesRoad(true, garage, false, "GARAGEMOVIE"));
+  CHECK(ScreenTakesRoad(true, garage, false, "NAVSYSMOVIE"));
+  CHECK(ScreenTakesRoad(false, road, false, ""));
+  CHECK(ScreenTakesRoad(false, box, false, ""));
+}
+
 void TestKeyCvars() {
     // in a menu every slot uses its menu cvar only
     for (int i = 0; i < kSlotCount; ++i) {
@@ -962,6 +982,7 @@ int main() {
     TestSlotTables();
     TestCameraPromptPictures();
     TestContext();
+  TestRoadTaken();
     TestUiSignals();
     TestKeyCvars();
     TestPickKey();
