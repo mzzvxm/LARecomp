@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "prompt_glyphs.h"
+#include "../gameplay/air_pitch.h"
 #include "map_mouse_core.h"
 #include "camera_prompt_core.h"
 
@@ -909,6 +910,17 @@ void TestVinylStickAxes() {
     VinylStickAxes(true, true, true, false, 0.0f, x, y); CHECK(x == 0 && y == 19660);
 }
 
+void TestAirLean() {
+    using larecomp::slip::AirborneFrom;
+    using larecomp::slip::AirLean;
+    CHECK(!AirborneFrom(0, 0) && !AirborneFrom(1, 0) && !AirborneFrom(4, 1));
+    CHECK(AirborneFrom(2, 0) && AirborneFrom(4, 0));
+    // Only in the air with weight transfer held.
+    CHECK(AirLean(true, true, true, false) == 1 && AirLean(true, true, false, true) == -1);
+    CHECK(AirLean(true, false, true, false) == 0 && AirLean(true, false, false, true) == 0);
+    CHECK(AirLean(false, true, true, false) == 0 && AirLean(true, true, true, true) == 0 && AirLean(true, true, false, false) == 0);
+}
+
 void TestFreshHold() {
     FreshHold h;
     CHECK(h.Step(8, false) == 8);
@@ -1139,6 +1151,7 @@ int main() {
     TestSlotBackdrops();
     TestPhotoKeyRouting();
     TestVinylStickAxes();
+    TestAirLean();
     TestFreshHold();
     TestCameraHeightHold();
     TestMapMouseOwnership();

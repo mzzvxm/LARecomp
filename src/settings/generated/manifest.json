@@ -1,4 +1,15 @@
 {
+ "kb_air_lean": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Input/Keyboard - driving",
+  "help": "\"Weight transfer with the throttle or brake key leans the car in the air. Off = the keys never move the left stick up or down.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "kb_vinyl_keys": {
   "type": "bool",
   "default": "true",

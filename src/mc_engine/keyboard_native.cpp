@@ -66,6 +66,8 @@
 #include "mc_engine/input/keyboard_steering_policy.h"
 #include "mc_engine/input/steering_trace.h"
 #include "mc_engine/input/prompt_glyphs.h"
+#include "mc_engine/gameplay/air_pitch.h"
+#include "mc_engine/gameplay/wheel_slip.h"
 #include "mc_engine/input/script_keys.h"
 #include "mc_engine/cinematic/scene_runtime.h"
 #include "sdk_access.h"
@@ -1303,6 +1305,7 @@ uint32_t g_photo_pan_icon = 0;
 std::atomic<int16_t> g_photo_pan_x{0}, g_photo_pan_y{0};
 std::atomic<int> g_photo_key_zoom{0};
 std::atomic<int16_t> g_vinyl_x{0}, g_vinyl_y{0};
+std::atomic<int> g_air_pitch{0};  // +1 the left stick forward, -1 back (air_pitch.h)
 std::atomic<int> g_vinyl_height{0};  // the d-pad that raises (+1) or lowers (-1) the vinyl editor's camera
 std::mutex g_height_mutex;
 larecomp::prompts::CameraHeightHold g_height_hold;  // under g_height_mutex: the wheel's notches
@@ -2391,6 +2394,31 @@ void PublishVinylKeys(const larecomp::kbm::KeySnapshot& keys, bool editing) {
     g_vinyl_height.store(height, std::memory_order_relaxed);
 }
 
+// The throttle and brake keys with the weight transfer key lean the car while it is in the air (air_pitch.h).
+void PublishAirPitch(const larecomp::kbm::KeySnapshot& keys, bool driving) {
+    struct Lists {
+        uint32_t gen = 0;
+        std::vector<uint8_t> gas, brake, weight;
+    };
+    static Lists lists;
+    const uint32_t gen = BindingsGen();
+    if (lists.gen != gen) {
+        lists.gen = gen;
+        lists.gas.clear();
+        lists.brake.clear();
+        lists.weight.clear();
+        for (const KeyRef& k : ParseKeyList(larecomp::settings::kb_drive_gas.Get())) lists.gas.push_back(k.vk);
+        for (const KeyRef& k : ParseKeyList(larecomp::settings::kb_drive_brake.Get())) lists.brake.push_back(k.vk);
+        for (const KeyRef& k : ParseKeyList(larecomp::settings::kb_drive_weight.Get())) lists.weight.push_back(k.vk);
+    }
+    auto held = [&](const std::vector<uint8_t>& vks) {
+        for (uint8_t vk : vks) if (keys.Test(vk)) return true;
+        return false;
+    };
+    const int lean = larecomp::slip::AirLean(driving && larecomp::slip::Airborne(), held(lists.weight), held(lists.gas), held(lists.brake));
+    if (g_air_pitch.exchange(lean, std::memory_order_relaxed) != lean && lean) MC_INFO("[kbnative] in the air, leaning {}", lean > 0 ? "forward" : "back");  // a few a jump at most
+}
+
 void PublishMapNavKeys(const larecomp::kbm::KeySnapshot& keys, bool enabled) {
     struct Lists {
         uint32_t gen = 0;
@@ -2505,6 +2533,7 @@ void Hook_KeyboardFeed() {
     PublishPhotoKeys(keys, keyboard && !overlay && PhotoSnapShotInFront(b));
     PublishVinylKeys(keys, keyboard && !overlay && larecomp::settings::kb_vinyl_keys.Get() && g_ui_movie_name == "GARAGEMOVIE" && VinylEditInFront(b));
     PublishMapNavKeys(keys, keyboard && !overlay);
+    PublishAirPitch(keys, keyboard && !overlay && larecomp::settings::kb_air_lean.Get() && !g_steer_stopped.load(std::memory_order_relaxed));
     // The pad's extra buttons work with or without the native keyboard.
     FeedExtras(b, keys);
     if (!keyboard) {
@@ -2761,13 +2790,15 @@ KeySteerScope::~KeySteerScope() {
         mx = g_map_pan_x.load(std::memory_order_relaxed);
         my = g_map_pan_y.load(std::memory_order_relaxed);
     }
+    int pitch = g_air_pitch.load(std::memory_order_relaxed);
+    if (pitch && base_ && !larecomp::keyboard_steering::AllowKeyboardAxis(ReplayPlayback(base_))) pitch = 0;
     const int height = g_vinyl_height.load(std::memory_order_relaxed);
     if (!base_ || state_ == 0) return;
     const uint32_t u = user_ & 0xFF;
     if (u != 0 && u != 0xFF) return;
     if ((result_ & 0xFFFFFFFFull) != 0) return;  // no pad answered (a lost controller's "not connected", a failed call)
     uint8_t* p = base_ + state_ + 8;              // X_INPUT_STATE: be32 packet, be16 buttons, u8 LT, u8 RT, then be16 LX, LY, RX, RY
-    if (key == 0 && !drag && !zoom && !px && !py && !mx && !my && key_zoom == 0 && !height) return;
+    if (key == 0 && !drag && !zoom && !px && !py && !mx && !my && key_zoom == 0 && !pitch && !height) return;
     if (zoom > 0 || key_zoom > 0) p[-1] = 255;  // RT: zoom in
     if (zoom < 0 || key_zoom < 0) p[-2] = 255;  // LT: zoom out
     if (px || py) {
@@ -2775,6 +2806,7 @@ KeySteerScope::~KeySteerScope() {
         MergeStateAxis(p + 2, py);
     }
     if (height) p[-3] |= height > 0 ? 0x01 : 0x02;  // d-pad up, down (the low byte of the buttons)
+    if (pitch) MergeStateAxis(p + 2, static_cast<int16_t>(pitch * 32767));
     if (mx || my) {  // the right stick pans the full map's view; the left one moves its cursor
         MergeStateAxis(p + 4, mx);
         MergeStateAxis(p + 6, my);

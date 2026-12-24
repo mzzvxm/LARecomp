@@ -24,6 +24,7 @@
 {"cam_freelook_inplace_dist", "MCLA/Camera"},
 {"cam_orbit_record", "MCLA/Camera"},
 {"car_mesh_fixes", "MCLA/Patches"},
+{"kb_air_lean", "MCLA/Input/Keyboard - driving"},
 {"kb_vinyl_keys", "MCLA/Input/Keyboard - menus"},
 {"restore_gtr_r35", "MCLA/Patches"},
 {"check_city_hit", "MCLA/GPU"},
