@@ -74,20 +74,25 @@ identity_names = ""
 # Seconds a new game session plays before its gamertag must be proved.
 identity_grace_sec = 20
 
-# Two relays of yours can share friends and who is online. One of them keeps the
-# friends, and the other passes its players' messages to it. Put the same 64 hex
-# digits in a file next to this one on both, and keep that file private. On
-# Linux, "openssl rand -hex 32 > link.key" makes one. Leave this empty to run
-# without a link.
+# If you run two relays, they can share friends and who is online, so players on
+# one can see friends on the other. One relay keeps the friends and the other
+# passes its players' messages to it. It works between those two only, and both
+# need the same version.
+#
+# Put the same 64 hex digits in a file next to this one on both machines. On
+# Linux, "openssl rand -hex 32 > link.key" makes one. Don't share that file, and
+# keep both machines' clocks set. Leave this empty to run without a link.
 link_key_file = ""
 
-# On the relay that passes messages on, the address of the other one, as numbers
+# On the relay that passes messages on, the address of the other one, in numbers
 # (a.b.c.d:port). Leave it empty on the relay that keeps the friends.
 link_hub = ""
 
-# Optional, on the relay that keeps the friends: the only address it takes the
-# other relay's packets from.
+# On the relay that keeps the friends, the other machine's address. It's worth
+# setting: packets for the link from anywhere else are then ignored.
 link_from = ""
+
+# Bans only apply to the relay they're made on, so ban a troublemaker on both.
 
 # Relayed packets one player may send per second; over it they are dropped.
 # 0 = no limit. The dashboard shows each player's busiest second (peak_*) to
