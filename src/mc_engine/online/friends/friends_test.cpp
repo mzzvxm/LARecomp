@@ -472,6 +472,26 @@ int main() {
         std::filesystem::remove(file);
     }
 
+    // A player met earlier, and gone since, is asked or blocked by name: the list keeps the name.
+    {
+        const auto id = [](uint8_t key) {
+            Id i;
+            i.fill(key);
+            return i;
+        };
+        List list;
+        list.recents[id(1)] = {"ValleyVic", 1000, false};
+        list.recents[id(2)] = {"RammerJammer", 1000, false};
+        list.recents[id(3)] = {"SunsetSam", 1000, false};
+        CHECK(list.Act("add", id(1), 2000).reply == "Request sent to ValleyVic");
+        list.Run("block RammerJammer", 2000);
+        list.Run("add SunsetSam", 2000);
+        CHECK(list.contacts[id(1)].nick == "ValleyVic");
+        CHECK(list.contacts[id(2)].nick == "RammerJammer" && list.contacts[id(2)].kind == Kind::kBlocked);
+        list.Run("remove SunsetSam", 2000);
+        CHECK(!list.contacts.count(id(3)));
+    }
+
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
