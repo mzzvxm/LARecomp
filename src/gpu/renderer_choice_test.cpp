@@ -483,7 +483,7 @@ void CheckWayBack() {
   reset(compat);
   CHECK(start("b2").step == Step::kTry);
   CHECK(ReadAll(config) == plain);
-  CHECK((Read(config) == Record{State::kTrying, "b2", "d3d12"}));
+  CHECK((Read(config) == Record{State::kTrying, "b2", "d3d12", 1}));
   Presented(config);
   CHECK(Read(config).state == State::kNone);
   CHECK(start("b2").step == Step::kNothing && start("b3").step == Step::kNothing && ReadAll(config) == plain);
@@ -508,8 +508,52 @@ void CheckWayBack() {
   reset(compat);
   start("b2");
   CHECK(start("b3").step == Step::kNothing);
-  CHECK((Read(config) == Record{State::kTrying, "b3", "d3d12"}));
+  CHECK((Read(config) == Record{State::kTrying, "b3", "d3d12", 1}));
   CHECK(start("b3").step == Step::kGoBack && ReadCompat(config) == "d3d12");
+
+  // Closed by the player during the try (the save picker, the shader build), then a good start: nothing went wrong.
+  reset(compat);
+  start("b2");
+  CHECK(Closed(config) && (Read(config) == Record{State::kClosed, "b2", "d3d12", 1}));
+  CHECK(!Closed(config));
+  Outcome again = start("b2");
+  CHECK(again.step == Step::kNothing && (again.record == Record{State::kTrying, "b2", "d3d12", 2}) && ReadAll(config) == plain);
+  CHECK(Read(config) == again.record);
+  Presented(config);
+  CHECK(Read(config).state == State::kNone && !Closed(config));
+  CHECK(start("b2").step == Step::kNothing && ReadAll(config) == plain);
+
+  // Closed three times: three starts of this build tried, then it stays until the next one.
+  reset(compat);
+  start("b2");
+  for (int starts = 2; starts <= kStartsPerBuild; ++starts) {
+    CHECK(Closed(config));
+    CHECK(start("b2").record.starts == starts && ReadAll(config) == plain);
+  }
+  CHECK(Closed(config));
+  CHECK(start("b2").step == Step::kGoBack && ReadCompat(config) == "d3d12");
+  CHECK((Read(config) == Record{State::kStayed, "b2", "d3d12"}));
+  CHECK(!Closed(config) && start("b2").step == Step::kNothing && start("b3").step == Step::kTry);
+  Presented(config);
+
+  // Closed, then a crash in the next start: back at once.
+  reset(compat);
+  start("b2");
+  Closed(config);
+  start("b2");
+  CHECK(start("b2").step == Step::kGoBack && ReadCompat(config) == "d3d12");
+
+  // Closed, then an update: the new build has its own three starts.
+  reset(compat);
+  start("b2");
+  Closed(config);
+  start("b2");
+  Closed(config);
+  CHECK((start("b3").record == Record{State::kTrying, "b3", "d3d12", 1}) && ReadAll(config) == plain);
+  // Closed, then the line typed back: that is the choice for this build.
+  Closed(config);
+  put(compat);
+  CHECK(start("b3").step == Step::kNothing && Read(config).state == State::kStayed && ReadAll(config) == compat);
 
   // A box's offer taken (a refusal, the shaders, two unfinished starts): this build stays, the next one tries.
   reset(compat);

@@ -73,6 +73,8 @@ bool Startup(rex::ui::IUISystem& ui, const rex::NativeWindow& window);
 bool StartupChoseCompatibilityRenderer();
 // Before Startup, for the one try after an update (renderer_retry.h): a refusal shows no box and counts as the offer taken.
 void RefuseWithoutAsking();
+// The graphics device was lost since the start: nothing more is presented.
+bool DeviceWasLost();
 
 // The hotkeys the renderer answers (LarecompApp::StartOverlays binds them: ui.bind.gpu_*). Any thread;
 // no-ops while the renderer is not running.

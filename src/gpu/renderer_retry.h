@@ -4,13 +4,16 @@
 // ===========================================================================
 // A player on the compatibility renderer (renderer_fallback.h) gets the normal renderer tried once by every new build, since an update may
 // have fixed what sent them there. The try takes the gpu.driver line out of larecomp.toml and writes down, before anything else, that this
-// build is trying. A start that presents its frames ends the try. A try that is still written down at the next start never got there: the
-// line goes back and stays until the next build. So a crash at any point costs one start at most.
+// build is trying. A start that presents its frames ends the try. A try that is still written down at the next start never got there (the
+// renderer refused, or the game crashed, was ended from outside or hung): the line goes back and stays until the next build. So a crash at
+// any point costs one start at most. A player who closes the game before the frames says nothing about the renderer: the next start tries
+// again, up to kStartsPerBuild starts of one build, and then the line goes back.
 //
-// What is written down lives in renderer_retry.txt beside larecomp.toml, one line: state, build, driver, separated by tabs.
+// What is written down lives in renderer_retry.txt beside larecomp.toml, one line: state, build, driver, starts, separated by tabs.
 // Standard library and the profile store only (it writes larecomp.toml): gpu/renderer_choice_test.cpp runs every order of events.
 
 #include <array>
+#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -25,18 +28,22 @@
 namespace mcla::gpu::retry {
 
 inline constexpr std::string_view kRecordName = "renderer_retry.txt";
+// How many starts of one build may try the normal renderer when the player keeps closing the game before it gets going.
+inline constexpr int kStartsPerBuild = 3;
 
 enum class State {
   kNone,    // no record: a choice without one is taken for an older build's
   kTrying,  // `build` took the line out to try the normal renderer and has not presented its frames yet
   kStayed,  // `build` uses the compatibility renderer: it failed to start the normal one, or the player took a box's offer
   kPicked,  // picked on the debug menu's RENDERER row: left alone, whatever the build
+  kClosed,  // the player closed the game during `build`'s try, before the frames: nothing is known yet
 };
 
 struct Record {
   State state = State::kNone;
   std::string build;
   std::string driver;  // the compatibility renderer's gpu.driver value
+  int starts = 0;      // of `build`'s try, while one is under way
   bool operator==(const Record&) const = default;
 };
 
@@ -59,17 +66,21 @@ inline Decision Decide(const Record& record, std::string_view build, std::string
   }
   const bool compat = !file_driver.empty();
   const Record stayed{State::kStayed, std::string(build), std::string(file_driver)};
+  const Record first{State::kTrying, std::string(build), std::string(file_driver), 1};
   if (record.state == State::kPicked) {
     return {Step::kNothing, compat ? record : Record{}};
   }
-  if (record.state == State::kTrying) {
+  if (record.state == State::kTrying || record.state == State::kClosed) {
     if (compat) {  // the line is back (typed again, or it never went): for this build that is the choice
-      return record.build == build ? Decision{Step::kNothing, stayed} : Decision{Step::kTry, {State::kTrying, std::string(build), std::string(file_driver)}};
+      return record.build == build ? Decision{Step::kNothing, stayed} : Decision{Step::kTry, first};
     }
-    if (record.build == build) {
-      return {Step::kGoBack, {State::kStayed, record.build, record.driver}};
+    if (record.build != build) {  // updated in between: the new build has its own try
+      return {Step::kNothing, {State::kTrying, std::string(build), record.driver, 1}};
     }
-    return {Step::kNothing, {State::kTrying, std::string(build), record.driver}};  // updated in between: the new build has its own try
+    if (record.state == State::kClosed && record.starts < kStartsPerBuild) {
+      return {Step::kNothing, {State::kTrying, record.build, record.driver, record.starts + 1}};
+    }
+    return {Step::kGoBack, {State::kStayed, record.build, record.driver}};
   }
   if (!compat) {
     return {Step::kNothing, {}};
@@ -77,10 +88,10 @@ inline Decision Decide(const Record& record, std::string_view build, std::string
   if (record.state == State::kStayed && record.build == build) {
     return {Step::kNothing, record};
   }
-  return {Step::kTry, {State::kTrying, std::string(build), std::string(file_driver)}};
+  return {Step::kTry, first};
 }
 
-inline constexpr std::array<std::string_view, 4> kStateNames = {"none", "trying", "stayed", "picked"};
+inline constexpr std::array<std::string_view, 5> kStateNames = {"none", "trying", "stayed", "picked", "closed"};
 
 inline std::filesystem::path RecordFileFor(const std::filesystem::path& config) {
   return config.parent_path() / std::string(kRecordName);
@@ -97,12 +108,15 @@ inline Record Read(const std::filesystem::path& config) {
   }
   const size_t first = line.find('\t');
   const size_t second = first == std::string::npos ? std::string::npos : line.find('\t', first + 1);
-  if (second == std::string::npos) {
+  const size_t third = second == std::string::npos ? std::string::npos : line.find('\t', second + 1);
+  if (third == std::string::npos) {
     return {};
   }
+  int starts = 0;
+  std::from_chars(line.data() + third + 1, line.data() + line.size(), starts);
   for (size_t i = 1; i < kStateNames.size(); ++i) {
     if (std::string_view(line).substr(0, first) == kStateNames[i]) {
-      return {static_cast<State>(i), line.substr(first + 1, second - first - 1), line.substr(second + 1)};
+      return {static_cast<State>(i), line.substr(first + 1, second - first - 1), line.substr(second + 1, third - second - 1), starts};
     }
   }
   return {};
@@ -116,7 +130,7 @@ inline bool Write(const std::filesystem::path& config, const Record& record) {
     return !ec;
   }
   std::ofstream out(file, std::ios::binary | std::ios::trunc);
-  out << kStateNames[static_cast<size_t>(record.state)] << '\t' << record.build << '\t' << record.driver << '\n';
+  out << kStateNames[static_cast<size_t>(record.state)] << '\t' << record.build << '\t' << record.driver << '\t' << record.starts << '\n';
   out.flush();
   return static_cast<bool>(out);
 }
@@ -165,8 +179,10 @@ inline Outcome AtStart(const std::filesystem::path& config, std::string_view bui
       Write(config, decision.record);
       break;
     case Step::kNothing:
-      if (!(decision.record == before)) {
-        Write(config, decision.record);
+      if (!(decision.record == before) && !Write(config, decision.record) && decision.record.state == State::kTrying) {
+        // Another start of a try that cannot be counted: a crash in it would be tried again for ever.
+        const bool written = WriteChoice(config, decision.record.driver);
+        return {written ? Step::kGoBack : Step::kNothing, true, before};
       }
       break;
   }
@@ -178,6 +194,16 @@ inline void Presented(const std::filesystem::path& config) {
   if (Read(config).state == State::kTrying) {
     Write(config, {});
   }
+}
+
+// The game is closing because the player asked for it. A try still under way stays undecided. False when there is none.
+inline bool Closed(const std::filesystem::path& config) {
+  Record record = Read(config);
+  if (record.state != State::kTrying) {
+    return false;
+  }
+  record.state = State::kClosed;
+  return Write(config, record);
 }
 
 // The game wrote a compatibility renderer into larecomp.toml for a box the player answered, or for a try that failed.
