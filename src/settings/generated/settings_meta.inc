@@ -125,6 +125,7 @@
 {"impulse_triggers", "MCLA/Input"},
 {"inflate_trace", "MCLA/Diag"},
 {"input_log", "MCLA/Input"},
+{"input_steam_echo_filter", "MCLA/Input"},
 {"input_probe", "MCLA/Diag"},
 {"input_test_pad_loss", "MCLA/Input"},
 {"input_test_camera_focus", "MCLA/Input"},

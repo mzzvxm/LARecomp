@@ -272,6 +272,14 @@ void OnPoll(const larecomp::kbm::KeySnapshot& keys) {
 }
 }  // namespace lat
 
+}  // namespace
+
+namespace larecomp::keyboard {
+void CancelKey(int id) { g_keys.Cancel(id); }
+}  // namespace larecomp::keyboard
+
+namespace {
+
 // The UI system's input events (ui_events.h): layer 0 like before, they never mark an event handled, and what an overlay
 // holds (typing in one, the mouse over one) never reaches them. The UI system runs the binds AFTER its listeners
 // (0.10 ran them first and marked the press handled), so the F-key overlays' presses are skipped here by hand.

@@ -287,6 +287,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/input/menu_mouse.cpp
     src/mc_engine/input/cursor_hide.cpp
     src/mc_engine/input/input_state.cpp
+    src/mc_engine/input/steam_echo.cpp
     src/mc_engine/input/mouse_look.cpp
     src/mc_engine/input/menu_drag_diag.cpp
     src/mc_engine/camera/camera_look.cpp
@@ -1303,6 +1304,12 @@ target_include_directories(larecomp_input_state_test PRIVATE src src/mc_engine)
 if(Threads_FOUND)
     target_link_libraries(larecomp_input_state_test PRIVATE Threads::Threads)
 endif()
+
+# The keys and clicks Steam sends for a Steam Controller's own presses are swallowed (src/mc_engine/input/steam_echo_core.h):
+#   cmake --build <build dir> --target larecomp_steam_echo_test, then run <build dir>/larecomp_steam_echo_test (exit 0 = passed).
+add_executable(larecomp_steam_echo_test EXCLUDE_FROM_ALL
+    src/mc_engine/input/steam_echo_test.cpp)
+target_include_directories(larecomp_steam_echo_test PRIVATE src src/mc_engine)
 
 # The held-hour sources and the guest hooks that apply them before fog.
 add_executable(larecomp_time_of_day_test EXCLUDE_FROM_ALL
