@@ -338,6 +338,8 @@ class GPUSettings final : public rex::SettingOwner {
     "as the structures are the full detail the game drew there (never more than 700 m). A smaller number shows where the game's own shadows stand. Live.",
     rex::kDebugOnly, rex::Range{0.0, 1000.0});
 
+  REX_SETTING(bool, mcla_gpu_city_rt_films, false, "Debug: traces the city's sun shadows in the game's films too. Off (the default), a film is lit by the game's own sun shadows, as its people are meant to be. Live.", rex::kDebugOnly);
+
   REX_SETTING(bool, mcla_gpu_city_rt_check, false, "Debug: proves the city's ray tracing structures on a graphics card that has them. Instead of the sun's rays, one ray is "
     "traced from the camera through every city pixel of the occlusion's linear depth image and the hit's distance is compared with the pixel's; the log says every 120 "
     "frames, under [city rt shadow], how many pixels hit, how many are within 1% and 5% of the depth, and the error's median and 95th percentile. Needs "
@@ -2234,6 +2236,7 @@ constinit inline auto& mcla_gpu_rt_tlas_reuse = g_gpu.mcla_gpu_rt_tlas_reuse;
 constinit inline auto& mcla_gpu_rt_tlas_fast_build = g_gpu.mcla_gpu_rt_tlas_fast_build;
 constinit inline auto& mcla_gpu_city_rt_radius = g_gpu.mcla_gpu_city_rt_radius;
 constinit inline auto& mcla_gpu_city_rt_range = g_gpu.mcla_gpu_city_rt_range;
+constinit inline auto& mcla_gpu_city_rt_films = g_gpu.mcla_gpu_city_rt_films;
 constinit inline auto& mcla_gpu_city_rt_check = g_gpu.mcla_gpu_city_rt_check;
 constinit inline auto& mcla_gpu_city_rt_view = g_gpu.mcla_gpu_city_rt_view;
 constinit inline auto& mcla_gpu_city_hit_data = g_gpu.mcla_gpu_city_hit_data;
