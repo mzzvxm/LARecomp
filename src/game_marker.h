@@ -37,6 +37,10 @@ namespace larecomp::marker {
 // started itself, or to a process list when it has to be sure.
 bool Create();
 
+// Whether another process of this program file is running now. Only meaningful after Create, and after a restarted game has waited for the
+// one it replaces. False when it cannot be told.
+bool OtherRunning();
+
 // One line for the log, after logging is up: the name or path, or why there is none.
 std::string Describe();
 
