@@ -112,7 +112,7 @@ class WheelSettings final : public rex::SettingOwner {
     "where the wheel is now as steer_center in its section of wheel_profiles.ini, leaves everything else there "
     "as it is, and switches itself off.", rex::kDebugOnly);
 
-  REX_SETTING(std::string, wheel_setup_page, "", "Development: while the wheel setup window is open, show this page without the steps "
+  REX_SETTING(std::string, wheel_setup_page, "", "Development: open the wheel setup window on this page, without the steps "
     "before it, for pictures: ask, nowheel, start, centre, left, right, rotation, throttle, brake, clutch, "
     "button, gear, done, test.", rex::kDebugOnly);
 

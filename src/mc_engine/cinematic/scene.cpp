@@ -1189,7 +1189,7 @@ constexpr std::string_view kRefusedCvars[] = {
     "allow_game_relative_writes",        // lets the game write below game://
     "lzx_stats",                         // appends to lzx_stats.txt
     "menu_cam_record",                   // writes menu_cameras.txt
-    "wheel_learn",                       // opens a console and writes wheel_profiles.ini
+    "wheel_learn",                       // opens the wheel setup, which writes wheel_profiles.ini
     "mcla_gpu_trace_frame",              // writes mcla_gpu_trace_<n>.txt
     "mcla_gpu_trace_count",
     "mcla_native_gfx_capture",           // writes mcla_native_gfx_frame.txt and .tga
