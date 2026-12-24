@@ -1476,6 +1476,82 @@ std::vector<uint32_t> Keys(const ls::Group* groups, uint32_t n) {
 
 bool Same(const std::vector<uint32_t>& a, std::initializer_list<uint32_t> b) { return a == std::vector<uint32_t>(b); }
 
+// The views passing from one car to another: the shadow goes out and comes in over kViewFadeSeconds, within the same number of cars.
+void CheckHandover() {
+  const double dt = 1.0 / 30.0;
+  const float most = float(dt / ls::kViewFadeSeconds) + 1e-4f;
+  const ls::Light lit[3] = {CarLamp(1, 0, 0, true, 0), CarLamp(2, 0, 30, false, 1), CarLamp(5, 0, -12, false, 2)};
+  ls::Group all[4], out[4];
+  Check(ls::BuildGroups(lit, 3, all) == 3, "handover: three cars");
+  const ls::Group before[2] = {all[0], all[1]}, after[2] = {all[0], all[2]};
+
+  ls::ViewHandover h;
+  uint32_t n = h.Step(lit, 3, before, 2, 2, dt, out);
+  Check(n == 2 && Same(Keys(out, n), {1, 2}) && h.Fade(1) == 0.0f && h.Fade(2) == 0.0f, "handover: the first pick has its shadows at once");
+
+  // The picker moves the second view from car 2 to car 5: no car's shadow moves by more than a step's share in a frame, and never more than two cars hold views.
+  float was2 = 0.0f, was5 = 1.0f;  // car 5 has no shadow before it holds a view
+  int out_steps = 0, steps = 0;
+  bool smooth = true, capped = true, one_at_a_time = true;
+  for (; steps < 60; ++steps) {
+    n = h.Step(lit, 3, after, 2, 2, dt, out);
+    bool has2 = false, has5 = false;
+    for (uint32_t k = 0; k < n; ++k) {
+      has2 |= out[k].car_key == 2;
+      has5 |= out[k].car_key == 5;
+    }
+    capped &= n == 2 && out[0].car_key == 1 && h.Fade(1) == 0.0f;
+    one_at_a_time &= !(has2 && has5);
+    const float now2 = has2 ? h.Fade(2) : 1.0f, now5 = has5 ? h.Fade(5) : 1.0f;
+    smooth &= now2 - was2 <= most && was5 - now5 <= most;
+    was2 = now2;
+    was5 = now5;
+    out_steps += has2 ? 1 : 0;
+    if (has5 && h.Fade(5) == 0.0f) {
+      break;
+    }
+  }
+  Check(smooth, "handover: no shadow goes or comes by more than a frame's share of the fade");
+  Check(capped && one_at_a_time, "handover: two cars at most, the player's in full, the newcomer waits for the place");
+  Check(out_steps >= 6 && out_steps <= 8 && steps >= 13 && steps <= 17, "handover: a quarter of a second out, a quarter in");
+
+  // Picked again on the way out: it comes back from where it was.
+  for (int i = 0; i < 3; ++i) {
+    n = h.Step(lit, 3, before, 2, 2, dt, out);
+  }
+  const float partly = h.Fade(5);
+  n = h.Step(lit, 3, after, 2, 2, dt, out);
+  Check(partly > 0.0f && partly < 1.0f && h.Fade(5) < partly && Same(Keys(out, n), {1, 5}), "handover: a car picked again comes back");
+
+  // A car whose lights are gone gives its place at once; the next one still comes in from nothing.
+  const ls::Light gone[2] = {lit[0], lit[1]};
+  n = h.Step(gone, 2, before, 2, 2, dt, out);
+  Check(n == 2 && Same(Keys(out, n), {1, 2}) && h.Fade(2) > 0.8f, "handover: a place with no car left is free at once");
+
+  // The player's car under another key keeps its shadow.
+  const ls::Light rekeyed[2] = {CarLamp(9, 0, 0, true, 0), lit[1]};
+  ls::Group again[4];
+  Check(ls::BuildGroups(rekeyed, 2, again) == 2, "handover: two cars");
+  n = h.Step(rekeyed, 2, again, 2, 2, dt, out);
+  Check(n == 2 && out[0].car_key == 9 && h.Fade(9) == 0.0f, "handover: the player's new key has the player's shadow");
+
+  // A smaller budget, and a new start.
+  n = h.Step(rekeyed, 2, again, 1, 1, dt, out);
+  Check(n == 1 && out[0].car_key == 9, "handover: one car when the budget is one");
+  h.Forget();
+  n = h.Step(lit, 3, after, 2, 2, dt, out);
+  Check(n == 2 && h.Fade(5) == 0.0f, "handover: after Forget() the shadows are there at once");
+
+  // The word the shaders read: a view in full keeps the 1 of a valid view; a fading one stays valid and reads back.
+  larecomp::gpu::LocalShadowView view{};
+  larecomp::gpu::SetShadowFade(view, 0.0f);
+  Check(view.valid == 1 && larecomp::gpu::ShadowFade(view) == 0.0f, "handover: a shadow in full is today's view");
+  larecomp::gpu::SetShadowFade(view, 0.25f);
+  float word = 0.0f;
+  std::memcpy(&word, &view.valid, sizeof(word));
+  Check(view.valid != 0 && word == 0.25f && larecomp::gpu::ShadowFade(view) == 0.25f, "handover: the fade is the word as a float");
+}
+
 void CheckPicking() {
   const ls::PickContext none;
   // The player's car first and always; the others nearest first. Four lit cars: the player's, and others at 30, 12 and 60 m from its lamps.
@@ -2382,6 +2458,7 @@ int main() {
     CheckLights();
     CheckGroups();
     CheckPicking();
+    CheckHandover();
     CheckPickingHysteresis();
     CheckLampOffsetOfALight();
     CheckLampViews();

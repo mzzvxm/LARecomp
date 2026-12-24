@@ -17,6 +17,7 @@
 
 #include "settings/larecomp_settings.h"
 #include <rex/logging/log_category.h>
+#include "mc_engine/cinematic/capture_mode.h"
 
 #include "backend.h"
 #include "cycles.h"
@@ -557,7 +558,12 @@ void LocalShadow::PickViews() {
     recorded.context = context;
     record_file_ << light_pick::record::FormatView(recorded);
   }
-  frame_cars_ = picker_.Pick(frame_lights_, frame_light_count_, budget.shadow_cars, context, frame_groups_);
+  rules::Group picked[4];
+  const uint32_t picked_count = picker_.Pick(frame_lights_, frame_light_count_, budget.shadow_cars, context, picked);
+  const double now_s = mc::cinematic::SceneClockNowMs(frame_) * 1.0e-3;
+  const double dt = std::min(now_s - handover_s_, light_pick::kMaxStepSeconds);
+  handover_s_ = now_s;
+  frame_cars_ = handover_.Step(frame_lights_, frame_light_count_, picked, picked_count, budget.shadow_cars, dt, frame_groups_);
   const uint32_t lamp_cars = banded_ ? light_budget::BandedHeadlampCars(budget.shadow_lamp_cars, views_override_, frame_cars_ != 0 && frame_groups_[0].is_player)
                                     : budget.shadow_lamp_cars;
   const uint32_t max_views = banded_ ? std::min(budget.shadow_cars + lamp_cars, budget.shadow_views) : budget.shadow_views;
@@ -722,6 +728,7 @@ void LocalShadow::BeginFrame(gbuffer::PauseFxView pause_fx, bool pause_ready) {
     PickViews();
   } else {
     picker_.Forget();  // the lights have been off for a while: the next night's pick starts afresh
+    handover_.Forget();
   }
   if (collecting_ && cone_cull_ != 0) {
     PlanEarlyViews();
@@ -1272,7 +1279,7 @@ bool LocalShadow::RecordMaps(const ResolveRecord& record, const ResolveCache::Su
       out.depth_bias = rules::kDepthBias * bias_scale_;
       out.texel_size = 1.0f / float(view.tile.size);
       out.light_index = view.slot.lights[view.slot.group.members[m]].index;
-      out.valid = 1;
+      larecomp::gpu::SetShadowFade(out, handover_.Fade(view.slot.group.car_key));
     }
     drawn += uint32_t(view.keep.size());
     for (uint32_t i : view.keep) {
