@@ -122,6 +122,6 @@
     "live.rt_gi_replaces_bounce": { "type": "bool", "l0": false, "source": "RtGiReplacesBounceLight()", "used_by": "Bounce Light" },
     "live.denoiser.state": { "type": "string", "enum": ["ok", "making", "failed", "restart"], "l0": false, "source": "denoiser::Snapshot / ray_regen::ContextMaking", "used_by": "Denoiser rows" },
     "live.denoiser_gate": { "type": "string", "enum": ["ok", "hidden", "making", "restart", "needs_d3d12", "unsupported", "needs_dlss", "needs_setup", "failed", "not_needed"], "l0": false, "source": "The vendor denoiser's running backend and consumer gate" },
-    "live.ultrawide_active": { "type": "bool", "l0": false, "source": "mc::ultrawide::Active()", "used_by": "HUD Width" }
+    "live.ultrawide_active": { "type": "bool", "l0": false, "source": "mc::ultrawide::Active()", "used_by": "HUD Position" }
   }
 }

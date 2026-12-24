@@ -205,6 +205,15 @@ inline double VertPlusFov(double fov_degrees, double aspect) {
 // a tall picture, where in the block it hangs in the middle of nowhere above the bottom edge.
 inline bool PromptBarAtEdge(bool game_entered, double aspect) { return !game_entered || IsTall(aspect); }
 
+// The setting hud_width in percent for the picture in force: how far the HUD's corner pieces move from the
+// middle 16:9 block toward the screen edges. kHudWidthAuto (the default) is the edges in a tall picture, where the
+// block leaves bands above and below, and the middle in any other; a number is the player's own and holds for both.
+inline constexpr int kHudWidthAuto = -1;
+inline int HudWidthPercent(int setting, double aspect) {
+  if (setting < 0) return IsTall(aspect) ? 100 : 0;
+  return setting < 100 ? setting : 100;
+}
+
 // The camera the game draws a Flash movie on a 3D card with (the garage's part lists, the performance shop,
 // the showroom, the map's legend) takes the viewport's aspect ratio but a field of view of its own, past the
 // camera builder where Vert+ is applied: in a tall picture the card came out 16:9 over the aspect ratio too

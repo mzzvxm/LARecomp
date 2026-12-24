@@ -353,9 +353,10 @@ void Display(Fixture& f) {
     f.Label("PM_RxGpuHdrHighlights", "1.5", "", "BRIGHT");
     f.Label("PM_RxGpuHdrHighlights", "2", "", "BRIGHTER");
     f.Label("PM_RxGpuHdrHighlights", "3", "", "BRIGHTEST");
+    f.Label("PM_RxHudWidth", "-1", "", "AUTO");
     f.Label("PM_RxHudWidth", "0", "", "CENTERED");
-    f.Label("PM_RxHudWidth", "50", "", "WIDER");
-    f.Label("PM_RxHudWidth", "100", "", "FULL");
+    f.Label("PM_RxHudWidth", "50", "", "HALFWAY");
+    f.Label("PM_RxHudWidth", "100", "", "EDGES");
 }
 
 void Upscaling(Fixture& f) {

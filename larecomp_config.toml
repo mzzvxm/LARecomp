@@ -25473,10 +25473,6 @@ name = "Patch_AspectRatio_8223E5E0"
 registers = ["f13"]
 jump_address_on_true = 0x8223E5E4
 
-# Ultrawide markers (mc_engine/ultrawide.h). sub_82289530 puts the floating gamertag of a car (a
-# Flash clip of the HUD movie) at the car's projected position: f9 = (ndc_x + 1) * 0.5, f13 = 1280,
-# `fmuls f7,f9,f13` at 0x82289808 is the clip's x on the 1280 stage, stored right after as
-# "gamertag_x". The hook moves it so the squeezed UI still lands it on the car in a wide picture.
 # sub_82725B20 (a Flash movie drawn on a card in a 3D view): its two Perspective calls (f1 = the vertical field
 # of view, f2 the viewport's aspect ratio). A tall picture gives f1 the Vert+ value, as the camera builder's.
 [[midasm_hook]]
@@ -25489,6 +25485,10 @@ address = 0x82725F28
 name = "Patch_CardCameraFov_82725F28"
 registers = ["f1", "f2"]
 
+# Ultrawide markers (mc_engine/ultrawide.h). sub_82289530 puts the floating gamertag of a car (a
+# Flash clip of the HUD movie) at the car's projected position: f9 = (ndc_x + 1) * 0.5, f13 = 1280,
+# `fmuls f7,f9,f13` at 0x82289808 is the clip's x on the 1280 stage, stored right after as
+# "gamertag_x". The hook moves it so the squeezed UI still lands it on the car in a wide picture.
 [[midasm_hook]]
 address = 0x82289808
 name = "Patch_UiMarkerX_82289808"
