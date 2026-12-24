@@ -343,7 +343,7 @@ set(LARECOMP_SOURCES
     # The scene's split track drives the renderer's before-and-after view.
     src/mc_engine/cinematic/split_runtime.cpp
 
-    # The Director (documentation/DIRECTOR-PROTOCOL.md) shares one command layer between the panel, scene files and remote clients.
+    # The Director shares one command layer between the panel, scene files and remote clients.
     # Inert unless the debug setting mcla_director is on. The pure files (json, command, line_server, scene_edit, director_math, png_writer) have larecomp_director_test
     # and larecomp_scene_edit_test; director_runtime and the handlers_* files are the game side. Package C's world queries (handlers_world.cpp) are added below.
     src/mc_engine/cinematic/director/json.cpp

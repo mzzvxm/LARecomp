@@ -5,7 +5,7 @@
 // the player's Rate My Ride token comes from the same key file the game and the identity commands use, so the
 // launcher never has to hold the token or pass it on stdin).
 //
-// Naming a profile (README-identity.md, "Naming the profile"):
+// Naming a profile (README-identity.md):
 //   --profile <id>                    16 hex digits, or name_<gamertag> for a profile that still has the legacy XUID
 //   --saves <folder> --gamertag <n>   the saves folder and the gamertag; the id is read from <saves>/<n>/profile.xuid
 //   --identity-dir <folder>           the folder of the key files (default: the game's, core::DefaultIdentityDir())

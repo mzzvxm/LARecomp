@@ -21,7 +21,7 @@ and clang-tidy on PATH. The build directory defaults to the only one under out/b
 baseline.json (next to this script) lists the findings that were reviewed and are not bugs.
 Each entry has a category (false-positive or style) and a reason. A real bug is fixed in the
 code and never goes in the baseline. To add a reviewed finding, scan with --out out/static-scan.json, then
-use the accept mode; documentation/STATIC-ANALYSIS.md has the steps.
+use the accept mode.
 """
 
 import argparse
