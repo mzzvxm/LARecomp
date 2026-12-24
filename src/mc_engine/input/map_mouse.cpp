@@ -84,11 +84,6 @@ constexpr uint32_t kCameraPos = 1104;      // float x3
 constexpr uint32_t kCameraHeightMin = 1124;
 constexpr uint32_t kCameraHeightMax = 1128;
 constexpr uint32_t kCameraDistance = 1132;  // float, camera -> map plane
-// The box sub_82623BF8 keeps: where the middle of the view may go with a stick (min x, min z, max x, max z).
-constexpr uint32_t kViewBoxMinX = 572;
-constexpr uint32_t kViewBoxMinZ = 576;
-constexpr uint32_t kViewBoxMaxX = 580;
-constexpr uint32_t kViewBoxMaxZ = 584;
 constexpr uint32_t kSelected = 600;          // the selected icon
 constexpr uint32_t kCursorSpeed = 1180;    // float, the stick's world units/sec
 constexpr uint32_t kInputEnabled = 1427;   // u8
@@ -444,7 +439,7 @@ bool PointerInWindow() {
 #endif
 }
 
-// A pointer at the frame's edge pans the view, by time, as far and as fast as a stick held that way would. The
+// A pointer at the frame's edge pans the view, by time, as fast as a stick held that way would. The
 // direction on the map comes from the unprojection itself, so it follows the camera (and the flip settings).
 bool ApplyEdgePan(uint32_t screen, int32_t mx, int32_t my, uint32_t width, uint32_t height, float dt) {
     const larecomp::mapmouse::MapPanDir dir = larecomp::mapmouse::MapEdgePan(mx, my, width, height);
@@ -463,18 +458,13 @@ bool ApplyEdgePan(uint32_t screen, int32_t mx, int32_t my, uint32_t width, uint3
     const float distance = larecomp::mapmouse::MapPanDistance(1.0f, ReadGuestFloat(screen + kCursorSpeed), dt);
     dx *= distance / length;
     dz *= distance / length;
-    const float x = larecomp::mapmouse::MapPanAxis(centre.x, dx, ReadGuestFloat(screen + kViewBoxMinX),
-                                                   ReadGuestFloat(screen + kViewBoxMaxX));
-    const float z = larecomp::mapmouse::MapPanAxis(centre.z, dz, ReadGuestFloat(screen + kViewBoxMinZ),
-                                                   ReadGuestFloat(screen + kViewBoxMaxZ));
-    if (x == centre.x && z == centre.z) return false;
-
     const uint32_t vec = ScratchVec4();
     PPCFunc* stop = GuestFn(kStopCameraTweensFn);
     if (!vec || !stop) return false;
     larecomp::guest::Call<uint32_t>(stop, screen);
     const Vec3 camera = ReadGuestVec3(screen + kCameraPos);
-    MoveCamera(screen, vec, camera.x + (x - centre.x), camera.y, camera.z + (z - centre.z));
+    // The camera move keeps the view on the map by itself, as it does for a stick.
+    MoveCamera(screen, vec, camera.x + dx, camera.y, camera.z + dz);
     return true;
 }
 

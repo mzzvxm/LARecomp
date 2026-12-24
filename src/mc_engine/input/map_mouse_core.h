@@ -186,14 +186,6 @@ inline float MapPanDistance(float direction, float cursor_speed, float seconds) 
   return direction * cursor_speed * 25.0f * seconds;
 }
 
-// Where the middle of the view may go, on one axis. [lo, hi] is what a pad's stick can reach (the game's own box). A view already outside it (a zoom
-// changes the box) is not pulled back by a pan, only not taken further out.
-inline float MapPanAxis(float centre, float delta, float lo, float hi) {
-  if (lo > hi || delta == 0.0f) return centre;
-  if (delta > 0.0f) return centre >= hi ? centre : std::min(centre + delta, hi);
-  return centre <= lo ? centre : std::max(centre + delta, lo);
-}
-
 // The hover tick sounds when the cursor comes onto a target, not again while it stays on it. `target` is 0 for none.
 class MapHoverTick {
  public:
