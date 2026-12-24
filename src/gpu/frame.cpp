@@ -125,7 +125,7 @@ FrameWork FrameRing::TrackWork() {
   return recording_work_;
 }
 
-plume::RenderCommandList* FrameRing::FlushBatch() {
+plume::RenderCommandList* FrameRing::FlushBatch(plume::RenderCommandSemaphore* signal) {
   if (!open_) {
     return nullptr;
   }
@@ -141,7 +141,7 @@ plume::RenderCommandList* FrameRing::FlushBatch() {
 #endif
   open_ = false;
   const plume::RenderCommandList* lists[] = {current};
-  device_->queue()->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, nullptr);
+  device_->queue()->executeCommandLists(lists, 1, nullptr, 0, &signal, signal ? 1 : 0, nullptr);
   ++batch_flushes_;
   // Plume's Vulkan submit prints a failure and returns nothing: the status of the device, asked
   // right after, is what says this submit was the call that met the loss.

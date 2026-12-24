@@ -107,7 +107,8 @@ class FrameRing {
   // Ends the open list, executes it without a fence and opens the slot's next
   // list, which it returns. Null when no list is open or the device is lost
   // (the open list is then abandoned).
-  plume::RenderCommandList* FlushBatch();
+  // `signal`, when given, is signalled when the batch is done on the GPU.
+  plume::RenderCommandList* FlushBatch(plume::RenderCommandSemaphore* signal = nullptr);
 
   // Ends the open list and executes it, signalling the slot's fence. False when
   // nothing was executed (no open list, or the device is lost and the list was

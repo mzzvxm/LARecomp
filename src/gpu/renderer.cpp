@@ -1410,9 +1410,17 @@ void Renderer::ExecuteRecord(const RecordHeader& header, const uint8_t* payload,
           markers_.Pop(frames_.list(), PerfMarkers::kEvent);
           // The labels open here (Frame, Scene) stay open across the flush and end in the
           // frame's next list, on the same queue: the frame keeps one Frame.
-          plume::RenderCommandList* next = frames_.FlushBatch();
+          plume::RenderCommandSemaphore* batch_done = nullptr;
+#if defined(LARECOMP_GPU_HAS_METAL)
+          // Plume's Metal resources are untracked and its barriers end with their command
+          // list, so the write-back's own list has to wait for this batch explicitly.
+          batch_done = resolve_memory_.BatchDoneSemaphore();
+#endif
+          plume::RenderCommandList* next = frames_.FlushBatch(batch_done);
           if (!next) {
             markers_.Drop();
+          } else {
+            resolve_memory_.ReadbackWaitsFor(batch_done);
           }
           pass_timing_.ResumeList(next);
           scene_.OnListChanged(next);

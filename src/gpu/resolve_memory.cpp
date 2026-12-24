@@ -416,6 +416,8 @@ void ResolveMemory::Shutdown() {
   check_jobs_.clear();
   check_writes_.clear();
   check_events_.clear();
+  batch_done_.reset();
+  readback_wait_ = nullptr;
   readback_ref_buffer_.reset();
   ref_encode_set_.reset();
   ref_pool_.reset();
@@ -2021,6 +2023,13 @@ ResolveMemory::BindResult ResolveMemory::Bind(const TextureKey& key, uint16_t ho
 // lock write-back
 // ---------------------------------------------------------------------------
 
+plume::RenderCommandSemaphore* ResolveMemory::BatchDoneSemaphore() {
+  if (!batch_done_) {
+    batch_done_ = device_->device()->createCommandSemaphore();
+  }
+  return batch_done_.get();
+}
+
 bool ResolveMemory::EnsureReadback(uint64_t bytes) {
   if (!readback_list_) {
     readback_list_ = device_->queue()->createCommandList();
@@ -2226,6 +2235,7 @@ int64_t ResolveMemory::WriteBack(uint32_t address, uint32_t size,
   // its texture (the locks that follow).
   const size_t locked = pages_.size();
   AddAhead(read_ahead);
+  readback_wait_ = nullptr;
   submit_recorded();
   ahead_spans_.clear();
   if (pages_.size() > locked && !pending_.empty()) {
@@ -2302,7 +2312,8 @@ int64_t ResolveMemory::WriteBack(uint32_t address, uint32_t size,
     metal_frame_log::Command(frames_->MetalLog(frames_->slot()), list);
   }
 #endif
-  queue->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, readback_fence_.get());
+  queue->executeCommandLists(lists, 1, &readback_wait_, readback_wait_ ? 1 : 0, nullptr, 0,
+                             readback_fence_.get());
   if (device_->CheckLost("lock write-back")) {
     return -1;
   }
