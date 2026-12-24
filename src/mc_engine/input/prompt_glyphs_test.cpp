@@ -106,6 +106,26 @@ void TestContext() {
     CHECK(ContextFor(true, false) == Context::Drive);  // the road
 }
 
+void TestSteeringStopped() {
+  const UiSignals road{}, box{.layer = true}, pause{.form = true, .movie = true}, garage{.movie = true}, over_pause{.form = true, .movie = true, .layer = true};
+  CHECK(!ScreenStopsSteering(true, road, false, ""));
+  // A tutorial hint: the car goes on being steered, while for the keys' prompts and the mouse (which go by the context) it is still a box.
+  CHECK(ContextForScreen(true, box, "") == Context::Menu);
+  CHECK(!ScreenStopsSteering(true, box, false, ""));
+  CHECK(!ScreenStopsSteering(true, box, false, "HUDMOVIE"));
+  // A box over a game that is paused asks its question with the menu's keys alone.
+  CHECK(ScreenStopsSteering(true, box, true, ""));
+  CHECK(ScreenStopsSteering(true, over_pause, true, "PAUSEMOVIE"));
+  CHECK(ScreenStopsSteering(true, pause, true, "PAUSEMOVIE"));
+  // Screens stop the steering whether the game runs or not (online it does not pause).
+  CHECK(ScreenStopsSteering(true, pause, false, "PAUSEMOVIE"));
+  CHECK(ScreenStopsSteering(true, over_pause, false, "PAUSEMOVIE"));
+  CHECK(ScreenStopsSteering(true, garage, false, "GARAGEMOVIE"));
+  CHECK(ScreenStopsSteering(true, garage, false, "NAVSYSMOVIE"));
+  CHECK(ScreenStopsSteering(false, road, false, ""));
+  CHECK(ScreenStopsSteering(false, box, false, ""));
+}
+
 void TestKeyCvars() {
     // in a menu every slot uses its menu cvar only
     for (int i = 0; i < kSlotCount; ++i) {
@@ -1044,6 +1064,7 @@ int main() {
     TestSlotTables();
     TestCameraPromptPictures();
     TestContext();
+  TestSteeringStopped();
     TestUiSignals();
     TestKeyCvars();
     TestPickKey();

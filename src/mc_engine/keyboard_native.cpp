@@ -1819,7 +1819,8 @@ uint32_t g_ui_movie_entry = 0;   // the current movie of the last poll, and its 
 std::string& g_ui_movie_name = larecomp::Leak<std::string>();
 larecomp::prompts::UiSignals g_ui_signals;  // what the last poll saw (PollPrompts)
 std::string& g_ui_prev_name = larecomp::Leak<std::string>();  // the movie name that went with it (for the 'was' of the log line)
-std::atomic<bool> g_screen_menu{true};      // what the last poll made of it, for larecomp::keyboard::MenuScreenUp (mouse look): a menu screen is up, or the game is not entered yet
+std::atomic<bool> g_screen_menu{true};      // what the last poll made of it, for larecomp::keyboard::MenuScreenUp (the mouse): a menu screen is up, or the game is not entered yet
+std::atomic<bool> g_steer_stopped{true};   // ... and whether that screen stops the steering keys (prompt_glyphs.h ScreenStopsSteering): the steering ramp alone
 std::atomic<bool> g_screen_phone{false};    // ... and the Sidekick phone is the current movie (PhoneScreenUp)
 std::atomic<bool> g_entered_flag{false};    // g_game_entered for any thread (GameEntered)
 std::atomic<mcla::gpu::gbuffer::MenuState> g_menu_state{mcla::gpu::gbuffer::MenuState::kNone};
@@ -1946,6 +1947,7 @@ void PollPrompts(uint8_t* b) {
     larecomp::prompts::UiSignals pointer_ui = ui;
     pointer_ui.view = false;
     g_screen_menu.store(larecomp::prompts::ContextForScreen(g_game_entered, pointer_ui, g_ui_movie_name) != larecomp::prompts::Context::Drive, std::memory_order_relaxed);
+    g_steer_stopped.store(larecomp::prompts::ScreenStopsSteering(g_game_entered, pointer_ui, menu.paused, g_ui_movie_name), std::memory_order_relaxed);
     g_screen_phone.store(g_ui_movie_name.compare(0, 8, "SIDEKICK") == 0, std::memory_order_relaxed);
     g_entered_flag.store(g_game_entered, std::memory_order_relaxed);
     if (g_glyph_tex.empty()) return;  // no dictionary yet: stays dirty
@@ -1971,8 +1973,9 @@ void PollPrompts(uint8_t* b) {
         g_ui_signals = ui;
         g_ui_prev_name = g_ui_movie_name;
         const auto ctx = ScreenContext();
-        MC_INFO("[prompts] screen -> {} (was {}): the keys are {}", larecomp::prompts::DescribeUi(ui, g_ui_movie_name), was,
-                ctx == larecomp::prompts::Context::Drive ? "the road's" : ctx == larecomp::prompts::Context::Map ? "the map's" : "the menu's");
+        MC_INFO("[prompts] screen -> {} (was {}): the keys are {}{}", larecomp::prompts::DescribeUi(ui, g_ui_movie_name), was,
+                ctx == larecomp::prompts::Context::Drive ? "the road's" : ctx == larecomp::prompts::Context::Map ? "the map's" : "the menu's",
+                ctx != larecomp::prompts::Context::Drive && !g_steer_stopped.load(std::memory_order_relaxed) ? ", but the steering keys still steer" : "");
     }
     if (larecomp::prompts::ContextNeedsRepaint(larecomp::input::ActiveGlyphFamily(), ScreenContext(), g_prompts_context)) g_prompts_dirty.store(true, std::memory_order_relaxed);
     if (g_prompts_dirty.exchange(false, std::memory_order_relaxed)) RepaintPrompts(b);
@@ -2206,7 +2209,7 @@ bool g_overlay_had_keys = false;  // an overlay had the keyboard at the last pol
 // ── keyboard steering with a ramp (mouse_look_core.h StepSteer) ─────────────────────────────────────────────────────
 // The steering keys are the ones of kb_drive_steer_left / _right (any key of a list counts: A and the left arrow both steer left). Once per input poll the ramp takes a step
 // towards what the keys say; the gate publishes its stick axis for the XamInputGetState wrapper (KeySteerScope) to add to the left stick. The ramp is the
-// road's: it is zero while a menu screen is up, before the game is entered, with an overlay on the keyboard and with kb_steer_ramp off.
+// road's: it is zero while a screen stops the steering (a hint's message box does not), before the game is entered, with an overlay on the keyboard and with kb_steer_ramp off.
 std::vector<uint8_t>& g_steer_left_ids = larecomp::Leak<std::vector<uint8_t>>();
 std::vector<uint8_t>& g_steer_right_ids = larecomp::Leak<std::vector<uint8_t>>();
 uint32_t g_steer_keys_gen = 0;
@@ -2234,7 +2237,7 @@ void UpdateSteerRamp(const larecomp::kbm::KeySnapshot& keys, bool overlay, uint6
     last = now;
 
     const bool ramp = larecomp::settings::kb_steer_ramp.Get();
-    const bool menu = g_screen_menu.load(std::memory_order_relaxed);
+    const bool menu = g_steer_stopped.load(std::memory_order_relaxed);
     const bool road = g_steer_gate.Enabled(ramp, menu, overlay);
     int dir = 0;
     if (road) {
@@ -2502,7 +2505,7 @@ static larecomp::keyboard_steering::SteeringSnapshot SteeringRateSnapshot(
     s.poll_release = g_steer_poll_seq.load(std::memory_order_acquire);
     s.current_release = g_steer_release_seq.load(std::memory_order_acquire);
     s.overlay = larecomp::mouselook::KeyboardOverlayCapturesInput(larecomp::ServerBrowserCapturesInput, mcla::ui::OverlayWantsKeyboard);
-    s.menu = g_screen_menu.load(std::memory_order_relaxed);
+    s.menu = g_steer_stopped.load(std::memory_order_relaxed);
     s.keyboard_enabled = larecomp::settings::keyboard_native.Get();
     s.ramp_enabled = larecomp::settings::kb_steer_ramp.Get();
     s.wheel_present = larecomp::wheel::SteeringWheelPresent();
