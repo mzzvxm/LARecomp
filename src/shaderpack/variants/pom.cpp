@@ -28,67 +28,69 @@ enum class PomKind : uint8_t {
 struct PomShaderSpec {
   std::string_view name;
   PomKind kind;
-  std::string_view uv_expr;       // primary UV register (e.g. "r0.xy")
-  std::string_view anchor_line;   // first material fetch line to insert POM right before
-  std::string_view puddle_uv;     // optional PuddleSampler UV expression (empty if none)
-  std::string_view splat_reg;     // ChannelMap xyz register for terrain (empty if not terrain)
+  std::string_view uv_expr;          // primary UV register (e.g. "r0.xy")
+  std::string_view anchor_line;      // first material fetch line to insert POM right before
+  std::string_view puddle_uv;        // optional PuddleSampler pre-sample UV expression (empty if none)
+  std::string_view puddle_fetch_uv;  // UV expression used in shader's own PuddleSampler fetch
+  std::string_view puddle_scale;     // UV scale relative to pomRes.uv ("0.5f" or "1.0f")
+  std::string_view splat_reg;        // ChannelMap xyz register for terrain/grass (empty otherwise)
 };
 
 constexpr PomShaderSpec kPomShaders[] = {
     {"xCityRoad__PSCityRoad", PomKind::kRoad, "r0.xy",
      "r5.xw = tfetch2D(DiffuseSampler_Texture2DDescriptorIndex, DiffuseSampler_SamplerDescriptorIndex, r0.xy, float2(0, 0)).yx;",
-     "r0.xy * c254.yy", ""},
+     "r0.xy * c254.yy", "r4.xy", "0.5f", ""},
     {"xCityRoad__PSMultiLight", PomKind::kRoad, "r3.xy",
      "r4.zw = tfetch2D(DiffuseSampler_Texture2DDescriptorIndex, DiffuseSampler_SamplerDescriptorIndex, r3.xy, float2(0, 0)).xy;",
-     "", ""},
+     "r3.xy * c253.yy", "r4.xy", "0.5f", ""},
     {"xCityTunnelRoad__PSCityTunnelRoad", PomKind::kRoad, "r1.xy",
      "r5.xw = tfetch2D(DiffuseSampler_Texture2DDescriptorIndex, DiffuseSampler_SamplerDescriptorIndex, r1.xy, float2(0, 0)).xy;",
-     "r1.xy", ""},
+     "r1.xy", "r1.xy", "1.0f", ""},
     {"xCityTunnelRoad__PSMultiLight", PomKind::kRoad, "r3.xy",
      "r4.zw = tfetch2D(DiffuseSampler_Texture2DDescriptorIndex, DiffuseSampler_SamplerDescriptorIndex, r3.xy, float2(0, 0)).xy;",
-     "r3.xy", ""},
+     "r3.xy", "r3.xy", "1.0f", ""},
     {"xCityRiverRoad__PSCityRiverRoad", PomKind::kHeightSpec, "r5.xy",
      "r11.xyzw = tfetch2D(DiffuseSampler_Texture2DDescriptorIndex, DiffuseSampler_SamplerDescriptorIndex, r5.xy, float2(0, 0)).xyzw;",
-     "", ""},
+     "", "", "", ""},
     {"xCityRiverRoad__PSMultiLight", PomKind::kHeightSpec, "r5.xy",
      "r14.xyzw = tfetch2D(HeightSpecularSampler_Texture2DDescriptorIndex, HeightSpecularSampler_SamplerDescriptorIndex, r5.xy, float2(0, 0)).xyzw;",
-     "", ""},
+     "", "", "", ""},
     {"xCitySidewalk__PSCitySidewalk", PomKind::kSidewalk, "r3.xy",
      "r3.xyzw = tfetch2D(DiffuseSampler_Texture2DDescriptorIndex, DiffuseSampler_SamplerDescriptorIndex, r3.xy, float2(0, 0)).zyxw;",
-     "", ""},
+     "", "", "", ""},
     {"xCitySidewalk__PSMultiLight", PomKind::kSidewalk, "r3.xy",
      "r7.xyzw = tfetch2D(DiffuseSampler_Texture2DDescriptorIndex, DiffuseSampler_SamplerDescriptorIndex, r3.xy, float2(0, 0)).xwyz;",
-     "", ""},
+     "", "", "", ""},
     {"xCityGroundGrime__PSCityGroundGrime", PomKind::kHeightSpec, "r5.xy",
      "r1.xyz = tfetch2D(HeightSpecularSampler_Texture2DDescriptorIndex, HeightSpecularSampler_SamplerDescriptorIndex, r5.xy, float2(0, 0)).xyw;",
-     "", ""},
+     "", "", "", ""},
     {"xCityGroundGrime__PSMultiLight", PomKind::kHeightSpec, "r4.xy",
      "r15.xyz = tfetch2D(HeightSpecularSampler_Texture2DDescriptorIndex, HeightSpecularSampler_SamplerDescriptorIndex, r4.xy, float2(0, 0)).xyw;",
-     "", ""},
+     "", "", "", ""},
     {"xCityGroundDecalGrime__PSCityGroundDecalGrime", PomKind::kHeightSpec, "r5.xy",
      "r4.xyzw = tfetch2D(DiffuseSampler_Texture2DDescriptorIndex, DiffuseSampler_SamplerDescriptorIndex, r5.xy, float2(0, 0)).xyzw;",
-     "", ""},
+     "", "", "", ""},
     {"xCityGroundDecalGrime__PSMultiLight", PomKind::kHeightSpec, "r4.xy",
      "r8.xyzw = tfetch2D(DiffuseSampler_Texture2DDescriptorIndex, DiffuseSampler_SamplerDescriptorIndex, r4.xy, float2(0, 0)).wxyz;",
-     "", ""},
+     "", "", "", ""},
     {"xCityGroundGrimeDecal__PSCityGroundGrimeDecal", PomKind::kHeightSpec, "r5.xy",
      "r8.xyz = tfetch2D(HeightSpecularSampler_Texture2DDescriptorIndex, HeightSpecularSampler_SamplerDescriptorIndex, r5.xy, float2(0, 0)).xyw;",
-     "", ""},
+     "", "", "", ""},
     {"xCityGroundGrimeDecal__PSMultiLight", PomKind::kHeightSpec, "r4.xy",
      "r15.xyz = tfetch2D(HeightSpecularSampler_Texture2DDescriptorIndex, HeightSpecularSampler_SamplerDescriptorIndex, r4.xy, float2(0, 0)).xyw;",
-     "", ""},
+     "", "", "", ""},
     {"xCityTerrain__PSCityTerrain", PomKind::kTerrain, "r5.xy",
      "r0.xyz = tfetch2D(ChannelMapSampler_Texture2DDescriptorIndex, ChannelMapSampler_SamplerDescriptorIndex, r5.zw, float2(0, 0)).xyz;",
-     "", "r0.xyz"},
+     "", "", "", "r0.xyz"},
     {"xCityTerrain__PSMultiLight", PomKind::kTerrain, "r4.xy",
      "r7.xyz = tfetch2D(ChannelMapSampler_Texture2DDescriptorIndex, ChannelMapSampler_SamplerDescriptorIndex, r4.zw, float2(0, 0)).xyz;",
-     "", "r7.xyz"},
+     "", "", "", "r7.xyz"},
     {"xCityGrass__PSCityGrass", PomKind::kGrass, "r3.xy",
      "r5.xyz = tfetch2D(ChannelMapSampler_Texture2DDescriptorIndex, ChannelMapSampler_SamplerDescriptorIndex, r3.zw, float2(0, 0)).xyz;",
-     "", "r5.xyz"},
+     "", "", "", "r5.xyz"},
     {"xCityGrass__PSMultiLight", PomKind::kGrass, "r2.xy",
      "r4.xyz = tfetch2D(ChannelMapSampler_Texture2DDescriptorIndex, ChannelMapSampler_SamplerDescriptorIndex, r2.zw, float2(0, 0)).xyz;",
-     "", "r4.xyz"},
+     "", "", "", "r4.xyz"},
 };
 
 const PomShaderSpec* FindSpec(std::string_view name) {
@@ -343,7 +345,10 @@ PomResult PomMarchSingle(
         float3 gW = (dhDu * gradU + dhDv * gradV) * effDepth;
         float gLen = length(gW);
         if (gLen > 2.0f) gW *= (2.0f / gLen);
-        r.worldGrad = gW;
+        // Smooth glassy meniscus inside standing water puddles while keeping full 3D bumpy normals
+        // on raised wet asphalt poking out of the water.
+        float standingWater = saturate((puddleMask + (0.5f - r.height) * 0.45f * saturate(puddleMask * 2.0f) - 0.35f) * 2.6f);
+        r.worldGrad = gW * (1.0f - standingWater * 0.85f);
     }
 
     // 6-step directional self-shadowing against MCLA's live sun (day) or moon (night).
@@ -607,6 +612,15 @@ PomResult PomMarchTerrain(
     return r;
 }
 
+// Modulates MCLA's PuddleSampler.z with the POM heightfield so rainwater pools in low crevices/ruts
+// and drains off raised asphalt ridges/tarmac patches, giving wet roads real 3D height interaction.
+float PomModulatePuddle(float puddleZ, PomResult p, float wetness)
+{
+    if (!p.hit || p.fade <= 1e-5f || wetness <= 1e-4f) return puddleZ;
+    float heightDelta = (0.5f - p.height) * 0.55f * p.fade * saturate(wetness);
+    return saturate(puddleZ + heightDelta);
+}
+
 // Perturbs G-buffer world normal from world-space heightfield gradient (camera-independent, dither-free)
 // so deferred street lamps, car headlights, RTAO, GI bounce, and SSR react to 3D POM relief day and night.
 float3 PomPerturbNormal(float3 worldN, PomResult p)
@@ -761,7 +775,34 @@ VariantTransformResult TransformPomHlsl(const VariantShader& shader, std::string
   }
 
   // Rewrite material fetches to use displaced `pomRes.uv` with original `pomRes.dx / pomRes.dy`.
-  if (spec->kind == PomKind::kRoad || spec->kind == PomKind::kSidewalk) {
+  if (spec->kind == PomKind::kRoad) {
+    if (!RewriteFetchToGrad(text, "DiffuseSampler", spec->uv_expr)) {
+      return fail("pom: DiffuseSampler rewrite failed in " + std::string(spec->name));
+    }
+    if (!spec->puddle_fetch_uv.empty()) {
+      const std::string ptarget =
+          "tfetch2D(PuddleSampler_Texture2DDescriptorIndex, PuddleSampler_SamplerDescriptorIndex, " +
+          std::string(spec->puddle_fetch_uv) + ", float2(0, 0)).z";
+      const std::string puv = (spec->puddle_scale == "1.0f")
+                                  ? "pomRes.uv"
+                                  : ("pomRes.uv * " + std::string(spec->puddle_scale));
+      const std::string pdx = (spec->puddle_scale == "1.0f")
+                                  ? "pomRes.dx"
+                                  : ("pomRes.dx * " + std::string(spec->puddle_scale));
+      const std::string pdy = (spec->puddle_scale == "1.0f")
+                                  ? "pomRes.dy"
+                                  : ("pomRes.dy * " + std::string(spec->puddle_scale));
+      const std::string prepl =
+          "PomModulatePuddle(tfetch2DGrad(PuddleSampler_Texture2DDescriptorIndex, "
+          "PuddleSampler_SamplerDescriptorIndex, " +
+          puv + ", float2(0, 0), " + pdx + ", " + pdy + ").z, pomRes, gReflectionParams.x)";
+      const size_t ppos = text.find(ptarget);
+      if (ppos == std::string::npos) {
+        return fail("pom: PuddleSampler rewrite failed in " + std::string(spec->name));
+      }
+      text.replace(ppos, ptarget.size(), prepl);
+    }
+  } else if (spec->kind == PomKind::kSidewalk) {
     if (!RewriteFetchToGrad(text, "DiffuseSampler", spec->uv_expr)) {
       return fail("pom: DiffuseSampler rewrite failed in " + std::string(spec->name));
     }
