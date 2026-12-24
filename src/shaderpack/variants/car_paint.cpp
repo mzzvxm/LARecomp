@@ -42,6 +42,7 @@ constexpr std::string_view kTrafficGlassShadowAnchor = "ps = saturate(c252.y + r
 // Shared end-of-shader anchors (present in all 5 shaders, untouched by car_selfrefl and gbuffer):
 constexpr std::string_view kAlphaTestAnchor = "[branch] if (g_SpecConstants() & SPEC_CONSTANT_ALPHA_TEST)";
 constexpr std::string_view kGBufferNormalAnchor = "oC1 = GbRt1Encode(gbN);";
+constexpr std::string_view kGBufferFaceNormalAnchor = "oC1 = GbRt1Encode(GbFaceNormal(gbDx, gbDy, -gbP));";
 constexpr std::string_view kGBufferNormalReplacement = "oC1 = GbRt1Encode(carPaintN);";
 
 // ---- HLSL helper library (GTR/GGX specular + CPU-gWorldInv triplanar raindrops for paint & glass) --------
@@ -610,6 +611,43 @@ constexpr std::string_view kOpaqueGlassTail =
     "\tfloat3 carPaintN = iTexCoord2.xyz;\n"
     "\toC0 = CarGlassEvaluate(oC0, iTexCoord1.xyz, iTexCoord2.xyz, iTexCoord3.xyz, 1.0f, gInvColorExpBias.x, false, carPaintN);\n";
 
+constexpr std::string_view kHoodCarbonTail =
+    "\t// car_paint (car_paint.cpp): carbon-fiber hood GTR/GGX clearcoat + procedural raindrops\n"
+    "\tCarPaintEvalOut carPaintRes = CarPaintEvaluate(\n"
+    "\t\toC0.xyz, iTexCoord1.xyz, iTexCoord2.xyz, gViewInverse(3).xyz - iTexCoord1.xyz,\n"
+    "\t\tBaseColorC.xyz, float3(0.0f, 0.0f, 0.0f),\n"
+    "\t\t0.0f, 0.35f, 0.25f, 0.08f, 0.0f, 1.0f, iColor0.w, gInvColorExpBias.x);\n"
+    "\toC0.xyz = carPaintRes.color;\n"
+    "\tfloat3 carPaintN = carPaintRes.normal;\n";
+
+constexpr std::string_view kCarbonFiberTail =
+    "\t// car_paint (car_paint.cpp): carbon-fiber body/trim GTR/GGX clearcoat + procedural raindrops\n"
+    "\tfloat3 carCarbonPos = float3(iTexCoord0.z, iTexCoord0.w, iTexCoord1.w);\n"
+    "\tCarPaintEvalOut carPaintRes = CarPaintEvaluate(\n"
+    "\t\toC0.xyz, carCarbonPos, iTexCoord1.xyz, gViewInverse(3).xyz - carCarbonPos,\n"
+    "\t\tfloat3(0.08f, 0.08f, 0.08f), float3(0.0f, 0.0f, 0.0f),\n"
+    "\t\t0.0f, 0.35f, 0.25f, 0.08f, 0.0f, 1.0f, iColor0.w, gInvColorExpBias.x);\n"
+    "\toC0.xyz = carPaintRes.color;\n"
+    "\tfloat3 carPaintN = carPaintRes.normal;\n";
+
+constexpr std::string_view kNormalMappedPaintTail =
+    "\t// car_paint (car_paint.cpp): normal-mapped & non-custom car paint GTR/GGX + procedural raindrops\n"
+    "\tCarPaintEvalOut carPaintRes = CarPaintEvaluate(\n"
+    "\t\toC0.xyz, iTexCoord1.xyz, iTexCoord2.xyz, gViewInverse(3).xyz - iTexCoord1.xyz,\n"
+    "\t\tDL2.xyz, float3(0.0f, 0.0f, 0.0f),\n"
+    "\t\tDL4.y, DL0.y, DL0.w, DL1.y, 0.0f, 1.0f, iColor0.w, gInvColorExpBias.x);\n"
+    "\toC0.xyz = carPaintRes.color;\n"
+    "\tfloat3 carPaintN = carPaintRes.normal;\n";
+
+constexpr std::string_view kLowLodPaintTail =
+    "\t// car_paint (car_paint.cpp): low-LOD car paint GTR/GGX + procedural raindrops\n"
+    "\tCarPaintEvalOut carPaintRes = CarPaintEvaluate(\n"
+    "\t\toC0.xyz, iTexCoord1.xyz, iTexCoord5.xyz, gViewInverse(3).xyz - iTexCoord1.xyz,\n"
+    "\t\tDL2.xyz, float3(0.0f, 0.0f, 0.0f),\n"
+    "\t\tDL4.y, DL0.y, DL0.w, DL1.y, 0.0f, 1.0f, iColor0.w, gInvColorExpBias.x);\n"
+    "\toC0.xyz = carPaintRes.color;\n"
+    "\tfloat3 carPaintN = carPaintRes.normal;\n";
+
 }  // namespace
 
 VariantTransformResult TransformCarPaintHlsl(const VariantShader& shader, std::string_view hlsl, const StageContext& ctx) {
@@ -627,9 +665,15 @@ VariantTransformResult TransformCarPaintHlsl(const VariantShader& shader, std::s
   const bool interior_glass = shader.key == kInteriorGlass.key;
   const bool traffic_glass = shader.key == kTrafficGlass.key;
   const bool opaque_glass = shader.key == kOpaqueGlass.key;
-  if (!custom_paint && !traffic_paint && !car_glass && !interior_glass && !traffic_glass && !opaque_glass) {
+  const bool hood_carbon = shader.name.ends_with("xCarPaintCustomizable__PS_HoodCarbonFiber");
+  const bool carbon_fiber = shader.name.ends_with("xCarbonFiber__PS_CarbonFiber");
+  const bool normal_mapped_paint = shader.name.ends_with("xCarPaintNormalMapped__PS_CarPaintNormalMapped") ||
+                                   shader.name.ends_with("xCarPaint__PS_CarPaint");
+  const bool low_lod_paint = shader.name.ends_with("xCarPaint__PS_CarPaintLowLod");
+  if (!custom_paint && !traffic_paint && !car_glass && !interior_glass && !traffic_glass && !opaque_glass &&
+      !hood_carbon && !carbon_fiber && !normal_mapped_paint && !low_lod_paint) {
     result.skip = true;
-    result.error = "not a vehicle paint or glass pixel shader";
+    result.error = "not a vehicle paint, carbon, or glass pixel shader";
     return result;
   }
 
@@ -731,10 +775,31 @@ VariantTransformResult TransformCarPaintHlsl(const VariantShader& shader, std::s
                            "traffic glass alpha test anchor", &err)) {
       return fail("traffic glass tail evaluation: " + err);
     }
-  } else {
+  } else if (opaque_glass) {
     if (!ReplaceAllExactly(text, kAlphaTestAnchor, std::string(kOpaqueGlassTail) + "\t" + std::string(kAlphaTestAnchor), 1,
                            "opaque glass alpha test anchor", &err)) {
       return fail("opaque glass tail evaluation: " + err);
+    }
+  } else if (hood_carbon) {
+    if (!ReplaceAllExactly(text, kAlphaTestAnchor, std::string(kHoodCarbonTail) + "\t" + std::string(kAlphaTestAnchor), 1,
+                           "hood carbon alpha test anchor", &err)) {
+      return fail("hood carbon tail evaluation: " + err);
+    }
+  } else if (carbon_fiber) {
+    if (!ReplaceAllExactly(text, kAlphaTestAnchor, std::string(kCarbonFiberTail) + "\t" + std::string(kAlphaTestAnchor), 1,
+                           "carbon fiber alpha test anchor", &err)) {
+      return fail("carbon fiber tail evaluation: " + err);
+    }
+  } else if (normal_mapped_paint) {
+    if (!ReplaceAllExactly(text, kAlphaTestAnchor,
+                           std::string(kNormalMappedPaintTail) + "\t" + std::string(kAlphaTestAnchor), 1,
+                           "normal-mapped paint alpha test anchor", &err)) {
+      return fail("normal-mapped paint tail evaluation: " + err);
+    }
+  } else {
+    if (!ReplaceAllExactly(text, kAlphaTestAnchor, std::string(kLowLodPaintTail) + "\t" + std::string(kAlphaTestAnchor), 1,
+                           "low-lod paint alpha test anchor", &err)) {
+      return fail("low-lod paint tail evaluation: " + err);
     }
   }
 
@@ -742,6 +807,11 @@ VariantTransformResult TransformCarPaintHlsl(const VariantShader& shader, std::s
   if (CountOccurrences(text, kGBufferNormalAnchor) == 1) {
     if (!ReplaceAllExactly(text, kGBufferNormalAnchor, kGBufferNormalReplacement, 1, "gbuffer normal anchor", &err)) {
       return fail("gbuffer normal handoff: " + err);
+    }
+  } else if (CountOccurrences(text, kGBufferFaceNormalAnchor) == 1) {
+    if (!ReplaceAllExactly(text, kGBufferFaceNormalAnchor, kGBufferNormalReplacement, 1, "gbuffer face normal anchor",
+                           &err)) {
+      return fail("gbuffer face normal handoff: " + err);
     }
   }
 
@@ -757,6 +827,13 @@ VariantDef MakeCarPaintVariant() {
   def.version = kCarPaintVersion;
   def.needs_rpf = true;
   def.pixel_shaders = {kCarPaint, kTrafficPaint, kCarGlass, kInteriorGlass, kTrafficGlass, kOpaqueGlass};
+  def.pixel_name_suffixes = {
+      "xCarPaintCustomizable__PS_HoodCarbonFiber",
+      "xCarbonFiber__PS_CarbonFiber",
+      "xCarPaintNormalMapped__PS_CarPaintNormalMapped",
+      "xCarPaint__PS_CarPaint",
+      "xCarPaint__PS_CarPaintLowLod",
+  };
   def.transform = TransformCarPaintHlsl;
   return def;
 }
