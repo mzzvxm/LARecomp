@@ -113,7 +113,9 @@ elseif(CMAKE_HOST_WIN32 AND CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64)
             endif()
             file(REMOVE_RECURSE "${_dxch_root}")
             file(MAKE_DIRECTORY "${_dxch_root}")
-            file(ARCHIVE_EXTRACT INPUT "${_dxch_zip}" DESTINATION "${_dxch_root}"
+            # TOUCH keeps the time of extraction on the files. Restoring the archive's dates is a step
+            # Windows can refuse, and CMake then fails the whole configure ("Can't restore time").
+            file(ARCHIVE_EXTRACT INPUT "${_dxch_zip}" DESTINATION "${_dxch_root}" TOUCH
                  PATTERNS "bin/x64/*" "LICEN[CS]E*")
             _larecomp_check_dxc_host_files("${_dxch_root}" "${_dxch_files}" TRUE _dxch_have)
         endif()
