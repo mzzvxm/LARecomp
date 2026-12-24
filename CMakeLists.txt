@@ -893,6 +893,7 @@ target_include_directories(larecomp_sdl_instance_test PRIVATE src src/mc_engine)
 target_compile_definitions(larecomp_sdl_instance_test PRIVATE LARECOMP_SHARED_SDL=1 "LARECOMP_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")  # as the exe: one SDL here (see larecomp_sdl3 below)
 add_executable(larecomp_wheel_use_test EXCLUDE_FROM_ALL src/mc_engine/wheel/wheel_use_test.cpp)  # when a plugged-in wheel counts
 add_executable(larecomp_wheel_multi_test EXCLUDE_FROM_ALL src/mc_engine/wheel/wheel_multi_test.cpp)  # pedals and buttons on their own devices
+add_executable(larecomp_wheel_setup_test EXCLUDE_FROM_ALL src/mc_engine/wheel/wheel_setup_test.cpp)  # the steps of the wheel setup
 add_executable(larecomp_pad_diagnostics_test EXCLUDE_FROM_ALL src/mc_engine/input/pad_diagnostics_test.cpp)
 add_executable(larecomp_steering_trace_test EXCLUDE_FROM_ALL src/mc_engine/input/steering_trace_test.cpp)
 add_executable(larecomp_steering_feedback_test EXCLUDE_FROM_ALL src/mc_engine/input/steering_feedback_test.cpp)
