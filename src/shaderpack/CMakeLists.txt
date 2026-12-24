@@ -107,6 +107,7 @@ add_library(larecomp_shaderpack STATIC
     variants/shadow_filter.cpp
     variants/glow_soft.cpp
     variants/car_selfrefl.cpp
+    variants/car_paint.cpp
     variants/car_chrome.cpp
     variants/car_chrome_city.cpp
     variants/luminance_scale.cpp
@@ -340,6 +341,7 @@ add_executable(larecomp_variant_golden_test EXCLUDE_FROM_ALL
     variants/shadow_filter.cpp
     variants/glow_soft.cpp
     variants/car_selfrefl.cpp
+    variants/car_paint.cpp
     variants/car_chrome.cpp
     variants/luminance_scale.cpp
     variants/ui_sharp.cpp)
@@ -443,6 +445,7 @@ add_executable(larecomp_gbuffer_cars_test EXCLUDE_FROM_ALL
     variants/gbuffer_cars.cpp
     variants/gbuffer_day.cpp
     variants/car_selfrefl.cpp
+    variants/car_paint.cpp
     variants/car_chrome.cpp
     variants/car_chrome_city.cpp
     hash.cpp)
@@ -461,6 +464,15 @@ target_include_directories(larecomp_bloom_gauss_test PRIVATE "${CMAKE_CURRENT_SO
 #   cmake --build <dir> --target larecomp_dxil_features_test, then run src/shaderpack/larecomp_dxil_features_test (exit 0 = passed; dxil_features_test.cpp).
 add_executable(larecomp_dxil_features_test EXCLUDE_FROM_ALL
     dxil_features_test.cpp)
+add_executable(larecomp_car_paint_test EXCLUDE_FROM_ALL
+    variants/car_paint_test.cpp
+    variants/car_paint.cpp
+    variants/car_selfrefl.cpp
+    variants/gbuffer_cars.cpp
+    variants/gbuffer_day.cpp
+    hash.cpp)
+target_compile_features(larecomp_car_paint_test PRIVATE cxx_std_23)
+target_include_directories(larecomp_car_paint_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/.." "${_larecomp_xxhash_include}")
 add_executable(larecomp_puddle_transform_test EXCLUDE_FROM_ALL puddle_transform_test.cpp)
 target_compile_features(larecomp_puddle_transform_test PRIVATE cxx_std_23)
 target_compile_features(larecomp_dxil_features_test PRIVATE cxx_std_23)

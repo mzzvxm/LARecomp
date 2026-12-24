@@ -35,6 +35,7 @@
 #include "backend.h"
 #include "cache_file_check.h"
 #include "cache_insert.h"
+#include "car_paint.h"
 #include "car_selfrefl.h"
 #include "city_refl.h"
 #include "constants.h"
@@ -166,6 +167,9 @@ uint32_t WantedFeatures(const ShaderStore::Entry& ps, bool startup = false) {
   if (has(sp::kFeatureCarSelfRefl) &&
       (car_refl || (ps.key == sp::kCarPaint.key && larecomp::settings::mcla_gpu_specular_occlusion.Get()))) {
     want(sp::kFeatureCarSelfRefl);
+  }
+  if (has(sp::kFeatureCarPaint) && car_paint::VariantSelected()) {
+    want(sp::kFeatureCarPaint);
   }
   // The car's chrome (the tailpipes, the rims): the same history image and constants as the paint's, a shader of its own (the pack step
   // warns when a shader lands in two features that are not composed, and the chrome is in this one alone). The debug-only switch is its A/B.
@@ -488,6 +492,12 @@ void Pipelines::MakeStartupCopies(const std::vector<uint32_t>& samples) {
     if (vs) {
       uint32_t vs_word = key.vs_variant;
       key.ps_variant = shaders.ChooseVariant(*ps, wanted, key.ps_variant, vs, key.vs_variant, &vs_word);
+      if (larecomp::shaderpack::chain::HasFeature(key.ps_variant, larecomp::shaderpack::kFeatureCarPaint)) {
+        const uint32_t rain_vs = larecomp::shaderpack::chain::Word(
+            larecomp::shaderpack::chain::FeaturesOf(vs_word) | larecomp::shaderpack::chain::FeatureBit(larecomp::shaderpack::kFeatureCarRainVs),
+            larecomp::shaderpack::chain::SpecOf(vs_word));
+        if (vs->HasWord(rain_vs)) vs_word = rain_vs;
+      }
       key.vs_variant = vs_word;
     }
   };
@@ -2058,6 +2068,12 @@ KeyResult Pipelines::BuildKeyUncached(const XenosState& state, const PipelineInp
     if (const uint32_t wanted = wanted_features ? *wanted_features : WantedFeatures(*ps)) {
       uint32_t vs_word = key.vs_variant;
       key.ps_variant = shaders_->ChooseVariant(*ps, wanted, key.ps_variant, vs, key.vs_variant, &vs_word);
+      if (vs && larecomp::shaderpack::chain::HasFeature(key.ps_variant, larecomp::shaderpack::kFeatureCarPaint)) {
+        const uint32_t rain_vs = larecomp::shaderpack::chain::Word(
+            larecomp::shaderpack::chain::FeaturesOf(vs_word) | larecomp::shaderpack::chain::FeatureBit(larecomp::shaderpack::kFeatureCarRainVs),
+            larecomp::shaderpack::chain::SpecOf(vs_word));
+        if (vs->HasWord(rain_vs)) vs_word = rain_vs;
+      }
       key.vs_variant = vs_word;
     }
   }
