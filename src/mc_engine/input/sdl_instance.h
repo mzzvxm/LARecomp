@@ -42,40 +42,14 @@ constexpr bool OneSdl(std::string_view input_backend) {
 }
 
 // The wheel thread starts its joystick layer only after the SDK's SDL driver has started the gamepad
-// layer (SDL posts GAMEPAD_ADDED only for pads present when the joystick layer was already up, so the
-// driver would be blind to every pad otherwise). That wait can only be asked of the SDK's own SDL: with
-// two copies the exe's SDL gamepad layer is not the driver's, nothing may wait for it, and it is never
-// started by anyone but a dialog (waiting for it kept the wheel layer from ever coming up).
+// layer. SDL posts GAMEPAD_ADDED for the pads already there when the gamepad layer starts, so the driver
+// sees them by itself; the exe posts none of its own (a second one left the driver with a pad that a
+// removal could not clear). That wait can only be asked of the SDK's own SDL: with two copies the exe's
+// SDL gamepad layer is not the driver's, nothing may wait for it, and it is never started by anyone but a
+// dialog (waiting for it kept the wheel layer from ever coming up).
 constexpr bool MustWaitForSdkGamepadLayer(bool one_sdl, bool gamepad_layer_up) {
     return one_sdl && !gamepad_layer_up;
 }
-
-// When to hand the SDK's driver the GAMEPAD_ADDED event for each pad that was connected at launch: only
-// with one SDL (the event goes into the one queue the driver drains), once, delay_ms after the gamepad
-// layer was first seen up (time for the driver to start and drain). With two SDLs it is never due.
-class PadAnnounceTimer {
-public:
-    explicit PadAnnounceTimer(bool one_sdl, int64_t delay_ms = 3000) : done_(!one_sdl), delay_ms_(delay_ms) {}
-
-    // Call it on every pass of the loop; true exactly once, on the pass that should send the events.
-    bool Due(bool gamepad_layer_up, int64_t now_ms) {
-        if (done_ || !gamepad_layer_up) return false;
-        if (!seen_) {
-            seen_ = true;
-            first_seen_ms_ = now_ms;
-        }
-        if (now_ms - first_seen_ms_ < delay_ms_) return false;
-        done_ = true;
-        return true;
-    }
-    bool Finished() const { return done_; }
-
-private:
-    bool done_;
-    bool seen_ = false;
-    int64_t first_seen_ms_ = 0;
-    int64_t delay_ms_;
-};
 
 // SDL_GAMECONTROLLER_IGNORE_DEVICES is the player's own (or Steam's): the game never writes it. SDL
 // applies that list when it looks for joysticks, not only for gamepads (SDL_ShouldIgnoreJoystick asks
