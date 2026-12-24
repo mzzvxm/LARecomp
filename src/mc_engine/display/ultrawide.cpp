@@ -38,9 +38,9 @@ std::atomic<uint64_t> g_window{0};
 std::atomic<double> g_aspect{kBaseAspect};
 // The choice in force (mc::frame::Choice), -1 until the first Recompute.
 std::atomic<int> g_choice{-1};
-// The setting hud_width, 0 to 100: from Init and its change callback; read by the guest hooks that name
-// the HUD's pieces and by the renderer (HudWidthFraction).
-std::atomic<int> g_hud_width{0};
+// The setting hud_width, 0 to 100 or mc::frame::kHudWidthAuto: from Init and its change callback; read by the
+// guest hooks that name the HUD's pieces and by the renderer (HudWidthFraction).
+std::atomic<int> g_hud_width{mc::frame::kHudWidthAuto};
 
 // The layout in force and what the last setting or window changed in it (frame_fit.h Tracker): one
 // writer at a time, no cvar is read or set while this is held.
@@ -193,8 +193,14 @@ mc::frame::Rect FrameRect() {
   return FrameFor(uint32_t(window >> 32), uint32_t(window & 0xFFFFFFFFu));
 }
 
+// The setting as it applies to the picture in force: asked at every use, so a window that changes its shape
+// while driving moves the HUD with it.
+static int HudWidthNow() {
+  return mc::frame::HudWidthPercent(g_hud_width.load(std::memory_order_relaxed), DisplayAspect());
+}
+
 double HudWidthFraction() {
-  const int percent = g_hud_width.load(std::memory_order_relaxed);
+  const int percent = HudWidthNow();
   return percent > 0 && Active() ? double(percent) / 100.0 : 0.0;
 }
 
@@ -546,7 +552,7 @@ void NoteUiPiece(uint32_t instance, bool begin) {
     mcla::gpu::OnGuestSceneComposited(Tall() ? kUiEdgeBottom : kUiEdgeRight);
     return;
   }
-  if (g_hud_width.load(std::memory_order_relaxed) == 0) {
+  if (HudWidthNow() == 0) {
     return;
   }
   const Piece* piece = PieceOf(base, instance);
@@ -573,16 +579,17 @@ void Init() {
     g_ask = larecomp::settings::aspect_ratio.Get();
     g_ask_known = true;
   }
-  g_hud_width.store(std::clamp<int32_t>(larecomp::settings::hud_width.Get(), 0, 100), std::memory_order_relaxed);
+  g_hud_width.store(std::clamp<int32_t>(larecomp::settings::hud_width.Get(), mc::frame::kHudWidthAuto, 100),
+                    std::memory_order_relaxed);
   larecomp::cvar::RegisterChangeCallback("hud_width", [](std::string_view, std::string_view value) {
     int32_t percent = 0;
     const char* end = value.data() + value.size();
     if (std::from_chars(value.data(), end, percent).ec != std::errc()) {
       return;
     }
-    percent = std::clamp<int32_t>(percent, 0, 100);
+    percent = std::clamp<int32_t>(percent, mc::frame::kHudWidthAuto, 100);
     if (g_hud_width.exchange(percent, std::memory_order_relaxed) != percent) {
-      LARECOMP_APP_INFO("ultrawide: hud_width is {}%{}", percent,
+      LARECOMP_APP_INFO("ultrawide: hud_width is {} ({}% in this picture){}", percent, HudWidthNow(),
                         Active() ? "" : " (the picture is 16:9: nothing moves)");
     }
   });
