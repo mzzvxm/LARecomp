@@ -67,7 +67,7 @@ struct Keys {
 } g_keys;
 struct Gate { bool Focused() { return focused; } int Axis(bool captured) { return focused && !captured ? 12000 : 0; } } g_steer_gate;
 std::atomic<bool> g_steer_pressed{true};
-std::atomic<bool> g_screen_menu{false};
+std::atomic<bool> g_steer_stopped{false};
 std::atomic<uint64_t> g_steer_release_seq{0}, g_steer_poll_seq{0};
 std::array<std::atomic<uint64_t>, 4> g_steer_binding_bits{};
 std::atomic<bool> g_steer_wheel_allowed{false}, g_steer_fake_wheel{false};
@@ -256,7 +256,7 @@ int main() {
     focused=false; check(Run(0)==1.6,"focus"); focused=true;
     browser=true; check(Run(0)==1.6,"browser"); browser=false;
     overlay=true; check(Run(0)==1.6,"overlay"); overlay=false;
-    g_screen_menu=true; check(Run(0)==1.6,"menu"); g_screen_menu=false;
+    g_steer_stopped=true; check(Run(0)==1.6,"menu"); g_steer_stopped=false;
     larecomp::settings::kb_steer_ramp.value=false; check(Run(0)==1.6,"ramp setting");
     larecomp::settings::kb_steer_ramp.value=true;
     larecomp::settings::keyboard_native.value=false; check(Run(0)==1.6,"keyboard setting");
