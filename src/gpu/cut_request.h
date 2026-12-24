@@ -116,10 +116,18 @@ bool CameraFromGuestBank(const uint8_t* ps_bank, CameraPose* out);
 inline constexpr uint32_t kBlurFirstRegister = 69;
 inline constexpr uint32_t kBlurSlots = 24;
 
-// Makes the bank's previous-frame matrices this frame's own, for a cut: every slot becomes the view-projection c8 to c11 times the
+// THE PAUSED CAR. While the game is paused the world's slot c69 stays the same from frame to frame, but the game goes on making the
+// vehicles' slots, and their previous pose is not their current one: it differs along the car's heading by an amount that changes
+// from frame to frame (up to a few guest pixels on an uneven frame), so a car that does not move is smeared on single frames. In a
+// menu that stops the game the vehicles therefore get no motion. Not in an online session, where a menu does not stop the cars.
+constexpr bool VehiclesStandStill(bool menu_open, bool online_session) { return menu_open && !online_session; }
+// The first vehicle slot: slot 0 is the world's.
+inline constexpr uint32_t kFirstVehicleSlot = 1;
+
+// Makes the bank's previous-frame matrices this frame's own, for a cut: every slot from `first_slot` on becomes the view-projection c8 to c11 times the
 // pixel matrix of the frame size in c62, as the game's own c69 is on a still camera (x_pix = w/2 x + w/2 w, y_pix = h/2 w - h/2 y,
 // depth and w kept). `host_bank`: 256 x 4 floats in host order, what SwapBankToHost wrote. False, and nothing written, when c8 to
 // c11 or c62 are not usable.
-bool NeutralizeMotionBlur(float* host_bank);
+bool NeutralizeMotionBlur(float* host_bank, uint32_t first_slot = 0);
 
 }  // namespace mcla::gpu::cut
