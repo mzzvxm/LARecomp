@@ -265,7 +265,7 @@ struct HandoverPeer {
   }
 
   bool Register(uint64_t id, uint16_t relay_port, const char* tag, bool host,
-                int timeout_ms = 4000) {
+                int timeout_ms = 4000, bool once = false) {
     sock = HandoverUdpClient();
     if (sock == INVALID_SOCKET) return false;
     relay = {};
@@ -279,7 +279,12 @@ struct HandoverPeer {
     const RegisterMsg m = MakeRegister(static_cast<uint8_t>(MsgType::kRegister));
     if (!Send(&m, static_cast<int>(sizeof(m)))) return false;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    auto again = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
     while (std::chrono::steady_clock::now() < deadline) {
+      if (!once && std::chrono::steady_clock::now() >= again) {  // lost on a busy machine: ask again
+        again += std::chrono::milliseconds(500);
+        Send(&m, static_cast<int>(sizeof(m)));
+      }
       uint8_t buf[2048];
       sockaddr_in from{};
       const int n = HandoverRecvUdp(sock, buf, sizeof(buf), &from, 250);
@@ -309,7 +314,12 @@ struct HandoverPeer {
     const RegisterMsg m = MakeRegister(static_cast<uint8_t>(MsgType::kRegister));
     if (!Send(&m, static_cast<int>(sizeof(m)))) return false;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    auto again = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
     while (std::chrono::steady_clock::now() < deadline) {
+      if (std::chrono::steady_clock::now() >= again) {  // lost on a busy machine: ask again
+        again += std::chrono::milliseconds(500);
+        Send(&m, static_cast<int>(sizeof(m)));
+      }
       uint8_t buf[2048];
       sockaddr_in from{};
       const int n = HandoverRecvUdp(sock, buf, sizeof(buf), &from, 100);
@@ -342,7 +352,12 @@ struct HandoverPeer {
     q.hdr.type = static_cast<uint8_t>(MsgType::kQuery);
     if (!Send(&q, static_cast<int>(sizeof(q)))) return false;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    auto again = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
     while (std::chrono::steady_clock::now() < deadline) {
+      if (std::chrono::steady_clock::now() >= again) {  // lost on a busy machine: ask again
+        again += std::chrono::milliseconds(500);
+        Send(&q, static_cast<int>(sizeof(q)));
+      }
       uint8_t buf[2048];
       sockaddr_in from{};
       const int n = HandoverRecvUdp(sock, buf, sizeof(buf), &from, 100);
@@ -422,7 +437,12 @@ bool HandoverDetails(uint16_t relay_port, uint32_t token, larecomp::browser::Det
   if (sendto(s, reinterpret_cast<const char*>(&q), sizeof(q), 0,
              reinterpret_cast<sockaddr*>(&dst), sizeof(dst)) == static_cast<int>(sizeof(q))) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    auto again = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
     while (std::chrono::steady_clock::now() < deadline) {
+      if (std::chrono::steady_clock::now() >= again) {  // lost on a busy machine: ask again
+        again += std::chrono::milliseconds(500);
+        sendto(s, reinterpret_cast<const char*>(&q), sizeof(q), 0, reinterpret_cast<sockaddr*>(&dst), sizeof(dst));
+      }
       uint8_t buf[2048];
       sockaddr_in from{};
       const int n = HandoverRecvUdp(s, buf, sizeof(buf), &from, 100);
@@ -701,7 +721,7 @@ int main(int argc, char** argv) {
     check(HandoverWaitStatus(static_cast<uint16_t>(port_f + 1), &status_f), "relay f /status answers");
     HandoverPeer p1, p2;
     check(p1.Register(0x4444444444444441ull, port_f, "First", false), "first peer registers on relay f");
-    check(!p2.Register(0x4444444444444442ull, port_f, "Second", false, 900),
+    check(!p2.Register(0x4444444444444442ull, port_f, "Second", false, 900, true),
           "second peer from the same address is refused");
     std::string status_f2;
     check(HandoverWaitStatus(static_cast<uint16_t>(port_f + 1), &status_f2) &&

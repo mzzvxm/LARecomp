@@ -101,7 +101,7 @@ struct Player {
   }
 
   bool Register(uint64_t id, uint16_t port, const char* tag, bool host = false, int timeout_ms = 1500,
-                uint32_t version = 2) {
+                uint32_t version = 2, bool once = false) {
     sid = id;
     sock = UdpClient();
     if (sock == INVALID_SOCKET) return false;
@@ -121,7 +121,13 @@ struct Player {
                reinterpret_cast<const sockaddr*>(&relay), sizeof(relay)) != static_cast<int>(sizeof(m)))
       return false;
     const auto deadline = http::Clock::now() + std::chrono::milliseconds(timeout_ms);
+    auto again = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
     while (http::Clock::now() < deadline) {
+      if (!once && std::chrono::steady_clock::now() >= again) {  // lost on a busy machine: ask again
+        again += std::chrono::milliseconds(500);
+        sendto(sock, reinterpret_cast<const char*>(&m), sizeof(m), 0, reinterpret_cast<const sockaddr*>(&relay),
+               sizeof(relay));
+      }
       if (!http::Ready(sock, false, (std::min)(deadline, http::Clock::now() + std::chrono::milliseconds(50))))
         continue;
       uint8_t buf[2048];
@@ -542,7 +548,7 @@ int main() {
           if (i != j) busy[i]->Send(busy[j]->vip, 3074, 1);
       Sleep(200);
       Player late;
-      check(!late.Register(0xA500000000000010ull, port, "Late", false, 800),
+      check(!late.Register(0xA500000000000010ull, port, "Late", false, 800, 2, true),
             "a newcomer is refused when every peer of the address is playing");
     }
     for (auto& p : busy) p->Unregister();
