@@ -9,9 +9,8 @@
 #include "../test_host_env.h"
 
 #include <cstdlib>
-#ifndef _WIN32
-#include <sys/wait.h>
-#endif
+
+#include "relay_test_child.h"
 
 namespace {
 
@@ -206,148 +205,6 @@ bool HandoverReadStateNext(const fs::path& data_dir, uint32_t* out) {
   *out = value;
   return true;
 }
-
-struct HandoverChild {
-  uint16_t port = 0;
-  fs::path data_dir;
-  fs::path log_path;
-  std::string name;
-  long long pid = -1;
-#ifdef _WIN32
-  HANDLE process = nullptr;
-#else
-  pid_t process = -1;
-#endif
-  bool exited = false;
-  int exit_code = -1;
-
-  ~HandoverChild() { Kill(); }
-
-  static std::wstring QuoteW(const std::wstring& s) { return L"\"" + s + L"\""; }
-
-  bool Start(const fs::path& exe, uint16_t p, fs::path dir, const std::string& label) {
-    port = p;
-    data_dir = std::move(dir);
-    name = label;
-    log_path = data_dir / "relay.log";
-    fs::create_directories(data_dir);
-#ifdef _WIN32
-    SECURITY_ATTRIBUTES sa{};
-    sa.nLength = sizeof(sa);
-    sa.bInheritHandle = TRUE;
-    HANDLE log_handle = CreateFileW(log_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                    &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (log_handle == INVALID_HANDLE_VALUE) return false;
-    SetHandleInformation(log_handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
-    std::wstring cmd = QuoteW(exe.wstring()) + L" --bind 127.0.0.1 --port " +
-                       std::to_wstring(port) + L" --data-dir " + QuoteW(data_dir.wstring());
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdOutput = log_handle;
-    si.hStdError = log_handle;
-    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    PROCESS_INFORMATION pi{};
-    const BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
-                                   nullptr, nullptr, &si, &pi);
-    CloseHandle(log_handle);
-    if (!ok) return false;
-    CloseHandle(pi.hThread);
-    process = pi.hProcess;
-    pid = static_cast<long long>(pi.dwProcessId);
-    return true;
-#else
-    const pid_t child = fork();
-    if (child < 0) return false;
-    if (child == 0) {
-      int fd = open(log_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-      if (fd < 0) fd = open("/dev/null", O_WRONLY);
-      if (fd >= 0) {
-        dup2(fd, STDOUT_FILENO);
-        dup2(fd, STDERR_FILENO);
-      }
-      // Do not pass the test's sockets (peers and listeners) on to the relay:
-      // they would keep ports and descriptors alive in the child.
-      long max_fd = sysconf(_SC_OPEN_MAX);
-      if (max_fd < 0 || max_fd > 4096) max_fd = 4096;
-      for (int other = STDERR_FILENO + 1; other < max_fd; ++other) close(other);
-      std::vector<std::string> args = {exe.string(), "--bind", "127.0.0.1", "--port",
-                                       std::to_string(port), "--data-dir", data_dir.string()};
-      std::vector<char*> av;
-      for (auto& a : args) av.push_back(a.data());
-      av.push_back(nullptr);
-      execv(exe.c_str(), av.data());
-      _exit(127);
-    }
-    process = child;
-    pid = child;
-    return true;
-#endif
-  }
-
-  int WaitExit(int timeout_ms) {
-    if (exited) return exit_code;
-    const auto start = std::chrono::steady_clock::now();
-    for (;;) {
-      const auto elapsed =
-          std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
-#ifdef _WIN32
-      if (process && WaitForSingleObject(process, 10) == WAIT_OBJECT_0) {
-        DWORD code = 1;
-        GetExitCodeProcess(process, &code);
-        CloseHandle(process);
-        process = nullptr;
-        exited = true;
-        exit_code = static_cast<int>(code);
-        return exit_code;
-      }
-#else
-      if (process > 0) {
-        int status = 0;
-        const pid_t r = waitpid(process, &status, WNOHANG);
-        if (r == process) {
-          process = -1;
-          exited = true;
-          exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : (128 + WTERMSIG(status));
-          return exit_code;
-        }
-      }
-#endif
-      if (elapsed >= timeout_ms) return -999;
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-  }
-
-  bool SendSignal(int sig) {
-#ifndef _WIN32
-    if (process <= 0 || exited) return false;
-    return kill(process, sig) == 0;
-#else
-    (void)sig;
-    return false;
-#endif
-  }
-
-  void Kill() {
-    if (exited) return;
-#ifdef _WIN32
-    if (process) {
-      TerminateProcess(process, 1);
-      WaitForSingleObject(process, 2000);
-      CloseHandle(process);
-      process = nullptr;
-    }
-#else
-    if (process > 0) {
-      kill(process, SIGKILL);
-      int status = 0;
-      waitpid(process, &status, 0);
-      process = -1;
-    }
-#endif
-    exited = true;
-  }
-};
 
 int HandoverRecvUdp(socket_t s, void* buf, int len, sockaddr_in* from, int timeout_ms) {
   const auto deadline = http::Clock::now() + std::chrono::milliseconds(timeout_ms);
@@ -591,7 +448,7 @@ void HandoverWriteToml(const fs::path& dir, const std::string& text) {
   out << text;
 }
 
-void HandoverDumpLog(const HandoverChild& child) {
+void HandoverDumpLog(const RelayChild& child) {
   std::ifstream in(child.log_path, std::ios::binary);
   std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   std::fprintf(stderr, "--- %s log ---\n%s\n", child.name.c_str(), text.c_str());
@@ -661,7 +518,7 @@ int main(int argc, char** argv) {
                     "public_http_port = 444\n"
                     "drain_max_sec = 3\n");
 
-  HandoverChild child_a, child_b, child_c;
+  RelayChild child_a, child_b, child_c;
   check(child_a.Start(exe, port_a, dir_a, "a"), "start relay a");
   check(child_b.Start(exe, port_b, dir_b, "b"), "start relay b");
   check(child_c.Start(exe, port_c, dir_c, "c"), "start relay c");
@@ -838,7 +695,7 @@ int main(int argc, char** argv) {
                       "vip_range = \"10.23.0.2 10.23.255.254\"\n"
                       "max_peers_per_ip = 1\n"
                       "drain_max_sec = 30\n");
-    HandoverChild child_f;
+    RelayChild child_f;
     check(port_f && child_f.Start(exe, port_f, dir_f, "f"), "start relay f");
     std::string status_f;
     check(HandoverWaitStatus(static_cast<uint16_t>(port_f + 1), &status_f), "relay f /status answers");
@@ -866,7 +723,7 @@ int main(int argc, char** argv) {
                       "limit_discovery_pps = 50\n"
                       "limit_peer_pps = 30\n"
                       "drain_max_sec = 30\n");
-    HandoverChild child_g;
+    RelayChild child_g;
     check(port_g && child_g.Start(exe, port_g, dir_g, "g"), "start relay g");
     std::string status_g;
     check(HandoverWaitStatus(static_cast<uint16_t>(port_g + 1), &status_g), "relay g /status answers");
@@ -928,7 +785,7 @@ int main(int argc, char** argv) {
                       "vip_range = \"10.26.0.2 10.26.255.254\"\n"
                       "max_peers_per_ip = 700\n"
                       "drain_max_sec = 30\n");
-    HandoverChild child_h;
+    RelayChild child_h;
     check(port_h && child_h.Start(exe, port_h, dir_h, "h"), "start relay h");
     std::string status_h;
     check(HandoverWaitStatus(static_cast<uint16_t>(port_h + 1), &status_h), "relay h /status answers");
@@ -973,7 +830,7 @@ int main(int argc, char** argv) {
                       "vip_range = \"10.27.0.2 10.27.255.254\"\n"
                       "max_peers_per_ip = 200\n"
                       "drain_max_sec = 30\n");
-    HandoverChild child_r;
+    RelayChild child_r;
     check(port_r && child_r.Start(exe, port_r, dir_r, "r"), "start relay r");
     std::string status_r;
     check(HandoverWaitStatus(static_cast<uint16_t>(port_r + 1), &status_r), "relay r /status answers");
@@ -986,7 +843,7 @@ int main(int argc, char** argv) {
               persisted <= HandoverVip("10.27.255.254"),
           "the reserved block is persisted ahead of the served vip");
     child_r.Kill();
-    HandoverChild child_r2;
+    RelayChild child_r2;
     check(child_r2.Start(exe, port_r, dir_r, "r2"), "restart relay r on the same data directory");
     check(HandoverWaitStatus(static_cast<uint16_t>(port_r + 1), &status_r), "restarted relay r answers");
     HandoverPeer new_peer;
@@ -1019,7 +876,7 @@ int main(int argc, char** argv) {
                       "vip_range = \"10.28.0.2 10.28.255.254\"\n"
                       "mods_dir = \"" + mods_s.generic_string() + "\"\n"
                       "drain_max_sec = 30\n");
-    HandoverChild child_s;
+    RelayChild child_s;
     check(port_s && child_s.Start(exe, port_s, dir_s, "slow"), "start slow-client relay");
     std::string status_s;
     check(HandoverWaitStatus(static_cast<uint16_t>(port_s + 1), &status_s),
@@ -1095,7 +952,7 @@ int main(int argc, char** argv) {
                          sizeof(yes)) == 0 &&
               bind(blocker, reinterpret_cast<sockaddr*>(&ba), sizeof(ba)) == 0;
     check(ok, "bind a blocking UDP socket");
-    HandoverChild child_occ;
+    RelayChild child_occ;
     const fs::path dir_occ = root / "relay-occ";
     HandoverWriteToml(dir_occ, "name = \"Occupied\"\nvip_range = \"10.24.0.2 10.24.255.254\"\n");
     check(ok && child_occ.Start(exe, port_occ, dir_occ, "occ"), "start relay on an occupied UDP port");
@@ -1111,7 +968,7 @@ int main(int argc, char** argv) {
   used_ports.push_back(port_e);
   const fs::path dir_e = root / "relay-e";
   HandoverWriteToml(dir_e, "name = \"Colour E\"\nvip_range = \"10.24.0.2 10.24.255.254\"\n");
-  HandoverChild child_e;
+  RelayChild child_e;
   check(port_e && child_e.Start(exe, port_e, dir_e, "e"), "start relay e");
   std::string status_e;
   check(HandoverWaitStatus(static_cast<uint16_t>(port_e + 1), &status_e), "relay e /status answers");
