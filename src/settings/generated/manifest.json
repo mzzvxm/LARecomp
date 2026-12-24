@@ -5581,6 +5581,54 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_d3d12_own_memory": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"For comparing, Direct3D 12 only: give every texture memory of its own. Takes more video memory. Read at start.\"",
+  "traits": [
+   "rex::kRequiresRestart",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_d3d12_no_mips": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"For comparing, Direct3D 12 only: read textures at their largest level only. The distance shimmers. Read at start.\"",
+  "traits": [
+   "rex::kRequiresRestart",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_d3d12_static_depth_bias": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"For comparing, Direct3D 12 only: build the depth bias into each pipeline. Read at start.\"",
+  "traits": [
+   "rex::kRequiresRestart",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_d3d12_compare_all": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"For comparing, Direct3D 12 only: turn on the mcla_gpu_d3d12_ switches and mcla_gpu_discard_new_targets. Read at start.\"",
+  "traits": [
+   "rex::kRequiresRestart",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_texture_decode_job_wake": {
   "type": "bool",
   "default": "true",
