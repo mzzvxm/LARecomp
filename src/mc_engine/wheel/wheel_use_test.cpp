@@ -1,0 +1,145 @@
+// A check that needs no wheel: when a wheel counts for the game and when it takes over (wheel_use_core.h).
+// Build: cmake --build <build dir> --target larecomp_wheel_use_test, then run it; exit 0 = passed.
+
+#include <cstdio>
+
+#include "wheel_use_core.h"
+
+using namespace larecomp::wheel::use;
+
+namespace {
+
+int g_failed = 0;
+#define CHECK(cond)                                                     \
+    do {                                                                \
+        if (!(cond)) {                                                  \
+            ++g_failed;                                                 \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+        }                                                               \
+    } while (0)
+
+Raw Rest(int steer = 40) {
+    Raw r;
+    r.steer = steer;
+    r.pedal[0] = r.pedal[1] = r.pedal[2] = 32767;
+    return r;
+}
+
+// Feeds one reading every 4 ms for `ms`.
+bool Hold(Use& u, const Raw& r, int64_t& now, int ms) {
+    for (int i = 0; i < ms; i += 4) u.Feed(r, now += 4);
+    return u.used();
+}
+
+void TestNoiseAndRest() {
+    Use u;
+    int64_t now = 0;
+    for (int i = 0; i < 5000; ++i) {
+        Raw r = Rest(40 + (i % 2 ? 300 : -300));
+        r.pedal[0] = 32767 - i % 500;
+        u.Feed(r, now += 4);
+    }
+    CHECK(!u.used());
+}
+
+void TestLateFirstReport() {
+    Use u;
+    int64_t now = 0;
+    CHECK(!Hold(u, Raw{}, now, 5000));       // nothing read yet
+    CHECK(!Hold(u, Rest(-20000), now, 3000));  // the report arrives: turned wheel, pedals at rest
+    Use v;  // the steering arrives first, the pedals later
+    Raw r = Rest();
+    r.pedal[0] = r.pedal[1] = r.pedal[2] = 0;
+    CHECK(!Hold(v, r, now, 3000));
+    CHECK(!Hold(v, Rest(), now, 3000));
+}
+
+void TestTurnedAtStartAndSelfCentring() {
+    Use u;
+    int64_t now = 0;
+    // Opened turned, then the wheel turns itself to the middle.
+    for (int s = 25000; s > 0; s -= 100) u.Feed(Rest(s), now += 4);
+    CHECK(!Hold(u, Rest(40), now, 2000));
+    CHECK(!Hold(u, Rest(1500), now, 200));  // not a clear turn
+    CHECK(Hold(u, Rest(4000), now, 200));
+    CHECK(Hold(u, Rest(40), now, 200));     // used stays used
+    Use v;  // left turned and left alone
+    CHECK(!Hold(v, Rest(-30000), now, 10000));
+}
+
+void TestPedals() {
+    Use u;
+    int64_t now = 0;
+    Raw held = Rest();
+    held.pedal[1] = -32768;  // at the far end from the start
+    CHECK(!Hold(u, held, now, 10000));
+    Use v;
+    CHECK(!Hold(v, Rest(), now, 1500));
+    Raw down = Rest();
+    down.pedal[0] = 10000;
+    CHECK(Hold(v, down, now, 100));
+}
+
+void TestButtonAndReconnect() {
+    Use u;
+    int64_t now = 0;
+    CHECK(!Hold(u, Rest(), now, 100));
+    Raw b = Rest();
+    b.buttons = 1u << 12;  // a shifter gear or a button
+    CHECK(Hold(u, b, now, 8));
+    Use again;  // the wheel went away and came back
+    CHECK(!again.used() && !Hold(again, b, now, 3000));  // the lever still where it was
+    Raw h = b;
+    h.hat = 1;
+    CHECK(Hold(again, h, now, 8));
+}
+
+void TestStill() {
+    Use u;
+    int64_t now = 0;
+    CHECK(!u.StillFor(0, now));
+    Hold(u, Rest(), now, 1100);
+    CHECK(u.StillFor(1000, now));
+    Hold(u, Rest(9000), now, 100);
+    CHECK(!u.StillFor(1000, now));
+}
+
+void TestModes() {
+    CHECK(!Counts("auto", false, false, false));
+    CHECK(Counts("auto", true, false, false));
+    CHECK(Counts("auto", false, true, false));
+    CHECK(Counts("auto", false, false, true));
+    CHECK(Counts("wheel", false, false, false));
+    CHECK(!Counts("gamepad", true, true, true));
+}
+
+void TestHandover() {
+    Handover h;
+    h.Switched(0.8f, 0.0f, 0.0f, 1000);  // left turned when it switched
+    h.Feed(0.8f, 0.0f, 0.0f, 1004);
+    CHECK(!h.Busy(1004));  // nobody on it: the gamepad may take over
+    CHECK(!h.Claimed(0.8f, 0.0f, 0.0f));
+    h.Feed(0.6f, 0.0f, 0.0f, 2000);
+    CHECK(h.Busy(2500));
+    CHECK(!h.Busy(3100));  // turned away and left there
+    CHECK(h.Claimed(0.6f, 0.0f, 0.0f));
+    h.Switched(0.0f, 1.0f, 0.0f, 5000);  // a pedal held by something
+    CHECK(!h.Claimed(0.0f, 1.0f, 0.0f));
+    CHECK(h.Claimed(0.0f, 1.0f, 0.5f));
+}
+
+}  // namespace
+
+int main() {
+    TestNoiseAndRest();
+    TestLateFirstReport();
+    TestTurnedAtStartAndSelfCentring();
+    TestPedals();
+    TestButtonAndReconnect();
+    TestStill();
+    TestModes();
+    TestHandover();
+    if (g_failed) return 1;
+    std::printf("wheel_use_test: passed\n");
+    return 0;
+}

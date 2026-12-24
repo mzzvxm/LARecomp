@@ -21,6 +21,7 @@
 #include "wheel_input.h"
 #include "settings/immortal.h"
 #include "wheel_ffb.h"
+#include "wheel_use_core.h"
 
 #include "settings/larecomp_settings.h"
 
@@ -136,6 +137,11 @@ struct Device {
     std::array<int, kMaxAxes> seen{};            // farthest pedal travel seen (auto-range); INT_MIN = none yet
     dinput::Pad* di = nullptr;  // when set, the state is read through DirectInput instead of SDL
     bool di_tried = false;
+    use::Use use;             // whether the player has used this wheel (wheel_use_core.h)
+    bool setup_done = false;  // its setup was finished this session
+    bool in_use = false;
+    bool at_start = false;    // found while the game was starting
+    bool ffb_opened = false;
     Device() { seen.fill(INT_MIN); }
 };
 
@@ -189,7 +195,7 @@ struct Shared {
     bool ffb_released = false;        // the force-feedback handle was closed to see if it was starving the input
     bool was_present = false;
     Clock::time_point last_switch{};
-    float last_steer = 0.0f;
+    use::Handover handover;
 
     // The car, from the HUD hook.
     std::mutex tele_mutex;
@@ -213,6 +219,8 @@ struct Shared {
     uint64_t sh_release_frame = 0;      // the frame it was let go on
 
     std::string offered;                 // vid:pid already asked about this session (wheel thread)
+    std::string setup_finished;          // vid:pid whose setup was just finished (wheel thread)
+    Clock::time_point sdl_since{};       // when the joystick layer came up
     std::atomic<bool> any_wheel{false};  // a wheel is open (wheel thread); read by the HUD hook
     std::atomic<bool> started{false};
 };
@@ -488,6 +496,11 @@ void OpenDevice(Shared& sh, SDL_JoystickID id, bool virt) {
             "brake={}). See wheel_report.txt and set throttle_axis / brake_axis in wheel_profiles.ini.",
             d.name, d.throttle, d.brake);
     }
+    d.at_start = Clock::now() - sh.sdl_since < std::chrono::seconds(10);
+    if (sh.setup_finished == Hex4(d.vid) + ":" + Hex4(d.pid)) {
+        d.setup_done = true;
+        sh.setup_finished.clear();
+    }
     sh.dev = std::move(d);
     sh.have_dev = true;
     {
@@ -501,7 +514,6 @@ void OpenDevice(Shared& sh, SDL_JoystickID id, bool virt) {
                           "full lock at {} deg (x{:.2f}); if that is not what the wheel's driver is set to, set "
                           "device_range in wheel_profiles.ini", dev, game, double(dev) / double(std::max(1, game)));
     }
-    ffb::DeviceOpened(sh.dev.virt, sh.dev.vid, sh.dev.pid);
 }
 
 void CloseDevice(Shared& sh) {
@@ -1321,6 +1333,7 @@ void RunWizard(Shared& sh) {
         if (prof.device_range > 0) body << "device_range = " << prof.device_range << "\n";
         else body << "# device_range = 900   (the lock-to-lock rotation the wheel is set to, in degrees)\n";
         SaveProfileSection(d.vid, d.pid, body.str());
+        sh.setup_finished = Hex4(d.vid) + ":" + Hex4(d.pid);
         Say("Done. Saved [" + Hex4(d.vid) + ":" + Hex4(d.pid) + "] to wheel_profiles.ini (the old file is wheel_profiles.ini.bak).");
         Say("If the wheel is set to something other than 900 degrees in its driver, add device_range = <degrees> to that section.");
     } else {
@@ -1362,7 +1375,7 @@ std::wstring Widen(const std::string& u8) {
 // A wheel with no profile gets one question, once: set it up now? The answer yes starts the setup; no leaves
 // a marker section so it is not asked again (the section holds no values, so the generic profile still applies).
 void OfferSetup(Shared& sh) {
-    if (!sh.have_dev || !larecomp::settings::wheel_auto_setup.Get() || larecomp::settings::wheel_learn.Get()) return;
+    if (!sh.have_dev || !sh.dev.at_start || !larecomp::settings::wheel_auto_setup.Get() || larecomp::settings::wheel_learn.Get()) return;
     const std::string key = Hex4(sh.dev.vid) + ":" + Hex4(sh.dev.pid);
     if (sh.offered == key) return;
     if (ProfileSectionExists(sh.dev.vid, sh.dev.pid)) {
@@ -1470,6 +1483,7 @@ void WheelThread() {
                 continue;
             }
             sh.sdl_up = true;
+            sh.sdl_since = Clock::now();
             sh.last_scan = Clock::time_point{};
             sdlinst::SilenceOwnCopyEvents(backend);  // two SDLs: nothing drains this copy's queue, state is polled
             LARECOMP_APP_INFO("[wheel] SDL joystick layer up on the wheel thread");
@@ -1544,11 +1558,35 @@ void WheelThread() {
             sh.input_dead = false;
             sh.ffb_released = false;
         }
+        const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+        if (sh.have_dev) {
+            Device& d = sh.dev;
+            const auto axis = [&d](int i) { return i >= 0 && i < d.naxes ? Ax(d, i) : 0; };
+            use::Raw raw;
+            raw.steer = axis(d.prof.steer_axis);
+            raw.pedal[0] = axis(d.throttle);
+            raw.pedal[1] = axis(d.brake);
+            raw.pedal[2] = axis(d.clutch);
+            for (int i = 0; i < d.nbuttons && i < 64; ++i) {
+                if (Bt(d, i)) raw.buttons |= uint64_t(1) << i;
+            }
+            raw.hat = d.nhats > 0 ? Ht(d, 0) : 0;
+            const std::string mode = Lower(larecomp::settings::wheel_mode.Get());
+            const bool used = use::Counts(mode, d.use.Feed(raw, now_ms), d.virt, d.setup_done);
+            if (used && !d.in_use) LARECOMP_APP_INFO("[wheel] '{}' is in use: the game sees a wheel now", d.name);
+            d.in_use = used;
+            // Force feedback pushes the wheel to find which way it turns, so it is opened for a wheel in use
+            // that is being held still.
+            if (used && !d.ffb_opened && !sh.ffb_released && d.use.StillFor(use::kSettleMs, now_ms)) {
+                d.ffb_opened = true;
+                ffb::DeviceOpened(d.virt, d.vid, d.pid);
+            }
+        }
         WheelFrame frame_now;
         {
             std::lock_guard<std::mutex> l(sh.snap_mutex);
-            sh.snap_present = sh.have_dev && !sh.input_dead;
-            sh.any_wheel.store(sh.have_dev && !sh.input_dead, std::memory_order_relaxed);
+            sh.snap_present = sh.have_dev && !sh.input_dead && sh.dev.in_use;
+            sh.any_wheel.store(sh.snap_present, std::memory_order_relaxed);
             if (sh.have_dev) {
                 sh.snap_frame = ReadFrame(sh.dev);
                 frame_now = sh.snap_frame;
@@ -1616,11 +1654,6 @@ bool PadMoved(const PadIn& p) {
     const int stick = std::max({std::abs(int(p.lx)), std::abs(int(p.ly)), std::abs(int(p.rx)),
                                 std::abs(int(p.ry))});
     return stick > 11500 || p.lt > 90 || p.rt > 90 || (p.buttons & (kLb | kRb | kBtnX | kBtnY)) != 0;
-}
-
-bool WheelMoved(const WheelFrame& f, float last_steer) {
-    return std::fabs(f.steer - last_steer) > 0.03f || std::fabs(f.steer) > 0.25f ||
-           f.throttle > 0.2f || f.brake > 0.2f || (f.buttons & ~kMenuMask) != 0;
 }
 
 // The latest snapshot, or false if there is no wheel or the wheel thread has gone quiet (a stale
@@ -1785,33 +1818,41 @@ bool ApplyToState(PadIn& pad, bool manual_transmission) {
         return false;
     }
     WheelFrame f;
-    if (!Snapshot(f)) return false;
+    const bool present = Snapshot(f);
 
     std::lock_guard<std::mutex> lock(sh.policy_mutex);
+    if (!present) {
+        sh.was_present = false;
+        return false;
+    }
     const std::string mode = Lower(larecomp::settings::wheel_mode.Get());
     const Clock::time_point now = Clock::now();
+    const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
     if (!sh.was_present) {
-        // A wheel just appeared (or came back): it drives until the gamepad is moved.
+        // A wheel just came into use: it drives until the gamepad is moved.
         sh.was_present = true;
         sh.wheel_active = true;
         sh.last_switch = now;
-        sh.last_steer = f.steer;
+        sh.handover.Switched(f.steer, f.throttle, f.brake, now_ms);
     }
+    sh.handover.Feed(f.steer, f.throttle, f.brake, now_ms);
+    const bool wheel_button = (f.buttons & ~kMenuMask) != 0;
 
     if (mode == "wheel") {
         sh.wheel_active = true;
     } else if (now - sh.last_switch > std::chrono::milliseconds(1500)) {
-        if (sh.wheel_active && PadMoved(pad) && !WheelMoved(f, sh.last_steer)) {
+        if (sh.wheel_active && PadMoved(pad) && !sh.handover.Busy(now_ms) && !wheel_button) {
             sh.wheel_active = false;
             sh.last_switch = now;
+            sh.handover.Switched(f.steer, f.throttle, f.brake, now_ms);
             LARECOMP_APP_INFO("[wheel] gamepad moved: the gamepad drives");
-        } else if (!sh.wheel_active && WheelMoved(f, sh.last_steer)) {
+        } else if (!sh.wheel_active && (sh.handover.Claimed(f.steer, f.throttle, f.brake) || wheel_button)) {
             sh.wheel_active = true;
             sh.last_switch = now;
+            sh.handover.Switched(f.steer, f.throttle, f.brake, now_ms);
             LARECOMP_APP_INFO("[wheel] wheel moved: the wheel drives");
         }
     }
-    sh.last_steer = f.steer;
     sh.driving.store(sh.wheel_active, std::memory_order_relaxed);
 
     // The game takes a dead zone off every analog axis it reads; give it back (wheel_cancel_game_deadzone).
@@ -1827,11 +1868,11 @@ bool ApplyToState(PadIn& pad, bool manual_transmission) {
     f.throttle = lift(f.throttle, 0.004f);
     f.brake = lift(f.brake, 0.004f);
 
-    // A wheel shows no left stick Y or right stick.
-    pad.ly = pad.rx = pad.ry = 0;
     uint16_t shift_bits = 0;
     if (sh.wheel_active) shift_bits = ShifterBits(sh, f, manual_transmission, now);
     if (sh.wheel_active) {
+        // A wheel shows no left stick Y or right stick.
+        pad.ly = pad.rx = pad.ry = 0;
         pad.lx = int16_t(std::lround(f.steer * 32767.0f));
         pad.rt = uint8_t(std::lround(f.throttle * 255.0f));
         pad.lt = uint8_t(std::lround(f.brake * 255.0f));
