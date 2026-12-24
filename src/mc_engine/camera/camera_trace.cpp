@@ -27,6 +27,7 @@
 //
 // Off (cam_trace = false, the default) every hook is one relaxed load.
 
+#include "camera_shake_core.h"
 #include "camera_trace.h"
 #include "settings/immortal.h"
 
@@ -224,6 +225,9 @@ void OnPresent(const mcla::gpu::PresentObservation& o) {
 // mcPlayerCamera::Update: which camera owns the shake slots below.
 extern "C" REX_FUNC(rex_sub_822B2AB0) {
     if (Tracing()) g_player_camera = ctx.r3.u32;
+    // camera_shake_scale at 0 is the game's Camera Shake option off (camera_shake_core.h).
+    const bool scaled = larecomp::settings::scale_camera_shake.Get();
+    const larecomp::camshake::ShakeFlagOff off(base[ctx.r3.u32 + 89], scaled ? larecomp::settings::camera_shake_scale.Get() : 1.0);
     __imp__rex_sub_822B2AB0(ctx, base);
 }
 

@@ -414,6 +414,15 @@ extern "C" REX_FUNC(rex_sub_82314E58) {
         std::memcpy(base + out, g->value, sizeof(g->value));
 }
 
+// camera_shake_scale at 0 is the game's Camera Shake option off (camera_shake_core.h). The camera reads the option's flag in its update,
+// sub_822B2AB0 (camera_trace.cpp wraps that one), and where it starts its shakes, sub_822B4C98.
+REX_EXTERN(__imp__rex_sub_822B4C98);
+extern "C" REX_FUNC(rex_sub_822B4C98) {
+    const bool scaled = larecomp::settings::scale_camera_shake.Get();
+    const larecomp::camshake::ShakeFlagOff off(base[ctx.r3.u32 + 89], scaled ? larecomp::settings::camera_shake_scale.Get() : 1.0);
+    __imp__rex_sub_822B4C98(ctx, base);
+}
+
 // BadassBaboon's Recomp Adjustments: Continuous-time camera shake scaling
 // In sub_82315000 at 0x82315188:
 // The engine evaluates harmonic wave oscillations and discrete white noise from an LCG PRNG.
