@@ -163,6 +163,39 @@ int main() {
         Check(m.Take(car, 0.2, true, moved) && m.average <= 1.0 / 30.0 + 1e-12, "a long first frame counts as a 30th", m.average);
     }
 
+    // The average starts from the shorter of the first two updates.
+    {
+        for (const bool long_first : {true, false}) {
+            BoomMotion m;
+            float moved[3] = {};
+            const float car[3] = {0.0f, 0.0f, 0.0f};
+            m.Take(car, 0.008, false, moved);
+            m.Take(car, long_first ? 0.033 : 1.0 / 120.0, true, moved);
+            m.Take(car, long_first ? 1.0 / 120.0 : 0.033, true, moved);
+            Check(m.average == 1.0 / 120.0, "a long frame among the first two does not set the average", m.average);
+        }
+        BoomMotion m;
+        float moved[3] = {};
+        const float car[3] = {0.0f, 0.0f, 0.0f};
+        m.Take(car, 0.008, false, moved);
+        m.Take(car, 0.001, true, moved);
+        Check(m.average == 1.0 / 360.0, "one very short frame is held to a 360th", m.average);
+    }
+    // And the camera of a 120 fps drive with a long first frame is where a steady one is.
+    {
+        Scene hitch, steady;
+        const double dt = double(float(1.0 / 120.0));
+        hitch.Update(45.0, dt);
+        steady.Update(45.0, dt);
+        hitch.Update(45.0, 0.033);
+        steady.Update(45.0, dt);
+        for (int i = 0; i < 24; ++i) {
+            hitch.Update(45.0, dt);
+            steady.Update(45.0, dt);
+        }
+        Check(std::fabs(hitch.eye.z - steady.eye.z) < 0.01f, "no set back after a long first frame", hitch.eye.z - steady.eye.z);
+    }
+
     // A share of 0 or 1 and a stopped clock are left alone.
     for (const float k : {0.0f, 1.0f}) Check(SteadyTarget(k, 2.0f, 1.0f, 0.01, 0.02) == 2.0f, "no filter stays", k);
     Check(SteadyTarget(0.5f, 2.0f, 1.0f, 0.0, 0.02) == 2.0f, "no time step", 0.0);
