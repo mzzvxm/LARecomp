@@ -31,29 +31,30 @@ constexpr int kDelivered = 5;
 constexpr uint32_t kMostEntries = 4096;
 constexpr int kCallsBetweenLooks = 600;
 
-uint32_t Read32(const uint8_t* base, uint32_t address) {
-    return (uint32_t(base[address]) << 24) | (uint32_t(base[address + 1]) << 16) |
-           (uint32_t(base[address + 2]) << 8) | uint32_t(base[address + 3]);
+// The guest is big-endian. Every address goes through the address space: on a Mac, memory from 0xE0000000 up is not at
+// base + address.
+uint32_t Read32(rex::kernel::GuestAddressSpace* memory, uint32_t address) {
+    return *memory->TranslateVirtual<const rex::be_u32*>(address);
 }
 
-std::vector<Award> ReadAwards(const uint8_t* base, uint32_t object, uint32_t* entries) {
+std::vector<Award> ReadAwards(rex::kernel::GuestAddressSpace* memory, uint32_t object, uint32_t* entries) {
     std::vector<Award> awards;
-    const uint32_t begin = Read32(base, object + kListBegin);
-    const uint32_t end = Read32(base, object + kListEnd);
-    const uint32_t buckets = Read32(base, object + kBuckets);
-    const uint32_t bucket_count = Read32(base, object + kBucketCount) >> 16;
+    const uint32_t begin = Read32(memory, object + kListBegin);
+    const uint32_t end = Read32(memory, object + kListEnd);
+    const uint32_t buckets = Read32(memory, object + kBuckets);
+    const uint32_t bucket_count = Read32(memory, object + kBucketCount) >> 16;
     *entries = 0;
     if (!buckets || !bucket_count || !begin || end < begin || (end - begin) / kEntrySize > kMostEntries) return awards;
     *entries = (end - begin) / kEntrySize;
     for (uint32_t entry = begin; entry < end; entry += kEntrySize) {
-        const uint32_t key = Read32(base, entry);
+        const uint32_t key = Read32(memory, entry);
         if ((key >> 24) != 'a') continue;
-        uint32_t node = Read32(base, buckets + 4 * (key % bucket_count));
-        for (uint32_t steps = 0; node && steps < kMostEntries; ++steps, node = Read32(base, node + 12)) {
-            if (Read32(base, node) != key) continue;
-            const uint32_t id = Read32(base, node + 4);
+        uint32_t node = Read32(memory, buckets + 4 * (key % bucket_count));
+        for (uint32_t steps = 0; node && steps < kMostEntries; ++steps, node = Read32(memory, node + 12)) {
+            if (Read32(memory, node) != key) continue;
+            const uint32_t id = Read32(memory, node + 4);
             if (static_cast<int32_t>(id) >= 0) {
-                awards.push_back({id, ((base[entry + kEntryState] >> 2) & 7) == kDelivered});
+                awards.push_back({id, ((*memory->TranslateVirtual<const uint8_t*>(entry + kEntryState) >> 2) & 7) == kDelivered});
             }
             break;
         }
@@ -68,12 +69,12 @@ void Update(uint32_t object) {
     static AwardCatchUp catch_up;
     if (++calls < kCallsBetweenLooks) return;
     calls = 0;
-    const uint8_t* base = larecomp::guest::Membase();
+    auto* memory = larecomp::guest::AddressSpace();
     auto* runtime = REX_RUNTIME();
-    if (!base || !runtime || !object) return;
+    if (!memory || !runtime || !object) return;
 
     uint32_t entries = 0;
-    const std::vector<Award> awards = ReadAwards(base, object, &entries);
+    const std::vector<Award> awards = ReadAwards(memory, object, &entries);
     auto& manager = runtime->GetAchievementManager();
     if (larecomp::settings::mcla_test_achievement.Get() > 0) {
         for (const Award& award : awards) {

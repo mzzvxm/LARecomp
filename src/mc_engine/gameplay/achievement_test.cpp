@@ -21,9 +21,10 @@ constexpr uint32_t kLocalGamer = 0x82270170u;     // (session, user index) -> lo
 constexpr uint32_t kQueueAchievement = 0x82274430u;  // (local gamer, achievement id)
 constexpr int kFramesInGame = 1500;  // past the two looks of the catch-up (achievement_awards.cpp)
 
-uint32_t Read32(const uint8_t* base, uint32_t address) {
-    return (uint32_t(base[address]) << 24) | (uint32_t(base[address + 1]) << 16) |
-           (uint32_t(base[address + 2]) << 8) | uint32_t(base[address + 3]);
+// The guest is big-endian. Every address goes through the address space: on a Mac, memory from 0xE0000000 up is not at
+// base + address.
+uint32_t Read32(rex::kernel::GuestAddressSpace* memory, uint32_t address) {
+    return *memory->TranslateVirtual<const rex::be_u32*>(address);
 }
 
 }  // namespace
@@ -34,18 +35,18 @@ void Tick() {
     const int id = larecomp::settings::mcla_test_achievement.Get();
     if (id <= 0 || id == done) return;
 
-    const uint8_t* base = larecomp::guest::Membase();
+    auto* memory = larecomp::guest::AddressSpace();
     auto* runtime = REX_RUNTIME();
-    if (!base || !runtime) return;
-    uint32_t p = Read32(base, kProfileRoot);
-    if (p) p = Read32(base, p);
-    if (p) p = Read32(base, p);
-    const uint32_t session = Read32(base, kNetSession);
+    if (!memory || !runtime) return;
+    uint32_t p = Read32(memory, kProfileRoot);
+    if (p) p = Read32(memory, p);
+    if (p) p = Read32(memory, p);
+    const uint32_t session = Read32(memory, kNetSession);
     if (!p || !session) return;
     PPCFunc* local_gamer = runtime->FindFunction(kLocalGamer).value_or(nullptr);
     PPCFunc* queue = runtime->FindFunction(kQueueAchievement).value_or(nullptr);
     if (!local_gamer || !queue) return;
-    const uint32_t gamer = larecomp::guest::Call<uint32_t>(local_gamer, session, Read32(base, p + 4));
+    const uint32_t gamer = larecomp::guest::Call<uint32_t>(local_gamer, session, Read32(memory, p + 4));
     if (!gamer) {
         frames = 0;
         return;
