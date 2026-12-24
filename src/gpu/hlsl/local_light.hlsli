@@ -220,6 +220,7 @@ struct LpMaterial {
   bool has_lamp_grid;
   bool vehicle;
   bool character;
+  bool planting;
 };
 
 LpMaterial LpMakeMaterial(float smoothness, uint surface_class, bool metal_flag, bool pbr_on, bool vehicle) {
@@ -230,6 +231,7 @@ LpMaterial LpMakeMaterial(float smoothness, uint surface_class, bool metal_flag,
   m.on = pbr_on ? 1.0f : 0.0f;
   m.vehicle = vehicle;
   m.character = surface_class == GB_CLASS_SKIN;  // every character shader, clothes included
+  m.planting = surface_class == GB_CLASS_TERRAIN || surface_class == GB_CLASS_FOLIAGE;  // soil, grass and leaves
   // The forward headlight law was tuned for the world. The deferred path also lights opaque vehicle finishes.
   // A close beam at the world strength clips these finishes, including the diffuse lobe.
   m.headlight_response = vehicle && (surface_class == GB_CLASS_PAINT || surface_class == GB_CLASS_CHROME || surface_class == GB_CLASS_METAL)
@@ -241,6 +243,11 @@ LpMaterial LpMakeMaterial(float smoothness, uint surface_class, bool metal_flag,
 // Headlights on non-vehicle surfaces use the forward-compatible light term; the deferred pass still applies their shadows.
 // A lamp the game lights also uses that term, so subtracting its shadow cannot remove more than its grid added.
 bool LpUsesPbr(LlLight l, LpMaterial m) {
+  // A car's underglow sits just over soil, grass and leaf cards and meets them at a grazing angle, where the model's highlight turns their normal maps into bright
+  // wavy lines, like light on water, when the camera looks toward the light. They take its diffuse light alone.
+  if (l.source == LL_SOURCE_NEON && m.planting) {
+    return false;
+  }
   return m.on > 0.5f && (l.flags & LL_FLAG_GAME_LIT) == 0u && (m.vehicle || l.law != LL_LAW_HEADLIGHT);
 }
 
