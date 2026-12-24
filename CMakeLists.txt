@@ -1466,6 +1466,11 @@ add_executable(larecomp_boom_unturn_test EXCLUDE_FROM_ALL
     src/mc_engine/camera/boom_unturn_test.cpp)
 target_include_directories(larecomp_boom_unturn_test PRIVATE src src/mc_engine)
 
+# The UI movies' 30 a second steps and the blend between them (hooks/ui_glide_core.h), at several frame rates.
+add_executable(larecomp_ui_glide_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/ui_glide_core_test.cpp)
+target_include_directories(larecomp_ui_glide_test PRIVATE src)
+
 # The mouse in the menus' pure part (src/mc_engine/input/menu_mouse_core.h, header only: the window -> stage mapping, the instance matrices, the row boxes and their hit test, the settings rows'
 # arrow zones, the click / hover / wheel plans, the press pacing, the highlight walk) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_menu_mouse_test, then run <build dir>/larecomp_menu_mouse_test (exit 0 = passed).
