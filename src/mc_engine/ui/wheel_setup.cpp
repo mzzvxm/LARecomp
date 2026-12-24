@@ -5,6 +5,8 @@
 #include <chrono>
 #include <cstdio>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include <imgui.h>
 
@@ -98,7 +100,15 @@ private:
         if (v.step == Step::kTest) {
             Test(v);
         } else if (v.step != Step::kStart && v.step != Step::kAsk && v.step != Step::kNoWheel) {
-            for (const wheel::SetupBar& bar : v.bars) Bar(bar.label.c_str(), bar.value, bar.centred);
+            // While a step waits, a bar fills from where the axis was when the step began, so that only what the
+            // player moves lights up (an untouched pedal resting at the end of its range would look half pressed).
+            if (turned || start_.size() != v.bars.size()) {
+                start_.clear();
+                for (const wheel::SetupBar& bar : v.bars) start_.push_back(bar.value);
+            }
+            for (size_t i = 0; i < v.bars.size(); ++i) {
+                Bar(v.bars[i].label.c_str(), v.bars[i].value, v.bars[i].centred, &start_[i]);
+            }
             if (!v.pressed.empty()) ImGui::TextWrapped("Held: %s", v.pressed.c_str());
         }
     }
@@ -149,8 +159,9 @@ private:
         ImGui::TextWrapped("Buttons: %s", v.test_buttons.empty() ? "none" : v.test_buttons.c_str());
     }
 
-    // A name and a bar. A centred bar fills from the middle; the others from the left.
-    static void Bar(const char* label, float value, bool centred) {
+    // A name and a bar. A centred bar fills from the middle and the others from the left, unless `start` gives the
+    // value to fill from; then a mark shows where the axis is now.
+    static void Bar(const char* label, float value, bool centred, const float* start = nullptr) {
         const float width = ImGui::GetContentRegionAvail().x;
         const float name = width * 0.4f;
         const float x = ImGui::GetCursorPosX();
@@ -162,12 +173,16 @@ private:
         const ImVec2 size(width - name - 4.0f, ImGui::GetTextLineHeight());
         ImDrawList* draw = ImGui::GetWindowDrawList();
         draw->AddRectFilled(low, ImVec2(low.x + size.x, low.y + size.y), ImGui::GetColorU32(ImGuiCol_FrameBg));
-        const float from = centred ? 0.5f : 0.0f;
-        const float to = std::clamp(centred ? 0.5f + value * 0.5f : value, 0.0f, 1.0f);
+        const auto place = [centred](float x) { return std::clamp(centred ? 0.5f + x * 0.5f : x, 0.0f, 1.0f); };
+        const float from = start ? place(*start) : place(0.0f);
+        const float to = place(value);
         draw->AddRectFilled(ImVec2(low.x + size.x * std::min(from, to), low.y),
                             ImVec2(low.x + size.x * std::max(from, to), low.y + size.y),
                             ImGui::GetColorU32(mcla::ui::kColorCyan));
-        if (centred) {
+        if (start) {
+            const float x_now = low.x + std::clamp(size.x * to, 1.5f, size.x - 1.5f);
+            draw->AddLine(ImVec2(x_now, low.y), ImVec2(x_now, low.y + size.y), ImGui::GetColorU32(ImGuiCol_Text), 3.0f);
+        } else if (centred) {
             draw->AddLine(ImVec2(low.x + size.x * 0.5f, low.y), ImVec2(low.x + size.x * 0.5f, low.y + size.y),
                           ImGui::GetColorU32(ImGuiCol_Text));
         }
@@ -213,6 +228,7 @@ private:
     bool shown_ = false;
     Step step_ = Step::kClosed;
     std::string text_;
+    std::vector<float> start_;
     std::chrono::steady_clock::time_point opened_{};
 };
 
