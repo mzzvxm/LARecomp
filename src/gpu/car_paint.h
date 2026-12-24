@@ -24,17 +24,21 @@ namespace mcla::gpu {
 
 namespace car_paint {
 
-// 112-byte constant block matching DeclareConstants in src/shaderpack/variants/car_paint.cpp.
+// 176-byte constant block matching DeclareConstants in src/shaderpack/variants/car_paint.cpp.
 struct CarPaintConstants {
-  float sun[4] = {};     // xyz = active directional light dir (toward sun/moon), w = ggx_strength
-  float light[4] = {};   // xyz = active linear light radiance color, w = gtr_gamma
-  float rain0[4] = {};   // x = rain_amount (0..1), y = rain_time_s, z = rain_running, w = rain_bump
-  float rain1[4] = {};   // x = rain_size, y = flake_spec, z = wet_gloss, w = debug_view (0..3)
-  float inv_m0[4] = {};  // row 0 of CPU-inverted car gWorld (world -> car object space)
-  float inv_m1[4] = {};  // row 1 of CPU-inverted car gWorld
-  float inv_m2[4] = {};  // row 2 of CPU-inverted car gWorld
+  float sun[4] = {};      // xyz = active directional light dir (toward sun/moon), w = ggx_strength
+  float light[4] = {};    // xyz = active linear light radiance color, w = gtr_gamma
+  float rain0[4] = {};    // x = rain_amount (0..1), y = rain_time_s, z = rain_running, w = rain_bump
+  float rain1[4] = {};    // x = rain_size, y = flake_spec, z = wet_gloss, w = debug_view (0..3)
+  float inv_m0[4] = {};   // row 0 of CPU-inverted car gWorld (world -> car object space)
+  float inv_m1[4] = {};   // row 1 of CPU-inverted car gWorld
+  float inv_m2[4] = {};   // row 2 of CPU-inverted car gWorld
+  float pt0_pos[4] = {};  // xyz = MCLA dynamic point light 0 world pos (garage/traffic/lamp), w = invRange
+  float pt0_col[4] = {};  // xyz = MCLA dynamic point light 0 linear RGB radiance
+  float pt1_pos[4] = {};  // xyz = MCLA dynamic point light 1 world pos, w = invRange
+  float pt1_col[4] = {};  // xyz = MCLA dynamic point light 1 linear RGB radiance
 };
-static_assert(sizeof(CarPaintConstants) == 112);
+static_assert(sizeof(CarPaintConstants) == 176);
 
 struct SettingsSnapshot {
   bool enable = true;

@@ -57,9 +57,11 @@ class CarPaintSettingsOwner final : public rex::SettingOwner {
 };
 
 CarPaintSettingsOwner& Owner() {
-  static CarPaintSettingsOwner owner;
-  return owner;
+  static CarPaintSettingsOwner* owner = new CarPaintSettingsOwner();
+  return *owner;
 }
+
+[[maybe_unused]] const CarPaintSettingsOwner& g_car_paint_settings_registered = Owner();
 
 }  // namespace
 
@@ -219,12 +221,42 @@ bool InvertCarWorldMatrix(const uint8_t* vs_bank, size_t vs_size,
   return true;
 }
 
+constexpr uint32_t kVsLightPos0Reg = 16;
+constexpr uint32_t kVsLightPos1Reg = 17;
+constexpr uint32_t kVsLightCol0Reg = 39;
+constexpr uint32_t kVsLightCol1Reg = 40;
 constexpr uint32_t kVsReflectionReg = 43;
 constexpr uint32_t kPsExpBiasReg = 27;
 constexpr uint32_t kPsDl0Reg = 100;
 constexpr uint32_t kPsDl1Reg = 101;
 constexpr uint32_t kPsDl4Reg = 104;
 constexpr uint32_t kLogIntervalFrames = 300;
+
+void ExtractCarPointLight(const uint8_t* vs_bank, size_t vs_size, uint32_t pos_reg, uint32_t col_reg,
+                          float out_pos[4], float out_col[4]) {
+  for (int i = 0; i < 4; ++i) {
+    out_pos[i] = 0.0f;
+    out_col[i] = 0.0f;
+  }
+  if (!vs_bank || vs_size < (col_reg + 1) * 16) return;
+  float pos[4], col[4];
+  if (!ReadF4(vs_bank, pos_reg, pos) || !ReadF4(vs_bank, col_reg, col)) return;
+  const float range = pos[3];
+  const float weight = std::abs(col[3]);
+  if (range <= 0.1f || range > 500.0f || weight <= 1e-4f) return;
+  const float max_c = std::max({col[0], col[1], col[2]});
+  if (max_c <= 1e-4f) return;
+  out_pos[0] = pos[0];
+  out_pos[1] = pos[1];
+  out_pos[2] = pos[2];
+  out_pos[3] = 1.0f / range;
+  // Scale MCLA's light color + intensity weight to balanced linear HDR specular radiance.
+  const float gain = std::min(weight, 4.0f) * 2.25f;
+  out_col[0] = std::max(col[0], 0.0f) * gain;
+  out_col[1] = std::max(col[1], 0.0f) * gain;
+  out_col[2] = std::max(col[2], 0.0f) * gain;
+  out_col[3] = 1.0f;
+}
 
 }  // namespace
 
@@ -237,16 +269,19 @@ void CarPaintState::BeginFrame() {
     LogDiagnostics();
   }
 
-  // 1. Live engine weather weights: [0]=Nice, [1]=Cloudy, [2]=Stormy, [3]=Foggy.
-  float mw[4] = {};
-  if (Weather_GetWeights(mw)) {
-    have_weather_weights_ = true;
-    for (int i = 0; i < 4; ++i) weather_w_[i] = std::clamp(mw[i], 0.0f, 1.0f);
-  }
-
-  // 2. Advance raindrop timer strictly in sync with MCLA's game clock (world_clock::Hour()).
+  // 1. Advance raindrop timer strictly in sync with MCLA's game clock (world_clock::Hour()).
   const uint32_t hour_jumps = world_clock::HourJumps();
   const float cur_hour = world_clock::Hour();
+
+  // 2. Live engine weather weights: ONLY read guest memory once the game world is live (cur_hour >= 0),
+  // NEVER during the save picker / boot overlay before the XEX image is loaded at 0x82000000!
+  if (cur_hour >= 0.0f) {
+    float mw[4] = {};
+    if (Weather_GetWeights(mw)) {
+      have_weather_weights_ = true;
+      for (int i = 0; i < 4; ++i) weather_w_[i] = std::clamp(mw[i], 0.0f, 1.0f);
+    }
+  }
   float dt_s = 0.0f;
   if (hour_jumps != last_hour_jumps_) {
     last_hour_jumps_ = hour_jumps;
@@ -431,6 +466,10 @@ void CarPaintState::FillConstants(const ConstantBanks::Banks& banks, uint64_t ps
       out->inv_m2[i] = 0.0f;
     }
   }
+
+  // Extract MCLA's 2 nearest dynamic point lights (garage lights, traffic lights, tunnel/street lamps) from VS c16..17 / c39..40.
+  ExtractCarPointLight(banks.vs.data(), banks.vs.size(), kVsLightPos0Reg, kVsLightCol0Reg, out->pt0_pos, out->pt0_col);
+  ExtractCarPointLight(banks.vs.data(), banks.vs.size(), kVsLightPos1Reg, kVsLightCol1Reg, out->pt1_pos, out->pt1_col);
 
   if (settings_.diagnostic_log && !logged_first_draw_ && draws_custom_paint_ > 0) {
     logged_first_draw_ = true;

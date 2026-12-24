@@ -53,6 +53,10 @@ constexpr std::string_view kCarPaintHelper = R"HLSL(// LARecomp variant car_pain
 //   g_CarPaintRain0 : x = rain_amount (0..1), y = rain_time_s, z = rain_running, w = rain_bump
 //   g_CarPaintRain1 : x = rain_size, y = flake_spec, z = wet_gloss, w = debug_view (0..3)
 //   g_CarPaintInvM0..2 : 3x4 row-major inverse of the car's live gWorld matrix (CPU-computed per draw)
+//   g_CarPaintPt0Pos   : xyz = dynamic point light 0 world pos (garage/traffic/lamp), w = invRange (0 = off)
+//   g_CarPaintPt0Col   : xyz = dynamic point light 0 linear RGB radiance, w = unused
+//   g_CarPaintPt1Pos   : xyz = dynamic point light 1 world pos, w = invRange (0 = off)
+//   g_CarPaintPt1Col   : xyz = dynamic point light 1 linear RGB radiance, w = unused
 
 static const float kCarPaintPi = 3.14159265f;
 
@@ -249,6 +253,32 @@ float3 CarPaintGtrLobe(float3 N, float3 V, float3 L, float roughness, float3 F0,
     return (D * Vis * NoL * facing) * F;
 }
 
+// Per-pixel GTR/GGX specular from one of MCLA's dynamic point lights (garage lights, traffic lights, street lamps).
+float3 CarPaintPointLightSpec(
+    float3 worldPos, float3 N, float3 V, float3 Nf,
+    float4 ptPos, float4 ptCol,
+    float primaryRough, float primaryGain, float3 coatF0, float gtrGamma,
+    float rainHeight, float flakeBoost, float flakeRough, float3 metalTint)
+{
+    if (ptPos.w <= 1e-5f) return float3(0.0f, 0.0f, 0.0f);
+    float3 toL = ptPos.xyz - worldPos;
+    float dist = length(toL);
+    float atten = saturate(1.0f - dist * ptPos.w);
+    if (atten <= 1e-4f) return float3(0.0f, 0.0f, 0.0f);
+    atten *= atten;
+    float3 L = toL * rcp(max(dist, 1e-4f));
+    float3 lobe = CarPaintGtrLobe(N, V, L, primaryRough, coatF0, gtrGamma) * primaryGain;
+    if (rainHeight > 0.02f)
+    {
+        lobe += CarPaintGtrLobe(N, V, L, 0.050f, float3(0.04f, 0.04f, 0.04f), 2.0f) * (rainHeight * 1.15f);
+    }
+    if (flakeBoost > 0.01f)
+    {
+        lobe += CarPaintGtrLobe(Nf, V, L, flakeRough, metalTint * 0.42f, 2.0f) * (flakeBoost * 0.90f);
+    }
+    return lobe * ptCol.xyz * atten;
+}
+
 // Compute car-body object-space position & normal from world space using CPU-inverted gWorld.
 void CarPaintWorldToObj(float3 worldPos, float3 worldN, out float3 objPos, out float3 objN, out bool valid)
 {
@@ -368,14 +398,26 @@ CarPaintEvalOut CarPaintEvaluate(
 
         float3 flakeLobe = float3(0.0f, 0.0f, 0.0f);
         float flakeBoost = flakeMask * g_CarPaintRain1.y;
+        float3 Nf = N;
+        float3 metalTint = float3(0.85f, 0.85f, 0.85f);
         if (flakeBoost > 0.01f)
         {
-            float3 Nf = normalize(N + flakeRaw * (abs(flakeAmp) * 0.55f));
-            float3 metalTint = lerp(float3(0.85f, 0.85f, 0.85f), saturate(paintAlbedo * 1.35f + 0.15f), 0.75f);
+            Nf = normalize(N + flakeRaw * (abs(flakeAmp) * 0.55f));
+            metalTint = lerp(float3(0.85f, 0.85f, 0.85f), saturate(paintAlbedo * 1.35f + 0.15f), 0.75f);
             flakeLobe = CarPaintGtrLobe(Nf, V, L, flakeRough, metalTint * 0.42f, 2.0f) * (flakeBoost * 1.05f);
         }
 
         specAdd = (primaryLobe + dropLobe + flakeLobe) * lightCol * (ggxStrength * shadowFactor);
+
+        // Dynamic point lights from MCLA's car VS constants (garage lights, traffic lights, street/tunnel lamps).
+        float3 ptSpec = CarPaintPointLightSpec(
+            worldPos, N, V, Nf, g_CarPaintPt0Pos, g_CarPaintPt0Col,
+            primaryRough, primaryGain, coatF0, gtrGamma, rainMask.x, flakeBoost, flakeRough, metalTint);
+        ptSpec += CarPaintPointLightSpec(
+            worldPos, N, V, Nf, g_CarPaintPt1Pos, g_CarPaintPt1Col,
+            primaryRough, primaryGain, coatF0, gtrGamma, rainMask.x, flakeBoost, flakeRough, metalTint);
+        specAdd += ptSpec * (invColorExpBias * ggxStrength * lerp(0.35f, 1.0f, saturate(bakedAo)));
+
         specAdd = min(specAdd, float3(16.0f, 16.0f, 16.0f) * max(invColorExpBias, 0.0625f));
         outColor += specAdd;
     }
@@ -454,6 +496,13 @@ float4 CarGlassEvaluate(
             ? CarPaintGtrLobe(N, V, L, 0.042f, float3(0.04f, 0.04f, 0.04f), 2.0f) * (rainMask.x * 1.35f)
             : float3(0.0f, 0.0f, 0.0f);
         float3 specAdd = (glassLobe + dropLobe) * lightCol * (ggxStrength * saturate(shadowVis));
+        float3 ptSpec = CarPaintPointLightSpec(
+            worldPos, N, V, N, g_CarPaintPt0Pos, g_CarPaintPt0Col,
+            0.055f, 1.0f, float3(0.045f, 0.045f, 0.045f), gtrGamma, rainMask.x, 0.0f, 0.2f, float3(1.0f, 1.0f, 1.0f));
+        ptSpec += CarPaintPointLightSpec(
+            worldPos, N, V, N, g_CarPaintPt1Pos, g_CarPaintPt1Col,
+            0.055f, 1.0f, float3(0.045f, 0.045f, 0.045f), gtrGamma, rainMask.x, 0.0f, 0.2f, float3(1.0f, 1.0f, 1.0f));
+        specAdd += ptSpec * (invColorExpBias * ggxStrength);
         specAdd = min(specAdd, float3(16.0f, 16.0f, 16.0f) * max(invColorExpBias, 0.0625f));
         res.xyz += specAdd;
     }
@@ -526,7 +575,7 @@ VariantTransformResult TransformCarPaintHlsl(const VariantShader& shader, std::s
 
   std::string text = NormalizeNewlines(hlsl);
 
-  // 1. Declare 112-byte CarPaintConstants at ctx.constants_offset (both SPIR-V and DXIL branches).
+  // 1. Declare 176-byte CarPaintConstants at ctx.constants_offset (both SPIR-V and DXIL branches).
   static constexpr ConstantMember kMembers[] = {
       {"float4", "g_CarPaintSun"},
       {"float4", "g_CarPaintLight"},
@@ -535,6 +584,10 @@ VariantTransformResult TransformCarPaintHlsl(const VariantShader& shader, std::s
       {"float4", "g_CarPaintInvM0"},
       {"float4", "g_CarPaintInvM1"},
       {"float4", "g_CarPaintInvM2"},
+      {"float4", "g_CarPaintPt0Pos"},
+      {"float4", "g_CarPaintPt0Col"},
+      {"float4", "g_CarPaintPt1Pos"},
+      {"float4", "g_CarPaintPt1Col"},
   };
   std::string err;
   if (!DeclareConstants(text, ctx, "car_paint (src/shaderpack/variants/car_paint.cpp)", kMembers, &err)) {
