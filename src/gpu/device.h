@@ -280,6 +280,9 @@ class Device {
   std::mutex backoff_mutex_;
   std::unordered_map<uint64_t, Backoff> backoff_;
 
+  // mcla_gpu_discard_new_targets: discards a new render or depth target before anything uses it.
+  void DiscardNow(plume::RenderTexture& texture, bool depth);
+
   // Declaration order is destruction order in reverse: queue, device, interface.
   std::unique_ptr<plume::RenderInterface> interface_;
   std::unique_ptr<plume::RenderDevice> device_;
