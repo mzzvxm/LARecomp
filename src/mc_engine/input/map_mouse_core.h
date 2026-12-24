@@ -96,9 +96,9 @@ class MapKeyPanTail {
   int left_ = 0;
 };
 
-// The part of the picture the cursor is held in: the whole frame less a thin rim, so the cursor's picture stays on screen. The pointer is in the frame's own
+// The part of the picture the cursor is held in: the whole frame less a rim of the cursor ring's own radius, so all of it stays on screen. The pointer is in the frame's own
 // pixels. The rim and the edge band below are parts of the frame's HEIGHT, the same in pixels across and down whatever the aspect ratio is.
-inline constexpr float kMapCursorRim = 0.02f;
+inline constexpr float kMapCursorRim = 0.045f;
 inline constexpr float kMapEdgeBand = 0.04f;
 
 struct MapPoint {
