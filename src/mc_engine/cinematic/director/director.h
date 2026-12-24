@@ -1,6 +1,6 @@
 #pragma once
 //
-// The Director's command layer (documentation/DIRECTOR-PROTOCOL.md is the wire's reference). FROZEN: the names and the
+// The Director's command layer. FROZEN: the names and the
 // shapes of this header and of the wire format are what the verbs (B), the world queries (C), the tools (D) and the panel (E) build against; add to
 // it, never change a name or a shape.
 //
@@ -170,7 +170,7 @@ std::string FormatConsoleLine(std::string_view cmd, const Json& args);
 // ---------------------------------------------------------------------------------------------------------------- events
 
 // An event goes to every authenticated client's connection as {"event":name, ...fields} (no id) and to every listener. Any thread. The events
-// of the protocol are in documentation/DIRECTOR-PROTOCOL.md. Use "group.what" when adding events for a handler.
+// are named where they are published. Use "group.what" when adding events for a handler.
 void PublishEvent(std::string_view name, Json fields = Json::Object());
 using EventListener = std::function<void(std::string_view name, const Json& event)>;  // `event` is the whole object, "event" member included
 int AddEventListener(EventListener listener);  // a token for RemoveEventListener
