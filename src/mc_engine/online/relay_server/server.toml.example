@@ -77,11 +77,13 @@ identity_grace_sec = 20
 # If you run two relays, they can share friends and who is online, so players on
 # one can see friends on the other. One relay keeps the friends and the other
 # passes its players' messages to it. It works between those two only, and both
-# need the same version.
+# need the same version. Both also need identity_master_key set, to the same
+# key. For now, friends on the other relay can't be joined or invited.
 #
 # Put the same 64 hex digits in a file next to this one on both machines. On
 # Linux, "openssl rand -hex 32 > link.key" makes one. Don't share that file, and
-# keep both machines' clocks set. Leave this empty to run without a link.
+# keep both machines' clocks set. Then write the file's name below, as
+# link_key_file = "link.key". Leave it empty to run without a link.
 link_key_file = ""
 
 # On the relay that passes messages on, the address of the other one, in numbers
