@@ -265,9 +265,9 @@ float4 main(GlassRainVaryings input) : SV_Target {
   float3 l = float3(RainVs(-0.5f, 1.0f, rfxAmt) * 2.0f,
                     RainVs(0.25f, 0.75f, rfxAmt),
                     RainVs(0.0f, 0.5f, rfxAmt));
-  // Windows favour smooth circular beads (~30% more beads, ~30% fewer running streaks).
-  float sparsity = saturate(0.82f * densityMul * rainAmount);
-  float effRunAmt = d.rain0.z * 0.48f;
+  // Balanced window rain: prominent smooth downward streaks with natural circular beads.
+  float sparsity = saturate(0.46f * densityMul * rainAmount);
+  float effRunAmt = d.rain0.z * 0.85f;
 
   float3 p = input.obj_pos * (kRfxVRainTile / max(d.rain1.x, 0.10f));
   float t = d.rain0.y * kRfxVRainTimeScale;
@@ -280,14 +280,14 @@ float4 main(GlassRainVaryings input) : SV_Target {
 
   float beadMask = saturate(r.x);
   float trail = saturate(r.y);
-  float mask = saturate(beadMask + trail * 0.24f);
+  float mask = saturate(beadMask + trail * 0.42f);
   if (mask <= 0.006f && trail <= 0.010f) {
     discard;
   }
 
   float bumpStrength = max(d.rain0.w, 0.0f);
   // Perturb normal from smooth bead+trail field, with trails contributing gentler curvature than round beads.
-  float3 N = RainBumpNormal(worldN, input.world_pos, saturate(beadMask + trail * 0.16f), bumpStrength, viewDist);
+  float3 N = RainBumpNormal(worldN, input.world_pos, saturate(beadMask + trail * 0.24f), bumpStrength, viewDist);
   float distFade = smoothstep(42.0f, 8.0f, viewDist);
   float expFactor = max(d.cam_pos.w, 0.0625f);
 
@@ -325,7 +325,7 @@ float4 main(GlassRainVaryings input) : SV_Target {
                         saturate(normalize(max(d.light.xyz, float3(0.05f, 0.05f, 0.05f))) * 1.10f + 0.25f),
                         0.45f) * ambScale + min(ptAmb, float3(0.35f, 0.35f, 0.35f));
 
-  float3 causticRgb = (domeUp * 0.68f + edgeSlope * 0.30f + fres * beadMask * 0.52f + trail * 0.14f) * skyTint;
+  float3 causticRgb = (domeUp * 0.68f + edgeSlope * 0.30f + fres * beadMask * 0.52f + trail * 0.24f) * skyTint;
   float3 meniscusRgb = float3(0.04f, 0.05f, 0.07f) * (domeDown * ambScale);
 
   // Direct sun/moon + dynamic point-light GTR/GGX highlights on each water bead.
@@ -342,8 +342,8 @@ float4 main(GlassRainVaryings input) : SV_Target {
     specAdd = min(specAdd, float3(3.0f, 3.0f, 3.0f));
   }
 
-  float rimAlpha = saturate((domeDown * 0.24f + edgeSlope * 0.18f + beadMask * 0.14f + trail * 0.06f) * distFade);
-  float brightAlpha = saturate((domeUp * 0.40f + fres * beadMask * 0.34f + trail * 0.07f) * distFade);
+  float rimAlpha = saturate((domeDown * 0.24f + edgeSlope * 0.18f + beadMask * 0.14f + trail * 0.11f) * distFade);
+  float brightAlpha = saturate((domeUp * 0.40f + fres * beadMask * 0.34f + trail * 0.12f) * distFade);
   float alpha = saturate(max(rimAlpha, brightAlpha) * (0.60f + 0.40f * bumpFactor) * edgeFeather);
   float3 finalRgb = (lerp(meniscusRgb, causticRgb, saturate(brightAlpha / max(alpha, 1e-4f))) + specAdd * distFade) * expFactor;
 
