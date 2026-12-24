@@ -66,8 +66,13 @@ void Lookups() {
     Reset();
     Check(!alias::Adopt({}), "a failed look-up changes nothing");
     Check(alias::DialHost(alias::kName) == alias::kBuiltInAddress, "and the built-in address stays");
-    Check(!alias::Adopt(Addresses({alias::kFormerAddress})), "an old answer with the former number is not taken");
-    Check(alias::DialHost(alias::kName) == alias::kBuiltInAddress, "and the built-in address stays");
+    Check(alias::Adopt(Addresses({alias::kFormerAddress})) && alias::DialHost(alias::kName) == alias::kFormerAddress,
+          "the name has the last word, even with the former number");
+    Check(alias::ShownAddress(std::string(alias::kFormerAddress) + ":443") == "play.larecomp.com:443",
+          "which is still the official server");
+    Check(alias::DialAddress("play.larecomp.com:443") == std::string(alias::kFormerAddress) + ":443",
+          "and the client is given it");
+    Reset();
     Check(!alias::Adopt(Addresses({"203.0.113.9", alias::kBuiltInAddress})), "the address in use among the answers stays");
     Check(alias::Adopt(Addresses({"203.0.113.9"})), "another address is taken");
     Check(alias::DialHost(alias::kName) == "203.0.113.9", "the client is given the new one");
@@ -75,8 +80,8 @@ void Lookups() {
     Check(alias::ShownAddress("203.0.113.9:443") == "play.larecomp.com:443", "the new number is the same server");
     Reset();
     Check(alias::Adopt(Addresses({alias::kFormerAddress, "203.0.113.9"})) &&
-              alias::DialHost(alias::kName) == "203.0.113.9",
-          "the former number is passed over");
+              alias::DialHost(alias::kName) == alias::kFormerAddress,
+          "the first answer is taken, the former number like any other");
     alias::SetPairForTests("official.invalid", "127.0.0.9");
     Check(!alias::IsOfficial(alias::kFormerAddress), "a test pair has no former address");
     Reset();

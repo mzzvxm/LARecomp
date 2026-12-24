@@ -1,8 +1,9 @@
 // The official server has a name and a numeric address, and both are the same server.
 //
 // The server moved from kFormerAddress to kBuiltInAddress. Settings files and typed addresses still hold the
-// old number, so it keeps meaning the official server, but nothing connects to it: that machine is now the
-// European relay, which is only ever called by its own name, kEuropeName.
+// old number, so it keeps meaning the official server, and is not what gets dialled: that machine is now the
+// European relay, which is only ever called by its own name, kEuropeName. The name has the last word: if it
+// ever answers the old number again, the server is there.
 //
 // What the player sees, what is compared, proved to the nick server and saved uses the name. The online
 // client (in the SDK) looks its server up on the thread that asked for the network, so its setting always
@@ -39,7 +40,7 @@ struct State {
     std::string name = kName;
     std::string built_in = kBuiltInAddress;
     std::string current = kBuiltInAddress;  // what the SDK is given: the built-in one until the name says another
-    std::string former = kFormerAddress;    // still means the official server when written; never dialled
+    std::string former = kFormerAddress;    // still means the official server when a file or a player has it
     bool looked_up_at_start = false;        // the game: nobody waits for the name
     bool asked = false;                     // otherwise the first connection asks it, once
     std::mutex asking;
@@ -116,8 +117,7 @@ inline bool IsPublicAddress(const std::string& address) {
 }
 
 // What the name answered. An empty answer (the look-up failed) changes nothing, and so does one that still
-// holds the address in use or only addresses that cannot be the server's, the former one among them (an old
-// answer still held somewhere). True when the address in use changed.
+// holds the address in use or only addresses that cannot be the server's. True when the address in use changed.
 inline bool Adopt(const std::vector<std::string>& answers) {
     detail::State& s = detail::Get();
     std::lock_guard<std::mutex> lock(s.mutex);
@@ -126,7 +126,7 @@ inline bool Adopt(const std::vector<std::string>& answers) {
     // A test pair lives on this machine, so its answers do too.
     const bool test_pair = !IsPublicAddress(s.built_in);
     for (const std::string& a : answers) {
-        if (a == s.former || (!test_pair && !IsPublicAddress(a))) continue;
+        if (!test_pair && !IsPublicAddress(a)) continue;
         s.current = a;
         return true;
     }
