@@ -211,8 +211,25 @@ void Patch_PauseShotFov(PPCRegister& f31, PPCRegister& r29) {
     g_shot_fov = ReadGuestF32(base, r29.u32 + 4404);
 }
 
+// The player camera's active state, noted where the game reads this tick's field of view from it (sub_822AFA30 is cam+16, +48, +168).
+// The camera's number stays the driving view's in the garage, so the number alone cannot say what is being filmed. The move between two
+// states (camTransitionCS, sub_8271F438) keeps them at +192 and +196 and its weight at +204.
+static larecomp::camorbit::CameraStateFacts g_camera_state;
+
+void Patch_CameraStateClass(PPCRegister& r31) {
+    auto* base = larecomp::guest::Membase();
+    const uint32_t cam = ReadGuestU32(base, r31.u32 + 880);
+    const uint32_t state = ReadGuestU32(base, ReadGuestU32(base, cam + 16) + 48);
+    g_camera_state = {ReadGuestU32(base, state)};
+    if (g_camera_state.state != larecomp::camorbit::kCamStateBlend) return;
+    const uint32_t from = ReadGuestU32(base, state + 192), to = ReadGuestU32(base, state + 196);
+    if (from) g_camera_state.from = ReadGuestU32(base, from);
+    if (to) g_camera_state.to = ReadGuestU32(base, to);
+    g_camera_state.weight = ReadGuestF32(base, state + 204);
+}
+
 void Patch_FOVScale(PPCRegister& f1, PPCRegister& r24) {
-    const double scale = larecomp::camorbit::FovScaleForCamera(r24.s32, larecomp::settings::fov_1p_scale.Get(),
+    const double scale = larecomp::camorbit::FovScaleForCamera(r24.s32, g_camera_state, larecomp::settings::fov_1p_scale.Get(),
                                                                larecomp::settings::fov_3p_scale.Get());
     f1.f64 = larecomp::camorbit::FovForView(f1.f64, scale, g_shot_weight, g_shot_fov);
     g_shot_weight = 0.0;
