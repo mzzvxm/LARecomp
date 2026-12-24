@@ -72,7 +72,7 @@ void TestWord() {
 void TestTable_() {
   const char* why = nullptr;
   Check(chain::TableIsValid(chain::kFeatures, &why), std::string("the built-in table is valid ") + (why ? why : ""));
-  Check(chain::kFeatureCount == 18, "eighteen built-in features");
+  Check(chain::kFeatureCount == 20, "twenty built-in features");
   {
     const uint32_t hdr = chain::FeatureBit(sp::kFeatureHdrScene);
     const uint32_t curve = chain::FeatureBit(sp::kFeatureToneCurve);
@@ -111,8 +111,9 @@ void TestTable_() {
   }
   {
     const chain::FeatureInfo* vertex_row = chain::Find(sp::kFeatureGBufferVs);
-    Check(sp::kFeatureGBufferVs == 12 && vertex_row && vertex_row->stage == chain::Stage::kVertex && vertex_row->constants_bytes == 0 && vertex_row->composes_with == 0 && vertex_row->needs_vs == 0 && vertex_row->spec_twin,
-          "the G-buffer's vertex stage is feature 12: a vertex stage with no block, no partner and the packed normal twin");
+    Check(sp::kFeatureGBufferVs == 12 && vertex_row && vertex_row->stage == chain::Stage::kVertex && vertex_row->constants_bytes == 0 &&
+              vertex_row->composes_with == chain::FeatureBit(sp::kFeatureCarRainVs) && vertex_row->needs_vs == 0 && vertex_row->spec_twin,
+          "the G-buffer's vertex stage is feature 12: a vertex stage with no block, composing with car_rain_vs and carrying the packed normal twin");
   }
   Check(sp::kFeatureHeadlight == 9 && sp::kFeatureGBuffer == 10 && sp::kFeatureLampShadow == 11 && !chain::Find(sp::kFeatureLampShadow), "the bits 9, 10 and 11 are the headlight's, the G-buffer's and the lamps' shadows' (reserved, no row yet)");
   for (const chain::FeatureInfo& row : chain::kFeatures) {
@@ -127,7 +128,7 @@ void TestTable_() {
                 {sp::kFeatureGlowSoft, 0, false},   {sp::kFeatureCarSelfRefl, 112, false}, {sp::kFeatureLuminanceScale, 0, false},
                 {sp::kFeatureCarChrome, 112, false}, {sp::kFeatureUiSharp, 16, true},   {sp::kFeatureHeadlight, 1072, true}, {sp::kFeatureGBuffer, 48, true},
                 {sp::kFeatureCarChromeCity, 0, false}, {sp::kFeatureRoadMirrorBlur, 0, true}, {sp::kFeatureGlowNeutral, 0, true},
-                {sp::kFeatureToneCurve, 16, false}, {sp::kFeatureToneCapture, 16, false}};
+                {sp::kFeatureToneCurve, 16, false}, {sp::kFeatureToneCapture, 16, false}, {sp::kFeatureCarPaint, 64, false}};
   for (const auto& e : expect) {
     const chain::FeatureInfo* row = chain::Find(e.feature);
     Check(row && row->constants_bytes == e.bytes && row->spec_twin == e.twin && row->stage == chain::Stage::kPixel, "row of feature " + std::to_string(e.feature));
@@ -139,15 +140,18 @@ void TestTable_() {
     if (row.feature == sp::kFeatureHdrScene) partner = chain::FeatureBit(sp::kFeatureToneCurve) | chain::FeatureBit(sp::kFeatureToneCapture);
     if (row.feature == sp::kFeatureToneCurve) partner = chain::FeatureBit(sp::kFeatureHdrScene) | chain::FeatureBit(sp::kFeatureToneCapture);
     if (row.feature == sp::kFeatureToneCapture) partner = chain::FeatureBit(sp::kFeatureHdrScene) | chain::FeatureBit(sp::kFeatureToneCurve);
-    if (row.feature == sp::kFeatureCarSelfRefl) partner = chain::FeatureBit(sp::kFeatureGBuffer);
+    if (row.feature == sp::kFeatureCarSelfRefl) partner = chain::FeatureBit(sp::kFeatureGBuffer) | chain::FeatureBit(sp::kFeatureCarPaint);
     if (row.feature == sp::kFeatureHeadlight) partner = chain::FeatureBit(sp::kFeatureGBuffer) | chain::FeatureBit(sp::kFeatureRoadMirrorBlur);
     if (row.feature == sp::kFeatureRoadMirrorBlur) partner = chain::FeatureBit(sp::kFeatureGBuffer) | chain::FeatureBit(sp::kFeatureHeadlight);
     if (row.feature == sp::kFeatureCarChrome) partner = chain::FeatureBit(sp::kFeatureGBuffer) | chain::FeatureBit(sp::kFeatureCarChromeCity);
     if (row.feature == sp::kFeatureCarChromeCity) partner = chain::FeatureBit(sp::kFeatureCarChrome) | chain::FeatureBit(sp::kFeatureGBuffer);
     if (row.feature == sp::kFeatureGBuffer) {
       partner = chain::FeatureBit(sp::kFeatureHeadlight) | chain::FeatureBit(sp::kFeatureCarSelfRefl) | chain::FeatureBit(sp::kFeatureCarChrome) |
-                chain::FeatureBit(sp::kFeatureCarChromeCity) | chain::FeatureBit(sp::kFeatureRoadMirrorBlur);
+                chain::FeatureBit(sp::kFeatureCarChromeCity) | chain::FeatureBit(sp::kFeatureRoadMirrorBlur) | chain::FeatureBit(sp::kFeatureCarPaint);
     }
+    if (row.feature == sp::kFeatureGBufferVs) partner = chain::FeatureBit(sp::kFeatureCarRainVs);
+    if (row.feature == sp::kFeatureCarPaint) partner = chain::FeatureBit(sp::kFeatureCarSelfRefl) | chain::FeatureBit(sp::kFeatureGBuffer);
+    if (row.feature == sp::kFeatureCarRainVs) partner = chain::FeatureBit(sp::kFeatureGBufferVs);
     Check(row.composes_with == partner && row.needs_vs == 0, std::string(row.name) + (partner ? " composes with its partner(s) only" : " composes with nothing yet"));
   }
   Check(chain::CanCompose(chain::FeatureBit(sp::kFeatureCarSelfRefl) | chain::FeatureBit(sp::kFeatureGBuffer)) && chain::CanCompose(chain::FeatureBit(sp::kFeatureCarChrome) | chain::FeatureBit(sp::kFeatureGBuffer)) &&
@@ -233,7 +237,7 @@ void TestLayout() {
   }
   Check(all_disjoint, "no two blocks overlap in any tested subset of the table's feature bits");
   Check(all_dense, "the layouts are dense: shared constants plus the blocks of the active features, never more than MaxConstantsBytes");
-  Check(chain::MaxConstantsBytes() == 608 + 16 + 16 + 112 + 112 + 16 + 1072 + 48 + 16 + 16, "the most a draw uploads is every block of the table");
+  Check(chain::MaxConstantsBytes() == 608 + 16 + 16 + 112 + 112 + 16 + 1072 + 48 + 16 + 16 + 64, "the most a draw uploads is every block of the table");
 
   // A table of 31 features with blocks of different sizes, random subsets (a fixed generator).
   std::vector<chain::FeatureInfo> wide;
@@ -414,23 +418,23 @@ sp::VariantDef Probe(uint32_t feature, std::string name, uint32_t blocks, std::s
 }
 
 void TestCompose() {
-  // Two stages of one text: a (feature 20, one block) and b (feature 21, two blocks), composing; and c (feature 22) that does not compose with them.
-  const std::vector<chain::FeatureInfo> t = TestTable({{20, "ta", chain::Stage::kPixel, 16, chain::FeatureBit(21), true, 0},
-                                                       {21, "tb", chain::Stage::kPixel, 32, chain::FeatureBit(20), true, 0},
-                                                       {22, "tc", chain::Stage::kPixel, 0, 0, false, 0}});
+  // Two stages of one text: a (feature 26, one block) and b (feature 27, two blocks), composing; and c (feature 28) that does not compose with them.
+  const std::vector<chain::FeatureInfo> t = TestTable({{26, "ta", chain::Stage::kPixel, 16, chain::FeatureBit(27), true, 0},
+                                                       {27, "tb", chain::Stage::kPixel, 32, chain::FeatureBit(26), true, 0},
+                                                       {28, "tc", chain::Stage::kPixel, 0, 0, false, 0}});
   Check(chain::TableIsValid(t), "the test's table is valid");
-  const std::vector<sp::VariantDef> defs = {Probe(20, "ta", 1, "A's local"), Probe(21, "tb", 2, "B's local"), Probe(22, "tc", 0, "C's local")};
+  const std::vector<sp::VariantDef> defs = {Probe(26, "ta", 1, "A's local"), Probe(27, "tb", 2, "B's local"), Probe(28, "tc", 0, "C's local")};
   const sp::VariantShader shader{"probe__PS", 1};
   const std::string fixture = Fixture();
 
-  const auto solo_a = sp::ComposeStages(defs, chain::FeatureBit(20), shader, fixture, t);
-  const auto solo_b = sp::ComposeStages(defs, chain::FeatureBit(21), shader, fixture, t);
+  const auto solo_a = sp::ComposeStages(defs, chain::FeatureBit(26), shader, fixture, t);
+  const auto solo_b = sp::ComposeStages(defs, chain::FeatureBit(27), shader, fixture, t);
   Check(solo_a.ok && solo_b.ok, "each stage alone applies");
   Check(Count(solo_a.hlsl, "g_PushConstants.SharedConstants + 608, 0x10)") == 1 && Count(solo_a.hlsl, "g_ta0 : packoffset(c38);") == 1, "a alone: its block is at 608 (c38)");
   Check(Count(solo_b.hlsl, "SharedConstants + 608, 0x10)") == 1 && Count(solo_b.hlsl, "SharedConstants + 624, 0x10)") == 1 && Count(solo_b.hlsl, "g_tb1 : packoffset(c39);") == 1,
         "b alone: its two blocks are at 608 and 624");
 
-  const auto both = sp::ComposeStages(defs, chain::FeatureBit(20) | chain::FeatureBit(21), shader, fixture, t);
+  const auto both = sp::ComposeStages(defs, chain::FeatureBit(26) | chain::FeatureBit(27), shader, fixture, t);
   Check(both.ok, "a and b compose: " + both.error);
   Check(Count(both.hlsl, "#define g_ta0 vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + 608, 0x10)") == 1 &&
             Count(both.hlsl, "#define g_tb0 vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + 624, 0x10)") == 1 &&
@@ -457,7 +461,7 @@ void TestCompose() {
   Check(Count(both.hlsl, "// A's local") == 1 && Count(both.hlsl, "// B's local") == 1 && Count(both.hlsl, "// helper of ta") == 1 && Count(both.hlsl, "// helper of tb") == 1,
         "both stages' edits are in the text once");
   // The order is the chain's, not the order the features are named in: the same text from {b, a} (they are a set).
-  const auto again = sp::ComposeStages(defs, chain::FeatureBit(21) | chain::FeatureBit(20), shader, fixture, t);
+  const auto again = sp::ComposeStages(defs, chain::FeatureBit(27) | chain::FeatureBit(26), shader, fixture, t);
   Check(again.ok && again.hlsl == both.hlsl, "a set composes to one text, in ascending feature order");
   // A stage after another sees the text the first left: b's helper was put before main, so a's comes before b's.
   Check(both.hlsl.find("// helper of tb") < both.hlsl.find("// helper of ta") || both.hlsl.find("// helper of ta") < both.hlsl.find("// helper of tb"), "both helpers are before main");
@@ -468,7 +472,7 @@ void TestCompose() {
     text.replace(text.find("CubeMapData cubeMapData = (CubeMapData)0;"), 41, "");
     return text;
   }();
-  const auto broken = sp::ComposeStages(defs, chain::FeatureBit(20) | chain::FeatureBit(21), shader, no_cube, t);
+  const auto broken = sp::ComposeStages(defs, chain::FeatureBit(26) | chain::FeatureBit(27), shader, no_cube, t);
   Check(!broken.ok && !broken.skip && broken.error.find("cube map") != std::string::npos, "an anchor that is gone fails the composition: " + broken.error);
   // A stage that skips makes the whole composition a skip.
   std::vector<sp::VariantDef> with_skip = defs;
@@ -478,7 +482,7 @@ void TestCompose() {
     r.error = "it reads nothing b is for";
     return r;
   };
-  const auto skipped = sp::ComposeStages(with_skip, chain::FeatureBit(20) | chain::FeatureBit(21), shader, fixture, t);
+  const auto skipped = sp::ComposeStages(with_skip, chain::FeatureBit(26) | chain::FeatureBit(27), shader, fixture, t);
   Check(!skipped.ok && skipped.skip && skipped.error.find("(after ta)") != std::string::npos, "a stage that skips skips the composition, saying what came before: " + skipped.error);
   // A feature with no stage, no features.
   Check(!sp::ComposeStages(defs, chain::FeatureBit(25), shader, fixture, t).ok && !sp::ComposeStages(defs, 0, shader, fixture, t).ok, "a feature with no stage and an empty set are refused");
@@ -486,8 +490,8 @@ void TestCompose() {
   // A block whose members do not add up to the table's size is refused (the table and the stage disagree).
   std::vector<chain::FeatureInfo> wrong = t;
   wrong[wrong.size() - 3].constants_bytes = 32;  // ta says 32, its stage declares 16
-  wrong[wrong.size() - 3].composes_with = chain::FeatureBit(21);
-  const auto mismatch = sp::ComposeStages(defs, chain::FeatureBit(20), shader, fixture, wrong);
+  wrong[wrong.size() - 3].composes_with = chain::FeatureBit(27);
+  const auto mismatch = sp::ComposeStages(defs, chain::FeatureBit(26), shader, fixture, wrong);
   Check(!mismatch.ok && mismatch.error.find("table says 32") != std::string::npos, "members that do not add up to the table's bytes are refused: " + mismatch.error);
 
   // Declaring twice (a name already there) is refused: the declaration check finds two.
@@ -557,11 +561,11 @@ std::string VertexFixture() {
 void TestVertexStage() {
   // A pixel stage that needs a vertex stage's interpolant (the G-buffer's normal): the vertex stage writes the slot the vertex shader exports as
   // zeros (every vertex shader of the game declares all sixteen), the pixel stage reads it.
-  const std::vector<chain::FeatureInfo> t = TestTable({{20, "vs_normal", chain::Stage::kVertex, 0, 0, true, 0},
-                                                       {21, "ps_normal", chain::Stage::kPixel, 16, 0, true, chain::FeatureBit(20)}});
+  const std::vector<chain::FeatureInfo> t = TestTable({{26, "vs_normal", chain::Stage::kVertex, 0, 0, true, 0},
+                                                       {27, "ps_normal", chain::Stage::kPixel, 16, 0, true, chain::FeatureBit(26)}});
   Check(chain::TableIsValid(t), "a vertex stage and a pixel stage that needs it make a valid table");
   sp::VariantDef vertex;
-  vertex.feature = 20;
+  vertex.feature = 26;
   vertex.name = "vs_normal";
   vertex.vertex = true;
   vertex.pixel_shaders = {{"probe__VS", 2}};
@@ -588,15 +592,15 @@ void TestVertexStage() {
     return r;
   };
   const std::vector<sp::VariantDef> defs = {vertex};
-  const auto made = sp::ComposeStages(defs, chain::FeatureBit(20), {"probe__VS", 2}, VertexFixture(), t);
+  const auto made = sp::ComposeStages(defs, chain::FeatureBit(26), {"probe__VS", 2}, VertexFixture(), t);
   Check(made.ok && Count(made.hlsl, "oTexCoord15 = float4(normalize(r1.xyz), 1.0);") == 1 && Count(made.hlsl, "oTexCoord15 = 0.0;") == 1, "the vertex stage writes the free interpolant: " + made.error);
   std::string used = VertexFixture();
   used.insert(used.find("\toPos = r1;"), "\toTexCoord15.x = 1.0;\n");
-  Check(!sp::ComposeStages(defs, chain::FeatureBit(20), {"probe__VS", 2}, used, t).ok, "a vertex shader that uses the slot is refused");
+  Check(!sp::ComposeStages(defs, chain::FeatureBit(26), {"probe__VS", 2}, used, t).ok, "a vertex shader that uses the slot is refused");
   // The pixel stage's word records the vertex needs; the vertex word has its own spec bit (R11G11B10_NORMAL).
-  const uint32_t ps_set = chain::FeatureBit(21);
-  Check(chain::VertexNeedsOf(ps_set, t) == chain::FeatureBit(20), "the pixel stage needs the vertex stage's feature");
-  Check(chain::Word(chain::VertexNeedsOf(ps_set, t), 1) == chain::Word(chain::FeatureBit(20), 1), "the draw's vertex word is the needs with the vertex shader's own spec bit");
+  const uint32_t ps_set = chain::FeatureBit(27);
+  Check(chain::VertexNeedsOf(ps_set, t) == chain::FeatureBit(26), "the pixel stage needs the vertex stage's feature");
+  Check(chain::Word(chain::VertexNeedsOf(ps_set, t), 1) == chain::Word(chain::FeatureBit(26), 1), "the draw's vertex word is the needs with the vertex shader's own spec bit");
 }
 
 // ---- the variant pack file -----------------------------------------------------------------------------------------------------------------

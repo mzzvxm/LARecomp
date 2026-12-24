@@ -297,6 +297,9 @@ std::string CategoryOf(const rex::SettingBase& setting, std::string_view flat) {
   if (flat == "mcla_gpu_clouds" || flat.starts_with("mcla_gpu_clouds_")) {
     return "MCLA/GPU/Clouds";
   }
+  if (flat == "mcla_gpu_car_paint" || flat.starts_with("mcla_gpu_car_paint_")) {
+    return "MCLA/GPU/Car Paint";
+  }
   const std::string& scope = setting.GetOwner().GetScope();
   if (scope == "larecomp") {
     return {};

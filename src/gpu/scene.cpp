@@ -974,6 +974,7 @@ void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
   if (clouds_) {
     clouds_->BeginFrame();
   }
+  car_paint_.BeginFrame();
   if (vol_) {
     vol_->BeginFrame(atmosphere_view, (visual_mask_ & vis::Bit(vis::kVol)) != 0);
   }
@@ -2854,6 +2855,7 @@ void Scene::NoteAmbientOcclusion(const ConstantBanks::Banks& banks, const Prepar
   if (clouds_ && clouds_->wants_draws()) {
     clouds_->OnMainDraw(draw.match, banks, vs_identity, ps_identity, d.state.color[0].exp_bias);
   }
+  car_paint_.OnMainDraw(banks, ps_identity);
   if (vol_ && vol_->wants_draws()) {
     vol_->OnMainDraw(draw.match, banks, vs_identity, ps_identity, draw.stencil_ids);
   }
@@ -3339,6 +3341,14 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
       std::memcpy(out, &block, sizeof(block));
       return;
     }
+    case sp::kFeatureCarPaint: {
+      static_assert(sizeof(car_paint::CarPaintConstants) ==
+                    sp::chain::LayoutConstants(sp::chain::FeatureBit(sp::kFeatureCarPaint)).windows[0].bytes);
+      car_paint::CarPaintConstants block = car_paint::OffConstants();
+      car_paint_.FillConstants(&block);
+      std::memcpy(out, &block, sizeof(block));
+      return;
+    }
     case sp::kFeatureUiSharp: {
       static_assert(sizeof(ui_sharp::UiSharpConstants) ==
                     sp::chain::LayoutConstants(sp::chain::FeatureBit(sp::kFeatureUiSharp)).windows[0].bytes);
@@ -3517,8 +3527,9 @@ PipelineKey Scene::GBufferKey(const XenosState& state, const DrawRecord& r, Prep
       // sidecar keeps its own vertex word (the key below is only used when the draw attaches).
       //
       //
-      if (d.vs && chain::FeaturesOf(out.vs_word) == 0) {
-        const uint32_t gb_vs = chain::Word(chain::FeatureBit(larecomp::shaderpack::kFeatureGBufferVs), chain::SpecOf(out.vs_word));
+      if (d.vs) {
+        const uint32_t want_vs = chain::FeaturesOf(out.vs_word) | chain::FeatureBit(larecomp::shaderpack::kFeatureGBufferVs);
+        const uint32_t gb_vs = chain::Word(want_vs, chain::SpecOf(out.vs_word));
         if (d.vs->HasWord(gb_vs)) {
           out.vs_word = gb_vs;
         }
