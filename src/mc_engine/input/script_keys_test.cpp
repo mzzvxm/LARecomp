@@ -33,22 +33,24 @@ struct Keyboard {
   };
   std::set<int> held, fresh;
   bool typing = false;
+  Context context = Context::Drive;  // of the screen when the held keys went down
 
   void Press(int key) { held = {key}, fresh = {key}; }
-  ScriptKeys Read(uint32_t button, Context ctx) const {
+  ScriptKeys Read(uint32_t button) const {
     return ReadScriptButton(
-        button, ctx, typing,
+        button, typing,
         [&](std::string_view cvar) {
           const auto it = bindings.find(cvar);
           return it == bindings.end() ? std::vector<int>() : it->second;
         },
-        [&](int k) { return held.count(k) != 0; }, [&](int k) { return fresh.count(k) != 0; });
+        [&](int k) { return held.count(k) != 0; }, [&](int k) { return fresh.count(k) != 0; }, [&](int) { return context; });
   }
   // The buttons a script would be told are pressed, as a bit mask.
-  uint32_t Pressed(Context ctx) const {
+  uint32_t Pressed(Context ctx) {
+    context = ctx;
     uint32_t mask = 0;
     for (uint32_t b = 0; b < 16; ++b)
-      if (Read(b, ctx).pressed) mask |= 1u << b;
+      if (Read(b).pressed) mask |= 1u << b;
     return mask;
   }
 };
@@ -92,22 +94,37 @@ int main() {
   CHECK(kb.Pressed(Context::Drive) == Bit(6));
 
   // Held is not pressed: a key that was already down answers no press.
+  kb.context = Context::Drive;
   kb.held = {Keyboard::Control};
   kb.fresh.clear();
-  CHECK(kb.Read(5, Context::Drive).down);
-  CHECK(!kb.Read(5, Context::Drive).pressed);
+  CHECK(kb.Read(5).down);
+  CHECK(!kb.Read(5).pressed);
+
+  // A key keeps the meaning it went down with. Return on the road opens the pause menu (it is Start there); held into that menu it
+  // is still not the menu's accept, and a key that went down in the menu is not the road's button after it closes.
+  kb.held = {Keyboard::Return};
+  kb.bindings["kb_drive_handbrake"] = {Keyboard::Space};
+  kb.context = Context::Drive;
+  CHECK(!kb.Read(6).down);
+  kb.held = {Keyboard::Backspace};
+  kb.context = Context::Menu;
+  CHECK(kb.Read(5).down);
+  kb.context = Context::Map;
+  CHECK(kb.Read(5).down);
+  kb.context = Context::Drive;
+  CHECK(!kb.Read(5).down);
 
   // Typing in a text box: nothing, whatever is down.
   kb.Press(Keyboard::Control);
   kb.typing = true;
   CHECK(kb.Pressed(Context::Drive) == 0);
-  CHECK(!kb.Read(5, Context::Drive).down);
+  CHECK(!kb.Read(5).down);
   kb.typing = false;
 
   // Numbers with no key: the stick buttons, and anything past the mask.
-  CHECK(kb.Read(9, Context::Drive).down == false);
-  CHECK(kb.Read(10, Context::Menu).down == false);
-  CHECK(kb.Read(31, Context::Menu).down == false);
+  CHECK(!kb.Read(9).down);
+  CHECK(!kb.Read(10).down);
+  CHECK(!kb.Read(31).down);
 
   if (g_failures) {
     std::printf("%d failure(s)\n", g_failures);
