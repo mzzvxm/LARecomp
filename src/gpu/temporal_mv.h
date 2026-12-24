@@ -153,8 +153,8 @@ class TemporalMotion {
   static_assert(sizeof(MotionPush) == 96);
   static constexpr uint32_t kMotionPushBytes = sizeof(MotionPush);
   static constexpr uint32_t kNoTable = 0xFFFFFFFFu;
-  // A vehicle's vector is taken only when it is within this share of the frame's short side of the
-  // camera's: a car placed or teleported in the frame holds garbage.
+  // A vehicle's vector is taken only when it, or its difference from the camera's, is within this
+  // share of the frame's short side (hlsl/temporal_mv_rules.hlsli): a teleported car holds garbage.
   static constexpr float kGuardShare = 0.25f;
 
   struct TablePush {  // hlsl/temporal_vehicle_table_ps.hlsl: one row of the vehicle table
