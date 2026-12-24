@@ -314,27 +314,41 @@ void CarPaintState::BeginFrame() {
   rain_time_s_ += dt_s * settings_.rain_speed;
   if (rain_time_s_ > 100000.0f) rain_time_s_ = std::fmod(rain_time_s_, 100000.0f);
 
-  // 3. Compute target raindrop amount (suppress completely inside garages).
-  const bool in_garage = (cur_hour >= 0.0f) && menu_world::GarageLighting();
+  // 3. Compute target raindrop amount (suppress completely inside garages, menus, and non-rainy weathers).
+  const bool world_live = (cur_hour >= 0.0f);
+  const bool in_garage = world_live && menu_world::GarageLighting();
   float target_rain = 0.0f;
-  if (settings_.enable && settings_.rain_enable && !in_garage) {
+  if (settings_.enable && settings_.rain_enable && world_live && !in_garage) {
     if (settings_.rain_auto) {
-      const float stormy = weather_w_[2];
-      const float wet_signal = Smoothstep(0.25f, 0.72f, wetness_) * 0.85f;
-      target_rain = std::clamp(std::max({stormy, wet_signal, settings_.rain_amount}), 0.0f, 1.0f);
+      // Drive auto rain strictly from MCLA's live Stormy weather weight once Weather_GetWeights() is live,
+      // so glossy/wet roads in Nice, Cloudy, or Foggy weather never falsely trigger raindrops.
+      const float auto_rain = have_weather_weights_
+                                  ? weather_w_[2]
+                                  : (Smoothstep(0.25f, 0.72f, wetness_) * 0.85f);
+      target_rain = std::clamp(std::max(auto_rain, settings_.rain_amount), 0.0f, 1.0f);
     } else {
       target_rain = settings_.rain_amount;
     }
   }
 
-  if (in_garage || !settings_.rain_auto) {
+  if (!world_live || in_garage || !settings_.rain_auto) {
     smooth_rain_ = target_rain;
   } else if (dt_s > 0.0f) {
-    const float rate = (target_rain > smooth_rain_) ? 0.35f : 0.18f;
+    // Smooth exponential fade in (~4s) and drying fade out (~7s) synced to MCLA's game clock.
+    const float rate = (target_rain > smooth_rain_) ? 0.55f : 0.35f;
     const float alpha = 1.0f - std::exp(-dt_s * rate);
     smooth_rain_ += (target_rain - smooth_rain_) * alpha;
-  } else if (smooth_rain_ == 0.0f && target_rain > 0.0f) {
-    smooth_rain_ = target_rain;
+  } else if (std::abs(target_rain - smooth_rain_) > 0.002f) {
+    // Allow smooth convergence even when switching weather from F4 while paused.
+    const float step = 0.025f;
+    if (target_rain > smooth_rain_) {
+      smooth_rain_ = std::min(target_rain, smooth_rain_ + step);
+    } else {
+      smooth_rain_ = std::max(target_rain, smooth_rain_ - step);
+    }
+  }
+  if (smooth_rain_ < 0.002f && target_rain <= 0.001f) {
+    smooth_rain_ = 0.0f;
   }
 }
 

@@ -53,11 +53,15 @@ GlassRainVaryings main(VsInput input) {
   const float4 p = float4(input.position, 1.0f);
 
   GlassRainVaryings o;
-  o.position = float4(
+  float4 clipPos = float4(
       dot(p, d.clip_row0),
       dot(p, d.clip_row1),
       dot(p, d.clip_row2),
       dot(p, d.clip_row3));
+  // Tiny reverse-Z pull toward camera (~0.002 mm) prevents 1-ULP z-fighting against depth-writing glass
+  // without ever piercing A-pillars, steering wheel, dashboard, or interior cabin mirror.
+  clipPos.z += 1.0e-5f * clipPos.w;
+  o.position = clipPos;
   o.world_pos = float3(
       dot(p, d.world_row0),
       dot(p, d.world_row1),
