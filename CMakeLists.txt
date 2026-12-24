@@ -2397,9 +2397,8 @@ else()
             if(LARECOMP_OBJCOPY AND NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
                 larecomp_stage(larecomp "$<TARGET_FILE_NAME:larecomp>.debug" other OPTIONAL)
                 add_custom_command(TARGET larecomp POST_BUILD
-                    COMMAND "${LARECOMP_OBJCOPY}" --only-keep-debug "$<TARGET_FILE:larecomp>" "$<TARGET_FILE:larecomp>.debug"
-                    COMMAND "${LARECOMP_OBJCOPY}" --strip-all "$<TARGET_FILE:larecomp>"
-                    COMMAND "${LARECOMP_OBJCOPY}" "--add-gnu-debuglink=$<TARGET_FILE:larecomp>.debug" "$<TARGET_FILE:larecomp>"
+                    COMMAND "${CMAKE_COMMAND}" "-DOBJCOPY=${LARECOMP_OBJCOPY}" "-DEXE=$<TARGET_FILE:larecomp>"
+                            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/SplitDebugInfo.cmake"
                     COMMENT "Splitting the debug information off larecomp.exe"
                     VERBATIM)
             elseif(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
