@@ -126,10 +126,11 @@ void main(uint3 tid : SV_DispatchThreadID) {
   // Luminance-preserving cyan-to-deep-blue shift: deepens cyan sky toward rich cobalt/sapphire blue
   // without dimming the upper sky dome (especially at high noon), leaving warm sunsets untouched.
   const float pbr_w = (dbg != 0) ? 1.0f : (saturate(pbr0.y) * smoothstep(-0.25f, -0.08f, sun.y));
+  const float twilight_blue_w = smoothstep(-0.20f, 0.08f, sun.y);
   const float3 preview_sky = max(stock * ratio, 0.0f);
   const float blue_dom = saturate((preview_sky.b - preview_sky.r) / max(preview_sky.b, 0.02f));
   const float sky_elev = smoothstep(0.03f, 0.28f, saturate(d.y));
-  const float blue_shift = saturate(pbr3.y) * blue_dom * lerp(0.15f, 1.0f, sky_elev) * day_w * pbr_w;
+  const float blue_shift = saturate(pbr3.y) * blue_dom * lerp(0.15f, 1.0f, sky_elev) * twilight_blue_w * pbr_w;
   float3 deep_mul = float3(1.0f - 0.34f * blue_shift,
                            1.0f - 0.18f * blue_shift,
                            1.0f + 0.24f * blue_shift);
@@ -137,6 +138,15 @@ void main(uint3 tid : SV_DispatchThreadID) {
   deep_mul /= lerp(1.0f, dm_lum, 0.85f);
   if (dbg == 0) {
     ratio *= deep_mul;
+    // Prevent multiplicative tinting between warm orange sunset gradients and cool twilight zenith
+    // from ever producing a spurious green peak (G > max(R, B)) in the transition band.
+    ratio.g = min(ratio.g, max(ratio.r, ratio.b));
+    const float res_r = stock.r * ratio.r;
+    const float res_b = stock.b * ratio.b;
+    const float res_g_cap = lerp(max(res_r, res_b), 0.5f * (res_r + res_b), 0.10f);
+    if (stock.g * ratio.g > res_g_cap && stock.g > 1e-4f) {
+      ratio.g = min(ratio.g, max(res_g_cap / stock.g, 0.30f));
+    }
     // Gentle horizon lift at low/mid sun where the horizon can be dim; dialed back at high noon
     // while lifting overall noon dome radiance so 10:30-14:30 feels sunlit and cohesive.
     const float dim_hor = 1.0f - smoothstep(0.75f, 1.15f, raw_ratio_lum);

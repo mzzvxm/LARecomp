@@ -52,7 +52,9 @@ void rfx_sky_density(float h, RfxSkyParams p, out float rR, out float rM, out fl
   h = max(h, 0.0f);
   rR = exp(-h / RFX_SKY_RAYLEIGH_H) * p.rayleigh;
   rM = exp(-h / RFX_SKY_MIE_H) * p.mie;
-  rO = max(0.0f, 1.0f - abs(h - RFX_SKY_OZONE_CENTRE) / RFX_SKY_OZONE_WIDTH) * p.ozone;
+  // Couple Ozone Chappuis absorption when Rayleigh is boosted > 1.0 so twilight stays blue instead of green.
+  const float eff_ozone = p.ozone * max(p.rayleigh, 1.0f);
+  rO = max(0.0f, 1.0f - abs(h - RFX_SKY_OZONE_CENTRE) / RFX_SKY_OZONE_WIDTH) * eff_ozone;
 }
 
 float rfx_sky_erfcx(float y) {
@@ -85,7 +87,9 @@ float3 rfx_sky_transmittance(float3 o, float3 d, RfxSkyParams p) {
   const float r = sqrt(c);
   const float mu = b / r;
   const float h = max(r - RFX_SKY_R_GROUND, 0.0f);
-  const float cR = rfx_sky_column(r, mu, RFX_SKY_RAYLEIGH_H) * p.rayleigh;
+  const float ray_ext = min(p.rayleigh, 1.0f + 0.25f * max(p.rayleigh - 1.0f, 0.0f));
+  const float eff_ozone = p.ozone * max(p.rayleigh, 1.0f);
+  const float cR = rfx_sky_column(r, mu, RFX_SKY_RAYLEIGH_H) * ray_ext;
   const float cM = rfx_sky_column(r, mu, RFX_SKY_MIE_H) * p.mie;
   const float bb = r * sqrt(max(1.0f - mu * mu, 0.0f));
   const float q = bb / max((mu >= 0.0f) ? r : bb, RFX_SKY_R_GROUND + RFX_SKY_OZONE_CENTRE);
@@ -93,7 +97,7 @@ float3 rfx_sky_transmittance(float3 o, float3 d, RfxSkyParams p) {
   const float col = (mu >= 0.0f)
                         ? rfx_sky_ozone_above(h)
                         : 2.0f * rfx_sky_ozone_above(max(bb - RFX_SKY_R_GROUND, 0.0f)) - rfx_sky_ozone_above(h);
-  const float cO = max(col, 0.0f) * slant * p.ozone;
+  const float cO = max(col, 0.0f) * slant * eff_ozone;
   return exp(-(RFX_SKY_RAYLEIGH * cR + (RFX_SKY_MIE_SCAT + RFX_SKY_MIE_ABS) * cM + RFX_SKY_OZONE * cO));
 }
 
