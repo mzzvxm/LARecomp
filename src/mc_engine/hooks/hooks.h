@@ -35,6 +35,8 @@ void Patch_UiWorldIcons_End();
 // renderer which draws are one HUD corner piece (ultrawide.h, hud_width).
 void Patch_UiPiece_Begin(PPCRegister& r3);
 void Patch_UiPiece_End(PPCRegister& r30);
+void Patch_CardCameraFov_82725E2C(PPCRegister& f1, PPCRegister& f2);
+void Patch_CardCameraFov_82725F28(PPCRegister& f1, PPCRegister& f2);
 
 // The nav map's visible ground (sub_826206B0), the load of its 16:9 constant at 0x82620700.
 bool Patch_MapVisibleAspect_82620700(PPCRegister& f27);
