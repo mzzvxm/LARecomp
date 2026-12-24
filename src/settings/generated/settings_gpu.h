@@ -1036,6 +1036,7 @@ class GPUSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, mcla_gpu_ssr_resolve, true, "Diagnostic (screen-space reflections): filters wet-road normals, fades uncertain hits into the fallback, and accumulates reflections using their own motion and the receiving surface. Off uses the original centre-sample resolve. Live.", rex::kDebugOnly);
   REX_SETTING(bool, mcla_gpu_ssr_sparkle_resolve, true, "A/B for screen-space reflections with temporal upscaling. Preserve more of a slow reflection across sparse ray hits. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_ssr_surface_history, true, "Screen-space reflections: where a moving picture has no history for the reflected image, keep what the road's own place had last frame. Off shows the older behaviour, loose dots and blocks. Live.", rex::kDebugOnly);
 
   REX_SETTING(u32, mcla_gpu_ghost_log_interval, 0, "Diagnostic: log one live frame in every N with the 1280x720 scene clears "
     "and three-stripe resolves, plus all EDRAM target creations and growths. 0: off; 1: every "
@@ -2422,6 +2423,7 @@ constinit inline auto& mcla_gpu_ssr_classify = g_gpu.mcla_gpu_ssr_classify;
 constinit inline auto& mcla_gpu_ssr_handoff = g_gpu.mcla_gpu_ssr_handoff;
 constinit inline auto& mcla_gpu_ssr_resolve = g_gpu.mcla_gpu_ssr_resolve;
 constinit inline auto& mcla_gpu_ssr_sparkle_resolve = g_gpu.mcla_gpu_ssr_sparkle_resolve;
+constinit inline auto& mcla_gpu_ssr_surface_history = g_gpu.mcla_gpu_ssr_surface_history;
 constinit inline auto& mcla_gpu_ghost_log_interval = g_gpu.mcla_gpu_ghost_log_interval;
 constinit inline auto& mcla_gpu_glow_neutral = g_gpu.mcla_gpu_glow_neutral;
 constinit inline auto& mcla_gpu_glow_visibility = g_gpu.mcla_gpu_glow_visibility;

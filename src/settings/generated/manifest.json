@@ -2874,6 +2874,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_ssr_surface_history": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/GPU",
+  "help": "\"Screen-space reflections: where a moving picture has no history for the reflected image, keep what the road's own place had last frame. Off shows the older behaviour, loose dots and blocks. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_ghost_log_interval": {
   "type": "u32",
   "default": "0",

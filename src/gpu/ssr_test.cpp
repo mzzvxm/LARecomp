@@ -470,7 +470,11 @@ void TestPush() {
   const uint32_t none = sr::PackSlots(sc::kNoSlot, 9);
   Check(sr::UnpackLo(none) == 0xFFFFu && !hs::SsrHasSlot(hs::SsrLo(none)) && hs::SsrHasSlot(hs::SsrHi(none)), "none survives the pack");
   Check(p::kTemporalFirstResolve == SSR_TEMPORAL_FIRST_RESOLVE && p::kTemporalUpscaler == SSR_TEMPORAL_UPSCALER &&
-            p::kTemporalSparkleResolve == SSR_TEMPORAL_SPARKLE_RESOLVE, "the temporal options match the shader");
+            p::kTemporalSparkleResolve == SSR_TEMPORAL_SPARKLE_RESOLVE && p::kTemporalSurfaceHistory == SSR_TEMPORAL_SURFACE_HISTORY,
+        "the temporal options match the shader");
+  Check(sr::PackTemporalWord(17, true, false, true, true) == sr::PackSlots(17, 8) &&
+            sr::PackTemporalWord(17, false, false, true, true) == sr::PackSlots(17, 1),
+        "the road's own history is an option of the spatial resolve");
   Check(sr::PackTemporalWord(17, true, true, true) == sr::PackSlots(17, 6) &&
             sr::PackTemporalWord(sc::kNoSlot, true, true, false) == sr::PackSlots(sc::kNoSlot, 2) &&
             sr::PackTemporalWord(17, false, true, true) == sr::PackSlots(17, 3) &&
@@ -1657,6 +1661,10 @@ void TestGuidedResolve() {
   }
   Check(highlight > 0.15f && highlight < 0.25f, "a sparse highlight survives a single miss and repeated misses decay");
 
+  Check(hs::SsrSurfaceHistorySource(hs::kSsrWorldHit) && hs::SsrSurfaceHistorySource(hs::kSsrDistantHit) &&
+            !hs::SsrSurfaceHistorySource(1u) && !hs::SsrSurfaceHistorySource(hs::kSsrUnknownVehicle),
+        "a reflected vehicle never takes the history at the road's own place");
+
   Check(hs::SsrWetNormalWeight(0.0f, 0.0f) == 0.0f && hs::SsrWetNormalWeight(1.0f, 0.0f) == 0.65f &&
             hs::SsrWetNormalWeight(1.0f, 0.6f) == 0.0f,
         "only wet, grazing rays reduce shading-normal variation");
@@ -2748,7 +2756,8 @@ void TestSources(const std::string& dir) {
   Check(Has(trigger, "vehicle_rows_ && ao_") && Has(trigger, "ao_->VehicleTableNow(&table)") &&
             Has(trigger, "temporal.Set(pk::kVehTable, ssr::PackTemporalWord(vehicle_table_slot, resolve, upscaler_running,") &&
             Has(trigger, "ao_->RecordReflectionVehicleTable(list, &table)") &&
-            Has(trigger, "larecomp::settings::mcla_gpu_ssr_sparkle_resolve.Get()));") &&
+            Has(trigger, "larecomp::settings::mcla_gpu_ssr_sparkle_resolve.Get(),") &&
+            Has(trigger, "larecomp::settings::mcla_gpu_ssr_surface_history.Get()));") &&
             Has(trigger, "push.Set(pk::kLin0, ssr::PackSlots(sf.lin_depth_slot[0], stencil_slot));"),
         "ssr.cpp: the vehicle table goes to the temporal pass, the stencil plane to the trace");
   // The road view: found by its identity, classified, drawn this frame, moved to a shader read before the trace, asked for only while the share is above 0; its numbers are the side view's own
@@ -2807,7 +2816,7 @@ void TestSources(const std::string& dir) {
             Has(guided, "if (SsrGuideSource(state) != source)") && Has(guided, "w *= SsrImageDepthWeight(guide.z, image.z, source)") &&
             Has(guided, "w *= SsrPreviousPlane(p, guide, old.w"),
         "every bilinear history tap passes the source, reflected depth and receiving plane checks");
-  Check(Has(guided, "SsrValidatedClipKeep(support, validity, upscaler, sparkle)") &&
+  Check(Has(guided, "SsrValidatedClipKeep(support, confirmed, upscaler, sparkle)") &&
             Has(guided, "SsrPreferHistoryHit(centre_hit, tap.w, w, best)") && Has(guided, "representative = tap.w;") &&
             Has(guided, "source = SsrGuideSource(plain_state);") && Has(guided, "if (motion_weight > 0.0f && image.ok"),
         "the clip floor requires validated history and a borrowed hit retains the vehicle identity");
@@ -2823,6 +2832,15 @@ void TestSources(const std::string& dir) {
             Has(debug_pages, "\"mcla_gpu_ssr_sparkle_resolve\"") && Has(manifest, "\"mcla_gpu_ssr_sparkle_resolve\": {") &&
             Has(meta, "{\"mcla_gpu_ssr_sparkle_resolve\", \"MCLA/GPU\"}"),
         "the sparkle resolve runs by default and has a debug switch");
+  // Without this, one ray a pixel leaves loose dots and blocks on a wet road while the picture moves: the reflected image
+  // is found in the last frame only where two random rays ended at about the same depth.
+  Check(Has(guided, "(options & SSR_TEMPORAL_SURFACE_HISTORY) != 0u && coverage < 1.0f && SsrSurfaceHistorySource(source)") &&
+            Has(guided, "if (!SsrSurfaceHistorySource(SsrGuideSource(state)))") &&
+            Has(guided, "w *= SsrPreviousPlane(p, guide, old.w, prev_receiver, prev_normal, float2(size), prev_lens);") &&
+            Has(guided, "const float confirmed = image_coverage * receiver_weight;") &&
+            Has(settings, "mcla_gpu_ssr_surface_history, true,") && Has(debug_pages, "\"mcla_gpu_ssr_surface_history\"") &&
+            Has(manifest, "\"mcla_gpu_ssr_surface_history\": {") && Has(meta, "{\"mcla_gpu_ssr_surface_history\", \"MCLA/GPU\"}"),
+        "where the reflected image gives no history the road's own place does, by default, with a debug switch");
 
   TestRawSources(dir, rules, header, cpp, scene, cmake, shaders_h, pass, apply_ps, settings, manifest, meta);
 
