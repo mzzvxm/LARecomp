@@ -254,6 +254,7 @@ void VolumetricClouds::BeginFrame() {
   pre_copy_fog_draws_ = 0;
   post_copy_fog_draws_ = 0;
   resolve_seen_this_frame_ = false;
+  composited_this_frame_ = false;
   if (!clouds_on) {
     pano_ready_ = false;
   }
@@ -701,6 +702,28 @@ bool VolumetricClouds::EnsureTargets(uint32_t march_w, uint32_t march_h, bool wa
   return true;
 }
 
+bool VolumetricClouds::IsMainSkyDraw(uint64_t ps_identity) const {
+  const SkyRegMap* m = FindSkyMap(ps_identity);
+  return m && m->is_main_view;
+}
+
+bool VolumetricClouds::OnAfterMainSky(plume::RenderCommandList* list, EdramTargets::Target* colour_target,
+                                      EdramTargets::Target* depth_target, uint32_t depth_samples,
+                                      uint32_t frame_slot, UploadRing& upload) {
+  if (!active_this_frame_ || composited_this_frame_ || !list || !edram_ || !heap_ || !passes_ || !pass_timing_) {
+    return false;
+  }
+  if (!have_cam_ || !sky_.ever_seen || !colour_target || !depth_target || !colour_target->texture ||
+      !depth_target->texture) {
+    return false;
+  }
+  if (!RenderAndComposite(list, colour_target, depth_target, depth_samples, frame_slot, upload)) {
+    return false;
+  }
+  composited_this_frame_ = true;
+  return true;
+}
+
 bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache::Summary& summary,
                                  plume::RenderCommandList* list, uint32_t frame_slot,
                                  UploadRing& upload) {
@@ -710,15 +733,10 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
     return false;
   }
   if (!sky_.ever_seen) return false;
-
-  // Classify current 3D view (game, pause/photo, garage, overhead map): skip indoor garage.
-  const bool is_pause_view = temporal::IsPauseView(summary.source_key.samples);
-  const menu_world::World world =
-      menu_world::Classify(is_pause_view, menu_world::LensOf(&cam_cur_), menu_world::GarageLighting());
-  if (world == menu_world::World::kGarage) {
+  resolve_seen_this_frame_ = true;
+  if (composited_this_frame_) {
     return false;
   }
-  resolve_seen_this_frame_ = true;
 
   // Locate the main HDR colour target & depth target matching this mid-scene depth copy
   EdramKey colour_key{};
@@ -737,7 +755,25 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
 
   EdramTargets::Target* colour_target = get_target(colour_key);
   EdramTargets::Target* depth_target = get_target(summary.source_key);
+  if (!RenderAndComposite(list, colour_target, depth_target, summary.source_key.samples, frame_slot, upload)) {
+    return false;
+  }
+  composited_this_frame_ = true;
+  return true;
+}
+
+bool VolumetricClouds::RenderAndComposite(plume::RenderCommandList* list, EdramTargets::Target* colour_target,
+                                          EdramTargets::Target* depth_target, uint32_t depth_samples,
+                                          uint32_t frame_slot, UploadRing& upload) {
   if (!colour_target || !depth_target || !colour_target->texture || !depth_target->texture) return false;
+
+  // Classify current 3D view (game, pause/photo, garage, overhead map): skip indoor garage.
+  const bool is_pause_view = temporal::IsPauseView(depth_samples);
+  const menu_world::World world =
+      menu_world::Classify(is_pause_view, menu_world::LensOf(&cam_cur_), menu_world::GarageLighting());
+  if (world == menu_world::World::kGarage) {
+    return false;
+  }
 
   uint32_t depth_slot = 0;
   uint32_t stencil_slot = 0;
@@ -783,7 +819,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
   temporal::Mat4 cur_vp = cam_cur_.view_projection;
   bool used_vs_pose = false;
   if (draw_camera_ && draw_camera_confirmed_ &&
-      draw_camera_samples_ == summary.source_key.samples) {
+      draw_camera_samples_ == depth_samples) {
     temporal::Mat4 vs_view{};
     if (temporal::Inverse(draw_camera_->view_inverse, &vs_view)) {
       for (int i = 0; i < 3; ++i) {
@@ -1287,7 +1323,7 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
     probe_last_frame_ = frame_;
     probe_last_sky_ps_ = sky_ps_id_;
     const char* cam_src = (draw_camera_ && draw_camera_confirmed_ &&
-                           draw_camera_samples_ == summary.source_key.samples)
+                           draw_camera_samples_ == depth_samples)
                               ? "draw_cam"
                               : (used_vs_pose ? "vs_inv" : "anchor");
     REXLOG_INFO("[clouds-probe] f={} world={} cam={} reads={} conf={} pos=({:.1f},{:.1f},{:.1f}) "
