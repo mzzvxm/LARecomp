@@ -35,7 +35,7 @@ constexpr plume::RenderFormat kDepthFormat = plume::RenderFormat::D32_FLOAT_S8_U
 constexpr uint8_t kWriteRgb = uint8_t(plume::RenderColorWriteEnable::RED) |
                               uint8_t(plume::RenderColorWriteEnable::GREEN) |
                               uint8_t(plume::RenderColorWriteEnable::BLUE);
-constexpr size_t kMaxCapturedDraws = 32;
+constexpr size_t kMaxCapturedDraws = 64;
 
 struct GlassRainDrawGpu {
   float clip_row0[4];
