@@ -1493,20 +1493,31 @@ void VolumetricClouds::PatchSkyConstants(uint64_t ps_identity, uint8_t* host_ps_
   };
 
   if (opacity <= 0.001f) {
-    // CloudFadeOut.x = 2.0 forces r0.w = saturate(r6.x * r1.y - 2.0) = 0.0 across the entire dome,
-    // cleanly hiding both lower and upper 2D clouds while leaving sky/sun/moon/stars untouched.
-    write_host_f(m->cloud_fade_out, 0, 2.0f);
+    // xSkyhat computes r0.w = saturate(4.0 * ray.y - CloudFadeOut.x); 10.0 > 4.0 guarantees 0.0
+    // across the entire upper hemisphere (2.0 only hid clouds below 30 deg elevation!).
+    write_host_f(m->cloud_fade_out, 0, 10.0f);
+    write_host_f(m->cloud_thickness, 1, 0.0f);
+    write_host_f(m->top_cloud_params, 2, 0.0f);
     return;
   }
 
-  // Smoothly scale lower 2D cloud edge alpha (CloudThicknessEdgeSmoothDetailScaleStrength.y)
-  // and upper 2D cloud alpha (TopCloudBiasDetailThresholdHeight.z), plus a gentle horizon fade bias.
+  // Lower 2D clouds: r2.z = saturate(CloudThickness.y * r0.x) with r0.x in [0, 1].
+  // MCLA authors CloudThickness.y as a steep edge factor (~10-50), so multiplying by opacity still
+  // saturated to 1.0. Capping it at `opacity` bounds peak lower-cloud alpha directly to [0..opacity].
   const float orig_lower_edge = read_host_f(m->cloud_thickness, 1);
+  write_host_f(m->cloud_thickness, 1, std::min(orig_lower_edge, opacity));
+
+  // Upper 2D clouds: r1.w = saturate(r0.w * TopCloud.z - TopCloud.x) with r0.w in [0, 1].
+  // Capping (TopCloud.z - TopCloud.x) at `opacity` bounds peak upper-cloud alpha directly to [0..opacity].
+  const float orig_top_bias = read_host_f(m->top_cloud_params, 0);
   const float orig_top_thresh = read_host_f(m->top_cloud_params, 2);
-  const float orig_fade_out = read_host_f(m->cloud_fade_out, 0);
-  write_host_f(m->cloud_thickness, 1, orig_lower_edge * opacity);
-  write_host_f(m->top_cloud_params, 2, orig_top_thresh * opacity);
-  write_host_f(m->cloud_fade_out, 0, orig_fade_out + (1.0f - opacity) * 0.25f);
+  const float orig_peak = std::max(orig_top_thresh - orig_top_bias, 0.0f);
+  write_host_f(m->top_cloud_params, 2, orig_top_bias + std::min(orig_peak, opacity));
+
+  // Scale cloud underside shadow strength proportionally so faded 2D clouds stay soft and airy.
+  if (m->cloud_shadow != 0) {
+    write_host_f(m->cloud_shadow, 0, read_host_f(m->cloud_shadow, 0) * opacity);
+  }
 }
 
 }  // namespace mcla::gpu
