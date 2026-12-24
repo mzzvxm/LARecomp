@@ -200,6 +200,11 @@ inline double VertPlusFov(double fov_degrees, double aspect) {
   return 2.0 * std::atan(std::tan(half) * VertPlusTan(aspect)) * kRadiansToDegrees;
 }
 
+// Whether the game's shared prompt bar ("BACK / ACCEPT") is moved out of the menus' 16:9 block to the frame's
+// edge: on the title screen (the right edge of a wide picture, the bottom of a tall one), and on every screen of
+// a tall picture, where in the block it hangs in the middle of nowhere above the bottom edge.
+inline bool PromptBarAtEdge(bool game_entered, double aspect) { return !game_entered || IsTall(aspect); }
+
 // The camera the game draws a Flash movie on a 3D card with (the garage's part lists, the performance shop,
 // the showroom, the map's legend) takes the viewport's aspect ratio but a field of view of its own, past the
 // camera builder where Vert+ is applied: in a tall picture the card came out 16:9 over the aspect ratio too
