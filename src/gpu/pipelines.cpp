@@ -492,12 +492,6 @@ void Pipelines::MakeStartupCopies(const std::vector<uint32_t>& samples) {
     if (vs) {
       uint32_t vs_word = key.vs_variant;
       key.ps_variant = shaders.ChooseVariant(*ps, wanted, key.ps_variant, vs, key.vs_variant, &vs_word);
-      if (larecomp::shaderpack::chain::HasFeature(key.ps_variant, larecomp::shaderpack::kFeatureCarPaint)) {
-        const uint32_t rain_vs = larecomp::shaderpack::chain::Word(
-            larecomp::shaderpack::chain::FeaturesOf(vs_word) | larecomp::shaderpack::chain::FeatureBit(larecomp::shaderpack::kFeatureCarRainVs),
-            larecomp::shaderpack::chain::SpecOf(vs_word));
-        if (vs->HasWord(rain_vs)) vs_word = rain_vs;
-      }
       key.vs_variant = vs_word;
     }
   };
@@ -2068,12 +2062,6 @@ KeyResult Pipelines::BuildKeyUncached(const XenosState& state, const PipelineInp
     if (const uint32_t wanted = wanted_features ? *wanted_features : WantedFeatures(*ps)) {
       uint32_t vs_word = key.vs_variant;
       key.ps_variant = shaders_->ChooseVariant(*ps, wanted, key.ps_variant, vs, key.vs_variant, &vs_word);
-      if (vs && larecomp::shaderpack::chain::HasFeature(key.ps_variant, larecomp::shaderpack::kFeatureCarPaint)) {
-        const uint32_t rain_vs = larecomp::shaderpack::chain::Word(
-            larecomp::shaderpack::chain::FeaturesOf(vs_word) | larecomp::shaderpack::chain::FeatureBit(larecomp::shaderpack::kFeatureCarRainVs),
-            larecomp::shaderpack::chain::SpecOf(vs_word));
-        if (vs->HasWord(rain_vs)) vs_word = rain_vs;
-      }
       key.vs_variant = vs_word;
     }
   }
