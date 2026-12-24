@@ -53,6 +53,8 @@ void main(uint3 tid : SV_DispatchThreadID) {
   const float4 sky_aw = LoadC(208u);  // xyz=AzimuthColor, w=az_strength
   const float4 sky_ae = LoadC(224u);  // xyz=AzimuthColorEast
   const float4 fog_c  = LoadC(288u);  // w=target_exp_bias
+  const float4 w0     = LoadC(304u);  // x,y=Nice, z=Cloudy, w=Stormy
+  const float4 w1     = LoadC(320u);  // x=Stormy, y=Foggy, z,w=cloud_motion
   const float4 cam_p  = LoadC(0u);    // y=cam height
   const float4 pbr0   = LoadC(896u);  // x=enable, y=strength, z=palette, w=turbidity
   const float4 pbr1   = LoadC(912u);  // x=rayleigh, y=ozone, z=multiscatter, w=sun_glow
@@ -81,12 +83,25 @@ void main(uint3 tid : SV_DispatchThreadID) {
     return;
   }
 
+  // Weather-aware atmosphere adaptation from MCLA's live smoothed weather weights:
+  // Nice = full clear-sky Rayleigh/Mie/blue_depth; Cloudy = softened; Foggy & Stormy = moody
+  // desaturated overcast matching MCLA's storm/rain sky palette without sunny blue or white blowout.
+  const float cloud_w = saturate(w0.z);
+  const float storm_w = saturate(w0.w + w1.x);
+  const float fog_w   = saturate(w1.y);
+  const float overcast = saturate(cloud_w * 0.35f + fog_w * 0.65f + storm_w * 0.92f);
+  const float clear_w  = 1.0f - overcast;
+  const float eff_strength = (dbg != 0)
+      ? pbr0.y
+      : (pbr0.y * saturate(1.0f - storm_w * 0.72f - fog_w * 0.45f - cloud_w * 0.18f));
+  const float eff_palette = (dbg != 0) ? pbr0.z : lerp(pbr0.z, 1.0f, overcast);
+
   RfxSkyParams sp;
-  sp.rayleigh = max(pbr1.x, 0.0f);
+  sp.rayleigh = max(pbr1.x, 0.0f) * ((dbg != 0) ? 1.0f : (1.0f - storm_w * 0.55f - fog_w * 0.35f));
   sp.mie      = max(pbr0.w, 0.0f);
   sp.ozone    = max(pbr1.y, 0.0f);
   sp.ms       = max(pbr1.z, 0.0f);
-  sp.g        = clamp(pbr1.w, 0.0f, 0.95f);
+  sp.g        = clamp(pbr1.w, 0.0f, 0.95f) * ((dbg != 0) ? 1.0f : (1.0f - overcast * 0.65f));
   sp.alt      = clamp(cam_p.y, 0.0f, 4000.0f) * 0.001f + 0.01f;
   sp.steps    = int(clamp(pbr2.y, 4.0f, 48.0f) + 0.5f);
 
@@ -95,7 +110,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
   const float3 L = rfx_sky_radiance(d, sun, sp);
   const float3 pbr = rfx_pbr_sky_calibrate(stock, d, sun, L, zen, hor,
                                            skyCol, azCol, azEast, azH, azStr,
-                                           pbr0.y, pbr0.z, 2.0f, dbg);
+                                           eff_strength, eff_palette, 2.0f, dbg);
 
   // Multiplicative ratio (pbr / stock) with wide physical colour range so Rayleigh, Ozone,
   // Mie turbidity, multiscatter, and sun glow visibly shape the sky without clipping deep blues
@@ -113,27 +128,29 @@ void main(uint3 tid : SV_DispatchThreadID) {
     // Debug views (1=Physical colours, 3=Raw model) bypass tight clamping so they display accurately.
     ratio = clamp(raw_ratio, 0.02f, 4.0f);
   } else {
-    // Keep the low horizon strip airy without creating a bright shelf against the upper dome at noon.
-    const float min_lum = lerp(0.62f, lerp(1.02f, 0.96f, noon_w), hor_band * day_w);
+    // Keep the low horizon strip airy in clear weather, and stay moody/grounded in stormy/foggy weather.
+    const float min_lum = lerp(lerp(0.62f, lerp(1.02f, 0.96f, noon_w), hor_band * day_w), 0.55f, storm_w);
     float target_lum = max(raw_ratio_lum, min_lum);
-    if (target_lum > 1.15f) {
-      // Smooth soft-knee shoulder: allows bright Mie sun aureole up to ~1.80x without HDR blowout.
-      const float over = target_lum - 1.15f;
-      target_lum = 1.15f + (over * 0.65f) / (over + 0.65f);
+    const float soft_knee = lerp(1.15f, 0.95f, storm_w);
+    if (target_lum > soft_knee) {
+      // Smooth soft-knee shoulder: allows bright Mie sun aureole up to ~1.80x in clear weather without HDR blowout.
+      const float over = target_lum - soft_knee;
+      const float head = lerp(0.65f, 0.12f, overcast);
+      target_lum = soft_knee + (over * head) / (over + head);
     }
     ratio = clamp(raw_ratio * (target_lum / raw_ratio_lum), 0.30f, 2.00f);
   }
 
   // Luminance-preserving cyan-to-deep-blue shift: deepens cyan sky toward rich cobalt/sapphire blue
-  // without dimming the upper sky dome (especially at high noon), leaving warm sunsets untouched.
+  // without dimming the upper sky dome (especially at high noon), leaving warm sunsets and overcast storms untouched.
   // Align twilight fade with MCLA's actual dusk/dawn curve (sun.y = -0.10..+0.04) so PBR sky hands
   // off cleanly to MCLA's native night sky before the moon takes over.
   const float twilight_w = smoothstep(-0.10f, 0.04f, sun.y);
-  const float pbr_w = (dbg != 0) ? 1.0f : (saturate(pbr0.y) * twilight_w);
+  const float pbr_w = (dbg != 0) ? 1.0f : (saturate(eff_strength) * twilight_w);
   const float3 preview_sky = max(stock * ratio, 0.0f);
   const float blue_dom = saturate((preview_sky.b - preview_sky.r) / max(preview_sky.b, 0.02f));
   const float sky_elev = smoothstep(0.03f, 0.28f, saturate(d.y));
-  const float blue_shift = saturate(pbr3.y) * blue_dom * lerp(0.15f, 1.0f, sky_elev) * day_w * pbr_w;
+  const float blue_shift = saturate(pbr3.y) * blue_dom * lerp(0.15f, 1.0f, sky_elev) * day_w * pbr_w * clear_w;
   float3 deep_mul = float3(1.0f - 0.34f * blue_shift,
                            1.0f - 0.18f * blue_shift,
                            1.0f + 0.24f * blue_shift);
@@ -150,15 +167,16 @@ void main(uint3 tid : SV_DispatchThreadID) {
     if (stock.g * ratio.g > res_g_cap && stock.g > 1e-4f) {
       ratio.g = min(ratio.g, max(res_g_cap / stock.g, 0.30f));
     }
-    // Gentle horizon lift at low/mid sun where the horizon can be dim; dialed back at high noon
-    // while lifting overall noon dome radiance so 10:30-14:30 feels sunlit and cohesive.
+    // Gentle horizon lift at low/mid sun in clear weather; suppressed in stormy/foggy weather
+    // so rain skies stay dark and overcast rather than blowing out to white.
     const float dim_hor = 1.0f - smoothstep(0.75f, 1.15f, raw_ratio_lum);
-    const float hor_lift = lerp(1.0f, lerp(1.18f, 1.04f, noon_w), hor_band * day_w * pbr_w * dim_hor);
-    const float noon_lift = lerp(1.0f, 1.22f, noon_w * pbr_w);
+    const float hor_lift = lerp(1.0f, lerp(1.18f, 1.04f, noon_w), hor_band * day_w * pbr_w * dim_hor * clear_w);
+    const float noon_lift = lerp(1.0f, 1.22f, noon_w * pbr_w * clear_w);
     const float exp_mul = lerp(1.0f, clamp(pbr3.x, 0.10f, 2.0f), pbr_w) * hor_lift * noon_lift;
     ratio = clamp(ratio * exp_mul, 0.05f, 2.40f);
-    // Smoothly converge ratio -> 1.0 as twilight fades into MCLA's night sky.
-    ratio = lerp(float3(1.0f, 1.0f, 1.0f), ratio, twilight_w);
+    // Smoothly converge ratio -> 1.0 as twilight fades into MCLA's night sky, or in full storm overcast.
+    const float weather_blend = twilight_w * saturate(1.0f - storm_w * 0.72f - fog_w * 0.35f);
+    ratio = lerp(float3(1.0f, 1.0f, 1.0f), ratio, weather_blend);
   }
   const float3 sky_ratio = all(isfinite(ratio)) ? ratio : 1.0f.xxx;
   float3 final_ratio = sky_ratio;
