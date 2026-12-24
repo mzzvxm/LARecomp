@@ -88,6 +88,13 @@ float SsrImageDepthWeight(float stored, float expected, uint source) {
   return 1.0f - SsrSmooth01((abs(stored - expected) / max(expected, 0.1f) - 0.04f) / 0.12f);
 }
 
+// Where the reflected image of a rough road cannot be found in the last frame (one ray a pixel ends somewhere else every
+// frame), the road's own place in the last frame still has its accumulated reflection. A reflected car moves on its own,
+// so neither side of that may be one.
+bool SsrSurfaceHistorySource(uint source) {
+  return source == kSsrWorldHit || source == kSsrDistantHit;
+}
+
 bool SsrCanCarryHit(uint state) {
   const uint source = SsrGuideSource(state);
   const uint misses = SsrGuideMisses(state);

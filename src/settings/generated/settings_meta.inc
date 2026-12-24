@@ -520,6 +520,7 @@
 {"mcla_gpu_ssr_handoff", "MCLA/GPU"},
 {"mcla_gpu_ssr_resolve", "MCLA/GPU"},
 {"mcla_gpu_ssr_sparkle_resolve", "MCLA/GPU"},
+{"mcla_gpu_ssr_surface_history", "MCLA/GPU"},
 {"mcla_gpu_ghost_log_interval", "MCLA/GPU"},
 {"mcla_gpu_glow_neutral", "MCLA/GPU"},
 {"mcla_gpu_reflection_marker", "MCLA/GPU"},
