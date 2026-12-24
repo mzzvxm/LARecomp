@@ -1,8 +1,11 @@
 // Photo mode: a readback of just the two front buffers around each shot, so the
-// picture the game JPEG-encodes on the CPU is the frame that was on screen.
+// picture the game JPEG-encodes on the CPU is the frame that was on screen, and
+// that picture's shape in a window that is not 16:9.
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "settings/larecomp_settings.h"
+#include <rex/ppc/recompiled_code.h>
+#include <rex/ppc/context.h>
 #include <rex/kernel/title_runtime.h>
 #include <rex/gpu/graphics_system.h>
 #include <rex/module.h>
@@ -12,7 +15,11 @@
 #include "hooks.h"
 #include "hooks_internal.h"
 #include "mc_engine/core/logging.h"
+#include "mc_engine/display/picture_shape.h"
+#include "mc_engine/display/ultrawide.h"
 #include "larecomp_guest.h"
+
+REX_EXTERN(__imp__rex_sub_82178B20);  // the front buffer into a grcImage (r3, 0 = a new one)
 
 // ---------------------------------------------------------------------------
 // Photo mode: front buffer readback
@@ -166,6 +173,32 @@ void Hook_PhotoModeCapture(PPCRegister& r3) {
     // frames can still fill the buffer it locks.
     if (phase >= 2 && phase <= 6) {
         ArmPhotoFrontBufferReadback();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Photo mode: the picture's shape
+// ---------------------------------------------------------------------------
+// The front buffer is 16:9 whatever the window is: a 3D picture of another shape
+// lies in it squeezed or stretched sideways until the present (display/ultrawide.h),
+// and the photo was taken that way. The album, its JPEG and the preview are all
+// 1280x720, so the photo is the middle 16:9 part of the picture, the view the game
+// has in a 16:9 window. sub_8263C638, photo mode's grab, is the only caller.
+//
+// grcImage: +0 u16 width, +2 u16 height, +12 u16 bytes per row, +16 the pixels,
+// four bytes each here.
+extern "C" REX_FUNC(rex_sub_82178B20) {
+    __imp__rex_sub_82178B20(ctx, base);
+    const uint32_t image = ctx.r3.u32;
+    if (!image || !mc::ultrawide::Active()) return;
+    const uint32_t size = ReadGuestU32(base, image);
+    const uint32_t width = size >> 16, height = size & 0xFFFFu;
+    const uint32_t pitch = ReadGuestU32(base, image + 12) >> 16;
+    const uint32_t pixels = ReadGuestU32(base, image + 16);
+    if (!pixels) return;
+    const double aspect = mc::ultrawide::DisplayAspect();
+    if (mc::frame::FillWith16x9(base + pixels, width, height, pitch, aspect)) {
+        MC_INFO("photo: the middle 16:9 of a {:.3f}:1 picture taken ({}x{})", aspect, width, height);
     }
 }
 #else // REXGLUE_HAS_XEO3_TARGET
