@@ -106,24 +106,24 @@ void TestContext() {
     CHECK(ContextFor(true, false) == Context::Drive);  // the road
 }
 
-void TestRoadTaken() {
+void TestSteeringStopped() {
   const UiSignals road{}, box{.layer = true}, pause{.form = true, .movie = true}, garage{.movie = true}, over_pause{.form = true, .movie = true, .layer = true};
-  CHECK(!ScreenTakesRoad(true, road, false, ""));
-  // A tutorial hint: its box takes the menu's keys and prompts, and the car goes on being steered.
+  CHECK(!ScreenStopsSteering(true, road, false, ""));
+  // A tutorial hint: the car goes on being steered, while for the keys' prompts and the mouse (which go by the context) it is still a box.
   CHECK(ContextForScreen(true, box, "") == Context::Menu);
-  CHECK(!ScreenTakesRoad(true, box, false, ""));
-  CHECK(!ScreenTakesRoad(true, box, false, "HUDMOVIE"));
+  CHECK(!ScreenStopsSteering(true, box, false, ""));
+  CHECK(!ScreenStopsSteering(true, box, false, "HUDMOVIE"));
   // A box over a game that is paused asks its question with the menu's keys alone.
-  CHECK(ScreenTakesRoad(true, box, true, ""));
-  CHECK(ScreenTakesRoad(true, over_pause, true, "PAUSEMOVIE"));
-  CHECK(ScreenTakesRoad(true, pause, true, "PAUSEMOVIE"));
-  // Screens take the road whether the game runs or not (online it does not pause).
-  CHECK(ScreenTakesRoad(true, pause, false, "PAUSEMOVIE"));
-  CHECK(ScreenTakesRoad(true, over_pause, false, "PAUSEMOVIE"));
-  CHECK(ScreenTakesRoad(true, garage, false, "GARAGEMOVIE"));
-  CHECK(ScreenTakesRoad(true, garage, false, "NAVSYSMOVIE"));
-  CHECK(ScreenTakesRoad(false, road, false, ""));
-  CHECK(ScreenTakesRoad(false, box, false, ""));
+  CHECK(ScreenStopsSteering(true, box, true, ""));
+  CHECK(ScreenStopsSteering(true, over_pause, true, "PAUSEMOVIE"));
+  CHECK(ScreenStopsSteering(true, pause, true, "PAUSEMOVIE"));
+  // Screens stop the steering whether the game runs or not (online it does not pause).
+  CHECK(ScreenStopsSteering(true, pause, false, "PAUSEMOVIE"));
+  CHECK(ScreenStopsSteering(true, over_pause, false, "PAUSEMOVIE"));
+  CHECK(ScreenStopsSteering(true, garage, false, "GARAGEMOVIE"));
+  CHECK(ScreenStopsSteering(true, garage, false, "NAVSYSMOVIE"));
+  CHECK(ScreenStopsSteering(false, road, false, ""));
+  CHECK(ScreenStopsSteering(false, box, false, ""));
 }
 
 void TestKeyCvars() {
@@ -982,7 +982,7 @@ int main() {
     TestSlotTables();
     TestCameraPromptPictures();
     TestContext();
-  TestRoadTaken();
+  TestSteeringStopped();
     TestUiSignals();
     TestKeyCvars();
     TestPickKey();
