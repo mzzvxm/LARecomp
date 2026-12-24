@@ -10,6 +10,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <vector>
@@ -1860,6 +1862,72 @@ void CheckPoints() {
   }
 }
 
+// The beam's colour follows the colour the game draws the car's lamp with (headlight_color.h): the stock lamp gives the tuned beam, another colour its hue at
+// about the same brightness, and the colour travels from the game's points to the light the rig hands over.
+void CheckColor() {
+  namespace hc = mcla::gpu::headlight_color;
+  float out[3];
+  for (const float grey : {1.0f, 0.634f}) {
+    const float white[3] = {grey, grey, grey};
+    hc::BeamColor(white, true, out);
+    for (int i = 0; i < 3; ++i) {
+      CheckNear(out[i], hr::kColor[i], 1e-5, "a white or grey lamp gives the tuned beam, channel " + std::to_string(i));
+    }
+  }
+  const float black[3] = {0.0f, 0.0f, 0.0f};
+  const float nan[3] = {std::nanf(""), std::nanf(""), std::nanf("")};
+  for (const float* bad : {black, nan}) {
+    hc::BeamColor(bad, true, out);
+    Check(out[0] == hr::kColor[0] && out[1] == hr::kColor[1] && out[2] == hr::kColor[2], "a colour that lights nothing is no colour: the tuned beam");
+  }
+  const float red[3] = {1.0f, 0.0f, 0.0f};
+  hc::BeamColor(red, false, out);
+  Check(out[0] == hr::kColor[0] && out[2] == hr::kColor[2], "a colour that is not known is not read");
+  const float colours[6][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0.2f, 0.4f, 1.0f}, {1.0f, 0.8f, 0.2f}, {1.0f, 0.2f, 0.8f}};
+  for (int k = 0; k < 6; ++k) {
+    const float* c = colours[k];
+    hc::BeamColor(c, true, out);
+    const std::string name = "colour " + std::to_string(k);
+    int strongest = 0, weakest = 0;
+    for (int i = 1; i < 3; ++i) {
+      strongest = c[i] > c[strongest] ? i : strongest;
+      weakest = c[i] < c[weakest] ? i : weakest;
+    }
+    Check(out[strongest] / hr::kColor[strongest] > 2.0f * out[weakest] / hr::kColor[weakest], name + " shows in the beam");
+    Check(std::max({out[0], out[1], out[2]}) <= hc::kMostChannel + 1e-5f, name + " has no channel above the cap");
+    const float share = hc::Luminance(out) / hc::Luminance(hr::kColor);
+    Check(share > 0.75f && share < 1.01f, name + " keeps the brightness: " + std::to_string(share));
+  }
+  // From the game's points to the set: a lamp with a colour, a lamp of the points alone, and the tracker.
+  const double root[3] = {819.61, 17.56, -808.41};
+  std::vector<hr::GuestPoint> points;
+  points.push_back(ProbePoint(root, -0.38, 0.53, 2.01, 2.0f, true, 0x1000, 0));
+  points.push_back(ProbePoint(root, -1.42, 0.58, 1.45, 2.0f, true, 0x1000, 1));
+  for (hr::GuestPoint& p : points) {
+    p.color[2] = 1.0f;
+    p.has_color = true;
+  }
+  const auto alone = hr::LampsFromPoints(points, std::vector<bool>(points.size(), false));
+  Check(alone.size() == 1 && alone[0].lamp.has_color && alone[0].lamp.color[2] == 1.0f && alone[0].lamp.color[0] == 0.0f, "a lamp of the points alone has their colour");
+  const std::vector<std::array<double, 3>> places = {{root[0] - 0.9, root[1] + 0.55, root[2] + 1.73}};
+  std::vector<bool> taken;
+  const auto matches = hr::AssignPoints(points, reinterpret_cast<const double(*)[3]>(places.data()), places.size(), &taken);
+  hr::CarLamp lamp;
+  double on = 0.0;
+  bool disagrees = false;
+  hr::ApplyPoints(matches[0], &lamp, &on, &disagrees);
+  Check(lamp.has_color && lamp.color[2] == 1.0f && lamp.color[0] == 0.0f, "a lens lamp takes its points' colour");
+  hr::Tracker tracker;
+  std::array<hr::Tracked, hr::kMaxLights> set{};
+  hr::Candidate car = Car(0.0, 0.0, 10.0, true);
+  car.lamp.color[1] = 1.0f;
+  car.lamp.has_color = true;
+  tracker.Observe(car);
+  Check(tracker.EndFrame(1, &set) == 1 && set[0].has_color && set[0].color[1] == 1.0f && set[0].color[0] == 0.0f, "the tracker hands the colour over");
+  tracker.Observe(Car(0.0, 0.0, 10.0, true));
+  Check(tracker.EndFrame(2, &set) == 1 && set[0].has_color && set[0].color[1] == 1.0f, "a sighting with no point keeps the car's colour");
+}
+
 }  // namespace
 
 // A frame of views made for one set of lights, read for another: by car, not by place.
@@ -2096,6 +2164,22 @@ void CheckSoftShadow() {
   CheckNear(hr::SoftShadow(float(E), 9.0f, edge), 0.5, 1e-6, "a receiver on the edge is half lit");
 }
 
+// The colour of a light in the set, and that the rig writes it with this rule: the rig itself needs the renderer, so its one line is read from its source,
+// found next to this file.
+void CheckSetColor() {
+  hr::Tracked t;
+  t.has_color = true;
+  t.color[2] = 1.0f;
+  float set[3];
+  hr::LightColor(t, 0.5f, set);
+  Check(set[2] > 2.0f * set[0] && set[2] > 0.5f * hr::kColor[2], "a blue lamp's light in the set is blue, times the strength");
+  std::string path = __FILE__;
+  path = path.substr(0, path.find_last_of("/\\") + 1) + "headlight_rig.cpp";
+  std::ifstream file(path);
+  const std::string rig((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  Check(rig.find("rules::LightColor(t, scale, h.color);") != std::string::npos && rig.find("h.color[c] =") == std::string::npos, "the rig writes the set's colour with LightColor: " + path);
+}
+
 int main() {
   const hr::LensBoxStamps stamps{7, 11};
   Check(stamps.Matches({7, 11}), "unchanged vertex and index ranges reuse the lens box");
@@ -2126,6 +2210,8 @@ int main() {
     CheckThreeShadowViews();
     CheckBlock();
     CheckPoints();
+    CheckColor();
+    CheckSetColor();
   }
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
