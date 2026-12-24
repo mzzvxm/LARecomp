@@ -193,6 +193,11 @@ class List {
                 if (recents.size() < kMaxRecents) recents[id] = r;
             }
         }
+        // A list saved without some of its names: the recent players may still have them.
+        for (auto& [who, c] : contacts) {
+            const auto r = recents.find(who);
+            if (c.nick == kNoName && r != recents.end()) c.nick = r->second.nick;
+        }
     }
 
     // Written to a temporary file first, so a crash never leaves half a list.
