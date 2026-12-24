@@ -213,6 +213,8 @@ namespace mcla::gpu {
 class ResolveCache;
 class TextureCache;
 
+class CarFrame;
+
 class TemporalSystem {
  public:
   // Phases of the sequence at ratio 1: 8 x ratio^2, rounded up; at another
@@ -501,6 +503,8 @@ class TemporalSystem {
   // The guide pass (rr_guides.h): made and owned by the Renderer, run by RecordUpscale right before the backend is given the frame, and asked at each frame boundary (UpdateDenoiserPlan) whether
   // it is wanted. RecordRrGuides passes its guides() and ready() to NoteRrGuides. Null: no guide pass (a build or a Renderer without one).
   void SetRrGuidePass(RrGuides* pass) { rr_pass_ = pass; }
+  // Which stencil IDs are the player's car, for FSR frame generation's depth (temporal_mv.h).
+  void SetCarFrame(CarFrame* cars) { car_frame_ = cars; }
   // The composite marker: the UI starts.
   void OnComposite();
   // The guest's present: the frame ends, the state machine moves on, the log.
@@ -889,6 +893,7 @@ class TemporalSystem {
   const HostImage* rr_hit_[2] = {nullptr, nullptr};   // This frame's hit distance images (NoteRrHit)
   const HostImage* rr_bounce_hit_ = nullptr;          // This frame's bounce light hit distance image (NoteRrBounceHit)
   RrGuides* rr_pass_ = nullptr;  // the guide pass (SetRrGuidePass)
+  CarFrame* car_frame_ = nullptr;  // SetCarFrame
   TemporalGuides rr_guides_;
   bool rr_guides_ready_ = false;
   bool rr_plan_logged_ = false;
