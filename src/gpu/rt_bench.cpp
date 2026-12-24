@@ -51,6 +51,8 @@ constexpr uint32_t kPushSpace = 2;  // the shader's (b0, space2)
 
 // Every object the benchmark makes, so a failure at any step lets the destructors give the rest back (after the GPU is idle: every submit is waited for).
 struct Bench {
+  plume::RenderCommandQueue* queue = nullptr;  // the benchmark's own (g_queue)
+  Watch* watch = nullptr;
   std::unique_ptr<plume::RenderBuffer> vertices, indices, blas_buffer, tlas_buffer, instances, scratch, counters, zero, readback;
   std::unique_ptr<plume::RenderAccelerationStructure> blas, tlas;
   plume::RenderBottomLevelASBuildInfo blas_info;
@@ -77,8 +79,15 @@ bool Fill(plume::RenderBuffer& buffer, const void* data, uint64_t bytes) {
   return true;
 }
 
+// The benchmark's queue and what it shares with its thread. Never destroyed by the process's exit: a thread the start gave up on may still be using them,
+// and then the renderer keeps the device too (Release).
+plume::RenderCommandQueue* g_queue = nullptr;
+std::shared_ptr<Watch>* g_watch = nullptr;
+
 bool Fail(Measurement& m, const char* what) {
-  REXLOG_WARN("{} {}: the benchmark made no measurement (the table's tier stands)", kPrefix, what);
+  if (!(g_watch && (*g_watch)->abandoned.load())) {
+    REXLOG_WARN("{} {}: the benchmark made no measurement (the table's tier stands)", kPrefix, what);
+  }
   m.failed = true;
   return false;
 }
@@ -192,29 +201,29 @@ bool Prepare(Device& device, Bench& b, const Scene& scene, Measurement& m) {
   if (!b.pipeline) {
     return Fail(m, "the pipeline could not be made");
   }
-  b.list = device.queue()->createCommandList();
-  b.fence = dev->createCommandFence();
-  if (!b.list || !b.fence) {
-    return Fail(m, "the command list or its fence could not be made");
-  }
   return true;
 }
 
-// Submits the list that is open and waits for it; false when the device was lost.
+// Submits the list that is open and waits for it; false when the device was lost or the start has gone on without the benchmark.
 bool Submit(Device& device, Bench& b, const char* what) {
   b.list->end();
+  if (b.watch->abandoned.load()) {
+    return false;
+  }
+  b.watch->step.store(what);
   const plume::RenderCommandList* lists[] = {b.list.get()};
-  device.queue()->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, b.fence.get());
+  b.queue->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, b.fence.get());
   if (device.CheckLost(what)) {
     return false;
   }
-  device.queue()->waitForCommandFence(b.fence.get());
+  b.queue->waitForCommandFence(b.fence.get());
   return !device.CheckLost(what);
 }
 
 // One list: the counters cleared, then both structures built (the bottom level first, a barrier between, the top level after, a barrier before the compute
 // shader reads it: the order CarRtScene::Record has).
 bool BuildStructures(Device& device, Bench& b, Measurement& m) {
+  b.watch->step.store("recording the structures' build");
   b.list->begin();
   b.list->barriers(plume::RenderBarrierStage::COPY, plume::RenderBufferBarrier(b.counters.get(), plume::RenderBufferAccess::WRITE));
   b.list->copyBufferRegion(plume::RenderBufferReference(b.counters.get(), 0), plume::RenderBufferReference(b.zero.get(), 0), kCounterBytes);
@@ -238,6 +247,7 @@ bool BuildStructures(Device& device, Bench& b, Measurement& m) {
 // the GPU's time plus a fraction of a millisecond of submission: the dispatches take at least a few milliseconds). `seed` keeps every dispatch of the
 // benchmark different. Negative on a lost device.
 double TimedDispatches(Device& device, Bench& b, uint32_t dispatches, uint32_t* seed) {
+  b.watch->step.store("recording the trace");
   b.list->begin();
   b.list->setComputePipelineLayout(b.layout.get());
   b.list->setComputeDescriptorSet(b.tlas_set.get(), 0);
@@ -283,27 +293,31 @@ bool ReadCounters(Device& device, Bench& b, uint32_t* rays, uint32_t* hits) {
   return true;
 }
 
-// The benchmark uses the same resource states and barriers as CarRtScene::Record.
-Measurement Measure(Device& device) {
-  Measurement m;
-  Bench b;
-  const Scene scene = MakeScene();
-  if (!Prepare(device, b, scene, m) || !BuildStructures(device, b, m)) {
-    return m;
+// Everything that records, submits or waits, on the benchmark's thread. The benchmark uses the same resource states and barriers as CarRtScene::Record.
+void Trace(Device& device, Bench& b, Measurement& m) {
+  b.watch->step.store("making the command list");
+  b.list = b.queue->createCommandList();
+  b.fence = device.device()->createCommandFence();
+  if (!b.list || !b.fence) {
+    Fail(m, "the command list or its fence could not be made");
+    return;
+  }
+  if (!BuildStructures(device, b, m)) {
+    return;
   }
   uint32_t seed = 1;
   // The warm-up: one dispatch, the pipeline's and the structures' first use.
   m.warmup_ms = TimedDispatches(device, b, 1, &seed);
   if (m.warmup_ms < 0.0) {
     Fail(m, "the device was lost in the warm-up");
-    return m;
+    return;
   }
   const Plan plan = PlanRuns(m.warmup_ms);
   for (uint32_t run = 0; run < plan.runs; ++run) {
     const double ms = TimedDispatches(device, b, kDispatchesPerRun, &seed);
     if (ms < 0.0) {
       Fail(m, "the device was lost in a timed run");
-      return m;
+      return;
     }
     m.run_ms.push_back(ms);
   }
@@ -311,17 +325,65 @@ Measurement Measure(Device& device) {
   uint32_t rays = 0, hits = 0;
   if (!ReadCounters(device, b, &rays, &hits)) {
     Fail(m, "the counters could not be read");
-    return m;
+    return;
   }
   const uint64_t expected = uint64_t(kRaysPerDispatch) * (1u + uint64_t(plan.runs) * kDispatchesPerRun);
   if (rays != expected) {
     REXLOG_WARN("{} the shader counted {} rays, {} were asked for: the dispatches did not all run", kPrefix, rays, expected);
     Fail(m, "the shader's count does not match the dispatches");
-    return m;
+    return;
   }
   m.rays = rays;
   m.hits = hits;
-  return m;
+}
+
+// What the start and the thread both hold: it lives until the later of the two is done with it.
+struct Job {
+  std::unique_ptr<Bench> bench;
+  Measurement measurement;
+};
+
+// Makes the objects, then traces on a thread of its own. False when that was not over within kStartLimit.
+bool Measure(Device& device, Measurement* out) {
+  auto job = std::make_shared<Job>();
+  job->bench = std::make_unique<Bench>();
+  const Scene scene = MakeScene();
+  if (!Prepare(device, *job->bench, scene, job->measurement)) {
+    *out = job->measurement;
+    return true;
+  }
+  if (!g_queue) {
+    g_queue = device.device()->createCommandQueue(plume::RenderCommandListType::DIRECT).release();
+  }
+  if (!g_queue) {
+    Fail(*out, "the benchmark's queue could not be made");
+    return true;
+  }
+  g_watch = new std::shared_ptr<Watch>(std::make_shared<Watch>());  // one benchmark a start
+  Watch* watch = g_watch->get();
+  job->bench->queue = g_queue;
+  job->bench->watch = watch;
+  const bool in_time = RunWithLimit(
+      *g_watch,
+      [&device, job, watch] {
+        // Counted like a pipeline build: a renderer closed while this runs keeps the device (shutdown_rules.h RetainRendererAtExit).
+        const auto work = device.BeginPipelineWork();
+        const auto began = std::chrono::steady_clock::now();
+        if (work) {
+          Trace(device, *job->bench, job->measurement);
+          watch->step.store("releasing its objects");
+          job->bench.reset();
+        }
+        if (watch->abandoned.load()) {
+          REXLOG_INFO("{} the benchmark the start gave up on returned after {:.0f} ms", kPrefix,
+                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+        }
+      },
+      kStartLimit);
+  if (in_time) {
+    *out = job->measurement;
+  }
+  return in_time;
 }
 
 // --- the cache file -----------------------------------------------------------------------------------------------------------------
@@ -399,7 +461,16 @@ Result RunIfWanted(Device& device) {
       break;
   }
   const auto start = std::chrono::steady_clock::now();
-  const Measurement measurement = Measure(device);
+  Measurement measurement;
+  if (!Measure(device, &measurement)) {
+    REXLOG_WARN("{} not finished in {} ms (at: {}); the start goes on, the table's tier stands and the benchmark is not tried again until the card or its "
+                "driver changes (mcla_gpu_rt_bench=force runs it again)",
+                kPrefix, kStartLimit.count(), (*g_watch)->step.load());
+    result = GivenUp();
+    WriteCache(path, key, result);
+    gpu_class::NoteRtBench(result);
+    return result;
+  }
   result = Summarize(measurement);
   const double total_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
   REXLOG_INFO("{} {}; warm-up {:.2f} ms, runs {} ms, the whole benchmark {:.0f} ms (mcla_gpu_rt_bench={})", kPrefix, Describe(result), measurement.warmup_ms,
@@ -408,6 +479,16 @@ Result RunIfWanted(Device& device) {
   WriteCache(path, key, result);
   gpu_class::NoteRtBench(result);
   return result;
+}
+
+void Release() {
+  if (g_watch) {
+    WaitDone(**g_watch);
+    delete g_watch;
+    g_watch = nullptr;
+  }
+  delete g_queue;
+  g_queue = nullptr;
 }
 
 }  // namespace mcla::gpu::rt_bench
