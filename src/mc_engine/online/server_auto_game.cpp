@@ -123,6 +123,15 @@ void MenuShown() {
     if (Control* c = Get()) c->Refresh(Control::kStaleMs);
 }
 
+std::optional<std::string> OtherOfficial() {
+    Control* c = Get();
+    return c ? c->OtherOfficial() : std::nullopt;
+}
+
+void Visiting() {
+    if (Control* c = Get()) c->Visiting();
+}
+
 bool ChooseServer() {
     Control* c = Get();
     if (!c) return false;

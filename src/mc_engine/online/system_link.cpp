@@ -654,7 +654,7 @@ void JudgeRelay() {
         was_auto = g_relay_was_auto;
     }
     if (OnlineLive() && for_now) {
-        LARECOMP_APP_INFO("[online] on {} for this search", larecomp::server_alias::ShownAddress(next));
+        LARECOMP_APP_INFO("[online] on {} for now", larecomp::server_alias::ShownAddress(next));
         return;
     }
     if (OnlineLive()) {

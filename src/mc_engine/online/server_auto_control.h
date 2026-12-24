@@ -86,6 +86,10 @@ class Control {
     void Refresh(long long older_than_ms);
     // Quick Match is about to search: the address of the other official server when it should run there.
     std::optional<std::string> QuickMatch();
+    // Joining a friend on the other official server: its address, when the server in use is one of the two.
+    std::optional<std::string> OtherOfficial();
+    // The caller changed server for now, to join a friend: the next switch online ends that.
+    void Visiting();
     // The player named a server themselves. The caller switches to it and saves it.
     void Choose();
     // That server did not answer: AUTO is on again, as it was.
