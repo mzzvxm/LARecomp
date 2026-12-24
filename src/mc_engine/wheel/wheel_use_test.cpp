@@ -113,6 +113,14 @@ void TestModes() {
     CHECK(!Counts("gamepad", true, true, true));
 }
 
+void TestFeedbackAtOnce() {
+    CHECK(FeedbackAtOnce(false, false, false, false));  // a wheel the game always found
+    CHECK(!FeedbackAtOnce(false, false, false, true));  // a listed one, only plugged in
+    CHECK(FeedbackAtOnce(false, false, true, true));    // its owner set it up
+    CHECK(FeedbackAtOnce(false, true, false, true));
+    CHECK(FeedbackAtOnce(true, false, false, true));
+}
+
 void TestHandover() {
     Handover h;
     h.Switched(0.8f, 0.0f, 0.0f, 1000);  // left turned when it switched
@@ -138,6 +146,7 @@ int main() {
     TestButtonAndReconnect();
     TestStill();
     TestModes();
+    TestFeedbackAtOnce();
     TestHandover();
     if (g_failed) return 1;
     std::printf("wheel_use_test: passed\n");

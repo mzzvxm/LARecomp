@@ -87,6 +87,7 @@ constexpr int kMaxButtons = 32;
 struct Profile {
     std::string name = "generic";
     std::string origin = "built-in defaults";
+    bool own = false;  // this model has values of its own in wheel_profiles.ini
     int steer_axis = 0;
     int throttle_axis = -1;  // -1: found by the rest-position heuristic
     int brake_axis = -1;
@@ -353,6 +354,7 @@ Profile LoadProfile(uint16_t vid, uint16_t pid) {
     }
     for (const auto& kv : def_keys) ApplyKey(p, kv.first, kv.second);
     for (const auto& kv : exact_keys) ApplyKey(p, kv.first, kv.second);
+    p.own = !exact_keys.empty();
     if (!exact_keys.empty()) p.origin = "wheel_profiles.ini [" + want + "]";
     else if (!def_keys.empty()) p.origin = "wheel_profiles.ini [default]";
     return p;
@@ -1575,9 +1577,14 @@ void WheelThread() {
             const bool used = use::Counts(mode, d.use.Feed(raw, now_ms), d.virt, d.setup_done);
             if (used && !d.in_use) LARECOMP_APP_INFO("[wheel] '{}' is in use: the game sees a wheel now", d.name);
             d.in_use = used;
-            // Force feedback pushes the wheel to find which way it turns, so it is opened for a wheel in use
-            // that is being held still.
-            if (used && !d.ffb_opened && !sh.ffb_released && d.use.StillFor(use::kSettleMs, now_ms)) {
+            bool on_the_road;
+            {
+                std::lock_guard<std::mutex> l(sh.tele_mutex);
+                on_the_road = now - sh.tele_stamp < std::chrono::milliseconds(400);
+            }
+            if (!d.ffb_opened && !sh.ffb_released &&
+                (use::FeedbackAtOnce(d.virt, d.setup_done, d.prof.own, KnownWheel(d.vid, d.pid)) ||
+                 (used && !on_the_road && d.use.StillFor(use::kSettleMs, now_ms)))) {
                 d.ffb_opened = true;
                 ffb::DeviceOpened(d.virt, d.vid, d.pid);
             }
