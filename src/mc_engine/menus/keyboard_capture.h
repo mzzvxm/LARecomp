@@ -40,6 +40,14 @@ public:
         after_event();
         return consumed;
     }
+    // A press taken back after it was seen (input/steam_echo_core.h): the capture goes on waiting. Too late once
+    // the guest has taken the result.
+    void retract(int id) {
+        std::lock_guard lock(mutex_);
+        if (id <= 0 || id >= 255) return;
+        held_[size_t(id) >> 6] &= ~(uint64_t(1) << (id & 63));
+        if (result_ == id) result_ = 0;
+    }
     void begin() {
         std::lock_guard lock(mutex_);
         result_ = 0; alt_candidate_ = false; mode_ = 1;

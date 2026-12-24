@@ -382,6 +382,10 @@ inline HostShaderBlob TemporalMotionPixelShader() {
   return MCLA_GPU_HOST_SHADER_BLOB(temporal_mv_ps);
 }
 
+inline HostShaderBlob TemporalFrameGenerationDepthPixelShader() {
+  return MCLA_GPU_HOST_SHADER_BLOB(temporal_fg_depth_ps);
+}
+
 inline HostShaderBlob TemporalMotionDepthPixelShader() {
   return MCLA_GPU_HOST_SHADER_BLOB(temporal_mv_depth_ps);
 }

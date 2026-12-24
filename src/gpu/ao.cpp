@@ -33,6 +33,7 @@
 #include "hlsl/cabin_shadow_rules.hlsli"
 #include "mc_engine/camera/final_camera.h"
 #include "mc_engine/camera/menu_camera.h"
+#include "mc_engine/gameplay/cutscene_gallery.h"
 #include "hlsl/interior_camera_rules.hlsli"
 #include "ao_stable.h"
 #include "car_rt_ao.h"
@@ -3317,7 +3318,10 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
   record_car(plan.rtao.on);
   // Trace the sun's shadows from city geometry and cars into a contact mask (city_rt_shadow.h).
   // Combine with the car mask where present, keeping the darker result. The contact march then reads the combined mask.
-  if (city_shadow_ && city_shadow_->wanted() && contact && !plan.contact.indoor) {
+  const bool film = city_shadow_ && city_shadow_->wanted() && CutscenePlaying();
+  if (film && !larecomp::settings::mcla_gpu_city_rt_films.Get()) city_shadow_->StandAside();  // the game's own sun shadows light a film (city_rt_shadow_rules.h SunTraced)
+  if (city_shadow_ && city_rt_shadow::SunTraced(city_shadow_->wanted(), contact, plan.contact.indoor, film,
+                                                larecomp::settings::mcla_gpu_city_rt_films.Get())) {
     CityRtShadow::Inputs city_in;
     city_in.depth = &Depth(0);  // Depth(0) is the first image of the shared screen-space depth chain.
     city_in.tan_x = base.lens[0];

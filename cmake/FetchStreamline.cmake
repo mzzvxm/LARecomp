@@ -140,7 +140,8 @@ if(_sl_missing)
             list(APPEND _sl_patterns "*${_sl_path}")
         endforeach()
         # libarchive's patterns let `*` match `/`, so a zip with or without a top folder works.
-        file(ARCHIVE_EXTRACT INPUT "${_sl_zip}" DESTINATION "${_sl_extract}" PATTERNS ${_sl_patterns})
+        # TOUCH: the archive's dates are not restored (see FetchDxcHost.cmake).
+        file(ARCHIVE_EXTRACT INPUT "${_sl_zip}" DESTINATION "${_sl_extract}" TOUCH PATTERNS ${_sl_patterns})
         foreach(_sl_entry IN LISTS _sl_missing)
             string(FIND "${_sl_entry}" " " _sl_space)
             string(SUBSTRING "${_sl_entry}" 0 ${_sl_space} _sl_hash)

@@ -338,6 +338,8 @@ class GPUSettings final : public rex::SettingOwner {
     "as the structures are the full detail the game drew there (never more than 700 m). A smaller number shows where the game's own shadows stand. Live.",
     rex::kDebugOnly, rex::Range{0.0, 1000.0});
 
+  REX_SETTING(bool, mcla_gpu_city_rt_films, false, "Debug: traces the city's sun shadows in the game's films too. Off (the default), a film is lit by the game's own sun shadows, as its people are meant to be. Live.", rex::kDebugOnly);
+
   REX_SETTING(bool, mcla_gpu_city_rt_check, false, "Debug: proves the city's ray tracing structures on a graphics card that has them. Instead of the sun's rays, one ray is "
     "traced from the camera through every city pixel of the occlusion's linear depth image and the hit's distance is compared with the pixel's; the log says every 120 "
     "frames, under [city rt shadow], how many pixels hit, how many are within 1% and 5% of the depth, and the error's median and 95th percentile. Needs "
@@ -1246,7 +1248,7 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(i32, mcla_gpu_rtao_view, 0, "Debug: Traced AO debug image. 0 is the result, 1 raw, 2 filtered, 3 coverage, 4 history length, 5 rays, and 6 vehicle IDs. Live.", rex::kDebugOnly, rex::Range{0, 6});
   REX_SETTING(i32, mcla_gpu_rtao_blend_car, 0, "Debug: Keep the car pass's occlusion term in a traced AO frame for comparison. 0 combines only its sun term. Live.", rex::kDebugOnly, rex::Range{0, 1});
 
-  REX_SETTING(std::string, mcla_gpu_rt_lights, "off", "Ray traces shadows from nearby headlights, neon and street lamps in the deferred light pass. Live.", rex::Allowed("auto", "off", "on"));
+  REX_SETTING(std::string, mcla_gpu_rt_lights, "off", "Ray traces shadows from nearby neon and street lamps in the deferred light pass. Live.", rex::Allowed("auto", "off", "on"));
 
   REX_SETTING(bool, mcla_gpu_rt_lights_history_free, false, "Debug: Run local NRD shadows without per-light history for comparison. Live.", rex::kDebugOnly);
 
@@ -1946,6 +1948,25 @@ class GPUSettings final : public rex::SettingOwner {
     "below 4 processors. 0: the render thread decodes every texture itself, when its draw needs "
     "it. The threads run below the game's.", rex::kDebugOnly, rex::Range{-1, 8}, rex::kRequiresRestart);
 
+  REX_SETTING(std::string, mcla_gpu_cpu_decompress, "off", "For a graphics card that draws block-compressed textures wrongly: "
+    "decompress them to RGBA8 on the processor. off, dxt3, dxt5 or all. Takes several times the texture memory. Read at start.",
+    rex::Allowed("off", "dxt3", "dxt5", "all"), rex::kRequiresRestart, rex::kDebugOnly);
+
+  REX_SETTING(bool, mcla_gpu_alpha_floor_coarse, false, "For comparing: an alpha test of 'greater than zero' compares with "
+    "2^-13 instead of the smallest float. Read at start.", rex::kRequiresRestart, rex::kDebugOnly);
+
+  REX_SETTING(bool, mcla_gpu_discard_new_targets, false, "For comparing, Direct3D 12 only: discard each new render and depth "
+    "target before its first use. Waits for the GPU at each one. Read at start.", rex::kRequiresRestart, rex::kDebugOnly);
+
+  REX_SETTING(std::string, mcla_gpu_d3d12_own_textures, "auto", "Direct3D 12 only: give each texture that is only sampled memory of its own, which comes zeroed. auto (on for Intel Arc), on or off. Read at start.",
+    rex::Allowed("auto", "on", "off"), rex::kRequiresRestart, rex::kDebugOnly);
+
+  REX_SETTING(bool, mcla_gpu_d3d12_no_mips, false, "For comparing, Direct3D 12 only: read textures at their largest level only. The distance shimmers. Read at start.", rex::kRequiresRestart, rex::kDebugOnly);
+
+  REX_SETTING(bool, mcla_gpu_d3d12_static_depth_bias, false, "For comparing, Direct3D 12 only: build the depth bias into each pipeline. Read at start.", rex::kRequiresRestart, rex::kDebugOnly);
+
+  REX_SETTING(bool, mcla_gpu_d3d12_compare_all, false, "For comparing, Direct3D 12 only: turn on the mcla_gpu_d3d12_ switches and mcla_gpu_discard_new_targets. Read at start.", rex::kRequiresRestart, rex::kDebugOnly);
+
   REX_SETTING(bool, mcla_gpu_texture_decode_job_wake, true, "Wake only the waiter for each finished texture decode job. Off uses the shared completion wake.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_texture_decode_verify, false, "Test only: every texture level the game uploads is decoded a second time with the plain "
@@ -2234,6 +2255,7 @@ constinit inline auto& mcla_gpu_rt_tlas_reuse = g_gpu.mcla_gpu_rt_tlas_reuse;
 constinit inline auto& mcla_gpu_rt_tlas_fast_build = g_gpu.mcla_gpu_rt_tlas_fast_build;
 constinit inline auto& mcla_gpu_city_rt_radius = g_gpu.mcla_gpu_city_rt_radius;
 constinit inline auto& mcla_gpu_city_rt_range = g_gpu.mcla_gpu_city_rt_range;
+constinit inline auto& mcla_gpu_city_rt_films = g_gpu.mcla_gpu_city_rt_films;
 constinit inline auto& mcla_gpu_city_rt_check = g_gpu.mcla_gpu_city_rt_check;
 constinit inline auto& mcla_gpu_city_rt_view = g_gpu.mcla_gpu_city_rt_view;
 constinit inline auto& mcla_gpu_city_hit_data = g_gpu.mcla_gpu_city_hit_data;
@@ -2635,6 +2657,13 @@ constinit inline auto& mcla_gpu_light_pick_record = g_gpu.mcla_gpu_light_pick_re
 constinit inline auto& mcla_gpu_light_frame = g_gpu.mcla_gpu_light_frame;
 constinit inline auto& mcla_gpu_temporal_jitter_hold = g_gpu.mcla_gpu_temporal_jitter_hold;
 constinit inline auto& mcla_gpu_texture_decode_selftest = g_gpu.mcla_gpu_texture_decode_selftest;
+constinit inline auto& mcla_gpu_cpu_decompress = g_gpu.mcla_gpu_cpu_decompress;
+constinit inline auto& mcla_gpu_alpha_floor_coarse = g_gpu.mcla_gpu_alpha_floor_coarse;
+constinit inline auto& mcla_gpu_discard_new_targets = g_gpu.mcla_gpu_discard_new_targets;
+constinit inline auto& mcla_gpu_d3d12_own_textures = g_gpu.mcla_gpu_d3d12_own_textures;
+constinit inline auto& mcla_gpu_d3d12_no_mips = g_gpu.mcla_gpu_d3d12_no_mips;
+constinit inline auto& mcla_gpu_d3d12_static_depth_bias = g_gpu.mcla_gpu_d3d12_static_depth_bias;
+constinit inline auto& mcla_gpu_d3d12_compare_all = g_gpu.mcla_gpu_d3d12_compare_all;
 constinit inline auto& mcla_gpu_texture_decode_threads = g_gpu.mcla_gpu_texture_decode_threads;
 constinit inline auto& mcla_gpu_texture_decode_job_wake = g_gpu.mcla_gpu_texture_decode_job_wake;
 constinit inline auto& mcla_gpu_texture_decode_verify = g_gpu.mcla_gpu_texture_decode_verify;

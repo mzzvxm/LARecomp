@@ -89,6 +89,7 @@
 
 #define LP_NEON_BODY_OFFSET 4992
 #define LP_NEON_BODY_BYTES 64
+#define LP_GRID_OFFSET 5264          // the game's street lamp grid (lamp_grid.hlsli LgGrid)
 #define LP_NEON_STENCIL_OFFSET 5248
 #define LP_PUSH_NEON_BODY_SHIFT 24
 #define LP_PUSH_NEON_BODY_MASK (7u << LP_PUSH_NEON_BODY_SHIFT)
@@ -218,6 +219,8 @@ struct LpMaterial {
   float headlight_response;
   bool has_lamp_grid;
   bool vehicle;
+  bool character;
+  bool planting;
 };
 
 LpMaterial LpMakeMaterial(float smoothness, uint surface_class, bool metal_flag, bool pbr_on, bool vehicle) {
@@ -227,6 +230,8 @@ LpMaterial LpMakeMaterial(float smoothness, uint surface_class, bool metal_flag,
   m.f0 = PbrF0OfClass(surface_class);
   m.on = pbr_on ? 1.0f : 0.0f;
   m.vehicle = vehicle;
+  m.character = surface_class == GB_CLASS_SKIN;  // every character shader, clothes included
+  m.planting = surface_class == GB_CLASS_TERRAIN || surface_class == GB_CLASS_FOLIAGE;  // soil, grass and leaves
   // The forward headlight law was tuned for the world. The deferred path also lights opaque vehicle finishes.
   // A close beam at the world strength clips these finishes, including the diffuse lobe.
   m.headlight_response = vehicle && (surface_class == GB_CLASS_PAINT || surface_class == GB_CLASS_CHROME || surface_class == GB_CLASS_METAL)
@@ -238,6 +243,11 @@ LpMaterial LpMakeMaterial(float smoothness, uint surface_class, bool metal_flag,
 // Headlights on non-vehicle surfaces use the forward-compatible light term; the deferred pass still applies their shadows.
 // A lamp the game lights also uses that term, so subtracting its shadow cannot remove more than its grid added.
 bool LpUsesPbr(LlLight l, LpMaterial m) {
+  // A car's underglow sits just over soil, grass and leaf cards and meets them at a grazing angle, where the model's highlight turns their normal maps into bright
+  // wavy lines, like light on water, when the camera looks toward the light. They take its diffuse light alone.
+  if (l.source == LL_SOURCE_NEON && m.planting) {
+    return false;
+  }
   return m.on > 0.5f && (l.flags & LL_FLAG_GAME_LIT) == 0u && (m.vehicle || l.law != LL_LAW_HEADLIGHT);
 }
 
@@ -272,6 +282,15 @@ float3 LpPixelLightPbr(LlLight l, LpGlobals g, float3 world, float3 normal, floa
   return (o.diffuse * facing + o.specular) * radiance;
 }
 
+// A car's underglow points at the ground, and the car's body is between its tubes and anyone standing by it. On a character it fades with the height above the tube
+// (local_lights_rules.h NeonCharacterReach): the feet and shins keep it, the chest and face take none. A tube sits about half a metre over the road.
+#define LP_NEON_CHARACTER_LOW -0.2f
+#define LP_NEON_CHARACTER_HIGH 0.4f
+float LpNeonCharacterReach(float height) {
+  float t = saturate((height - LP_NEON_CHARACTER_LOW) / (LP_NEON_CHARACTER_HIGH - LP_NEON_CHARACTER_LOW));
+  return 1.0f - t * t * (3.0f - 2.0f * t);
+}
+
 // What one light adds at a pixel: the model's, or the first model's where the model does not shade the light.
 float3 LpLightAt(LlLight l, LpGlobals g, float3 world, float3 normal, float3 albedo, float lit, LpMaterial mat) {
   // Subtracting a game-lit lamp requires a matching term in the receiver's colour.
@@ -280,6 +299,9 @@ float3 LpLightAt(LlLight l, LpGlobals g, float3 world, float3 normal, float3 alb
   }
   if (l.law == LL_LAW_HEADLIGHT) {
     lit *= mat.headlight_response;
+  }
+  if (l.source == LL_SOURCE_NEON && mat.character) {
+    lit *= LpNeonCharacterReach(world.y - l.pos.y);
   }
   if (LpUsesPbr(l, mat)) {
     return LpPixelLightPbr(l, g, world, normal, albedo, lit, mat);

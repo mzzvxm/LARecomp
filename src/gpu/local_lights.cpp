@@ -52,6 +52,9 @@ constexpr uint32_t kIntervalFrames = 600;
 // The registers the units come from, as the translated lit shaders name them (xCityDefault__PSMultiLight: ShaderGlobals packoffset(c63), OcclusionInfo packoffset(c56)): PS float constants.
 constexpr uint32_t kPsOcclusionInfo = 56;
 constexpr uint32_t kPsShaderGlobals = 63;
+// The street lamp grid as the night shaders name it: LightSortScaleBias c96, PositionBias c97, PositionScale c98, gPropNFLColor c99, and the fetch slots of its five textures.
+constexpr uint32_t kPsLightSortScaleBias = 96, kPsPositionBias = 97, kPsPositionScale = 98, kPsPropNflColor = 99;
+constexpr uint32_t kFetchColorT1 = 7, kFetchColorT2 = 8, kFetchPosition = 9, kFetchIndexGrid2 = 11, kFetchIndexGrid1 = 12;
 constexpr uint8_t kWriteRgb = uint8_t(plume::RenderColorWriteEnable::RED) | uint8_t(plume::RenderColorWriteEnable::GREEN) | uint8_t(plume::RenderColorWriteEnable::BLUE);
 
 const char* SkipName(uint32_t why) {
@@ -291,11 +294,12 @@ void LocalLights::BeginFrame(gbuffer::PauseFxView pause_fx) {
   const hp::Route route = headlight_rig::CurrentRoute();  // read once for the frame by the Scene (headlight_rig::SampleRoute, through LiveText: the debug menu's thread writes the cvar)
   // Street lamp shadows: the street lamps' shadows are drawn by this pass. mcla_gpu_lamp_shadows -1 (auto, the default) follows the LIGHT SHADOWS row while the pass runs for anything else (the provider is told
   // whether it does), 1 runs the pass for the lamps (and wants the planes) whatever mcla_gpu_local_lights says, 0 is off.
+  const bool asked = hp::PassAsked(st::mcla_gpu_local_lights.Get(), SampleRtLights());
   if (lamp_shadows_ != nullptr) {
-    lamp_shadows_->SetPassRuns(garage || hp::PassOn(route, st::mcla_gpu_local_lights.Get()));
+    lamp_shadows_->SetPassRuns(garage || hp::PassOn(route, asked));
   }
   const bool lamps_on = lamp_shadows_ != nullptr && lamp_shadows_->active();  // lamps are live now (enabled, by night): by day the pass and the G-buffer's planes cost nothing for them
-  const bool setting_on = st::mcla_gpu_local_lights.Get() || lamps_on;
+  const bool setting_on = asked || lamps_on;
   const bool on_for_lights = garage || hp::PassOn(route, setting_on);
   // NEON LIGHT runs the pass for the cars' underglow whatever the setting and the route say, and tells the hook whether anyone reads the game's neon (it reads nothing while off).
   const bool neon_now = NeonSettingOn();
@@ -405,6 +409,7 @@ void LocalLights::BeginFrame(gbuffer::PauseFxView pause_fx) {
     rt_lights_->BeginFrame(planes_wanted_, tier_ == ll::Tier::kUltra, garage);   // Local light ray tracing: reads its settings and asks for the structures while it is wanted
   }
   votes_.Reset();
+  lamp_grid_ = {};
   trigger_seen_ = false;
 }
 
@@ -426,7 +431,7 @@ void LocalLights::SetRtRawMode(bool raw) {
   }
 }
 
-void LocalLights::OnMainDraw(const ConstantBanks::Banks& banks, bool colour) {
+void LocalLights::OnMainDraw(const ConstantBanks::Banks& banks, bool colour, const SharedConstants* shared, bool reads_grid) {
   if (!planes_wanted_ || !colour || trigger_seen_) {
     return;
   }
@@ -434,6 +439,34 @@ void LocalLights::OnMainDraw(const ConstantBanks::Banks& banks, bool colour) {
   const uint8_t* ps = banks.ps.data();
   votes_.Add({LoadBe32(ps + size_t(kPsShaderGlobals) * 16 + 12), LoadBe32(ps + size_t(kPsOcclusionInfo) * 16), LoadBe32(ps + size_t(kPsOcclusionInfo) * 16 + 4),
               LoadBe32(ps + size_t(kPsOcclusionInfo) * 16 + 8)});
+  if (lamp_grid_.valid != 0u || !reads_grid || shared == nullptr) {
+    return;
+  }
+  const auto constant = [&](uint32_t reg, uint32_t component) { return ll::BitsToFloat(LoadBe32(ps + size_t(reg) * 16 + size_t(component) * 4)); };
+  // Bit 31 of a slot is the texture's gamma flag (the lit shaders' TFETCH_INDEX); the grid's textures are read as they are.
+  const auto slot = [&](uint32_t fetch) { return shared->texture_2d[fetch] & 0x7FFFFFFFu; };
+  ll::GpuLampGrid grid;
+  grid.index1 = slot(kFetchIndexGrid1);
+  grid.index2 = slot(kFetchIndexGrid2);
+  grid.position = slot(kFetchPosition);
+  grid.color1 = slot(kFetchColorT1);
+  grid.color2 = slot(kFetchColorT2);
+  grid.height_scale = constant(kPsPositionScale, 1);
+  grid.height_bias = constant(kPsPositionBias, 1);
+  for (uint32_t i = 0; i < 4; ++i) {
+    grid.cell[i] = constant(kPsLightSortScaleBias, i);
+  }
+  grid.fill = constant(kPsPropNflColor, 3);
+  const bool textures = grid.index1 != kNullTexture2DSlot && grid.index2 != kNullTexture2DSlot && grid.position != kNullTexture2DSlot && grid.color1 != kNullTexture2DSlot && grid.color2 != kNullTexture2DSlot;
+  grid.valid = textures && grid.cell[0] != 0.0f && grid.cell[1] != 0.0f ? 1u : 0u;
+  if (grid.valid != 0u) {
+    lamp_grid_ = grid;
+    if (!lamp_grid_logged_) {
+      lamp_grid_logged_ = true;
+      REXLOG_INFO("{} the street lamp grid: cells {:.6f} {:.6f} {:.4f} {:.4f}, height {:.4f} {:.4f}, gPropNFLColor.w {:.4f}, slots {} {} {} {} {}; a lamp's shadow takes away what the grid lit and no more", kPrefix,
+                  grid.cell[0], grid.cell[1], grid.cell[2], grid.cell[3], grid.height_scale, grid.height_bias, grid.fill, grid.index1, grid.index2, grid.position, grid.color1, grid.color2);
+    }
+  }
 }
 
 bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Summary& summary, plume::RenderCommandList* list, bool gbuffer_published, uint32_t frame_slot, VirtualBounce* composite, GiApply* gi) {
@@ -719,6 +752,7 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     in.neon_bodies = &neon_bodies;
     in.neon_stencil_slot = summary.stencil_slot;
   }
+  in.lamp_grid = lamp_grid_;
   ll::BuildBuffer(in, selection, scratch_.data(), headlight_rig::CurrentBeam());
   Slot& slot = slots_[frame_slot];
   void* mapped = slot.buffer->map();

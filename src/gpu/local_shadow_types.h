@@ -2,6 +2,7 @@
 // The shadow half of the headlights' interface (the lights are in headlight_types.h): what the producer of the maps (local_shadow.h) hands the pass that
 // lights the world with the headlights (headlight_rig.h SetLocalShadows).
 #include <array>
+#include <bit>
 #include <cstdint>
 namespace larecomp::gpu {
 // How many views a frame holds: a car's two headlamps have a view each (a pole that both lamps light casts two shadows), and the rig lights four cars at most, but the
@@ -15,5 +16,9 @@ inline constexpr uint32_t kMaxShadowViews = 8;
 // that reaches a point is then the mean of its two views' (each lamp lights the point or does not).
 struct LocalShadowView { float world_to_shadow[16]; float atlas_rect[4]; float depth_bias; float texel_size; uint32_t light_index; uint32_t valid; };
 // The maps of a frame: one for each lamp of a car that has its lamps apart, one for a car whose lamps share a view.
+// `valid` is 1 for a view whose shadow counts in full. While the views pass from one car to another it holds the bits of a float in (0, 1] instead: the share of
+// the shadow still missing (local_shadow_rules.h ViewHandover). The shaders read the word as a float (the bits of 1 are 1.4e-45: nothing missing).
+inline void SetShadowFade(LocalShadowView& view, float fade) { view.valid = fade > 0.0f ? std::bit_cast<uint32_t>(fade) : 1u; }
+inline float ShadowFade(const LocalShadowView& view) { return view.valid > 1u ? std::bit_cast<float>(view.valid) : 0.0f; }
 struct LocalShadowFrame { std::array<LocalShadowView, kMaxShadowViews> views{}; uint32_t count = 0; };
 }

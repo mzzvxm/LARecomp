@@ -8,6 +8,7 @@
 // Vulkan frame generation, written by the same author (patches/rexglue-frame-generation.patch).
 
 #include "frame_generation.h"
+#include "mirror_draws.h"
 #if defined(LARECOMP_GPU_HAS_METAL)
 #include "frame_generation_metal.h"
 #endif
@@ -120,6 +121,8 @@ struct ComposePush {  // hlsl/fg_compose_ps.hlsl
   uint32_t out_height;
   uint32_t gap;  // the same, for the UI layer
   float ui_alpha;  // the HUD fade (FrameLayers::UiAlphaFor, ui_fade.h)
+  uint32_t current;    // the real frame's scene at the generation size, bindless slot
+  uint32_t mirror[4];  // where it is shown instead of the generated one: the HUD mirror, left, top, right, bottom
 };
 struct CopyPush {  // hlsl/fg_copy_ps.hlsl
   uint32_t source;
@@ -930,8 +933,9 @@ FrameGeneration::Generated FrameGeneration::Generate(plume::RenderCommandList* l
   in.generation_size[0] = gen_w;
   in.generation_size[1] = gen_h;
   in.color = {color_.texture.get(), gen_w, gen_h, kGenerationFormat, color_.flags};
-  in.depth = {kept.depth->texture.get(), kept.depth->width, kept.depth->height, kept.depth->format,
-              kept.depth->flags};
+  // The vehicles beside uncovered ground are nearer in this one (temporal_mv.h).
+  const HostImage* depth = kept.fg_depth && kept.fg_depth->texture ? kept.fg_depth : kept.depth;
+  in.depth = {depth->texture.get(), depth->width, depth->height, depth->format, depth->flags};
   in.motion = {kept.motion->texture.get(), kept.motion->width, kept.motion->height,
                kept.motion->format, kept.motion->flags};
   in.output = {generated_.texture.get(), gen_w, gen_h, kGenerationFormat, kOutputFlags};
@@ -949,7 +953,7 @@ FrameGeneration::Generated FrameGeneration::Generate(plume::RenderCommandList* l
   }
   plume::RenderTextureBarrier to_read[3] = {
       plume::RenderTextureBarrier(color_.texture.get(), plume::RenderTextureLayout::SHADER_READ),
-      plume::RenderTextureBarrier(kept.depth->texture.get(), plume::RenderTextureLayout::SHADER_READ),
+      plume::RenderTextureBarrier(depth->texture.get(), plume::RenderTextureLayout::SHADER_READ),
       plume::RenderTextureBarrier(kept.motion->texture.get(),
                                   plume::RenderTextureLayout::SHADER_READ)};
   list->barriers(Stage::COMPUTE, to_read, 3);
@@ -961,7 +965,7 @@ FrameGeneration::Generated FrameGeneration::Generate(plume::RenderCommandList* l
                  plume::RenderTextureBarrier(color_.texture.get(),
                                              plume::RenderTextureLayout::SHADER_READ));
   plume::RenderTextureBarrier back[2] = {
-      plume::RenderTextureBarrier(kept.depth->texture.get(), plume::RenderTextureLayout::SHADER_READ),
+      plume::RenderTextureBarrier(depth->texture.get(), plume::RenderTextureLayout::SHADER_READ),
       plume::RenderTextureBarrier(kept.motion->texture.get(),
                                   plume::RenderTextureLayout::SHADER_READ)};
   list->barriers(Stage::GRAPHICS, back, 2);
@@ -997,6 +1001,10 @@ FrameGeneration::Generated FrameGeneration::Generate(plume::RenderCommandList* l
     push.out_height = gen_h;
     push.gap = layer.gap;
     push.ui_alpha = layers_->UiAlphaFor(layer);
+    // The HUD mirror is not interpolated: the trees moving around it tear it, whatever its own vectors say.
+    push.current = color_.slot;
+    mirror_draws::ScaleRectOut(temporal_->hud_mirror(), kept.depth->width, kept.depth->height, gen_w, gen_h,
+                               push.mirror);
     passes_->DrawInto(list, composed_, compose_pipeline_.get(), &push, sizeof(push));
   }
   ++stats_.generated;

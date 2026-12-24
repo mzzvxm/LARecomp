@@ -70,6 +70,7 @@ inline Table<FocusHandler>& Focuses() {
   return *table;
 }
 inline thread_local bool capture_delivery = false;
+inline std::atomic<bool (*)(rex::InputEvent&)> input_filter{nullptr};
 
 }  // namespace detail
 
@@ -78,9 +79,15 @@ inline bool AddInputHandler(InputHandler fn) { return detail::Inputs().Add(fn); 
 inline bool AddWindowHandler(WindowHandler fn) { return detail::Windows().Add(fn); }
 inline bool AddFocusHandler(FocusHandler fn) { return detail::Focuses().Add(fn); }
 inline bool IsCaptureDelivery() { return detail::capture_delivery; }
+// One filter, asked before the binding capture and every listener; true = the event is nobody's (input/steam_echo.cpp).
+inline void SetInputFilter(bool (*fn)(rex::InputEvent&)) { detail::input_filter.store(fn, std::memory_order_release); }
 
 // UI thread, from LarecompApp's IUIEventListener.
 inline void DispatchInput(rex::InputEvent& event) {
+  if (const auto filter = detail::input_filter.load(std::memory_order_acquire); filter && filter(event)) {
+    event.handled = true;
+    return;
+  }
   // Give a binding capture first refusal, before the game's mouse and key
   // listeners or SDK shortcuts see the same press.
   using Type = rex::InputEvent::Type;

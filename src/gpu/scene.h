@@ -448,6 +448,7 @@ class Scene {
                        int32_t color_exp_bias, const EdramKey& depth_key);
   // The first copy of the main colour after the end marker: the stamp of the view's picture into the HUD's rectangle, before the copy reads the colour. True when it recorded.
   bool RecordMirrorStamp(const ResolveRecord& record, plume::RenderCommandList* list);
+  void KeepMirrorSharp(const PreparedDraw& d, plume::RenderCommandList* list);
   // The main colour target a copy of the game view's colour reads (the stamp's and the glass overlay's target): null with *other_copy true when the copy is not the game view's (the reader waits for the one that
   // is), null with it false when the target is not there; `key` is the colour's identity (the depth's samples). Creates nothing but a grown copy of the target (EdramTargets::Get).
   EdramTargets::Target* MirrorCopyColour(const ResolveRecord& record, plume::RenderCommandList* list, bool* other_copy, EdramKey* key, bool allow_pause_view = false);
@@ -566,8 +567,8 @@ class Scene {
                     const InputLayout* layout, PrimitiveConversion conversion, float* clip);
   // The share of the screen's width a squeezed UI draw is moved sideways by afterwards (to the right
   // when positive): 0 unless the draw belongs to a piece of the HUD the guest has bracketed
-  // (OnUiMessage) and hud_width is above 0. A left piece moves by -t * (1 - k) / 2, a right piece by
-  // t * (1 - k) / 2, for the squeeze k and t = hud_width / 100: the shift that puts the piece's edge
+  // (OnUiMessage) and hud_width comes to more than 0. A left piece moves by -t * (1 - k) / 2, a right piece by
+  // t * (1 - k) / 2, for the squeeze k and t = HudWidthFraction(): the shift that puts the piece's edge
   // as far from the screen's edge as on a 16:9 screen when t is 1 (the squeeze took 1 - k of the
   // screen's width, half of it on each side).
   // In a TALL picture the squeeze and the shift are along the screen's height: a top piece moves by

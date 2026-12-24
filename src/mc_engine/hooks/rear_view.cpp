@@ -152,27 +152,11 @@ static constexpr uint32_t kMirrorPassPtr    = 0x8288D004u;  // dword_8288D004: v
 static constexpr float kFrameDefaultX = 209.0f;
 static constexpr float kFrameDefaultY = 85.0f;
 
-// The window's top-left in the unshifted layout, measured from rear_view_1bg.
-static constexpr int kWindowX = 894;
-static constexpr int kWindowY = 60;
-
-// Where each position puts the frame, as a shift from its unshifted layout (centre
-// at 1058.5, 83.5 in 1280x720). "stock" is 60 px under the race position digits,
-// which sit where the frame used to; the others centre the frame on the boxes drawn
-// over a 1920x1080 screenshot (every number scaled by 2/3).
-struct RearViewPreset {
-    const char* name;
-    int x;
-    int y;
-};
-static constexpr RearViewPreset kPresets[] = {
-    {"stock",         0,    60},
-    {"left_top",      -852, 78},
-    {"middle_top",    -436, 2},
-    {"left_down",     -857, 298},
-    {"middle_footer", -425, 565},
-    {"right_down",    24,   349},
-};
+// The window's top-left in the unshifted layout and the places of rearview_position: rear_view_shared.h.
+using larecomp::rearview_shared::kPresets;
+using larecomp::rearview_shared::kWindowX;
+using larecomp::rearview_shared::kWindowY;
+using larecomp::rearview_shared::RearViewPreset;
 
 static RearViewPreset ResolvePreset() {
     const std::string name = larecomp::settings::rearview_position.Get();
@@ -477,7 +461,7 @@ void TickRearView() {
 
     uint32_t form = 0, widget = 0;
     if (!FindRearView(base, form, widget)) {
-        mcla::gpu::mirror_draws::Withdraw();  // no HUD: no mirror on the screen (the host counts nothing)
+        mcla::gpu::mirror_draws::WithdrawAll();  // no HUD: no mirror on the screen (the host counts nothing)
         publish(false, false);
         return;
     }
@@ -491,7 +475,7 @@ void TickRearView() {
     if (!want) {
         // Nothing to write: the update and draw tests are overridden while off (see the
         // Patch_RearView* hooks below), whatever the bit says.
-        mcla::gpu::mirror_draws::Withdraw();
+        mcla::gpu::mirror_draws::WithdrawAll();
         publish(false, false);
         if (last_state != 0) {
             LARECOMP_APP_INFO("[RearView] hidden");
@@ -536,11 +520,15 @@ void TickRearView() {
             }
             // The host tells the mirror's draws by this rectangle (gpu/mirror_draws.h): the same numbers, in guest pixels.
             mcla::gpu::mirror_draws::Publish({x, y, w, h});
+            // And where the HUD mirror itself is on the screen, for frame generation's vectors (gpu/temporal.cpp).
+            mcla::gpu::mirror_draws::PublishHud(shared::HudOnScreen(mode, form_visible, HideHudWithCabin())
+                                                    ? mcla::gpu::mirror_draws::Rect{x, y, w, h}
+                                                    : mcla::gpu::mirror_draws::Rect{});
         } else {
-            mcla::gpu::mirror_draws::Withdraw();
+            mcla::gpu::mirror_draws::WithdrawAll();
         }
     } else {
-        mcla::gpu::mirror_draws::Withdraw();
+        mcla::gpu::mirror_draws::WithdrawAll();
     }
 
     publish(shared::HudStamp(mode, form_visible), true);

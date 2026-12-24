@@ -379,6 +379,8 @@ class LocalShadow final : public ShadowProvider {
   local_shadow::ViewPlan frame_plan_;       // the views of those cars: a view for each headlamp, or one for the car (local_shadow_rules.h PlanViews)
   uint32_t frame_views_ = 0;
   local_shadow::ViewPicker picker_;
+  local_shadow::ViewHandover handover_;            // the shadows' fade when the views pass to another car
+  double handover_s_ = 0.0;                        // the scene clock at its last step, as the lights' own fades have it
   light_pick::LightPicker* light_picker_ = nullptr;  // the manager's (SetLightPicker)
   ShadowAtlas* shadow_atlas_ = nullptr;              // the one shadow atlas (SetShadowAtlas)
   bool use_atlas_ = false;                           // this frame records into it (mcla_gpu_light_frame bit 8, decided at BeginFrame)

@@ -72,7 +72,8 @@ namespace larecomp::shaderpack {
 // with its four-tap shortcut that lost every shadow thinner than a box: a new helper text (HeadlightShadow takes the surface's normal); the
 // block of constants is the same 1072 bytes.
 // 9: a lamp behind the plane of a downward surface adds nothing to it (it lit the underside of a road deck from the road above): a new helper text.
-inline constexpr uint32_t kHeadlightVariantVersion = 9;
+// 10: the share of a view's shadow still missing (the view's last word) is added while the views pass to another car: a new helper text.
+inline constexpr uint32_t kHeadlightVariantVersion = 10;
 
 // The pixel shaders, found by name: every one of the lit family.
 inline constexpr std::string_view kHeadlightSuffixes[] = {"__PSMultiLight", "__PSMultiLightEnv", "__PSMultiLightInterior", "__PSMultiLightDebug",

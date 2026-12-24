@@ -2085,9 +2085,9 @@ void TestShaderText(const std::string& src) {
     // the same: the term, then the ray's visibility, then the lamp branch, then the atlas, then the product. The term is now the argument `add` that LpOneLight and LpCappedLights pass in.
     const size_t one_at = ps.find("float4 LpOneLight(");
     const size_t term_at = ps.find("float3 add = NgFinite3(LpLightAt(l, g, world, normal, albedo, lit, mat));", one_at);
-    const size_t call_at = ps.find("return LpShadowed(l, g, flags, p, world, normal, add);", term_at);
-    const size_t capped_at = ps.find("LpShadowed(l[j], g, flags, p, world, normal, one);");
-    const size_t shadowed_at = ps.find("float4 LpShadowed(LlLight l, LpGlobals g, uint flags, int2 p, float3 world, float3 normal, float3 add) {");
+    const size_t call_at = ps.find("return LpShadowed(l, g, flags, p, world, normal, add, albedo * saturate(lit));", term_at);
+    const size_t capped_at = ps.find("LpShadowed(l[j], g, flags, p, world, normal, one, albedo * saturate(lit));");
+    const size_t shadowed_at = ps.find("float4 LpShadowed(LlLight l, LpGlobals g, uint flags, int2 p, float3 world, float3 normal, float3 add, float3 lit_albedo) {");
     const size_t rt_at = ps.find("const bool rt_ref =", shadowed_at);
     const size_t lamp_at = ps.find("if (l.source == uint(LL_SOURCE_LAMP) && ((l.shadow_kind", shadowed_at);
     const size_t head_at = ps.find("add *= LslLightLit(", shadowed_at);
@@ -2097,7 +2097,7 @@ void TestShaderText(const std::string& src) {
           term_at < call_at);
   }
   // a game's lamp and the lights the pass owns: the two forms, and no path that adds a game's light on top of the grid's with a channel
-  CHECK(Has(ps, "add = game_lit ? -add * (1.0f - lamp_vis) : add * lamp_vis;") && Has(ps, "((l.flags & uint(LL_FLAG_GAME_LIT)) != 0u) ? -add * (1.0f - RtmCombine(1.0f, rt_vis)) : add * RtmCombine(1.0f, rt_vis)"));
+  CHECK(Has(ps, "add = lamp_vis < 1.0f ? -LpGameAdded(l, g, world, normal, lit_albedo, add) * (1.0f - lamp_vis) : float3(0.0f, 0.0f, 0.0f);") && Has(ps, "add *= lamp_vis;") && Has(ps, "((l.flags & uint(LL_FLAG_GAME_LIT)) != 0u) ? -add * (1.0f - RtmCombine(1.0f, rt_vis)) : add * RtmCombine(1.0f, rt_vis)"));
   CHECK(Has(ps, "float3(1.0f - rt_vis, rt_vis, 0.0f) * (g.exposure * 0.15f)"));
   // the second line: a lamp the game lights with no source of visibility adds nothing, before the lamp branch (the light returns w = 0, which is what its own draw's `discard;` was before the lights of a draw
   // were summed in one shader; the draw discards the pixel when no light of it adds anything)

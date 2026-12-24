@@ -452,8 +452,8 @@ help = "Speedometer / distance units."
 
 [rows.PM_RxHudWidth]
 native = "kHudWidthDynamics"
-help = "On a wide picture, how far the HUD's corner pieces (the minimap, speedometer, race position, lap and time, and the phone) move out toward the screen edges, in percent: 0 (Centered) keeps the whole HUD in the middle 16:9, 50 (Wider) is halfway, 100 (Full) puts each piece as far from its edge as on a 16:9 screen."
-value = { "0" = { "label" = "CENTERED" }, "50" = { "label" = "WIDER" }, "100" = { "label" = "FULL" } }
+help = "Moves the HUD's corner pieces (minimap, speedometer, race position, time) out towards the screen's edges: sideways on wide screens, up and down on tall ones. It does not resize them. Auto is Edges on screens taller than 16:9 and Centered on 16:9 and wide ones."
+value = { "-1" = { "label" = "AUTO" }, "0" = { "label" = "CENTERED" }, "50" = { "label" = "HALFWAY" }, "100" = { "label" = "EDGES" } }
 
 [rows.PM_RxGpuPreset]
 help = "Choose Vanilla, Enhanced or Enhanced RT for the four effect pages. Editing an effect switches to Custom."
@@ -644,7 +644,7 @@ help = "How fast the view swings back behind the car once the delay is up. Highe
 help = "Adds traced creases and short sun shadows around cars."
 
 [rows.PM_RxGpuRtLights]
-help = "Traces shadows from nearby headlights, neon and street lamps."
+help = "Traces shadows from nearby neon and street lamps."
 
 [rows.PM_RxGpuCarSelfReflRt]
 help = "Reflects car parts even when they are outside the camera view."

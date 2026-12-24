@@ -7,6 +7,7 @@
 #include "settings/larecomp_settings.h"
 #include "settings/immortal.h"
 #include "mc_engine/menus/swf_layout.h"
+#include "ui_glide_core.h"
 #include <rex/ppc/call.h>
 #include <rex/ppc/recompiled_code.h>
 #include <rex/kernel/title_runtime.h>
@@ -574,16 +575,12 @@ bool StepDue(Movie& m, int64_t now, int64_t& step_ns) {
         by_input = now - m.input_ns >= kInputGapNs;
     }
     const bool not_due = m.next_due_ns && now + kStepPeriodNs / 4 < m.next_due_ns;
-    if (not_due && !by_input) return false;
-    if (not_due) {
+    if (not_due && by_input) {
         m.next_due_ns = now + kStepPeriodNs;
         m.input_ns = now;
         return true;
     }
-    const bool behind = !m.next_due_ns || now > m.next_due_ns + kStepPeriodNs;
-    step_ns = behind ? now : m.next_due_ns;
-    m.next_due_ns = behind ? now + kStepPeriodNs : m.next_due_ns + kStepPeriodNs;
-    return true;
+    return larecomp::uiglide::Due(m.next_due_ns, now, kStepPeriodNs, step_ns);
 }
 
 // The race countdown (3, 2, 1, GO) is timed by the gauge movie's own script. The HUD

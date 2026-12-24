@@ -50,6 +50,7 @@
 #include "adaptive_triggers.h"
 #include "device_watch.h"
 #include "menu_mouse.h"
+#include "steam_echo.h"
 #include "mc_engine/core/logging.h"
 #include "mc_engine/keyboard_native.h"
 #include "mc_engine/sdk_access.h"
@@ -455,6 +456,7 @@ void NoteOverlayPad(bool connected, uint16_t buttons, float lx, float ly, float 
 
 void Tick() {
   Init();
+  StartSteamEchoFilter();
   if (g_attached.load(std::memory_order_relaxed)) {
     const bool test = larecomp::settings::input_test_camera_focus.Get();
     if (!test && g_capture_focus.load(std::memory_order_relaxed) < 0) return;

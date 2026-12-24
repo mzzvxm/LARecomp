@@ -718,6 +718,53 @@ void CheckPresentedPicture() {
 
 }  // namespace
 
+// A card in a 3D view (CardFov): a point of it must land at the same place of the menus' 16:9 block in any tall
+// picture as it does on the 16:9 screen. Projected with the frame's aspect ratio and the card's own field of
+// view, then shown over the whole frame; the place is read in the block's own 0..1.
+void CardInTheBlock() {
+  const double fov = 35.0;
+  const double half = [](double degrees) { return degrees * 0.5 * 3.14159265358979323846 / 180.0; }(fov);
+  const double px = 0.3, py = 0.2, pz = 1.0;  // a point right of and above the middle, in the camera's space
+  const double want_u = 0.5 + 0.5 * px / (pz * std::tan(half) * kAspect16x9);
+  const double want_v = 0.5 - 0.5 * py / (pz * std::tan(half));
+  for (const double aspect : {kAspect16x10, 4.0 / 3.0, 1.25, kAspectMin}) {
+    const double used = CardFov(fov, aspect, aspect) * 0.5 * 3.14159265358979323846 / 180.0;
+    const double screen_u = 0.5 + 0.5 * px / (pz * std::tan(used) * aspect);
+    const double screen_v = 0.5 - 0.5 * py / (pz * std::tan(used));
+    const double block = UiHeightFraction(aspect);
+    CheckNear(screen_u, want_u, 1e-9, "a card in a tall picture: across the block, aspect " + std::to_string(aspect));
+    CheckNear((screen_v - 0.5 * (1.0 - block)) / block, want_v, 1e-9,
+              "a card in a tall picture: down the block, aspect " + std::to_string(aspect));
+  }
+  CheckNear(CardFov(fov, kAspect16x9, kAspect16x9), fov, 0.0, "a card at 16:9 keeps its field of view");
+  CheckNear(CardFov(fov, kAspect21x9, kAspect21x9), fov, 0.0, "a card in a wide picture keeps its field of view");
+  CheckNear(CardFov(fov, 1.0, 4.0 / 3.0), fov, 0.0, "a camera of another shape than the picture is left as it was");
+}
+
+void PromptBar() {
+  Check(PromptBarAtEdge(false, kAspect16x9), "the title's prompt bar is at the edge");
+  Check(PromptBarAtEdge(true, kAspect16x10), "a menu's prompt bar is at the bottom of a 16:10 picture");
+  Check(PromptBarAtEdge(true, 4.0 / 3.0), "a menu's prompt bar is at the bottom of a 4:3 picture");
+  Check(!PromptBarAtEdge(true, kAspect16x9), "a menu's prompt bar stays where the game has it at 16:9");
+  Check(!PromptBarAtEdge(true, kAspect21x9), "a menu's prompt bar stays in the middle of a wide picture");
+}
+
+// HUD POSITION: AUTO is the edges on a tall picture and the middle on any other; a saved number is kept on both.
+void HudPosition() {
+  for (double tall : {kAspect16x10, 4.0 / 3.0, 5.0 / 4.0, 9.0 / 16.0}) {
+    Check(HudWidthPercent(kHudWidthAuto, tall) == 100, "AUTO puts the HUD at the edges of a tall picture");
+  }
+  for (double other : {kAspect16x9, kAspect21x9, kAspect32x9}) {
+    Check(HudWidthPercent(kHudWidthAuto, other) == 0, "AUTO keeps the HUD in the middle of a 16:9 or wide picture");
+  }
+  for (double aspect : {4.0 / 3.0, kAspect16x9, kAspect21x9}) {
+    for (int chosen : {0, 50, 60, 100}) {
+      Check(HudWidthPercent(chosen, aspect) == chosen, "a chosen HUD position holds for every shape");
+    }
+    Check(HudWidthPercent(1000, aspect) == 100, "no HUD position is past the edge");
+  }
+}
+
 int main() {
   CheckChoices();
   CheckTable();
@@ -730,6 +777,9 @@ int main() {
   CheckPictureWidth();
   CheckLiveSwitch();
   CheckPresentedPicture();
+  CardInTheBlock();
+  PromptBar();
+  HudPosition();
   if (g_failed != 0) {
     std::printf("%d of %d checks FAILED\n", g_failed, g_checks);
     return 1;

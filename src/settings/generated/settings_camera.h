@@ -130,7 +130,7 @@ class CameraSettings final : public rex::SettingOwner {
   // used to be measured in, so 0.0035 keeps the same feel at default sensitivity whatever the mouse's DPI is (360 degrees = 1795 counts: 5.7 cm at 800 DPI, 2.8 cm at 1600).
   REX_SETTING(f64, cam_freelook_sens, 0.0035, "Mouse look sensitivity: radians of view movement per count the mouse reports. 0.0035 "
     "turns the view a full circle for about 6 cm of movement on an 800 DPI mouse and about 3 cm "
-    "on a 1600 DPI one; a mouse with a higher DPI turns further for the same movement, so "
+    "on a 1600 DPI one, about a quarter less movement in the chase views; a mouse with a higher DPI turns further for the same movement, so "
     "lower this for it.", rex::Range{0.0001, 0.05});
 
   REX_SETTING(bool, cam_freelook_tune, false, "Also pin the LookaroundLimit* tune fields on the matrix-fallback path, the "
@@ -234,7 +234,7 @@ class CameraSettings final : public rex::SettingOwner {
     "(at most 4000 lines). The changes of relative mouse mode are always logged.", rex::kDebugOnly);
 
   // BadassBaboon's Recomp Adjustments: Continuous-time camera shake scaling
-  REX_SETTING(bool, scale_camera_shake, true, "Fix: Scale camera shake intensity across framerates (60+ FPS) to prevent violent noise jitter during drifts, burnouts, and crashes.", rex::kDebugOnly);
+  REX_SETTING(bool, scale_camera_shake, true, "Fix: the camera shake changes 30 times a second at any frame rate, as on the console, and it is scaled by camera_shake_scale. Off: the game's own shake.", rex::kDebugOnly);
 
   // BadassBaboon's Recomp Adjustments: Smooth camera transition interpolation & wrap fix
   REX_SETTING(bool, smooth_camera_transitions, true, "Fix: Eliminate camera transition jitter and 180-degree wrap flipping when transitioning between orbit, menu, and gameplay cameras.", rex::kDebugOnly);

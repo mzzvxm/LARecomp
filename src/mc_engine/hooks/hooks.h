@@ -35,6 +35,8 @@ void Patch_UiWorldIcons_End();
 // renderer which draws are one HUD corner piece (ultrawide.h, hud_width).
 void Patch_UiPiece_Begin(PPCRegister& r3);
 void Patch_UiPiece_End(PPCRegister& r30);
+void Patch_CardCameraFov_82725E2C(PPCRegister& f1, PPCRegister& f2);
+void Patch_CardCameraFov_82725F28(PPCRegister& f1, PPCRegister& f2);
 
 // The nav map's visible ground (sub_826206B0), the load of its 16:9 constant at 0x82620700.
 bool Patch_MapVisibleAspect_82620700(PPCRegister& f27);
@@ -123,7 +125,8 @@ void Hook_PhotoModeCapture(PPCRegister& r3);
 void MCLACameraPosSmoothing(PPCRegister& f13);
 void MCLACameraLookAtSmoothing(PPCRegister& f0);
 void MCLACameraBoomFilters(PPCRegister& f13, PPCRegister& f9, PPCRegister& f1);
-void MCLACameraShakeFilter(PPCRegister& f31, PPCRegister& f30, PPCRegister& f29, PPCRegister& f0, const PPCRegister& r1);
+void MCLACameraShakeFilter(PPCRegister& f31, PPCRegister& f30, PPCRegister& f29, PPCRegister& f0, const PPCRegister& r1,
+                           PPCVRegister& v126);
 void MCLACameraTransitionSmoothing(PPCRegister& r27, PPCRegister& r26, PPCRegister& r4, const PPCRegister& r1);
 void MCLACameraTransitionComplete(PPCRegister& r3);
 // Vinyl Editor layer movement (sub_8269D198) and paint colour picker steps scaled to real frame time:

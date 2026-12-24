@@ -632,7 +632,7 @@
   "type": "std::string",
   "default": "\"off\"",
   "category": "MCLA/GPU",
-  "help": "\"Ray traces shadows from nearby headlights, neon and street lamps in the deferred light pass. Live.\"",
+  "help": "\"Ray traces shadows from nearby neon and street lamps in the deferred light pass. Live.\"",
   "traits": [
    "rex::Allowed(\"auto\", \"off\", \"on\")"
   ],
@@ -1756,6 +1756,17 @@
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{0.0, 1000.0}"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_city_rt_films": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"Debug: traces the city's sun shadows in the game's films too. Off (the default), a film is lit by the game's own sun shadows, as its people are meant to be. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
   ],
   "comments": [],
   "pp_depth": 0
@@ -5533,6 +5544,92 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_cpu_decompress": {
+  "type": "std::string",
+  "default": "\"off\"",
+  "category": "MCLA/GPU",
+  "help": "\"For a graphics card that draws block-compressed textures wrongly: \"\n    \"decompress them to RGBA8 on the processor. off, dxt3, dxt5 or all. Takes several times the texture memory. Read at start.\"",
+  "traits": [
+   "rex::Allowed(\"off\", \"dxt3\", \"dxt5\", \"all\")",
+   "rex::kRequiresRestart",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_alpha_floor_coarse": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"For comparing: an alpha test of 'greater than zero' compares with \"\n    \"2^-13 instead of the smallest float. Read at start.\"",
+  "traits": [
+   "rex::kRequiresRestart",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_discard_new_targets": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"For comparing, Direct3D 12 only: discard each new render and depth \"\n    \"target before its first use. Waits for the GPU at each one. Read at start.\"",
+  "traits": [
+   "rex::kRequiresRestart",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_d3d12_own_textures": {
+  "type": "std::string",
+  "default": "\"auto\"",
+  "category": "MCLA/GPU",
+  "help": "\"Direct3D 12 only: give each texture that is only sampled memory of its own, which comes zeroed. auto (on for Intel Arc), on or off. Read at start.\"",
+  "traits": [
+   "rex::Allowed(\"auto\", \"on\", \"off\")",
+   "rex::kRequiresRestart",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_d3d12_no_mips": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"For comparing, Direct3D 12 only: read textures at their largest level only. The distance shimmers. Read at start.\"",
+  "traits": [
+   "rex::kRequiresRestart",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_d3d12_static_depth_bias": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"For comparing, Direct3D 12 only: build the depth bias into each pipeline. Read at start.\"",
+  "traits": [
+   "rex::kRequiresRestart",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_d3d12_compare_all": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"For comparing, Direct3D 12 only: turn on the mcla_gpu_d3d12_ switches and mcla_gpu_discard_new_targets. Read at start.\"",
+  "traits": [
+   "rex::kRequiresRestart",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_texture_decode_job_wake": {
   "type": "bool",
   "default": "true",
@@ -5702,7 +5799,7 @@
   "type": "f64",
   "default": "0.0035",
   "category": "MCLA/Camera",
-  "help": "\"Mouse look sensitivity: radians of view movement per count the mouse reports. 0.0035 \"\n    \"turns the view a full circle for about 6 cm of movement on an 800 DPI mouse and about 3 cm \"\n    \"on a 1600 DPI one; a mouse with a higher DPI turns further for the same movement, so \"\n    \"lower this for it.\"",
+  "help": "\"Mouse look sensitivity: radians of view movement per count the mouse reports. 0.0035 \"\n    \"turns the view a full circle for about 6 cm of movement on an 800 DPI mouse and about 3 cm \"\n    \"on a 1600 DPI one, about a quarter less movement in the chase views; a mouse with a higher DPI turns further for the same movement, so \"\n    \"lower this for it.\"",
   "traits": [
    "rex::Range{0.0001, 0.05}"
   ],
@@ -6835,7 +6932,7 @@
  },
  "map_mouse_fov": {
   "type": "f64",
-  "default": "45.0",
+  "default": "25.0",
   "category": "MCLA/Input",
   "help": "\"Vertical field of view, in degrees, of the camera the full map is drawn \"\n    \"with. The only number the unprojection cannot read out of the game. Too \"\n    \"small and the cursor lags behind the pointer towards the screen edges; \"\n    \"too large and it runs ahead. The centre of the screen is correct at any \"\n    \"value, so calibrate by pointing at a corner.\"",
   "traits": [
@@ -7985,7 +8082,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/Camera",
-  "help": "\"Fix: Scale camera shake intensity across framerates (60+ FPS) to prevent violent noise jitter during drifts, burnouts, and crashes.\"",
+  "help": "\"Fix: the camera shake changes 30 times a second at any frame rate, as on the console, and it is scaled by camera_shake_scale. Off: the game's own shake.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -8422,17 +8519,18 @@
  },
  "hud_width": {
   "type": "i32",
-  "default": "0",
+  "default": "-1",
   "category": "MCLA/Patches",
-  "help": "\"On a wide picture, how far the HUD's corner pieces (the minimap, speedometer, race position, lap \"\n    \"and time, and the phone) move out toward the screen edges, in percent: 0 (Centered) keeps the whole HUD in the \"\n    \"middle 16:9, 50 (Wider) is halfway, 100 (Full) puts each piece as far from its edge as on a 16:9 \"\n    \"screen.\"",
+  "help": "\"Moves the HUD's corner pieces (minimap, speedometer, race position, time) out towards the screen's edges: sideways on wide screens, up and down on tall ones. It does not resize them. -1 (Auto) is Edges on screens taller than 16:9 and Centered on 16:9 and wide ones; 0 (Centered), 50 (Halfway), 100 (Edges).\"",
   "traits": [
-   "rex::Range{0, 100}"
+   "rex::Range{-1, 100}"
   ],
   "comments": [
-   "// Live, and only on a picture wider than 16:9 (mc_engine/ultrawide.h, \"the HUD's corner pieces\"): the",
+   "// Live, and only on a picture that is not 16:9 (mc_engine/ultrawide.h, \"the HUD's corner pieces\"): the",
    "// guest hooks read it when a piece is drawn and the renderer when it squeezes the piece's draws.",
-   "// The pause menu (INTERFACE > UI, HUD WIDTH) and the launcher name three steps: CENTERED 0, WIDER 50,",
-   "// FULL 100."
+   "// The pause menu (INTERFACE > UI, HUD POSITION) and the launcher name four choices: AUTO -1, CENTERED 0,",
+   "// HALFWAY 50, EDGES 100. AUTO is the default, so a file without the line gets it and a saved number keeps its",
+   "// meaning (mc::frame::HudWidthPercent)."
   ],
   "pp_depth": 0
  },
@@ -9316,6 +9414,17 @@
   ],
   "pp_depth": 0
  },
+ "script_keys": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Input",
+  "help": "\"Keys answer the game scripts that read the controller itself (the car choice at a wager or pink \"\n    \"slip hangout). Off = only a controller answers them.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "script_pad_latch_ms": {
   "type": "i32",
   "default": "100",
@@ -9523,7 +9632,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/UI",
-  "help": "\"Smooth UI. Every UI movie (menus, pop-ups, map panels and the HUD) steps at the \"\n    \"console's 30 a second, so they run at the console's speed at any frame rate, and \"\n    \"what moved in the last step is drawn between where it was and where it is: \"\n    \"needles, the song ticker, the menus' lists and highlights, page changes and \"\n    \"fades glide instead of stepping. The picture is one step (up to 33 ms) behind the \"\n    \"game; nothing is blended below about 47 FPS. Off, only the movies named in \"\n    \"ui_movie_pacing step at 30 a second and nothing is blended. A developer switch (the hidden debug \"\n    \"menu's FIXES page): it is on for everyone and is never saved.\"",
+  "help": "\"Smooth UI. Every UI movie (menus, pop-ups, map panels and the HUD) steps at the \"\n    \"console's 30 a second, so they run at the console's speed at any frame rate, and \"\n    \"what moved in the last step is drawn between where it was and where it is: \"\n    \"needles, the song ticker, the menus' lists and highlights, page changes and \"\n    \"fades glide instead of stepping. The picture is one step (up to 33 ms) behind the \"\n    \"game; nothing is blended at about 33 FPS and below. Off, only the movies named in \"\n    \"ui_movie_pacing step at 30 a second and nothing is blended. A developer switch (the hidden debug \"\n    \"menu's FIXES page): it is on for everyone and is never saved.\"",
   "traits": [
    "rex::kDebugOnly"
   ],

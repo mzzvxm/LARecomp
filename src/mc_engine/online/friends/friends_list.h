@@ -107,12 +107,14 @@ class List {
         }
         return true;
     }
+    // Stands in for a name that is not known.
+    static constexpr const char* kNoName = "Player";
     // Printable ASCII only: it is shown and written to the list file.
     static std::string Clean(const char* field, size_t size) {
         std::string s;
         for (size_t i = 0; i < size && i < kNickSize - 1 && field[i]; ++i)
             if (field[i] >= 32 && field[i] < 127) s += field[i];
-        return s.empty() ? "Player" : s;
+        return s.empty() ? kNoName : s;
     }
 
     size_t Count(Kind kind) const {
@@ -190,6 +192,12 @@ class List {
                 r.guest = tag == "g";
                 if (recents.size() < kMaxRecents) recents[id] = r;
             }
+        }
+        // A list saved without some of its names: the recent players may still have them.
+        for (auto& [who, c] : contacts) {
+            const auto r = recents.find(who);
+            if (c.nick == kNoName && r != recents.end() && r->second.nick != kNoName)
+                c.nick = r->second.nick, dirty = true;
         }
     }
 
@@ -322,6 +330,8 @@ class List {
                 if (c != contacts.end() && c->second.kind == Kind::kBlocked) continue;
                 Live& l = next[id];
                 l.nick = nick;
+                if (c != contacts.end() && c->second.nick == kNoName && nick != kNoName)
+                    c->second.nick = nick, dirty = true;
                 l.flags |= e.flags;
                 l.activity = static_cast<Activity>(e.activity <= 4 ? e.activity : 0);
                 l.car.clear();
@@ -493,11 +503,13 @@ class List {
     std::string NickOf(const Id& id) const {
         if (live.count(id)) return live.at(id).nick;
         if (contacts.count(id)) return contacts.at(id).nick;
-        return recents.count(id) ? recents.at(id).nick : "Player";
+        return recents.count(id) ? recents.at(id).nick : kNoName;
     }
     void Put(const Id& id, Kind kind, int64_t now) {
+        // Looked up before the contact exists: a new one, still without a name, would answer for itself.
+        const std::string nick = NickOf(id);
         Contact& c = contacts[id];
-        if (c.nick.empty()) c.nick = NickOf(id);
+        if (c.nick.empty()) c.nick = nick;
         c.kind = kind;
         c.since = now;
         dirty = true;

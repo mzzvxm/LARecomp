@@ -10,6 +10,7 @@
 // BSD-3-Clause), without its NaN flush: the bytes stay the guest's.
 
 #include "constants.h"
+#include "compat_switches.h"
 
 #include <cstring>
 
@@ -163,20 +164,7 @@ AlphaTest ComputeAlphaTest(const XenosState& state) {
   // One ULP above zero is a denormal, which the shader flushes to zero (and
   // then discards nothing): the smallest normal float is used instead -- the
   // foliage draws with (kGreater, 0.0) depend on it (legacy measurement).
-  const auto next_above = [](float v) {
-    uint32_t bits;
-    std::memcpy(&bits, &v, 4);
-    bits = v >= 0.0f ? bits + 1 : bits - 1;
-    float out;
-    std::memcpy(&out, &bits, 4);
-    constexpr float kSmallestNormal = 1.17549435e-38f;
-    if (out > 0.0f && out < kSmallestNormal) {
-      out = kSmallestNormal;
-    } else if (out < 0.0f && out > -kSmallestNormal) {
-      out = -kSmallestNormal;
-    }
-    return out;
-  };
+  const auto next_above = [](float v) { return compat::NextAbove(v, compat::g_alpha_floor); };
   switch (state.color_control.alpha_func) {
     case xe::CompareFunction::kAlways:
       break;

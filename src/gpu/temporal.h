@@ -213,6 +213,9 @@ namespace mcla::gpu {
 class ResolveCache;
 class TextureCache;
 
+class MirrorView;
+class CarFrame;
+
 class TemporalSystem {
  public:
   // Phases of the sequence at ratio 1: 8 x ratio^2, rounded up; at another
@@ -501,6 +504,12 @@ class TemporalSystem {
   // The guide pass (rr_guides.h): made and owned by the Renderer, run by RecordUpscale right before the backend is given the frame, and asked at each frame boundary (UpdateDenoiserPlan) whether
   // it is wanted. RecordRrGuides passes its guides() and ready() to NoteRrGuides. Null: no guide pass (a build or a Renderer without one).
   void SetRrGuidePass(RrGuides* pass) { rr_pass_ = pass; }
+  // The rear view (mirror_view.h): its HUD stamp is drawn again over the upscaler's output. Null: none.
+  void SetMirrorView(MirrorView* mirror_view) { mirror_view_ = mirror_view; }
+  // The HUD mirror in the kept images, left, top, right, bottom in render pixels; all zero without one.
+  const int32_t* hud_mirror() const { return hud_mirror_; }
+  // Which stencil IDs are the player's car, for FSR frame generation's depth (temporal_mv.h).
+  void SetCarFrame(CarFrame* cars) { car_frame_ = cars; }
   // The composite marker: the UI starts.
   void OnComposite();
   // The guest's present: the frame ends, the state machine moves on, the log.
@@ -889,6 +898,9 @@ class TemporalSystem {
   const HostImage* rr_hit_[2] = {nullptr, nullptr};   // This frame's hit distance images (NoteRrHit)
   const HostImage* rr_bounce_hit_ = nullptr;          // This frame's bounce light hit distance image (NoteRrBounceHit)
   RrGuides* rr_pass_ = nullptr;  // the guide pass (SetRrGuidePass)
+  MirrorView* mirror_view_ = nullptr;
+  int32_t hud_mirror_[4] = {};
+  CarFrame* car_frame_ = nullptr;  // SetCarFrame
   TemporalGuides rr_guides_;
   bool rr_guides_ready_ = false;
   bool rr_plan_logged_ = false;

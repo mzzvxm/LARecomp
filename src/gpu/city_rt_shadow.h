@@ -91,6 +91,8 @@ class CityRtShadow {
   city_rt::Level level() const { return level_; }
   // How far from the camera the contact term reaches while this pass is on (metres; 0: the contact shadows' own). The last frame's: the plan is made before the pass runs.
   float FadeRange() const { return wanted_ ? fade_range_ : 0.0f; }
+  // A frame that asked for the structures and is not traced (a film's): the contact term reaches no further than without the pass.
+  void StandAside() { fade_range_ = 0.0f; }
 
   struct Inputs {
     const HostImage* depth = nullptr;  // the occlusion's level 0 linear depth (R32_FLOAT, the vehicle bit in its lowest bit), left readable

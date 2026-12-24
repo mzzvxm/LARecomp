@@ -10,6 +10,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <vector>
@@ -645,7 +647,7 @@ void CheckTracker() {
       }
     }
     Check(shown == 1 && falls, "a car that is gone fades out");
-    Check(left_at >= 6 && left_at <= 12, "the fade out takes about 8 frames (it was " + std::to_string(left_at) + ")");
+    Check(left_at >= 13 && left_at <= 17, "the fade out takes about a quarter of a second (it was " + std::to_string(left_at) + ")");
     CheckNear(double(tracker.track_count()), 0.0, 0.0, "a car gone for good is forgotten");
   }
   // At most four lights, the player's first, whatever the number of cars.
@@ -748,6 +750,84 @@ void CheckTracker() {
     }
     Check(player_key != other_key, "two cars, two keys");
   }
+}
+
+// A fifth car takes a place: no light may switch. Every light's weight is followed by key from frame to frame (a light that is not in the output weighs 0):
+// it rises by at most the fade in's step, falls by at most the fade out's (a quarter of a second from full to out), and there are never more than four.
+void CheckFifthCar() {
+  constexpr float kUp = 0.12f, kDown = 1.0f / 15.0f;
+  hr::Tracker tracker;
+  std::array<hr::Tracked, hr::kMaxLights> out{};
+  std::vector<std::pair<uint32_t, float>> before;
+  float worst_rise = 0.0f, worst_fall = 0.0f;
+  int leaving_frames = 0;
+  bool newcomer_full = false, loser_gone = false;
+  const auto weight = [](const std::vector<std::pair<uint32_t, float>>& set, uint32_t key) {
+    for (const auto& [k, w] : set) {
+      if (k == key) return w;
+    }
+    return 0.0f;
+  };
+  uint32_t loser = 0;
+  for (uint64_t frame = 1; frame <= 200; ++frame) {
+    tracker.Observe(Car(0.0, 0.0, 6.0, true));
+    tracker.Observe(Car(100.0, 0.0, 12.0));
+    tracker.Observe(Car(200.0, 0.0, 14.0));
+    tracker.Observe(Car(300.0, 0.0, 40.0));  // the fourth place
+    // The oncoming car: from 80 m, a metre a frame, from frame 30.
+    if (frame >= 30) tracker.Observe(Car(500.0, 0.0, std::max(8.0, 80.0 - double(frame - 30))));
+    const size_t n = tracker.EndFrame(frame, &out);
+    Check(n <= hr::kMaxLights, "a fifth car: never more than four lights (frame " + std::to_string(frame) + ")");
+    std::vector<std::pair<uint32_t, float>> now;
+    for (size_t i = 0; i < n; ++i) {
+      now.emplace_back(out[i].key, out[i].fade);
+      if (frame == 20 && std::fabs(out[i].position[0] - 300.0) < 5.0) loser = out[i].key;
+      if (frame == 200 && std::fabs(out[i].position[0] - 500.0) < 5.0) newcomer_full = out[i].fade > 0.999f;
+    }
+    for (const auto& [k, w] : now) worst_rise = std::max(worst_rise, w - weight(before, k));
+    for (const auto& [k, w] : before) worst_fall = std::max(worst_fall, w - weight(now, k));
+    const float l = weight(now, loser);
+    if (loser != 0 && l > 0.0f && l < 0.999f && l < weight(before, loser)) ++leaving_frames;
+    if (frame == 200) loser_gone = l == 0.0f;
+    before = now;
+  }
+  Check(loser != 0 && loser_gone && newcomer_full, "a fifth car that comes near takes the fourth place");
+  Check(worst_fall <= kDown + 1e-5f, "a light that loses its place fades, it does not switch off (worst fall in a frame " + std::to_string(worst_fall) + ")");
+  Check(worst_rise <= kUp + 1e-5f, "a light never switches on (worst rise in a frame " + std::to_string(worst_rise) + ")");
+  Check(leaving_frames >= 13, "the light that loses its place takes about a quarter of a second to go (" + std::to_string(leaving_frames) + " frames)");
+}
+
+// The player's car jumps farther than a track can follow while four lights are on: it is a new track, and the player's beam must not go out and come back.
+void CheckPlayerJump() {
+  hr::Tracker tracker;
+  std::array<hr::Tracked, hr::kMaxLights> out{};
+  float least = 2.0f, least_other = 10.0f;
+  uint32_t first_key = 0, last_key = 0;
+  for (uint64_t frame = 1; frame <= 60; ++frame) {
+    tracker.Observe(Car(frame < 30 ? 0.0 : 40.0, 0.0, 6.0, true));
+    tracker.Observe(Car(100.0, 0.0, 12.0));
+    tracker.Observe(Car(200.0, 0.0, 14.0));
+    tracker.Observe(Car(300.0, 0.0, 16.0));
+    const size_t n = tracker.EndFrame(frame, &out);
+    float player = 0.0f;
+    float others = 0.0f;
+    for (size_t i = 0; i < n; ++i) {
+      if (out[i].player) {
+        player += out[i].fade;
+        last_key = out[i].key;
+      } else {
+        others += out[i].fade;
+      }
+    }
+    if (frame == 20 && n != 0) first_key = out[0].key;
+    if (frame >= 20) {
+      least = std::min(least, player);
+      least_other = std::min(least_other, others);
+    }
+  }
+  Check(first_key != 0 && last_key != first_key, "a jump of 40 m is a new track for the player's car");
+  Check(least > 0.999f, "the player's beam stays on through it (least " + std::to_string(least) + ")");
+  Check(least_other > 2.999f, "and the three other lights keep theirs (least " + std::to_string(least_other) + ")");
 }
 
 // ---------------------------------------------------------------------------
@@ -1020,7 +1100,7 @@ void CheckTrackerView() {
       Check(last_seen > 20 && last_seen < 250, which + "the car is drawn for a while and then not (last at " + std::to_string(last_seen) + ")");
       Check(largest_step <= 0.12 + 1e-6, which + "the light's fade never steps by more than 0.12 a frame (" + std::to_string(largest_step) + ")");
       if (!use_view) {
-        Check(held <= 8, which + "the light is gone within 8 frames of the car's last draw (" + std::to_string(held) + ")");
+        Check(held <= 15, which + "the light is gone within a quarter of a second of the car's last draw (" + std::to_string(held) + ")");
       } else {
         Check(held >= 25, which + "the light goes on for a second after the car's last draw while its beam is in the picture (" + std::to_string(held) + " frames)");
         for (size_t k = size_t(last_seen); k < fades.size(); ++k) {
@@ -1086,7 +1166,7 @@ void CheckTrackerView() {
       const size_t n = tracker.EndFrame(frame, &out, &cam.frustum);
       if (n == 0 && gone_at == 0) gone_at = frame - 20;
     }
-    Check(gone_at >= 6 && gone_at <= 12, "a car that vanishes in the middle of the picture fades out in about 8 frames (" + std::to_string(gone_at) + ")");
+    Check(gone_at >= 13 && gone_at <= 17, "a car that vanishes in the middle of the picture fades out in about 15 frames (" + std::to_string(gone_at) + ")");
   }
   // A car that left through the edge with its beam pointing OUT of the picture goes out with the beam: the reach falls to nothing and so does the light, by steps of at most the fade's.
   {
@@ -1229,7 +1309,7 @@ void CheckTrackerView() {
       if (n == 0 && gone_at == 0) gone_at = frame - 20;
       Check(tracker.coasting_count() == 0, "without a view nothing coasts");
     }
-    Check(gone_at >= 6 && gone_at <= 12, "without a view a car that is not drawn fades out in about 8 frames (" + std::to_string(gone_at) + ")");
+    Check(gone_at >= 13 && gone_at <= 17, "without a view a car that is not drawn fades out in about 15 frames (" + std::to_string(gone_at) + ")");
   }
   // The distance fade: a lone car at 115 m settles at half (the target is the fade of its distance), at 150 m it is not lit, at 60 m in full; continuous.
   {
@@ -1860,6 +1940,72 @@ void CheckPoints() {
   }
 }
 
+// The beam's colour follows the colour the game draws the car's lamp with (headlight_color.h): the stock lamp gives the tuned beam, another colour its hue at
+// about the same brightness, and the colour travels from the game's points to the light the rig hands over.
+void CheckColor() {
+  namespace hc = mcla::gpu::headlight_color;
+  float out[3];
+  for (const float grey : {1.0f, 0.634f}) {
+    const float white[3] = {grey, grey, grey};
+    hc::BeamColor(white, true, out);
+    for (int i = 0; i < 3; ++i) {
+      CheckNear(out[i], hr::kColor[i], 1e-5, "a white or grey lamp gives the tuned beam, channel " + std::to_string(i));
+    }
+  }
+  const float black[3] = {0.0f, 0.0f, 0.0f};
+  const float nan[3] = {std::nanf(""), std::nanf(""), std::nanf("")};
+  for (const float* bad : {black, nan}) {
+    hc::BeamColor(bad, true, out);
+    Check(out[0] == hr::kColor[0] && out[1] == hr::kColor[1] && out[2] == hr::kColor[2], "a colour that lights nothing is no colour: the tuned beam");
+  }
+  const float red[3] = {1.0f, 0.0f, 0.0f};
+  hc::BeamColor(red, false, out);
+  Check(out[0] == hr::kColor[0] && out[2] == hr::kColor[2], "a colour that is not known is not read");
+  const float colours[6][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0.2f, 0.4f, 1.0f}, {1.0f, 0.8f, 0.2f}, {1.0f, 0.2f, 0.8f}};
+  for (int k = 0; k < 6; ++k) {
+    const float* c = colours[k];
+    hc::BeamColor(c, true, out);
+    const std::string name = "colour " + std::to_string(k);
+    int strongest = 0, weakest = 0;
+    for (int i = 1; i < 3; ++i) {
+      strongest = c[i] > c[strongest] ? i : strongest;
+      weakest = c[i] < c[weakest] ? i : weakest;
+    }
+    Check(out[strongest] / hr::kColor[strongest] > 2.0f * out[weakest] / hr::kColor[weakest], name + " shows in the beam");
+    Check(std::max({out[0], out[1], out[2]}) <= hc::kMostChannel + 1e-5f, name + " has no channel above the cap");
+    const float share = hc::Luminance(out) / hc::Luminance(hr::kColor);
+    Check(share > 0.75f && share < 1.01f, name + " keeps the brightness: " + std::to_string(share));
+  }
+  // From the game's points to the set: a lamp with a colour, a lamp of the points alone, and the tracker.
+  const double root[3] = {819.61, 17.56, -808.41};
+  std::vector<hr::GuestPoint> points;
+  points.push_back(ProbePoint(root, -0.38, 0.53, 2.01, 2.0f, true, 0x1000, 0));
+  points.push_back(ProbePoint(root, -1.42, 0.58, 1.45, 2.0f, true, 0x1000, 1));
+  for (hr::GuestPoint& p : points) {
+    p.color[2] = 1.0f;
+    p.has_color = true;
+  }
+  const auto alone = hr::LampsFromPoints(points, std::vector<bool>(points.size(), false));
+  Check(alone.size() == 1 && alone[0].lamp.has_color && alone[0].lamp.color[2] == 1.0f && alone[0].lamp.color[0] == 0.0f, "a lamp of the points alone has their colour");
+  const std::vector<std::array<double, 3>> places = {{root[0] - 0.9, root[1] + 0.55, root[2] + 1.73}};
+  std::vector<bool> taken;
+  const auto matches = hr::AssignPoints(points, reinterpret_cast<const double(*)[3]>(places.data()), places.size(), &taken);
+  hr::CarLamp lamp;
+  double on = 0.0;
+  bool disagrees = false;
+  hr::ApplyPoints(matches[0], &lamp, &on, &disagrees);
+  Check(lamp.has_color && lamp.color[2] == 1.0f && lamp.color[0] == 0.0f, "a lens lamp takes its points' colour");
+  hr::Tracker tracker;
+  std::array<hr::Tracked, hr::kMaxLights> set{};
+  hr::Candidate car = Car(0.0, 0.0, 10.0, true);
+  car.lamp.color[1] = 1.0f;
+  car.lamp.has_color = true;
+  tracker.Observe(car);
+  Check(tracker.EndFrame(1, &set) == 1 && set[0].has_color && set[0].color[1] == 1.0f && set[0].color[0] == 0.0f, "the tracker hands the colour over");
+  tracker.Observe(Car(0.0, 0.0, 10.0, true));
+  Check(tracker.EndFrame(2, &set) == 1 && set[0].has_color && set[0].color[1] == 1.0f, "a sighting with no point keeps the car's colour");
+}
+
 }  // namespace
 
 // A frame of views made for one set of lights, read for another: by car, not by place.
@@ -2096,6 +2242,73 @@ void CheckSoftShadow() {
   CheckNear(hr::SoftShadow(float(E), 9.0f, edge), 0.5, 1e-6, "a receiver on the edge is half lit");
 }
 
+// The colour of a light in the set, and that the rig writes it with this rule: the rig itself needs the renderer, so its one line is read from its source,
+// found next to this file.
+void CheckSetColor() {
+  hr::Tracked t;
+  t.has_color = true;
+  t.color[2] = 1.0f;
+  float set[3];
+  hr::LightColor(t, 0.5f, set);
+  Check(set[2] > 2.0f * set[0] && set[2] > 0.5f * hr::kColor[2], "a blue lamp's light in the set is blue, times the strength");
+  std::string path = __FILE__;
+  path = path.substr(0, path.find_last_of("/\\") + 1) + "headlight_rig.cpp";
+  std::ifstream file(path);
+  const std::string rig((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  Check(rig.find("rules::LightColor(t, scale, h.color);") != std::string::npos && rig.find("h.color[c] =") == std::string::npos, "the rig writes the set's colour with LightColor: " + path);
+}
+
+// A camera cut or a teleport with four lights on: the old cars are not drawn any more and their beams are not in the new view, so they give up their places at once and the
+// cars of the new place fade in from the first frame.
+void CheckCut() {
+  TestCamera before, after;
+  before.eye[0] = -20.0;
+  before.eye[1] = after.eye[1] = 3.0;
+  before.forward[0] = after.forward[0] = 1.0;
+  before.forward[2] = after.forward[2] = 0.0;
+  after.eye[0] = 980.0;
+  before.Build();
+  after.Build();
+  hr::Tracker tracker;
+  std::array<hr::Tracked, hr::kMaxLights> out{};
+  size_t n = 0;
+  for (uint64_t frame = 1; frame <= 20; ++frame) {
+    for (int k = 0; k < 4; ++k) tracker.Observe(Car(5.0 * k, -6.0 + 4.0 * k, 25.0 + 5.0 * k));
+    n = tracker.EndFrame(frame, &out, &before.frustum);
+  }
+  Check(n == 4 && out[3].fade > 0.999f, "four lights before the cut");
+  for (int k = 0; k < 4; ++k) tracker.Observe(Car(1000.0 + 5.0 * k, -6.0 + 4.0 * k, 25.0 + 5.0 * k));
+  n = tracker.EndFrame(21, &out, &after.frustum);
+  size_t fresh = 0;
+  for (size_t i = 0; i < n; ++i) fresh += out[i].position[0] > 900.0 && out[i].fade > 0.1f ? 1u : 0u;
+  Check(n == 4 && fresh == 4, "after a cut the four new cars are lit from the first frame (" + std::to_string(fresh) + " of " + std::to_string(n) + ")");
+}
+
+// The player's car appears (its lamps were not known before) while four other cars hold the four places: it does not wait for a place.
+void CheckPlayerAppears() {
+  hr::Tracker tracker;
+  std::array<hr::Tracked, hr::kMaxLights> out{};
+  size_t n = 0;
+  for (uint64_t frame = 1; frame <= 20; ++frame) {
+    for (int k = 0; k < 4; ++k) tracker.Observe(Car(100.0 * (k + 1), 0.0, 10.0 + 4.0 * k));
+    tracker.EndFrame(frame, &out);
+  }
+  float player = 0.0f;
+  size_t others = 0;
+  tracker.Observe(Car(0.0, 0.0, 6.0, true));
+  for (int k = 0; k < 4; ++k) tracker.Observe(Car(100.0 * (k + 1), 0.0, 10.0 + 4.0 * k));
+  n = tracker.EndFrame(21, &out);
+  for (size_t i = 0; i < n; ++i) {
+    if (out[i].player) {
+      player = out[i].fade;
+    } else {
+      others += out[i].fade > 0.999f ? 1u : 0u;
+    }
+  }
+  Check(player > 0.1f, "the player's beam starts in the first frame it is known (" + std::to_string(player) + ")");
+  Check(others == 3, "and takes one place only: the three best others keep theirs in full (" + std::to_string(others) + ")");
+}
+
 int main() {
   const hr::LensBoxStamps stamps{7, 11};
   Check(stamps.Matches({7, 11}), "unchanged vertex and index ranges reuse the lens box");
@@ -2115,6 +2328,10 @@ int main() {
     CheckCar();
     CheckFacing();
     CheckTracker();
+    CheckFifthCar();
+    CheckPlayerJump();
+    CheckCut();
+    CheckPlayerAppears();
     CheckFrustum();
     CheckBeamReach();
     CheckTrackerView();
@@ -2126,6 +2343,8 @@ int main() {
     CheckThreeShadowViews();
     CheckBlock();
     CheckPoints();
+    CheckColor();
+    CheckSetColor();
   }
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
