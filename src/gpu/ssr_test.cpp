@@ -2835,7 +2835,7 @@ void TestSources(const std::string& dir) {
         "the sparkle resolve runs by default and has a debug switch");
   // Without this, one ray a pixel leaves loose dots and blocks on a wet road while the picture moves: the reflected image
   // is found in the last frame only where two random rays ended at about the same depth.
-  Check(Has(guided, "(options & SSR_TEMPORAL_SURFACE_HISTORY) != 0u && coverage < 1.0f && SsrSurfaceHistorySource(source)") &&
+  Check(Has(guided, "(options & SSR_TEMPORAL_SURFACE_HISTORY) != 0u && coverage < 0.999f && SsrSurfaceHistorySource(source)") &&
             Has(guided, "if (!SsrSurfaceHistorySource(SsrGuideSource(state)))") &&
             Has(guided, "w *= SsrPreviousPlane(p, guide, old.w, prev_receiver, prev_normal, float2(size), prev_lens);") &&
             Has(guided, "const float confirmed = image_coverage * receiver_weight;") &&
