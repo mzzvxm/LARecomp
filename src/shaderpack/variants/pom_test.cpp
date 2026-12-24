@@ -85,8 +85,14 @@ void TestOnRetailShaders(const fs::path& city_dir, const fs::path& out_dir) {
       "xCitySidewalk__PSMultiLight",
       "xCityGroundGrime__PSCityGroundGrime",
       "xCityGroundGrime__PSMultiLight",
+      "xCityGroundDecalGrime__PSCityGroundDecalGrime",
+      "xCityGroundDecalGrime__PSMultiLight",
+      "xCityGroundGrimeDecal__PSCityGroundGrimeDecal",
+      "xCityGroundGrimeDecal__PSMultiLight",
       "xCityTerrain__PSCityTerrain",
       "xCityTerrain__PSMultiLight",
+      "xCityGrass__PSCityGrass",
+      "xCityGrass__PSMultiLight",
   };
   for (const char* name : kShaders) {
     const fs::path p = city_dir / (std::string(name) + ".hlsl");

@@ -8,11 +8,13 @@
 //     - xCityRoad__PSCityRoad / xCityRoad__PSMultiLight
 //     - xCityTunnelRoad__PSCityTunnelRoad / xCityTunnelRoad__PSMultiLight
 //     - xCityRiverRoad__PSCityRiverRoad / xCityRiverRoad__PSMultiLight
-//   Sidewalks / Pavements / Ground (day + night):
+//   Ground / Sidewalks / Pavements / Terrain / Grass (day + night):
 //     - xCitySidewalk__PSCitySidewalk / xCitySidewalk__PSMultiLight
 //     - xCityGroundGrime__PSCityGroundGrime / xCityGroundGrime__PSMultiLight
-//   Terrain (day + night):
+//     - xCityGroundDecalGrime__PSCityGroundDecalGrime / xCityGroundDecalGrime__PSMultiLight
+//     - xCityGroundGrimeDecal__PSCityGroundGrimeDecal / xCityGroundGrimeDecal__PSMultiLight
 //     - xCityTerrain__PSCityTerrain / xCityTerrain__PSMultiLight
+//     - xCityGrass__PSCityGrass / xCityGrass__PSMultiLight
 //
 // Features:
 //   - Camera-relative NDC->world reconstruction from SV_Position (full float32
@@ -34,7 +36,7 @@
 
 namespace larecomp::shaderpack {
 
-inline constexpr uint32_t kPomVersion = 3;
+inline constexpr uint32_t kPomVersion = 4;
 
 bool IsPomShader(std::string_view name);
 
