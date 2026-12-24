@@ -10,6 +10,9 @@
 // which is never used twice, so that a copy sent again is dropped, and the number of the run of the relay it
 // is for, so that packets meant for an earlier run are not taken as news.
 //
+// The hub does not take the spoke's word for who a player is: the player's ticket from the nick server comes
+// with it. Players without one are names for the recent players of their room and nothing else.
+//
 // No sockets and no relay types here: relay_server.cpp carries the packets.
 //
 //   spoke -> hub   kAlive      every 2 s
@@ -29,6 +32,7 @@
 #include <vector>
 
 #include "../../../../thirdparty/monocypher/monocypher.h"
+#include "../protocol/identity_protocol.h"
 #include "friends_service.h"
 
 namespace larecomp::relay_link {
@@ -44,6 +48,9 @@ constexpr int64_t kTimeWindowMs = 120000;    // how far the two clocks may be ap
 constexpr size_t kRemembered = 256;          // times seen per run, for packets that arrive out of order
 constexpr size_t kRememberedRuns = 16;
 constexpr uint64_t kClockStepUs = 5000000;   // our clock went back by more than this: start a new run
+constexpr size_t kMaxLinkPlayers = 1024;     // of the spoke, held by the hub
+constexpr int kPacketsPerSecond = 1000;      // the hub takes from the spoke, keepalives aside
+constexpr int kMessagesPerPlayer = 20;       // friends messages a second, as for a local player
 
 enum class Kind : uint8_t { kAlive = 1, kMember = 2, kFromPlayer = 3, kToPlayer = 4 };
 enum class Role : uint8_t { kHub = 1, kSpoke = 2 };
@@ -68,6 +75,7 @@ struct MemberHead {
     uint32_t room;
     uint32_t host_vip;
     uint8_t room_full;
+    uint8_t guest;  // no proven name; else the player's ticket follows
     uint8_t prop_count;
 };
 struct PlayerHead {
@@ -78,7 +86,7 @@ struct PlayerHead {
 #pragma pack(pop)
 
 constexpr size_t kMaxProps = 40;
-static_assert(sizeof(MemberHead) + kMaxProps * sizeof(browser::Prop) + 1 <= kMaxPlain);
+static_assert(sizeof(MemberHead) + sizeof(identity::Ticket) + kMaxProps * sizeof(browser::Prop) + 1 <= kMaxPlain);
 static_assert(sizeof(PlayerHead) + friends::kBodyMax + 1 <= kMaxPlain);
 
 inline void Nonce(const Head& h, uint8_t (&out)[24]) {
@@ -194,33 +202,45 @@ class End {
     std::map<uint64_t, std::set<uint64_t>> seen_;  // run -> the times taken from it
 };
 
-inline std::vector<uint8_t> PackMember(const friends::Member& m) {
+// `ticket` for a player with a proven name, null for one without.
+inline std::vector<uint8_t> PackMember(const friends::Member& m, const identity::Ticket* ticket) {
     MemberHead h{};
     std::memcpy(h.id, m.id.data(), friends::kIdSize);
     std::memcpy(h.nick, m.nick.data(), std::min(m.nick.size(), friends::kNickSize - 1));
     h.room = m.room;
     h.host_vip = m.host_vip;
     h.room_full = m.room_full ? 1 : 0;
+    h.guest = ticket ? 0 : 1;
     h.prop_count = static_cast<uint8_t>(std::min(m.props.size(), kMaxProps));
-    std::vector<uint8_t> out(sizeof(h) + h.prop_count * sizeof(browser::Prop));
+    const size_t proof = ticket ? sizeof(identity::Ticket) : 0;
+    std::vector<uint8_t> out(sizeof(h) + proof + h.prop_count * sizeof(browser::Prop));
     std::memcpy(out.data(), &h, sizeof(h));
-    if (h.prop_count) std::memcpy(out.data() + sizeof(h), m.props.data(), h.prop_count * sizeof(browser::Prop));
+    if (ticket) std::memcpy(out.data() + sizeof(h), ticket, proof);
+    if (h.prop_count)
+        std::memcpy(out.data() + sizeof(h) + proof, m.props.data(), h.prop_count * sizeof(browser::Prop));
     return out;
 }
 
-inline bool UnpackMember(const std::vector<uint8_t>& body, friends::Member& m) {
+// `ticket` is filled for a member that is not a guest; checking it is the caller's work.
+inline bool UnpackMember(const std::vector<uint8_t>& body, friends::Member& m, identity::Ticket& ticket) {
     MemberHead h{};
     if (body.size() < sizeof(h)) return false;
     std::memcpy(&h, body.data(), sizeof(h));
-    if (h.prop_count > kMaxProps || body.size() != sizeof(h) + h.prop_count * sizeof(browser::Prop)) return false;
+    const size_t proof = h.guest ? 0 : sizeof(identity::Ticket);
+    if (h.prop_count > kMaxProps || body.size() != sizeof(h) + proof + h.prop_count * sizeof(browser::Prop))
+        return false;
+    ticket = {};
+    if (proof) std::memcpy(&ticket, body.data() + sizeof(h), proof);
     m = {};
+    m.guest = h.guest != 0;
     std::memcpy(m.id.data(), h.id, friends::kIdSize);
     m.nick.assign(h.nick, strnlen(h.nick, friends::kNickSize - 1));
     m.room = h.room;
     m.host_vip = h.host_vip;
     m.room_full = h.room_full != 0;
     m.props.resize(h.prop_count);
-    if (h.prop_count) std::memcpy(m.props.data(), body.data() + sizeof(h), h.prop_count * sizeof(browser::Prop));
+    if (h.prop_count)
+        std::memcpy(m.props.data(), body.data() + sizeof(h) + proof, h.prop_count * sizeof(browser::Prop));
     return true;
 }
 
