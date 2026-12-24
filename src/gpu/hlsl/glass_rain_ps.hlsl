@@ -147,8 +147,8 @@ float2 RainCombined(float2 uv, float t, float3 l, float sparsity, float runAmt) 
 }
 
 float3 RainBumpNormal(float3 worldN, float3 worldPos, float mask, float bumpStrength, float viewDist) {
-  float distFade = 1.0f - saturate((viewDist - 6.0f) / 34.0f);
-  float k = 0.012f * max(bumpStrength, 0.0f) * distFade;
+  float distFade = 1.0f - saturate((viewDist - 3.0f) / 27.0f);
+  float k = 0.014f * max(bumpStrength, 0.0f) * distFade;
   if (k <= 1e-6f) return worldN;
 
   float3 sx = ddx(worldPos);
@@ -256,7 +256,7 @@ float4 main(GlassRainVaryings input) : SV_Target {
                     RainVs(0.25f, 0.75f, rfxAmt),
                     RainVs(0.0f, 0.5f, rfxAmt));
   float sparsity = saturate(0.62f * densityMul * rainAmount);
-  float effRunAmt = d.rain0.z * 0.42f;
+  float effRunAmt = d.rain0.z * 0.68f;
 
   float3 p = input.obj_pos * (kRfxVRainTile / max(d.rain1.x, 0.10f));
   float t = d.rain0.y * kRfxVRainTimeScale;
@@ -267,7 +267,7 @@ float4 main(GlassRainVaryings input) : SV_Target {
   if (w.z > kRfxVRainPlaneCull) r += RainCombined(float2(p.x, p.y), t, l, sparsity, effRunAmt) * w.z;
   if (w.y > kRfxVRainPlaneCull) r += RainCombined(float2(p.x, p.z * flow), t, l, sparsity, effRunAmt) * w.y;
 
-  float mask = saturate(r.x + r.y * 0.22f);
+  float mask = saturate(r.x + r.y * 0.38f);
   float trail = saturate(r.y);
   if (mask <= 0.008f && trail <= 0.015f) {
     discard;
@@ -275,9 +275,7 @@ float4 main(GlassRainVaryings input) : SV_Target {
 
   float bumpStrength = max(d.rain0.w, 0.0f);
   float3 N = RainBumpNormal(worldN, input.world_pos, mask, bumpStrength, viewDist);
-  float distFade = smoothstep(45.0f, 10.0f, viewDist);
-  // Host shader writing directly to main_colour (R16G16B16A16_FLOAT) must scale linear HDR values
-  // by main_colour's 2^exp_bias factor (same as clouds_composite_ps.hlsl).
+  float distFade = smoothstep(42.0f, 8.0f, viewDist);
   float expFactor = max(d.cam_pos.w, 0.0625f);
 
   // Debug view 1: rain mask visualization
@@ -285,38 +283,41 @@ float4 main(GlassRainVaryings input) : SV_Target {
     return float4(float3(mask, trail, 0.35f) * expFactor, saturate(mask + 0.30f));
   }
 
-  // Calibrated translucent water droplets (~3x softer than the overly bright pass, clearly visible day & night):
-  // SRC_ALPHA blend contributes (finalRgb * alpha), so ambLevel (0.18 night .. 0.42 day) * alpha (0.16..0.30)
-  // gives a crisp, natural glassy sheen without self-glowing or harsh white outlines.
+  // Restored f6764e81 glassy water-droplet refraction & Fresnel reflection math,
+  // calibrated to MCLA's main_colour expFactor scale (with car-locked model-space coords).
   float bumpFactor = saturate(bumpStrength * 0.85f);
   float3 nDelta = N - worldN;
-  float domeUp = saturate(nDelta.y * 2.20f + mask * 0.30f) * (0.45f + 0.55f * bumpFactor);
-  float fres = 0.25f + 0.65f * pow(1.0f - saturate(dot(N, V)), 2.3f);
+  float edgeSlope = saturate(length(nDelta) * (2.2f + 1.0f * bumpFactor));
+  float domeUp = saturate(nDelta.y * 3.4f + mask * 0.24f) * (0.45f + 0.60f * bumpFactor);
+  float domeDown = saturate(-nDelta.y * 3.0f) * (0.30f + 0.55f * bumpFactor);
+  float fres = 0.20f + 0.80f * pow(1.0f - saturate(dot(N, V)), 2.4f);
 
   float lightLum = dot(max(d.light.xyz, 0.0f), float3(0.2126f, 0.7152f, 0.0722f));
-  float ambLevel = clamp(0.18f + lightLum * 0.018f, 0.18f, 0.42f);
-  float3 skyTint = lerp(float3(0.78f, 0.85f, 0.96f),
-                        saturate(normalize(max(d.light.xyz, float3(0.05f, 0.05f, 0.05f))) * 0.85f + 0.25f),
-                        0.30f);
-  float3 sheenRgb = (domeUp * 0.55f + fres * mask * 0.50f + trail * 0.10f) * (skyTint * ambLevel);
+  float ambScale = clamp(0.28f + lightLum * 0.020f, 0.28f, 0.58f);
+  float3 skyTint = lerp(float3(0.72f, 0.80f, 0.92f),
+                        saturate(normalize(max(d.light.xyz, float3(0.05f, 0.05f, 0.05f))) * 1.15f + 0.25f),
+                        0.45f);
+  float3 causticRgb = (domeUp * 0.72f + edgeSlope * 0.36f + fres * mask * 0.55f + trail * 0.16f) * (skyTint * ambScale);
+  float3 meniscusRgb = float3(0.04f, 0.05f, 0.07f) * (domeDown * ambScale);
 
   // Direct sun/moon + dynamic point-light GTR/GGX highlights on each water bead.
   float3 specAdd = float3(0.0f, 0.0f, 0.0f);
   float ggxStrength = d.sun.w;
   if (ggxStrength > 1e-4f) {
     float3 L = normalize(d.sun.xyz + 1e-6f);
-    float3 lightCol = d.light.xyz * 0.055f;
-    float3 dropLobe = GtrLobe(N, V, L, 0.044f, float3(0.045f, 0.045f, 0.045f), 2.0f)
-                    * (mask * (0.85f + 0.65f * bumpFactor));
+    float3 lightCol = d.light.xyz * 0.06f;
+    float3 dropLobe = GtrLobe(N, V, L, 0.038f, float3(0.045f, 0.045f, 0.045f), 2.0f)
+                    * (mask * (1.15f + 0.75f * bumpFactor));
     float3 ptSpec = (PointLightSpec(input.world_pos, N, V, d.pt0_pos, d.pt0_col, mask)
-                  + PointLightSpec(input.world_pos, N, V, d.pt1_pos, d.pt1_col, mask)) * 0.055f;
+                  + PointLightSpec(input.world_pos, N, V, d.pt1_pos, d.pt1_col, mask)) * 0.06f;
     specAdd = (dropLobe * lightCol + ptSpec) * ggxStrength;
-    specAdd = min(specAdd, float3(3.0f, 3.0f, 3.0f));
+    specAdd = min(specAdd, float3(3.5f, 3.5f, 3.5f));
   }
 
-  float alpha = saturate((domeUp * 0.24f + fres * mask * 0.22f + trail * 0.05f)
-                         * (0.55f + 0.45f * bumpFactor) * distFade);
-  float3 finalRgb = (sheenRgb + specAdd) * distFade * expFactor;
+  float rimAlpha = saturate((domeDown * 0.28f + edgeSlope * 0.20f + mask * 0.12f + trail * 0.07f) * distFade);
+  float brightAlpha = saturate((domeUp * 0.42f + fres * mask * 0.36f + trail * 0.08f) * distFade);
+  float alpha = saturate(max(rimAlpha, brightAlpha) * (0.60f + 0.40f * bumpFactor));
+  float3 finalRgb = (lerp(meniscusRgb, causticRgb, saturate(brightAlpha / max(alpha, 1e-4f))) + specAdd * distFade) * expFactor;
 
   return float4(finalRgb, alpha);
 }
