@@ -127,6 +127,14 @@ inline Context ContextForScreen(bool game_entered, const UiSignals& ui, std::str
   return ui.any() ? Context::Menu : Context::Drive;
 }
 
+// Does a screen take the road from the player, so that the steering keys and mouse look stop? Everything that makes the context the menu's or the
+// map's does, but for one thing: a message box on its own while the game runs. The tutorial hints are such boxes: they sit in a corner and are answered
+// while the car is driven on. A box over a paused game, a menu or a screen keeps the road taken.
+inline bool ScreenTakesRoad(bool game_entered, UiSignals ui, bool paused, std::string_view movie_name) {
+  if (game_entered && !paused) ui.layer = false;
+  return ContextForScreen(game_entered, ui, movie_name) != Context::Drive;
+}
+
 // Does the key caps' context have to be painted again? Only the keyboard family has context-dependent art.
 inline bool ContextNeedsRepaint(Family family, Context now, Context painted) {
   return family == Family::Keyboard && now != painted;
