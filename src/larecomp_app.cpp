@@ -1357,7 +1357,7 @@ bool LarecompApp::OfferCompatibilityRendererAfterCrashes() {
     fb::ClearUnfinished(start_file);  // the try has its own way back: no offer on top of it
     fb::Watch().OnPresented([config = ConfigFilePath(), log = session_log_] {
       mcla::gpu::retry::Presented(config, log);
-      LARECOMP_APP_INFO("[renderer] the normal renderer works after the update");
+      LARECOMP_APP_INFO("[renderer] the normal renderer has drawn its pictures; a normal close settles the try");
     });
   }
   const int unfinished = fb::Watch().Arm(start_file);
