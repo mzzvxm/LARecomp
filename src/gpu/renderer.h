@@ -72,6 +72,7 @@
 #include "car_selfrefl.h"
 #include "car_shadow_map.h"
 #include "mirror_overlay.h"
+#include "glass_rain.h"
 #include "vehicle_fx_pass.h"
 #include "mirror_view.h"
 #include "lamp_shadows.h"
@@ -398,6 +399,7 @@ class Renderer final : public RenderThread::Executor {
   CarShadowMap car_shadow_;   // render thread; the player car's sun shadow map, recorded at the history trigger before the AO's passes (car_shadow_map.h)
   MirrorView mirror_view_;    // render thread; the shared rear view (mirror_view.h, mcla_gpu_mirror_view, debug): the mirror phase's draws drawn into a small image of its own, stamped into the HUD's rectangle
   MirrorOverlay mirror_overlay_;  // render thread; the side mirrors' glass drawn again with a lookup into the view's picture (mirror_overlay.h, mcla_gpu_mirror_overlay, debug): reads mirror_view_, mirror_glass_ and car_frame_
+  GlassRainPass glass_rain_;      // render thread; post-cloud / post-mirror window raindrop replay pass (glass_rain.h)
   VehicleFxPass vehicle_fx_;      // render thread; a car's light effects (vehicle_fx_pass.h)
   CarRtScene car_rt_;         // render thread; the player's car as ray tracing structures (car_rt_scene.h), where the device has them
   CarRtRefl car_rt_refl_;     // render thread; the player car's ray traced self-reflection pass (car_rt_refl.h), reads car_rt_ (car_rt_scene.h)

@@ -48,6 +48,7 @@
 #include "car_selfrefl.h"
 #include "car_shadow_map.h"
 #include "mirror_overlay.h"
+#include "glass_rain.h"
 #include "vehicle_fx_pass.h"
 #include "../mc_engine/hooks/vinyl_trace.h"
 #include "mirror_view.h"
@@ -82,6 +83,7 @@
 #include "view_context.h"
 #include "shafts.h"
 #include "shaderpack/variant_chain.h"
+#include "shaderpack/variants/car_paint.h"
 #include "shaderpack/variants/car_selfrefl.h"
 #include "spec_occlusion_rules.h"
 #include "side_views.h"
@@ -975,6 +977,9 @@ void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
     clouds_->BeginFrame();
   }
   car_paint_.BeginFrame();
+  if (glass_rain_) {
+    glass_rain_->BeginFrame();
+  }
   if (vol_) {
     vol_->BeginFrame(atmosphere_view, (visual_mask_ & vis::Bit(vis::kVol)) != 0);
   }
@@ -3345,7 +3350,61 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
       static_assert(sizeof(car_paint::CarPaintConstants) ==
                     sp::chain::LayoutConstants(sp::chain::FeatureBit(sp::kFeatureCarPaint)).windows[0].bytes);
       car_paint::CarPaintConstants block = car_paint::OffConstants();
-      car_paint_.FillConstants(banks, d.ps ? d.ps->key : 0, &block);
+      const uint64_t ps_id = d.ps ? d.ps->key : 0;
+      car_paint_.FillConstants(banks, ps_id, &block);
+      // Capture main-view xCarGlass (PS_GlassFront / PS_InteriorGlass) draws for post-cloud / post-mirror
+      // replay so window raindrops render cleanly in front of volumetric clouds and side-view mirrors.
+      if (glass_rain_ && d.input_layout &&
+          (ps_id == sp::kCarGlass.key || ps_id == sp::kInteriorGlass.key) &&
+          block.rain0[0] > 0.001f && block.pt1_col[3] > 0.001f) {
+        const bool main_view = d.key.color_count != 0 &&
+                               temporal::MainColorSamples(ColorEdramKey(d.state, 0)) != 0 &&
+                               !(mirror_view_ && mirror_view_->redirecting()) &&
+                               !gbuffer::IsSubViewport(uint32_t(std::abs(d.state.viewport[0]) * 2.0f),
+                                                       d.state.surface_pitch);
+        if (main_view && banks.vs.size() >= car_dump::kRegisterCount * 16 &&
+            banks.ps.size() >= 28 * 16) {
+          const plume::RenderInputElement* pos_elem = nullptr;
+          for (const auto& el : d.input_layout->elements) {
+            if (el.semanticIndex == 0 && el.semanticName &&
+                std::strcmp(el.semanticName, "POSITION") == 0) {
+              pos_elem = &el;
+              break;
+            }
+          }
+          if (pos_elem && pos_elem->slotIndex < d.input_layout->slots.size()) {
+            const car_dump::CarMatrices cm = car_dump::DecodeCarMatrices(banks.vs.data());
+            if (cm.finite) {
+              GlassRainPass::CaptureInput cap{};
+              cap.geometry = &d.geometry;
+              cap.position_slot = pos_elem->slotIndex;
+              cap.position_offset = pos_elem->alignedByteOffset;
+              cap.position_stride = d.input_layout->slots[pos_elem->slotIndex].stride;
+              cap.position_format = pos_elem->format;
+              cap.viewport = d.viewport.viewport;
+              for (int i = 0; i < 3; ++i) {
+                cap.pos_scale[i] = last_shared_.pos_scale[i];
+                cap.pos_offset[i] = last_shared_.pos_offset[i];
+              }
+              cap.palette = cm.bone_valid ? cm.palette : temporal::Identity();
+              cap.model_to_world = cm.bone_valid ? cm.model : cm.world;
+              cap.model_to_clip = cm.bone_valid ? temporal::Mul(cm.palette, cm.wvp) : cm.wvp;
+              for (int c = 0; c < 3; ++c) {
+                cap.cam_pos[c] = std::bit_cast<float>(LoadBe32(banks.ps.data() + 15 * 16 + c * 4));
+              }
+              const float exp_bias = std::bit_cast<float>(LoadBe32(banks.ps.data() + 27 * 16));
+              cap.inv_color_exp_bias = (std::isfinite(exp_bias) && exp_bias > 1e-5f) ? exp_bias : 0.0625f;
+              cap.is_interior = (ps_id == sp::kInteriorGlass.key);
+              cap.paint_constants = block;
+              if (glass_rain_->CaptureDraw(cap)) {
+                // Suppress rain in the pre-cloud guest xCarGlass draw to avoid double-drawing;
+                // clear-glass GTR/GGX specular remains active via block.sun[3].
+                block.rain0[0] = 0.0f;
+              }
+            }
+          }
+        }
+      }
       std::memcpy(out, &block, sizeof(block));
       return;
     }
@@ -4670,6 +4729,30 @@ bool Scene::RecordMirrorGlass(const ResolveRecord& record, plume::RenderCommandL
   return mirror_overlay_->Record(list, in, colour, depth);
 }
 
+bool Scene::RecordGlassRain(const ResolveRecord& record, plume::RenderCommandList* list) {
+  bool other_copy = false;
+  EdramKey colour_key;
+  EdramTargets::Target* colour = MirrorCopyColour(record, list, &other_copy, &colour_key, true);
+  if (other_copy) {
+    return false;
+  }
+  EdramTargets::Target* depth = nullptr;
+  if (colour) {
+    EdramKey depth_key;
+    depth_key.base_tiles = temporal::kMainDepthBase;
+    depth_key.pitch = temporal::kMainPitch;
+    depth_key.depth = 1;
+    depth_key.format = uint8_t(xe::DepthRenderTargetFormat::kD24FS8);
+    depth_key.samples = colour_key.samples;
+    const EdramTargets::Target* found = edram_->Find(depth_key);
+    if (found && found->texture) {
+      bool unset = false;
+      depth = edram_->Get(depth_key, found->height, found->scale, 0, list, &unset);
+    }
+  }
+  return glass_rain_->Record(list, colour, depth, upload_, slot_);
+}
+
 bool Scene::RecordVehicleFx(const ResolveRecord& record, plume::RenderCommandList* list) {
   bool other_copy = false;
   EdramKey colour_key;
@@ -5053,6 +5136,12 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
     ResetListState();
     marked_framebuffer_ = nullptr;
   }
+  if (glass_rain_ && glass_rain_->Armed() && list && RecordGlassRain(record, list)) {
+    // Window raindrops replayed after VolumetricClouds, Volumetrics, and MirrorOverlay so droplets always
+    // sit cleanly in front of clouds and side-view mirrors while depth-testing against interior trim.
+    ResetListState();
+    marked_framebuffer_ = nullptr;
+  }
   if (vehicle_fx_ && vehicle_fx_->Armed() && list && RecordVehicleFx(record, list)) {
     ResetListState();  // its own layout, pipeline, viewport and framebuffer (vehicle_fx_pass.h)
     marked_framebuffer_ = nullptr;
@@ -5074,6 +5163,9 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
   picture_copy_target_.reset();
   if (vehicle_fx_) {
     vehicle_fx_->OnResolve(summary);  // the mid-scene depth copy arms the car effects for the copy that follows
+  }
+  if (glass_rain_) {
+    glass_rain_->OnResolve(summary);  // arms post-cloud / post-mirror window raindrop replay
   }
   if (sample && capture.product) {
     title_puddle_capture_->RecordResolve(*list, record, capture);
