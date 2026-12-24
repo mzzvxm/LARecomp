@@ -54,11 +54,53 @@ constexpr std::string_view kCarPaintHelper = R"HLSL(// LARecomp variant car_pain
 //   g_CarPaintRain1 : x = rain_size, y = flake_spec, z = wet_gloss, w = debug_view (0..3)
 //   g_CarPaintInvM0..2 : 3x4 row-major inverse of the car's live gWorld matrix (CPU-computed per draw)
 //   g_CarPaintPt0Pos   : xyz = dynamic point light 0 world pos (garage/traffic/lamp), w = invRange (0 = off)
-//   g_CarPaintPt0Col   : xyz = dynamic point light 0 linear RGB radiance, w = rain_density (0.1..2.5)
+//   g_CarPaintPt0Col   : xyz = dynamic point light 0 linear RGB radiance, w = rain_body_density (0.0..2.5)
 //   g_CarPaintPt1Pos   : xyz = dynamic point light 1 world pos, w = invRange (0 = off)
-//   g_CarPaintPt1Col   : xyz = dynamic point light 1 linear RGB radiance, w = rain_static (0.0..2.0)
+//   g_CarPaintPt1Col   : xyz = dynamic point light 1 linear RGB radiance, w = rain_window_density (0.0..2.5)
 
 static const float kCarPaintPi = 3.14159265f;
+
+// Exact RealityFX gtaiv-ce / gtav-legacy vehicle rain constants (rfx_iv_vrain.glsl):
+static const float kRfxVRainTile        = 3.0f;   // grid repeats per metre of bodywork
+static const float kRfxVRainPlaneCull   = 0.01f;  // triplanar projections below this weight are skipped
+static const float kRfxVRainStaticJit   = 0.40f;  // jitter + radius <= 0.5 keeps beads inside cell
+static const float kRfxVRainStaticRad   = 0.30f;
+static const float kRfxVRainAbsorb      = 0.75f;  // how much of a bead a passing drop takes away
+static const float kRfxVRainMerge       = 0.40f;  // how much a drop grows when absorbing a bead
+static const float kRfxVRainTrailLen    = 1.20f;
+static const float kRfxVRainTrailWidth  = 0.90f;
+static const float kRfxVRainWiggle      = 1.00f;
+static const float kRfxVRainSpawnRand   = 1.00f;
+static const float kRfxVRainSpeckleFreq = 60.0f;
+static const float kRfxVRainWiggleFreq  = 20.0f;
+static const float kRfxVRainOffsetFreq  = 10.0f;
+static const float kRfxVRainEdgeSoft    = 0.05f;
+static const float kRfxVRainTimeScale   = 0.25f;
+static const float kRfxVRainBeadClock   = 0.80f;
+
+// Smoothstep that also runs downhill (a > b), matching rfx_vs() in rfx_iv_vrain.glsl.
+float CarRainVs(float a, float b, float x)
+{
+    float t = saturate((x - a) / (b - a));
+    return t * t * (3.0f - 2.0f * t);
+}
+
+float3 CarRainNoise13(float p)
+{
+    float3 p3 = frac(float3(p, p, p) * float3(0.1031f, 0.11369f, 0.13787f));
+    p3 += dot(p3, p3.yzx + 19.19f);
+    return frac(float3((p3.x + p3.y) * p3.z, (p3.x + p3.z) * p3.y, (p3.y + p3.z) * p3.x));
+}
+
+float CarRainNoise11(float t)
+{
+    return frac(sin(t * 12345.564f) * 7658.76f);
+}
+
+float CarRainSaw(float b, float t)
+{
+    return CarRainVs(0.0f, b, t) * CarRainVs(1.0f, b, t);
+}
 
 float CarPaintHash12(float2 p)
 {
@@ -67,95 +109,73 @@ float CarPaintHash12(float2 p)
     return frac((p3.x + p3.y) * p3.z);
 }
 
-float2 CarPaintHash22(float2 p)
+// Exact RealityFX running drops layer (rfx_vrain_layer in rfx_iv_vrain.glsl):
+// uv.y increases UPWARD (+objPos.y), so uv.y += t*0.75*TRAIL_LENGTH moves drops strictly DOWNWARD (-Y).
+// Returns float2(dropAndTrailDroplets, wetTrail).
+float2 CarRainLayer(float2 uv, float t)
 {
-    float3 p3 = frac(float3(p.xyx) * float3(0.1031f, 0.1030f, 0.0973f));
-    p3 += dot(p3, p3.yzx + 33.33f);
-    return frac((p3.xx + p3.yz) * p3.zy);
+    float2 uv0 = uv;
+    uv.y += t * 0.75f * kRfxVRainTrailLen;
+    float2 a = float2(6.0f, 1.0f);
+    float2 grid = a * 2.0f;
+    float2 id = floor(uv * grid);
+    uv.y += CarRainNoise11(id.x);
+    id = floor(uv * grid);
+    float3 n = CarRainNoise13(id.x * 35.2f + id.y * 2376.1f);
+    float ti = frac(t + (CarRainNoise11(id.x * 91.7f + id.y * 127.3f) - 0.5f) * kRfxVRainSpawnRand * 4.0f + n.z);
+    float2 st = frac(uv * grid) - float2(0.5f, 0.0f);
+    float wig = uv0.y * kRfxVRainWiggleFreq * kRfxVRainTrailLen;
+    float x = (n.x - 0.5f) + sin(wig + sin(wig)) * kRfxVRainWiggle * (0.5f - abs(n.x - 0.5f)) * (n.z - 0.5f);
+    x *= 0.7f * kRfxVRainTrailWidth;
+    float y = (CarRainSaw(0.85f, ti) - 0.5f) * 0.9f + 0.5f;
+    float d = length((st - float2(x, y)) * a.yx);
+    float mainDrop = CarRainVs(0.4f, 0.0f, d);
+    float r = sqrt(CarRainVs(1.0f, y, st.y));
+    float cd = abs(st.x - x) / kRfxVRainTrailWidth;
+    float below = CarRainVs(-kRfxVRainEdgeSoft, kRfxVRainEdgeSoft, st.y - y);
+    float trail = CarRainVs(0.23f * r, 0.15f * r * r, cd) * below * r * r * kRfxVRainTrailLen;
+    float droplets = max(0.0f, sin(uv0.y * (1.0f - uv0.y) * kRfxVRainSpeckleFreq) - st.y)
+                   * CarRainVs(0.2f * r, 0.0f, cd) * below * n.z;
+    float dd = length(st - float2(x, frac(uv0.y * kRfxVRainOffsetFreq) + (st.y - 0.5f)));
+    return float2(mainDrop + (droplets + CarRainVs(0.3f, 0.0f, dd)) * r * below, trail);
 }
 
-// Single-layer animated static raindrop beads on a 2D surface panel.
-// Each cell has an independent organic pop-in / swell / fade-out lifecycle driven by game-clock timeS.
-float CarRainStaticLayer(float2 uv, float scale, float amount, float timeS, float seed)
+// Exact RealityFX static beads (rfx_vrain_static in rfx_iv_vrain.glsl):
+// Each bead lives 1-5s at a random spot in its cell, popping in and evaporating with per-axis cycle seed.
+float CarRainStatic(float2 uv, float t, float sparsity)
 {
-    // Subtle non-periodic domain warp breaks up any regular grid tiling across large panels/windshields.
-    float2 warp = float2(sin(uv.y * 3.1f + seed * 2.3f), cos(uv.x * 2.7f + seed * 4.1f)) * 0.025f;
-    float2 gv = (uv + warp) * scale;
-    float2 id = floor(gv);
-    float2 f = frac(gv) - 0.5f;
-    float2 rnd = CarPaintHash22(id + seed);
-    float appear = CarPaintHash12(id * 1.37f + seed * 7.13f);
-    if (appear > amount) return 0.0f;
-
-    // Animated per-droplet lifecycle (materializes, swells, gently shifts, evaporates; freezes when timeS stops).
-    float rate = lerp(0.32f, 0.72f, rnd.y);
-    float tCycle = timeS * rate + appear * 6.17f + rnd.x * 3.71f;
-    float phase = frac(tCycle);
-    float life = smoothstep(0.0f, 0.14f, phase) * smoothstep(1.0f, 0.72f, phase);
-    if (life <= 0.01f) return 0.0f;
-
-    // Cycle cell center per lifecycle generation + gentle downward micro-slip as droplet swells.
-    float gen = floor(tCycle);
-    float2 rndGen = CarPaintHash22(id + gen * 19.31f + seed);
-    float2 center = (rndGen - 0.5f) * 0.58f + float2(0.0f, phase * 0.08f);
-    float2 d = f - center;
-    float r = lerp(0.085f, 0.21f, rndGen.x) * lerp(0.65f, 1.0f, saturate((amount - appear) * 3.0f)) * lerp(0.60f, 1.05f, life);
-    float distSq = dot(d, d);
-    float rSq = r * r;
-    if (distSq >= rSq) return 0.0f;
-    float h = sqrt(max(0.0f, 1.0f - distSq / max(rSq, 1e-6f)));
-    return h * h * (3.0f - 2.0f * h) * life;
+    float2 id = floor(uv * 30.0f);
+    if (CarPaintHash12(id + 45.67f) > sparsity) return 0.0f;
+    float clock = t * kRfxVRainBeadClock;
+    float life = 0.2f + CarPaintHash12(id + 1.0f) * 0.8f;
+    float tv = clock + CarPaintHash12(id) * 1000.0f;
+    float phase = frac(tv / life);
+    float k = floor(tv / life);
+    float2 seed = id + float2(k, k * 1.5f);
+    float2 pos = float2(CarPaintHash12(seed + 2.0f), CarPaintHash12(seed + 3.0f)) - 0.5f;
+    float d = length((frac(uv * 30.0f) - 0.5f) - pos * kRfxVRainStaticJit);
+    float radius = kRfxVRainStaticRad * (0.5f + CarPaintHash12(seed + 5.0f) * 0.5f);
+    return CarRainVs(radius, 0.0f, d) * CarRainVs(0.0f, 0.1f, phase) * CarRainVs(1.0f, 0.4f, phase);
 }
 
-// Running raindrop layer flowing strictly DOWNWARD (+uv.y = -objPos.y) with sinusoidal wobble,
-// leading teardrop head at bottom (+f.y), trailing wet streak above (-f.y), and wake bead absorption.
-// Returns float3(headHeight, trailWetness, wakeClearMask).
-float3 CarRainRunningLayer(float2 uv, float timeS, float scale, float amount, float seed)
+// Exact RealityFX combined projection: static beads + 2 running drop octaves + wake bead absorption.
+float2 CarRainCombined(float2 uv, float t, float3 l, float sparsity, float runAmt)
 {
-    // Gentle low-frequency warp prevents visible column/row tiling on hoods and windshields.
-    float2 warpedUv = uv + float2(sin(uv.y * 2.1f + seed * 1.7f) * 0.045f, cos(uv.x * 1.9f + seed * 2.9f) * 0.035f);
-    float2 aspect = float2(scale, scale * 0.22f);
-    float2 gv = warpedUv * aspect;
-    float2 colId = floor(float2(gv.x, 0.0f));
-    float colRnd = CarPaintHash12(colId + seed * 13.7f);
-    if (colRnd > saturate(amount * 1.15f)) return float3(0.0f, 0.0f, 0.0f);
-
-    float speed = lerp(0.45f, 1.15f, frac(colRnd * 17.3f));
-    float yShift = timeS * speed + colRnd * 37.0f;
-    // Subtract yShift so constant phase moves toward LARGER gv.y (= LOWER objPos.y = DOWNWARD).
-    float yMoved = gv.y - yShift;
-    float yCell = floor(yMoved);
-    float2 cellId = float2(colId.x, yCell);
-    float2 rnd = CarPaintHash22(cellId + seed * 3.1f);
-    if (rnd.y > saturate(amount * 1.25f)) return float3(0.0f, 0.0f, 0.0f);
-
-    float2 f = float2(frac(gv.x) - 0.5f, frac(yMoved) - 0.5f);
-    float wobble = sin(gv.y * 5.2f + rnd.x * 19.0f) * 0.15f;
-    float xOff = (rnd.x - 0.5f) * 0.46f + wobble;
-    float dx = f.x - xOff;
-
-    // Leading teardrop head near bottom of cell (+f.y ~ +0.24).
-    float headY = 0.24f + (rnd.y - 0.5f) * 0.16f;
-    float2 hd = float2(dx * 1.15f, (f.y - headY) * 2.4f);
-    float headR = lerp(0.14f, 0.22f, rnd.x);
-    float head = saturate(1.0f - dot(hd, hd) / max(headR * headR, 1e-6f));
-    head = head * head;
-
-    // Wet trail behind (ABOVE) the head (f.y < headY).
-    float behind = smoothstep(headY + 0.02f, headY - 0.06f, f.y) * smoothstep(-0.50f, headY - 0.05f, f.y);
-    float trailW = lerp(0.045f, 0.095f, rnd.x) * lerp(1.0f, 0.45f, saturate((headY - f.y) * 1.5f));
-    float trail = behind * exp(-(dx * dx) / max(trailW * trailW, 1e-5f));
-
-    // Residual micro-beads left inside the wake above the head.
-    float microY = frac((headY - f.y) * 5.5f) - 0.5f;
-    float micro = behind * saturate(1.0f - (dx * dx * 85.0f + microY * microY * 18.0f)) * 0.45f;
-
-    float wake = saturate(behind * smoothstep(trailW * 2.2f, trailW * 0.5f, abs(dx)));
-    return float3(max(head, micro), trail, wake);
+    float s = CarRainStatic(uv, t, sparsity) * l.x;
+    float run = saturate(runAmt);
+    if (run <= 0.001f) return float2(CarRainVs(0.3f, 1.0f, s * (1.0f + kRfxVRainMerge * 0.5f)), 0.0f);
+    float2 d1 = CarRainLayer(uv, t) * (l.y * run);
+    float2 d2 = CarRainLayer(uv * 1.85f, t) * (l.z * run);
+    float big = max(d1.x, d2.x);
+    float absorbed = CarRainStatic(uv + float2(0.0f, -0.015f), t, sparsity) * l.x * big * 0.85f;
+    s = max(0.0f, s - absorbed * kRfxVRainAbsorb);
+    float c = s * (1.0f + kRfxVRainMerge * 0.5f) + d1.x + d2.x + absorbed * (1.0f + kRfxVRainMerge);
+    return float2(CarRainVs(0.3f, 1.0f, c), max(d1.y, d2.y));
 }
 
 // Combined triplanar raindrop field in MCLA car-body object space (Y-up, Z-forward).
-// Returns float2(heightMask, wetTrail).
+// Matches rfx_vrain_mask() scale (3.0 repeats/m / size), sparsity (0.22 body / 0.42 glass), and drop/trail weights.
+// Returns float2(combinedMask, wetTrail).
 float2 CarRainTriplanar(float3 objPos, float3 objN, float3 worldN, float amount, float timeS, float runningAmt, float sizeScale, bool isGlass)
 {
     // Lower doors, curved fenders, and side skirts curve inward (worldN.y down to -0.45);
@@ -163,74 +183,58 @@ float2 CarRainTriplanar(float3 objPos, float3 objN, float3 worldN, float amount,
     float upward = isGlass ? 1.0f : smoothstep(-0.78f, -0.30f, worldN.y);
     if (upward <= 0.001f || amount <= 0.001f) return float2(0.0f, 0.0f);
 
-    float density = max(g_CarPaintPt0Col.w, 0.05f);
-    float staticGain = max(g_CarPaintPt1Col.w, 0.0f);
-    float effAmt = saturate(amount * density);
+    float densityMul = isGlass ? max(g_CarPaintPt1Col.w, 0.0f) : max(g_CarPaintPt0Col.w, 0.0f);
+    if (densityMul <= 0.001f) return float2(0.0f, 0.0f);
 
-    float3 an = abs(objN);
-    float3 w = pow(max(an, 1e-4f), 4.0f);
-    w /= max(w.x + w.y + w.z, 1e-4f);
+    float3 w = pow(max(abs(objN), 1e-4f), 8.0f);
+    w /= (w.x + w.y + w.z + 1e-6f);
 
-    float invSize = rcp(max(sizeScale, 0.15f));
-    float staticScale1 = 22.0f * invSize;
-    float staticScale2 = 37.3f * invSize;
-    float runScale1 = 9.5f * invSize;
-    float runScale2 = 15.7f * invSize;
+    // RealityFX amount scale: 0..1 rain maps to 0..0.40 on gtav-legacy's internal scale.
+    float rfxAmt = amount * 0.40f * min(densityMul, 2.0f);
+    float3 l = float3(CarRainVs(-0.5f, 1.0f, rfxAmt) * 2.0f,
+                      CarRainVs(0.25f, 0.75f, rfxAmt),
+                      CarRainVs(0.0f, 0.5f, rfxAmt));
+    float baseSparsity = isGlass ? 0.42f : 0.22f;
+    float sparsity = saturate(baseSparsity * densityMul * amount);
 
-    // Sides (w.x): flow straight down -Y (+uv.y = -objPos.y).
-    float2 uvX = float2(objPos.z, -objPos.y);
-    // Front/rear bumpers & sloped windshields (w.z): flow straight down -Y (+uv.y = -objPos.y).
-    float2 uvZ = float2(objPos.x, -objPos.y);
-    // Roof/hood/trunk (w.y): static animated beads + gentle runoff outward along +/-Z (masked to top-facing).
-    float flowZ = (objPos.z >= 0.0f) ? 1.0f : -1.0f;
-    float2 uvY = float2(objPos.x, objPos.z * flowZ);
-    float topMask = isGlass ? 1.0f : smoothstep(-0.15f, 0.18f, objN.y);
+    float3 p = objPos * (kRfxVRainTile / max(sizeScale, 0.10f));
+    float t = timeS * kRfxVRainTimeScale;
 
-    float sx1 = CarRainStaticLayer(uvX, staticScale1, effAmt, timeS, 1.1f) * staticGain;
-    float sx2 = CarRainStaticLayer(uvX, staticScale2, effAmt * 0.85f, timeS, 5.7f) * staticGain;
-    float3 rx1 = CarRainRunningLayer(uvX, timeS, runScale1, effAmt * runningAmt, 2.3f);
-    float3 rx2 = CarRainRunningLayer(uvX + float2(0.37f, 0.19f), timeS * 0.82f, runScale2, effAmt * runningAmt * 0.75f, 8.9f);
-    float3 rx = max(rx1, rx2);
+    // MCLA object space: Y-up, Z-forward.
+    // Sides (w.x): (p.z, p.y) -> drops run strictly DOWN -Y.
+    // Front/rear bumpers & windshields (w.z): (p.x, p.y) -> drops run strictly DOWN -Y.
+    // Roof/hood/trunk (w.y): (p.x, p.z * flow) -> drops run outward along +/-Z.
+    float flow = (p.z > 0.0f) ? -1.0f : 1.0f;
+    float2 r = float2(0.0f, 0.0f);
+    if (w.x > kRfxVRainPlaneCull) r += CarRainCombined(float2(p.z, p.y), t, l, sparsity, runningAmt) * w.x;
+    if (w.z > kRfxVRainPlaneCull) r += CarRainCombined(float2(p.x, p.y), t, l, sparsity, runningAmt) * w.z;
+    if (w.y > kRfxVRainPlaneCull) r += CarRainCombined(float2(p.x, p.z * flow), t, l, sparsity, runningAmt) * w.y;
 
-    float sz1 = CarRainStaticLayer(uvZ, staticScale1, effAmt, timeS, 3.3f) * staticGain;
-    float sz2 = CarRainStaticLayer(uvZ, staticScale2, effAmt * 0.85f, timeS, 7.9f) * staticGain;
-    float3 rz1 = CarRainRunningLayer(uvZ, timeS, runScale1, effAmt * runningAmt, 4.7f);
-    float3 rz2 = CarRainRunningLayer(uvZ + float2(0.29f, 0.43f), timeS * 0.82f, runScale2, effAmt * runningAmt * 0.75f, 12.1f);
-    float3 rz = max(rz1, rz2);
-
-    float sy1 = CarRainStaticLayer(uvY, staticScale1 * 1.1f, effAmt, timeS, 9.1f) * topMask * staticGain;
-    float sy2 = CarRainStaticLayer(uvY, staticScale2 * 1.1f, effAmt * 0.85f, timeS, 11.3f) * topMask * staticGain;
-    float3 ry = CarRainRunningLayer(uvY, timeS * 0.35f, runScale1 * 1.1f, effAmt * runningAmt * 0.45f, 6.1f) * topMask;
-
-    float hX = saturate(max(max(sx1, sx2 * 0.72f) * (1.0f - rx.z * 0.85f), rx.x));
-    float hZ = saturate(max(max(sz1, sz2 * 0.72f) * (1.0f - rz.z * 0.85f), rz.x));
-    float hY = saturate(max(max(sy1, sy2 * 0.72f) * (1.0f - ry.z * 0.85f), ry.x));
-
-    float heightMask = (hX * w.x + hY * w.y + hZ * w.z) * upward;
-    float wetTrail = saturate((rx.y * w.x + ry.y * w.y + rz.y * w.z) * upward);
-    return float2(heightMask, wetTrail);
+    float dropW = 1.0f;
+    float trailW = isGlass ? 0.35f : 1.0f;
+    float mask = saturate((r.x * dropW + r.y * trailW) * upward);
+    return float2(mask, saturate(r.y * upward));
 }
 
-// Mikkelsen (2020) tangent-less surface-gradient normal perturbation from scalar height mask.
+// Mikkelsen (2020) tangent-less surface-gradient normal perturbation (exact rfx_vrain_bump in rfx_iv_vrain.glsl).
 float3 CarRainBumpNormal(float3 worldN, float3 worldPos, float mask, float bumpStrength, float viewDist)
 {
-    float distFade = smoothstep(42.0f, 10.0f, viewDist);
-    float strength = bumpStrength * distFade;
-    if (strength <= 1e-4f) return worldN;
+    float distFade = 1.0f - saturate((viewDist - 3.0f) / (30.0f - 3.0f));
+    float k = 0.010f * max(bumpStrength, 0.0f) * distFade;
+    if (k <= 1e-6f) return worldN;
 
-    float3 dPosX = ddx(worldPos);
-    float3 dPosY = ddy(worldPos);
-    float3 r1 = cross(dPosY, worldN);
-    float3 r2 = cross(worldN, dPosX);
-    float det = dot(dPosX, r1);
-    if (abs(det) < 1e-10f) return worldN;
-
-    float dMaskX = ddx(mask);
-    float dMaskY = ddy(mask);
-    float3 surfGrad = sign(det) * (dMaskX * r1 + dMaskY * r2) / max(abs(det), 1e-10f);
-    float gradLen = length(surfGrad);
-    if (gradLen > 28.0f) surfGrad *= (28.0f / gradLen);
-    return normalize(worldN - surfGrad * (strength * 0.055f));
+    float3 sx = ddx(worldPos);
+    float3 sy = ddy(worldPos);
+    float mx = ddx(mask);
+    float my = ddy(mask);
+    float3 r1 = cross(sy, worldN);
+    float3 r2 = cross(worldN, sx);
+    float det = dot(sx, r1);
+    float3 grad = ((det >= 0.0f) ? 1.0f : -1.0f) * (mx * r1 + my * r2);
+    float3 b = abs(det) * worldN - k * grad;
+    float len = length(b);
+    if (isnan(len) || isinf(len) || len < 1e-12f || abs(det) < 1e-12f) return worldN;
+    return b / len;
 }
 
 // Generalized Trowbridge-Reitz (GTR) normal distribution function.

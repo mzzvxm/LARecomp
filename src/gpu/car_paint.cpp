@@ -41,14 +41,14 @@ class CarPaintSettingsOwner final : public rex::SettingOwner {
               "Automatically drive vehicle raindrops from MCLA's live Stormy weather weight and road wetness. Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_amount, 0.00,
               "Manual vehicle raindrop amount when rain_auto is off, or minimum rain floor when > 0 (0.0 to 1.0). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_density, 1.00,
-              "Raindrop coverage density multiplier on vehicle panels and windows (0.1 to 2.5). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_static, 1.00,
-              "Static animated raindrop bead intensity on vehicle panels and windows (0.0 to 2.0). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_body_density, 1.00,
+              "Car body paint raindrop density multiplier (0.0 to 2.5). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_window_density, 1.00,
+              "Car windshield and window raindrop density multiplier (0.0 to 2.5). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_running, 1.00,
               "Running raindrop streak intensity on side panels, bumpers, hood, and windows (0.0 to 2.0). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_speed, 1.00,
-              "Raindrop animation speed multiplier (synced to MCLA game clock; 0.1 to 3.0). Live.");
+  REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_speed, 0.40,
+              "Raindrop animation speed multiplier (synced to MCLA game clock; 0.05 to 3.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_size, 0.40,
               "Raindrop physical size scale on vehicle panels and windows (0.15 to 2.5). Live.");
   REX_SETTING(rex::f64, mcla_gpu_car_paint_rain_bump, 0.85,
@@ -84,10 +84,10 @@ SettingsSnapshot ReadSettings() {
   s.rain_enable = o.mcla_gpu_car_paint_rain_enable.Get();
   s.rain_auto = o.mcla_gpu_car_paint_rain_auto.Get();
   s.rain_amount = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_amount.Get()), 0.0f, 1.0f);
-  s.rain_density = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_density.Get()), 0.1f, 2.5f);
-  s.rain_static = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_static.Get()), 0.0f, 2.0f);
+  s.rain_body_density = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_body_density.Get()), 0.0f, 2.5f);
+  s.rain_window_density = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_window_density.Get()), 0.0f, 2.5f);
   s.rain_running = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_running.Get()), 0.0f, 2.0f);
-  s.rain_speed = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_speed.Get()), 0.1f, 3.0f);
+  s.rain_speed = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_speed.Get()), 0.05f, 3.0f);
   s.rain_size = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_size.Get()), 0.15f, 2.5f);
   s.rain_bump = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_rain_bump.Get()), 0.0f, 2.0f);
   s.wet_gloss = std::clamp(static_cast<float>(o.mcla_gpu_car_paint_wet_gloss.Get()), 0.0f, 2.0f);
@@ -499,9 +499,9 @@ void CarPaintState::FillConstants(const ConstantBanks::Banks& banks, uint64_t ps
   // Extract MCLA's 2 nearest dynamic point lights (garage lights, traffic lights, tunnel/street lamps) from VS c16..17 / c39..40.
   ExtractCarPointLight(banks.vs.data(), banks.vs.size(), kVsLightPos0Reg, kVsLightCol0Reg, out->pt0_pos, out->pt0_col);
   ExtractCarPointLight(banks.vs.data(), banks.vs.size(), kVsLightPos1Reg, kVsLightCol1Reg, out->pt1_pos, out->pt1_col);
-  // Pack rain_density and rain_static into the unused .w channels of pt0_col and pt1_col.
-  out->pt0_col[3] = settings_.rain_density;
-  out->pt1_col[3] = settings_.rain_static;
+  // Pack separate car body and window raindrop density multipliers into unused .w channels.
+  out->pt0_col[3] = settings_.rain_body_density;
+  out->pt1_col[3] = settings_.rain_window_density;
 
   if (settings_.diagnostic_log && !logged_first_draw_ && draws_custom_paint_ > 0) {
     logged_first_draw_ = true;

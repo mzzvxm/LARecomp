@@ -69,6 +69,14 @@ class VolumetricClouds {
   bool OnResolve(const ResolveRecord& record, const ResolveCache::Summary& summary,
                  plume::RenderCommandList* list, uint32_t frame_slot, UploadRing& upload);
 
+  // Early composite right after xSkyhat and BEFORE transparent vehicle glass draws so
+  // exterior and cockpit windows (and their raindrops) render cleanly ON TOP of PBR sky and clouds.
+  bool ShouldCompositeBeforeGlass() const {
+    return active_this_frame_ && sky_ps_id_ != 0 && !resolve_seen_this_frame_ && have_cam_ && sky_.ever_seen;
+  }
+  bool CompositeBeforeGlass(const EdramKey& colour_key, const EdramKey& depth_key,
+                            plume::RenderCommandList* list, uint32_t frame_slot, UploadRing& upload);
+
   // Runs before resolves; composites CloudPano onto the 512x256 dual-paraboloid env map
   // right before it resolves to 0x032E2000 so car paint, chrome, and RT reflections see the clouds.
   bool BeforeResolve(const ResolveRecord& record, plume::RenderCommandList* list);
@@ -147,6 +155,8 @@ class VolumetricClouds {
   bool EnsureTargets(uint32_t march_w, uint32_t march_h, bool want_pano, bool want_clouds, bool want_pbr);
   void ReleaseTargets();
   void NoteSkyDraw(const ConstantBanks::Banks& banks, uint64_t ps_identity);
+  bool RunComposite(const EdramKey& colour_key, const EdramKey& depth_key,
+                    plume::RenderCommandList* list, uint32_t frame_slot, UploadRing& upload);
   void ComputeWeatherWeights(float out_w[6]) const;
 
   Device* device_ = nullptr;
