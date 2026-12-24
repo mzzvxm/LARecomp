@@ -232,7 +232,8 @@ float3 rfx_pbr_sky_calibrate(
   pbr = max(pbr, 0.0f) * zenithDepth;
   pbr = rfx_sky_pbr_shoulder(pbr, max(hdr_limit, 1.0f));
 
-  float w = saturate(strength) * smoothstep(-0.25f, -0.08f, sun.y);
+  // MCLA transitions from dusk into moonlit night around sun.y = -0.10..+0.04 (moon is already >50% at -0.04).
+  float w = saturate(strength) * smoothstep(-0.10f, 0.04f, sun.y);
   w *= smoothstep(-0.045f, 0.0f, d.y);
   if (debug_view != 0) w = 1.0f;
   return lerp(stock, pbr, w);
