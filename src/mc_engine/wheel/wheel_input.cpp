@@ -21,6 +21,7 @@
 #include "wheel_input.h"
 #include "settings/immortal.h"
 #include "wheel_ffb.h"
+#include "wheel_multi_core.h"
 #include "wheel_use_core.h"
 
 #include "settings/larecomp_settings.h"
@@ -88,6 +89,7 @@ struct Profile {
     std::string name = "generic";
     std::string origin = "built-in defaults";
     bool own = false;  // its owner set this model up (wheel_profiles.ini)
+    bool has_steering = false;  // this model's own section names a steering axis, as the setup writes it
     int steer_axis = 0;
     int throttle_axis = -1;  // -1: found by the rest-position heuristic
     int brake_axis = -1;
@@ -107,6 +109,7 @@ struct Profile {
     // H-shifter: the button each lever position presses, -1 where the wheel has none. [0] reverse,
     // [1]..[7] first to seventh. Nothing is emulated unless at least one is set.
     std::array<int, 8> gear_button = {-1, -1, -1, -1, -1, -1, -1, -1};
+    multi::Others other;  // pedals, buttons and gears on devices of their own (wheel_multi_core.h)
 };
 
 // Buttons guessed for a wheel nobody has described: face buttons, then the two paddles. SDL's
@@ -124,6 +127,26 @@ Profile GenericProfile() {
     p.button[9] = kStart;
     return p;
 }
+
+// An open joystick other than the wheel that the profile takes controls from: a pedal set, a handbrake, a rim
+// or a shifter with its own USB plug. The setup reads every joystick through one of these too.
+struct Extra : multi::Input {
+    multi::Id ids;
+    SDL_JoystickID id = 0;
+    SDL_Joystick* js = nullptr;
+    dinput::Pad* di = nullptr;
+    bool di_tried = false;
+    std::string name;
+    int naxes = 0, nbuttons = 0, nhats = 0;
+    multi::ReadState state;
+    Clock::time_point zero_since{};
+    int Axes() const override { return naxes; }
+    int Buttons() const override { return nbuttons; }
+    int Hats() const override { return nhats; }
+    int Axis(int i) const override { return di ? dinput::Axis(di, i) : SDL_GetJoystickAxis(js, i); }
+    bool Button(int i) const override { return di ? dinput::Button(di, i) : SDL_GetJoystickButton(js, i); }
+    int Hat(int i) const override { return di ? dinput::Hat(di, i) : int(SDL_GetJoystickHat(js, i)); }
+};
 
 struct Device {
     SDL_JoystickID id = 0;
@@ -143,6 +166,7 @@ struct Device {
     bool in_use = false;
     bool at_start = false;    // found while the game was starting
     bool ffb_opened = false;
+    std::vector<Extra> extra;  // the profile's other devices that are connected now
     Device() { seen.fill(INT_MIN); }
 };
 
@@ -169,6 +193,7 @@ struct Shared {
     // Wheel thread only.
     Device dev;
     bool have_dev = false;
+    std::set<std::string> missing;  // profile devices already reported as not connected
     Clock::time_point last_scan{};
     SDL_JoystickID virtual_id = 0;
     SDL_Joystick* virtual_js = nullptr;
@@ -299,6 +324,7 @@ bool ParseBool(const std::string& v) {
 }
 
 void ApplyKey(Profile& p, const std::string& key, const std::string& val) {
+    if (p.other.ApplyKey(key, val)) return;
     if (key == "name") p.name = val;
     else if (key == "steer_axis") p.steer_axis = std::atoi(val.c_str());
     else if (key == "throttle_axis") p.throttle_axis = std::atoi(val.c_str());
@@ -355,6 +381,7 @@ Profile LoadProfile(uint16_t vid, uint16_t pid) {
     for (const auto& kv : def_keys) ApplyKey(p, kv.first, kv.second);
     for (const auto& kv : exact_keys) ApplyKey(p, kv.first, kv.second);
     for (const auto& kv : exact_keys) p.own = p.own || use::SetUpKey(kv.first);
+    for (const auto& kv : exact_keys) p.has_steering = p.has_steering || kv.first == "steer_axis";
     if (!exact_keys.empty()) p.origin = "wheel_profiles.ini [" + want + "]";
     else if (!def_keys.empty()) p.origin = "wheel_profiles.ini [default]";
     return p;
@@ -369,7 +396,9 @@ bool MatchesWheelDevice(SDL_JoystickID id, const std::string& want, uint16_t vid
     const std::string w = Lower(want);
     if (w == "off") return false;
     if (w == "auto") {
-        return SDL_GetJoystickTypeForID(id) == SDL_JOYSTICK_TYPE_WHEEL || KnownWheel(vid, pid);
+        // A device the setup was run on counts too, whatever SDL calls it.
+        return SDL_GetJoystickTypeForID(id) == SDL_JOYSTICK_TYPE_WHEEL || KnownWheel(vid, pid) ||
+               (SDL_GetJoystickTypeForID(id) != SDL_JOYSTICK_TYPE_GAMEPAD && LoadProfile(vid, pid).has_steering);
     }
     if (w.size() == 9 && w[4] == ':') return w == Hex4(vid) + ":" + Hex4(pid);
     return name && Lower(name).find(w) != std::string::npos;
@@ -412,6 +441,9 @@ void WriteReport(const Device& d, SDL_JoystickID id) {
         }
     }
     out << (any_gear ? "\n" : "none (set gear.1 = N ... gear.7 = N, gear.r = N in the profile)\n");
+    if (!d.prof.other.Devices().empty()) {
+        out << "  on other devices (connected or not):\n" << d.prof.other.Lines();
+    }
     out << "To change any of this, add a section to wheel_profiles.ini next to the exe:\n"
         << "  [" << Hex4(d.vid) << ":" << Hex4(d.pid) << "]\n"
         << "  steer_axis = N\n  throttle_axis = N\n  brake_axis = N\n  invert_throttle = 0\n"
@@ -425,6 +457,15 @@ void ResolveAxes(Device& d) {
     d.throttle = d.prof.throttle_axis;
     d.brake = d.prof.brake_axis;
     d.clutch = d.prof.clutch_axis;
+    // With pedals on another device nothing is guessed on the wheel, and a pedal named there is not also read here.
+    bool pedals_elsewhere = false;
+    for (const multi::OtherAxis& a : d.prof.other.pedal) pedals_elsewhere = pedals_elsewhere || a.Set();
+    if (pedals_elsewhere) {
+        if (d.prof.other.pedal[0].Set()) d.throttle = -1;
+        if (d.prof.other.pedal[1].Set()) d.brake = -1;
+        if (d.prof.other.pedal[2].Set()) d.clutch = -1;
+        return;
+    }
     std::vector<int> cand;
     for (int i = 0; i < d.naxes && i < kMaxAxes; ++i) {
         if (i == d.prof.steer_axis) continue;
@@ -492,7 +533,7 @@ void OpenDevice(Shared& sh, SDL_JoystickID id, bool virt) {
         "brake={} clutch={}",
         d.name, Hex4(d.vid), Hex4(d.pid), d.naxes, d.nbuttons, d.nhats, d.prof.name, d.prof.origin,
         d.prof.steer_axis, d.throttle, d.brake, d.clutch);
-    if (d.throttle < 0 || d.brake < 0) {
+    if ((d.throttle < 0 && !d.prof.other.pedal[0].Set()) || (d.brake < 0 && !d.prof.other.pedal[1].Set())) {
         LARECOMP_APP_WARN(
             "[wheel] '{}': could not tell the pedal axes apart from their rest positions (throttle={} "
             "brake={}). See wheel_report.txt and set throttle_axis / brake_axis in wheel_profiles.ini.",
@@ -518,9 +559,110 @@ void OpenDevice(Shared& sh, SDL_JoystickID id, bool virt) {
     }
 }
 
+void CloseExtra(Extra& x) {
+    dinput::Close(x.di);
+    x.di = nullptr;
+    if (x.js) SDL_CloseJoystick(x.js);
+    x.js = nullptr;
+}
+
+void CloseExtras(Shared& sh) {
+    for (Extra& x : sh.dev.extra) CloseExtra(x);
+    sh.dev.extra.clear();
+    sh.missing.clear();
+}
+
+// An open joystick as an Extra; js stays null when it cannot be opened.
+Extra OpenExtra(SDL_JoystickID id) {
+    Extra x;
+    x.js = SDL_OpenJoystick(id);
+    if (!x.js) {
+        LARECOMP_APP_WARN("[wheel] could not open joystick {}: {}", id, SDL_GetError());
+        return x;
+    }
+    x.id = id;
+    x.ids = {SDL_GetJoystickVendorForID(id), SDL_GetJoystickProductForID(id)};
+    const char* nm = SDL_GetJoystickNameForID(id);
+    x.name = nm ? nm : "(unnamed)";
+    x.naxes = std::min(SDL_GetNumJoystickAxes(x.js), kMaxAxes);
+    x.nbuttons = std::min(SDL_GetNumJoystickButtons(x.js), kMaxButtons);
+    x.nhats = SDL_GetNumJoystickHats(x.js);
+    return x;
+}
+
+const Extra* FindExtra(const Device& d, multi::Id ids) {
+    for (const Extra& x : d.extra) {
+        if (x.ids == ids) return &x;
+    }
+    return nullptr;
+}
+Extra* FindExtra(Device& d, multi::Id ids) {
+    for (Extra& x : d.extra) {
+        if (x.ids == ids) return &x;
+    }
+    return nullptr;
+}
+
+// What the use rule sees of the profile's other controls: buttons in bits 32 and up, gears in the top byte.
+void OtherUse(const Device& d, use::Raw& raw) {
+    const multi::Others& o = d.prof.other;
+    for (int i = 0; i < 3; ++i) {
+        if (!o.pedal[i].Set()) continue;
+        const Extra* x = FindExtra(d, o.pedal[i].dev);
+        raw.pedal[i] = x ? x->state.Raw(*x, o.pedal[i].axis) : 0;
+    }
+    for (size_t i = 0; i < o.buttons.size() && i < 24; ++i) {
+        const Extra* x = FindExtra(d, o.buttons[i].dev);
+        if (x && o.buttons[i].button < x->nbuttons && x->Button(o.buttons[i].button)) raw.buttons |= uint64_t(1) << (32 + i);
+    }
+    for (int g = 0; g < 8; ++g) {
+        const Extra* x = o.gear[size_t(g)].Set() ? FindExtra(d, o.gear[size_t(g)].dev) : nullptr;
+        if (x && o.gear[size_t(g)].button < x->nbuttons && x->Button(o.gear[size_t(g)].button)) raw.buttons |= uint64_t(1) << (56 + g);
+    }
+}
+
+// A device came or went: what it shows on arrival, or stops showing, is not the player using it.
+void RebaseUse(Device& d, multi::Id ids) {
+    const multi::Others& o = d.prof.other;
+    uint64_t buttons = 0;
+    unsigned pedals = 0;
+    for (int i = 0; i < 3; ++i) {
+        if (o.pedal[i].Set() && o.pedal[i].dev == ids) pedals |= 1u << i;
+    }
+    for (size_t i = 0; i < o.buttons.size() && i < 24; ++i) {
+        if (o.buttons[i].dev == ids) buttons |= uint64_t(1) << (32 + i);
+    }
+    for (int g = 0; g < 8; ++g) {
+        if (o.gear[size_t(g)].Set() && o.gear[size_t(g)].dev == ids) buttons |= uint64_t(1) << (56 + g);
+    }
+    use::Raw now;
+    OtherUse(d, now);
+    d.use.Rebase(buttons, now.buttons, pedals);
+}
+
+// Lets go of the other devices that were unplugged. Every tick, before they are read: a pulled device must not
+// keep its last pedal position.
+void DropGoneExtras(Shared& sh) {
+    Device& d = sh.dev;
+    for (size_t i = 0; i < d.extra.size();) {
+        if (SDL_JoystickConnected(d.extra[i].js)) {
+            ++i;
+            continue;
+        }
+        const multi::Id ids = d.extra[i].ids;
+        LARECOMP_APP_WARN("[wheel] '{}' ({}) was disconnected: its pedals and buttons are released until it is back",
+                          d.extra[i].name, multi::Format(ids));
+        CloseExtra(d.extra[i]);
+        d.extra.erase(d.extra.begin() + std::ptrdiff_t(i));
+        sh.missing.insert(multi::Format(ids));
+        RebaseUse(d, ids);
+    }
+}
+
 void CloseDevice(Shared& sh) {
     if (sh.have_dev && sh.dev.js) {
         ffb::DeviceClosing();  // the force-feedback handle goes before the joystick it belongs to
+        CloseExtras(sh);
         dinput::Close(sh.dev.di);
         sh.dev.di = nullptr;
         SDL_CloseJoystick(sh.dev.js);
@@ -637,6 +779,8 @@ void MaybeReloadProfile(Shared& sh) {
     const auto t = std::filesystem::last_write_time("wheel_profiles.ini", ec);
     if (ec || t == sh.ini_time) return;
     sh.ini_time = t;
+    CloseExtras(sh);  // opened again by the next scan, as the new profile names them
+    sh.last_scan = Clock::time_point{};
     sh.dev.prof = LoadProfile(sh.dev.vid, sh.dev.pid);
     sh.dev.seen.fill(INT_MIN);
     ResolveAxes(sh.dev);
@@ -715,6 +859,74 @@ SDL_JoystickID PickTwin(Shared& sh, const SDL_JoystickID* ids, int n, SDL_Joysti
     return pick ? pick : first;
 }
 
+// Opens the profile's other devices as they are found.
+void ScanExtras(Shared& sh, const SDL_JoystickID* ids, int n) {
+    Device& d = sh.dev;
+    DropGoneExtras(sh);
+    for (const multi::Id& want : d.prof.other.Devices()) {
+        if (FindExtra(d, want)) continue;
+        std::vector<SDL_JoystickID> found;
+        for (int i = 0; i < n; ++i) {
+            if (ids[i] == d.id || (SDL_IsJoystickVirtual(ids[i]) && !d.virt)) continue;
+            if (SDL_GetJoystickVendorForID(ids[i]) == want.vid && SDL_GetJoystickProductForID(ids[i]) == want.pid) {
+                found.push_back(ids[i]);
+            }
+        }
+        const std::string key = multi::Format(want);
+        if (found.empty()) {
+            if (sh.missing.insert(key).second) {
+                LARECOMP_APP_WARN("[wheel] the profile takes controls from {}, which is not connected: its pedals and "
+                                  "buttons are released until it is", key);
+            }
+            continue;
+        }
+        SDL_JoystickID pick = found[0];
+        if (found.size() > 1) {  // listed twice: the one that reads something
+            for (SDL_JoystickID t : found) {
+                if (JoystickLive(t)) {
+                    pick = t;
+                    break;
+                }
+            }
+        }
+        Extra x = OpenExtra(pick);
+        if (!x.js) continue;
+        LARECOMP_APP_INFO("[wheel] opened '{}' {} for the profile's other controls: axes={} buttons={} hats={}", x.name,
+                          key, x.naxes, x.nbuttons, x.nhats);
+        sh.missing.erase(key);
+        d.extra.push_back(std::move(x));
+        RebaseUse(d, want);
+    }
+}
+
+// Reads the other devices each tick. One that SDL gets nothing from is tried through DirectInput, like the wheel.
+void TickExtras(Shared& sh, Clock::time_point now) {
+    DropGoneExtras(sh);
+    for (Extra& x : sh.dev.extra) {
+        if (x.di) dinput::Poll(x.di);
+        x.state.Feed(x);
+        bool all_zero = true;
+        for (int i = 0; i < x.naxes && all_zero; ++i) all_zero = x.Axis(i) == 0;
+        for (int i = 0; i < x.nbuttons && all_zero; ++i) all_zero = !x.Button(i);
+        if (!all_zero) {
+            x.zero_since = {};
+        } else if (x.zero_since.time_since_epoch().count() == 0) {
+            x.zero_since = now;
+        } else if (!x.di_tried && now - x.zero_since > std::chrono::seconds(2)) {
+            x.di_tried = true;
+            bool live = false;
+            x.di = dinput::Open(x.ids.vid, x.ids.pid, &live);
+            if (x.di && live) {
+                LARECOMP_APP_WARN("[wheel] SDL reads nothing from '{}' but DirectInput does: reading it through "
+                                  "DirectInput from now on", x.name);
+            } else {
+                dinput::Close(x.di);
+                x.di = nullptr;
+            }
+        }
+    }
+}
+
 // Scans about once a second; opens the wanted wheel, drops a gone one.
 void Scan(Shared& sh) {
     EnsureVirtual(sh);
@@ -746,6 +958,17 @@ void Scan(Shared& sh) {
         }
     }
     if (!sh.have_dev && Lower(want) != "off") {
+        // Devices that a connected wheel's profile takes pedals or buttons from are not opened as the wheel,
+        // even when SDL calls them one.
+        std::vector<multi::Id> helpers;
+        for (int i = 0; i < n; ++i) {
+            const multi::Id own{SDL_GetJoystickVendorForID(ids[i]), SDL_GetJoystickProductForID(ids[i])};
+            const Profile prof = LoadProfile(own.vid, own.pid);
+            if (!prof.has_steering) continue;
+            for (const multi::Id& h : prof.other.Devices()) {
+                if (!(h == own)) helpers.push_back(h);
+            }
+        }
         for (int i = 0; i < n && !sh.have_dev; ++i) {
             const SDL_JoystickID id = ids[i];
             const char* nm = SDL_GetJoystickNameForID(id);
@@ -756,11 +979,16 @@ void Scan(Shared& sh) {
             // not a wheel.
             if (virt && id != sh.virtual_id) continue;
             if (sh.dead_ids.count(id)) continue;
+            if (Lower(want) == "auto" && std::find(helpers.begin(), helpers.end(), multi::Id{vid, pid}) != helpers.end() &&
+                !LoadProfile(vid, pid).has_steering) {
+                continue;
+            }
             if (id == sh.virtual_id || MatchesWheelDevice(id, want, vid, pid, nm)) {
                 OpenDevice(sh, virt ? id : PickTwin(sh, ids, n, id), virt);
             }
         }
     }
+    if (sh.have_dev) ScanExtras(sh, ids, n);
     SDL_free(ids);
 }
 
@@ -768,36 +996,56 @@ void Scan(Shared& sh) {
 // Reading the wheel
 // ---------------------------------------------------------------------------
 
-// A pedal from 0 (released) to 1 (pressed). Rest is the profile's or what the axis read when the wheel was
-// opened; full is the profile's or the far end of the axis. Without a profile value for full, auto-range
-// (wheel_pedal_autorange) pulls it in to the farthest travel actually seen, once that is more than 40% of
-// the way, so a pedal that stops short of the end still reads 1 when it is pressed hard.
+// A pedal of the wheel itself (multi::PedalValue).
 float Pedal(Device& d, int slot, int axis, bool invert) {
     if (axis < 0 || axis >= d.naxes) return 0.0f;
     const Profile& p = d.prof;
-    int v = Ax(d, axis);
-    int r = p.pedal_rest[slot] != INT_MIN ? p.pedal_rest[slot] : d.rest[size_t(axis)];
-    const bool explicit_full = p.pedal_full[slot] != INT_MIN;
-    int f;
-    if (explicit_full) f = p.pedal_full[slot];
-    else if (r >= 16384) f = -32768;
-    else if (r <= -16384) f = 32767;
-    else f = v >= r ? 32767 : -32768;
-    if (invert) {
-        v = -v - 1;
-        r = -r - 1;
-        f = -f - 1;
+    return multi::PedalValue(Ax(d, axis), p.pedal_rest[slot], d.rest[size_t(axis)], p.pedal_full[slot], invert,
+                             larecomp::settings::wheel_pedal_autorange.Get(), d.seen[size_t(axis)]);
+}
+
+// Adds what the profile takes from other devices. A device that is not connected adds nothing.
+void ReadOthers(Device& d, WheelFrame& f) {
+    const multi::Others& o = d.prof.other;
+    const bool autorange = larecomp::settings::wheel_pedal_autorange.Get();
+    const multi::OtherAxis& gas = o.pedal[0];
+    if (d.prof.combined_pedals && gas.Set()) {
+        Extra* x = FindExtra(d, gas.dev);
+        multi::ReadState none;
+        multi::OtherCombined(x ? x->state : none, x, gas, d.prof.invert_throttle, f.throttle, f.brake);
+    } else {
+        if (gas.Set()) {
+            Extra* x = FindExtra(d, gas.dev);
+            multi::ReadState none;
+            f.throttle = multi::OtherPedal(x ? x->state : none, x, gas, d.prof.invert_throttle, autorange);
+        }
+        const multi::OtherAxis& brake = o.pedal[1];
+        if (brake.Set()) {
+            Extra* x = FindExtra(d, brake.dev);
+            multi::ReadState none;
+            f.brake = multi::OtherPedal(x ? x->state : none, x, brake, d.prof.invert_brake, autorange);
+        }
     }
-    float span = float(f - r);
-    if (span == 0.0f) return 0.0f;
-    if (!explicit_full && larecomp::settings::wheel_pedal_autorange.Get() && (r >= 16384 || r <= -16384)) {
-        int& seen = d.seen[size_t(axis)];
-        if (seen == INT_MIN) seen = r;
-        seen = span > 0 ? std::max(seen, v) : std::min(seen, v);
-        const float eff = float(seen - r);
-        if (std::fabs(eff) >= 0.4f * std::fabs(span) && std::fabs(eff) < std::fabs(span)) span = eff;
+    for (const multi::OtherButton& b : o.buttons) {
+        const Extra* x = FindExtra(d, b.dev);
+        if (x && b.button < x->nbuttons && x->Button(b.button)) f.buttons |= ButtonByName(b.action);
     }
-    return std::clamp(float(v - r) / span, 0.0f, 1.0f);
+    for (int g = 0; g < 8 && f.shifter == kNoGear; ++g) {
+        const multi::OtherGear& gear = o.gear[size_t(g)];
+        const Extra* x = gear.Set() ? FindExtra(d, gear.dev) : nullptr;
+        if (x && gear.button < x->nbuttons && x->Button(gear.button)) f.shifter = g == 0 ? -1 : g;
+    }
+    if (d.prof.hat_dpad) {
+        // A rim on its own plug carries the D-pad.
+        for (const Extra& x : d.extra) {
+            if (x.nhats <= 0) continue;
+            const int h = x.Hat(0);
+            if (h & SDL_HAT_UP) f.buttons |= kDpadUp;
+            if (h & SDL_HAT_DOWN) f.buttons |= kDpadDown;
+            if (h & SDL_HAT_LEFT) f.buttons |= kDpadLeft;
+            if (h & SDL_HAT_RIGHT) f.buttons |= kDpadRight;
+        }
+    }
 }
 
 WheelFrame ReadFrame(Device& d) {
@@ -845,6 +1093,7 @@ WheelFrame ReadFrame(Device& d) {
         if (h & SDL_HAT_LEFT) f.buttons |= kDpadLeft;
         if (h & SDL_HAT_RIGHT) f.buttons |= kDpadRight;
     }
+    ReadOthers(d, f);
     return f;
 }
 
@@ -990,28 +1239,48 @@ int BestAxis(const Device& d, const std::array<Peak, kMaxAxes>& pk, const std::v
     return best;
 }
 
-// Waits up to ms for a button that was up to go down; waits for it to come up again. -1 on timeout.
-int WaitButton(Device& d, int ms, const std::vector<int>& taken) {
-    SDL_UpdateJoysticks();
-    std::array<bool, kMaxButtons> was{};
-    for (int i = 0; i < d.nbuttons; ++i) was[size_t(i)] = Bt(d, i);
-    const auto t0 = Clock::now();
-    while (std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count() < ms) {
-        SDL_UpdateJoysticks();
-        for (int i = 0; i < d.nbuttons; ++i) {
-            if (was[size_t(i)] || !Bt(d, i)) continue;
-            if (std::find(taken.begin(), taken.end(), i) != taken.end()) continue;
-            const auto t1 = Clock::now();
-            while (Bt(d, i) &&
-                   std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t1).count() < 2500) {
-                SDL_UpdateJoysticks();
-                Sleep_ms(5);
-            }
-            return i;
-        }
-        Sleep_ms(5);
+// The setup's clock, and its way of letting the devices be read.
+struct SetupEnv : multi::Env {
+    void Update() override { SDL_UpdateJoysticks(); }
+    void Sleep(int ms) override { Sleep_ms(ms); }
+    int64_t NowMs() override {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
     }
-    return -1;
+};
+
+// Every joystick the setup listens to after the steering: the wheel first, then each other device once (one that
+// is listed twice is listened to through the listing that reads something).
+std::vector<Extra> OpenForSetup(Shared& sh, const std::vector<SDL_JoystickID>& cand, SDL_JoystickID wheel) {
+    std::vector<Extra> out;
+    out.push_back(OpenExtra(wheel));
+    if (!out[0].js) return out;
+    for (SDL_JoystickID id : cand) {
+        if (id == wheel) continue;
+        const multi::Id ids{SDL_GetJoystickVendorForID(id), SDL_GetJoystickProductForID(id)};
+        bool seen = false;
+        for (const Extra& x : out) seen = seen || x.ids == ids;
+        if (seen) continue;
+        SDL_JoystickID pick = id;
+        if (!SDL_IsJoystickVirtual(id)) pick = PickTwin(sh, cand.data(), int(cand.size()), id);
+        Extra x = OpenExtra(pick);
+        if (!x.js) continue;
+        SettleAxes(x.js, x.naxes, 500);
+        out.push_back(std::move(x));
+    }
+    return out;
+}
+const char* ButtonNameOf(uint16_t bit) {
+    switch (bit) {
+        case kBtnA: return "A";
+        case kBtnB: return "B";
+        case kBtnX: return "X";
+        case kBtnY: return "Y";
+        case kLb: return "LB";
+        case kRb: return "RB";
+        case kStart: return "START";
+        case kBack: return "BACK";
+        default: return "NONE";
+    }
 }
 
 // Writes [vid:pid] into wheel_profiles.ini, replacing the old section and keeping everything else (a
@@ -1164,7 +1433,6 @@ void RunWizard(Shared& sh) {
     prof.button.fill(0);
     prof.gear_button = {-1, -1, -1, -1, -1, -1, -1, -1};
     bool ok = true;
-    std::vector<int> axes_taken;
 
     auto countdown = [&](const char* what) {
         Say(std::string("Get ready: ") + what);
@@ -1198,7 +1466,6 @@ void RunWizard(Shared& sh) {
             prof.steer_axis = steer;
             prof.invert_steer = steer_left > steer_right;
             prof.steer_center = std::abs(centre[size_t(steer)]) > 300 ? centre[size_t(steer)] : 0;
-            axes_taken.push_back(steer);
             Say("Steering is axis " + std::to_string(steer) + (prof.invert_steer ? " (inverted)" : "") + ".");
         }
     }
@@ -1219,10 +1486,21 @@ void RunWizard(Shared& sh) {
         }
     }
 
-    // 2. Pedals
+    // 2. Pedals, on the wheel or on any other device
+    std::vector<Extra> sticks;
+    std::vector<const multi::Input*> inputs;
+    SetupEnv env;
+    if (ok) {
+        sticks = OpenForSetup(sh, cand, chosen);
+        for (const Extra& x : sticks) inputs.push_back(&x);
+        ok = !sticks.empty() && sticks[0].js;
+        if (sticks.size() > 1) Say("Also listening to " + std::to_string(sticks.size() - 1) + " other device(s) for pedals and buttons.");
+    }
     struct PedalStep { const char* name; int slot; bool optional; };
     const PedalStep steps[3] = {{"ACCELERATOR", 0, false}, {"BRAKE", 1, false}, {"CLUTCH", 2, true}};
     int pedal_axis[3] = {-1, -1, -1};
+    std::vector<multi::Control> pedals_taken;
+    if (ok) pedals_taken.push_back({0, prof.steer_axis});
     for (const PedalStep& st : steps) {
         if (!ok) break;
         std::string msg = std::string("Press the ") + st.name + " pedal all the way down and hold it (5 s)";
@@ -1230,31 +1508,59 @@ void RunWizard(Shared& sh) {
         Say("Release every pedal. " + std::string(st.optional ? "(optional)" : ""));
         Sleep_ms(2000);
         Say("GO: " + msg);
-        auto pk = WatchAxes(d, 5000);
-        const int ax = BestAxis(d, pk, axes_taken, 12000);
-        if (ax == -1 && st.optional) {
+        const multi::Travels moved = multi::Watch(inputs, 5000, env);
+        multi::Control at;
+        const multi::Found found = multi::Best(moved, pedals_taken, 12000, at);
+        if (found == multi::Found::kNothing && st.optional) {
             Say("No clutch.");
             continue;
         }
-        if (ax < 0) {
-            Say(ax == -2 ? "Two axes moved about the same, so this pedal cannot be told from another."
-                         : "That pedal did not move enough.");
+        if (found != multi::Found::kOne) {
+            Say(found == multi::Found::kTwoAlike ? "Two axes moved about the same, so this pedal cannot be told from another."
+                                                 : "That pedal did not move enough.");
             ok = false;
             break;
         }
-        pedal_axis[st.slot] = ax;
-        axes_taken.push_back(ax);
-        prof.pedal_rest[st.slot] = pk[size_t(ax)].base;
-        prof.pedal_full[st.slot] = pk[size_t(ax)].extreme;
-        Say(std::string(st.name) + " is axis " + std::to_string(ax) + " (rest " + std::to_string(pk[size_t(ax)].base) +
-            ", pressed " + std::to_string(pk[size_t(ax)].extreme) + ").");
+        const multi::Travel& t = moved[size_t(at.device)][size_t(at.index)];
+        const Extra& on = sticks[size_t(at.device)];
+        int released = 0;
+        if (multi::RestUnknown(t)) {
+            // It had sent nothing before this press, so where it rests is read now.
+            Say("Now let go of the pedal.");
+            Sleep_ms(2500);
+            SDL_UpdateJoysticks();
+            released = on.Axis(at.index);
+        }
+        int rest = 0, full = 0;
+        multi::RestAndFull(t, released, rest, full);
+        pedals_taken.push_back(at);
+        std::string where;
+        if (at.device == 0) {
+            pedal_axis[st.slot] = at.index;
+            prof.pedal_rest[st.slot] = rest;
+            prof.pedal_full[st.slot] = full;
+        } else {
+            prof.other.pedal[st.slot] = {on.ids, at.index, rest, full};
+            where = " on " + on.name;
+        }
+        Say(std::string(st.name) + " is axis " + std::to_string(at.index) + where + " (rest " + std::to_string(rest) +
+            ", pressed " + std::to_string(full) + ").");
     }
     prof.throttle_axis = pedal_axis[0];
     prof.brake_axis = pedal_axis[1];
     prof.clutch_axis = pedal_axis[2];
 
     // 3. Buttons
-    std::vector<int> taken_buttons;
+    std::vector<multi::Control> taken_buttons;
+    multi::Control pressed;
+    const auto wait = [&](int ms) { return multi::WaitButton(inputs, ms, taken_buttons, env, pressed); };
+    const auto button_name = [&](const multi::Control& c) {
+        return "Button " + std::to_string(c.index) + (c.device == 0 ? std::string() : " on " + sticks[size_t(c.device)].name);
+    };
+    const auto set_gear = [&](int g, const multi::Control& c) {
+        if (c.device == 0) prof.gear_button[size_t(g)] = c.index;
+        else prof.other.gear[size_t(g)] = {sticks[size_t(c.device)].ids, c.index};
+    };
     struct ButtonStep { const char* what; uint16_t bit; bool required; };
     const ButtonStep bsteps[] = {
         {"the RIGHT paddle (shift up)", kRb, true},   {"the LEFT paddle (shift down)", kLb, true},
@@ -1267,38 +1573,38 @@ void RunWizard(Shared& sh) {
         for (const ButtonStep& bs : bsteps) {
             Sleep_ms(800);
             Say(std::string("GO: press ") + bs.what);
-            const int b = WaitButton(d, 7000, taken_buttons);
-            if (b < 0) {
+            if (!wait(7000)) {
                 Say(bs.required ? "Skipped (the wheel will not shift with paddles)." : "Skipped.");
                 continue;
             }
-            prof.button[size_t(b)] = bs.bit;
-            taken_buttons.push_back(b);
-            Say("Button " + std::to_string(b) + " set.");
+            if (pressed.device == 0) {
+                prof.button[size_t(pressed.index)] = bs.bit;
+            } else {
+                prof.other.buttons.push_back({sticks[size_t(pressed.device)].ids, pressed.index, ButtonNameOf(bs.bit)});
+            }
+            taken_buttons.push_back(pressed);
+            Say(button_name(pressed) + " set.");
         }
 
         // 4. H-shifter (optional, all or nothing: wait on the first to skip)
         Sleep_ms(800);
         Say("GO: H-shifter (optional): move it into 1st gear and hold. Wait 8 s if there is none.");
-        int first = WaitButton(d, 8000, taken_buttons);
-        if (first >= 0) {
-            prof.gear_button[1] = first;
-            taken_buttons.push_back(first);
-            Say("1st = button " + std::to_string(first));
+        if (wait(8000)) {
+            set_gear(1, pressed);
+            taken_buttons.push_back(pressed);
+            Say("1st = " + button_name(pressed));
             for (int g = 2; g <= 7; ++g) {
                 Sleep_ms(500);
                 Say("GO: move the shifter into gear " + std::to_string(g) + " (wait to stop here)");
-                const int b = WaitButton(d, 6000, taken_buttons);
-                if (b < 0) break;
-                prof.gear_button[size_t(g)] = b;
-                taken_buttons.push_back(b);
-                Say("Gear " + std::to_string(g) + " = button " + std::to_string(b));
+                if (!wait(6000)) break;
+                set_gear(g, pressed);
+                taken_buttons.push_back(pressed);
+                Say("Gear " + std::to_string(g) + " = " + button_name(pressed));
             }
             Say("GO: move the shifter into REVERSE (wait to skip)");
-            const int rv = WaitButton(d, 6000, taken_buttons);
-            if (rv >= 0) {
-                prof.gear_button[0] = rv;
-                Say("Reverse = button " + std::to_string(rv));
+            if (wait(6000)) {
+                set_gear(0, pressed);
+                Say("Reverse = " + button_name(pressed));
             }
         } else {
             Say("No H-shifter.");
@@ -1334,6 +1640,7 @@ void RunWizard(Shared& sh) {
         }
         if (prof.device_range > 0) body << "device_range = " << prof.device_range << "\n";
         else body << "# device_range = 900   (the lock-to-lock rotation the wheel is set to, in degrees)\n";
+        body << prof.other.Lines();
         SaveProfileSection(d.vid, d.pid, body.str());
         sh.setup_finished = Hex4(d.vid) + ":" + Hex4(d.pid);
         Say("Done. Saved [" + Hex4(d.vid) + ":" + Hex4(d.pid) + "] to wheel_profiles.ini (the old file is wheel_profiles.ini.bak).");
@@ -1341,12 +1648,45 @@ void RunWizard(Shared& sh) {
     } else {
         Say("Setup did not finish; nothing was saved.");
     }
+    for (Extra& x : sticks) CloseExtra(x);
     SDL_CloseJoystick(d.js);
     larecomp::cvar::SetFlagByName("wheel_learn", "false");
     Sleep_ms(ok ? 5000 : 7000);
     g_wizard_active.store(false);
     ConsoleDown();
     sh.last_scan = Clock::time_point{};
+}
+
+// ---------------------------------------------------------------------------
+// Only the centre again (wheel_set_center)
+// ---------------------------------------------------------------------------
+
+// Writes where the steering is now as straight ahead, leaving the rest of the wheel's section as it is.
+void SetCentre(Shared& sh) {
+    larecomp::cvar::SetFlagByName("wheel_set_center", "false");
+    if (!sh.have_dev || sh.input_dead || sh.dev.prof.steer_axis < 0 || sh.dev.prof.steer_axis >= sh.dev.naxes) {
+        LARECOMP_APP_WARN("[wheel] centre not set: no wheel is being read");
+        return;
+    }
+    const int v = Ax(sh.dev, sh.dev.prof.steer_axis);
+    if (std::abs(v) > 16000) {
+        LARECOMP_APP_WARN("[wheel] centre not set: the wheel is turned far to one side (raw {}). Hold it straight and "
+                          "try again.", v);
+        return;
+    }
+    std::string text;
+    {
+        std::ifstream in("wheel_profiles.ini", std::ios::binary);
+        if (in) text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    if (!text.empty()) std::ofstream("wheel_profiles.ini.bak", std::ios::binary | std::ios::trunc) << text;
+    std::ofstream out("wheel_profiles.ini", std::ios::trunc);
+    out << multi::SetKey(text, Hex4(sh.dev.vid) + ":" + Hex4(sh.dev.pid), "steer_center", std::to_string(v));
+    if (!out) {
+        LARECOMP_APP_WARN("[wheel] centre not set: wheel_profiles.ini cannot be written");
+        return;
+    }
+    LARECOMP_APP_INFO("[wheel] centre set: steer_center = {} for {}:{}", v, Hex4(sh.dev.vid), Hex4(sh.dev.pid));
 }
 
 // ---------------------------------------------------------------------------
@@ -1484,6 +1824,8 @@ void WheelThread() {
             Scan(sh);
         }
         if (sh.have_dev && sh.dev.di) dinput::Poll(sh.dev.di);
+        if (sh.have_dev) TickExtras(sh, now);
+        if (larecomp::settings::wheel_set_center.Get()) SetCentre(sh);
         if (sh.have_dev) OfferSetup(sh);
         // A wheel whose every axis, button and hat reads exactly 0 is not being read: pedals at rest sit at an
         // end of their range, never at 0. Seen on a Fanatec where SDL returned nothing for minutes, which left the
@@ -1516,7 +1858,10 @@ void WheelThread() {
                         sh.dev.di = nullptr;
                     }
                 }
-                if (!sh.input_dead && sh.zero_since.time_since_epoch().count() != 0 &&
+                // A base with no pedals of its own (they are on another device) can rightly read all zero.
+                const bool pedals_elsewhere = sh.dev.throttle < 0 && sh.dev.brake < 0 &&
+                                              (sh.dev.prof.other.pedal[0].Set() || sh.dev.prof.other.pedal[1].Set());
+                if (!sh.input_dead && !pedals_elsewhere && sh.zero_since.time_since_epoch().count() != 0 &&
                     now - sh.zero_since > std::chrono::seconds(2)) {
                     sh.input_dead = true;
                     LARECOMP_APP_WARN(
@@ -1550,6 +1895,7 @@ void WheelThread() {
                 if (Bt(d, i)) raw.buttons |= uint64_t(1) << i;
             }
             raw.hat = d.nhats > 0 ? Ht(d, 0) : 0;
+            OtherUse(d, raw);
             const std::string mode = Lower(larecomp::settings::wheel_mode.Get());
             const bool used = use::Counts(mode, d.use.Feed(raw, now_ms), d.virt, d.setup_done);
             if (used && !d.in_use) LARECOMP_APP_INFO("[wheel] '{}' is in use: the game sees a wheel now", d.name);

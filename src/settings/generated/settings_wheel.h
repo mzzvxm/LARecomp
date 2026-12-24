@@ -110,6 +110,10 @@ class WheelSettings final : public rex::SettingOwner {
     "(who drives, steering, pedals, buttons). For finding out why a wheel behaves oddly: start the game with it, "
     "reproduce the problem, send the log.", rex::kDebugOnly);
 
+  REX_SETTING(bool, wheel_set_center, false, "Sets the steering centre again: hold the wheel straight and turn this on. It writes "
+    "where the wheel is now as steer_center in its section of wheel_profiles.ini, leaves everything else there "
+    "as it is, and switches itself off.", rex::kDebugOnly);
+
   REX_SETTING(std::string, wheel_virtual, "off", "Test aid: create a virtual SDL wheel (type wheel, 4 axes, 20 buttons, a hat) driven from the "
     "keyboard (A/D steer, W throttle, S brake, Q/E paddles) so the whole SDL path can be run without "
     "hardware. off, low (pedals rest at -32768) or high (pedals rest at +32767).", rex::Allowed("off", "low", "high"), rex::kDebugOnly);
@@ -143,6 +147,7 @@ constinit inline auto& wheel_pedal_autorange = g_wheel.wheel_pedal_autorange;
 constinit inline auto& wheel_steer_deadzone = g_wheel.wheel_steer_deadzone;
 constinit inline auto& wheel_steer_gamma = g_wheel.wheel_steer_gamma;
 constinit inline auto& wheel_trace = g_wheel.wheel_trace;
+constinit inline auto& wheel_set_center = g_wheel.wheel_set_center;
 constinit inline auto& wheel_virtual = g_wheel.wheel_virtual;
 
 }  // namespace larecomp::settings
