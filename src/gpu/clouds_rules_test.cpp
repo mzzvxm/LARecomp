@@ -89,7 +89,6 @@ void Floor() {
   Check(NearestCloudDistance(presets, 650.0f) == 0.0f, "from inside or above the layers nothing is left out");
 }
 
-// The renderer's ordered shutdown closes the clouds while the device, the heap and the frame ring are still there.
 // The game's order for the environment map: the left hemisphere's draws, a copy of the whole surface, the right
 // hemisphere's draws, a second copy. A draw replaces what was in its columns; the sky laid over a copy's columns adds one
 // to them. Every column of both hemispheres ends with the sky over it exactly once.
@@ -110,6 +109,7 @@ void Environment(const std::string& s) {
         "the environment map's composite takes its columns from the copy");
 }
 
+// The renderer's ordered shutdown closes the clouds while the device, the heap and the frame ring are still there.
 void Teardown(const std::string& renderer) {
   const std::string body = Body(renderer, "bool Renderer::Shutdown(");
   const size_t builders = body.find("precache().Stop()");
