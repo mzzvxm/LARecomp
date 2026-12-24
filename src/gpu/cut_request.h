@@ -130,4 +130,9 @@ inline constexpr uint32_t kFirstVehicleSlot = 1;
 // c11 or c62 are not usable.
 bool NeutralizeMotionBlur(float* host_bank, uint32_t first_slot = 0);
 
+// How far one slot's matrix puts a point from where this frame has it, in guest pixels: the length of the blur's streak for a
+// vehicle (or, slot 0, the world) there. The largest over three probe points around 6 units ahead of the camera (c12 right,
+// c14 backward, c15 position). Infinite or NaN when the slot holds no usable matrix. `host_bank` as above.
+double BlurStreakPixels(const float* host_bank, uint32_t slot);
+
 }  // namespace mcla::gpu::cut

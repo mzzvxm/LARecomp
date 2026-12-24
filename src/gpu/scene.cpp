@@ -2608,14 +2608,23 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
                                   d.vs->texture_fetch_mask, ps_fetch_mask, shared);
   }
   Lap(Stage::kTextures);
+  if (larecomp::settings::mcla_gpu_motion_blur_log.Get()) {
+    blur_log_ids_ |= temporal::StencilIdsWritten(d.state);
+  }
   if (temporal_ && temporal_->active()) {
     NoteTemporal(view, banks, d, shared);
   }
   if (!UploadConstants(r.device, banks, shared, d)) {
     return Skip::kUpload;
   }
-  if ((cut_blur_pending_ || still_vehicles_pending_) && r.ps_identity == temporal::kAnchorPs && r.vs_identity == temporal::kAnchorVs) {
-    NeutralizeAnchorBlur(banks, d);
+  if (r.ps_identity == temporal::kAnchorPs && r.vs_identity == temporal::kAnchorVs) {
+    const bool held = still_vehicles_pending_;
+    if (cut_blur_pending_ || still_vehicles_pending_) {
+      NeutralizeAnchorBlur(banks, d);
+    }
+    if (larecomp::settings::mcla_gpu_motion_blur_log.Get()) {
+      LogAnchorBlur(d, held);
+    }
   }
   // The variant pack's features that read constants after the shared block (the sun shadow collector's soft lookup 16 bytes, the car paint's
   // self-reflection and the chrome's 112, the UI sharpening 16 ...): one span with the shared constants and the blocks, each where the chain
@@ -3028,6 +3037,26 @@ void Scene::NeutralizeAnchorBlur(const ConstantBanks::Banks& banks, PreparedDraw
   }
   std::memcpy(span.cpu, host, guest::kConstantBankBytes);
   d.ps_constants = span;
+}
+
+void Scene::LogAnchorBlur(const PreparedDraw& d, bool held) {
+  const uint32_t ids = std::exchange(blur_log_ids_, 0u);
+  float host[256 * 4];
+  std::memcpy(host, d.ps_constants.cpu, sizeof(host));
+  double vehicle = 0.0;
+  uint32_t vehicles = 0;
+  for (uint32_t k = cut::kFirstVehicleSlot; k < cut::kBlurSlots; ++k) {
+    if (!(ids & (1u << k))) {
+      continue;
+    }
+    ++vehicles;
+    const double length = cut::BlurStreakPixels(host, k);
+    if (!(length <= vehicle)) {
+      vehicle = length;
+    }
+  }
+  REXLOG_INFO("[gpu] motion blur: frame {} menu {} held {} vehicles {} streak {:.4f} world {:.4f}", frame_serial_,
+              view_context::MenuName(view_context::Current().menu), held ? 1 : 0, vehicles, vehicle, cut::BlurStreakPixels(host, 0));
 }
 
 void Scene::ApplyFetch(const FetchMemo& m, uint32_t slot, SharedConstants& sc) {

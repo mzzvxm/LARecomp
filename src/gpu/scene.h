@@ -582,6 +582,8 @@ class Scene {
   // The anchor draw of a requested cut: its motion blur's previous-frame matrices (c69 to c164) become this frame's own, in a copy of
   // the pixel constants that only this draw reads.
   void NeutralizeAnchorBlur(const ConstantBanks::Banks& banks, PreparedDraw& d);
+  // mcla_gpu_motion_blur_log: the streaks of the matrices the anchor's draw is given.
+  void LogAnchorBlur(const PreparedDraw& d, bool held);
   void Report(const char* why);
 
   ShaderStore& shaders_;
@@ -750,6 +752,7 @@ class Scene {
   // had its blur constants made neutral yet.
   bool anchor_cut_ = false;
   bool cut_blur_pending_ = false;
+  uint32_t blur_log_ids_ = 0;  // the stencil vehicle IDs written since the last anchor, while the log is on
   bool still_vehicles_pending_ = false;  // this anchor's draw takes no vehicle motion (the game is paused)
   uint32_t cut_frames_ = 0;
   uint32_t cut_blur_refused_ = 0;
