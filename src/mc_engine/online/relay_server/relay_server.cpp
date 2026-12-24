@@ -3980,16 +3980,22 @@ int main(int argc, char** argv) {
     larecomp::friends::Member member;
     larecomp::identity::Ticket ticket{};  // as last checked
     int64_t heard = 0;
-    Bucket messages;
+    Bucket messages, reports;  // what the player says, and what the spoke says about the player
   };
   std::map<larecomp::friends::Id, LinkMember> link_members;
   std::map<std::pair<larecomp::friends::Id, uint32_t>, std::pair<larecomp::friends::Member, int64_t>> link_guests;
-  Bucket link_budget;
+  Bucket link_budget, link_guest_budget;
   // The hub: when each player of its own last sent a friends message. Of one who is on both relays, the one
   // heard last counts.
   std::map<larecomp::friends::Id, int64_t> here_heard;
-  // The spoke: where each player passed on is reached, and when it last wrote.
-  std::map<larecomp::friends::Id, std::pair<sockaddr_in, int64_t>> link_players;
+  // The spoke: where each player passed on is reached, when it last wrote, and how much it may still pass on.
+  struct LinkPlayer {
+    sockaddr_in addr{};
+    int64_t heard = 0;
+    Bucket messages;
+  };
+  std::map<larecomp::friends::Id, LinkPlayer> link_players;
+  std::map<uint32_t, int64_t> link_rooms_told;  // the spoke: when each room's guest names went
   auto link_close = [&] {
     if (link_sock != INVALID_SOCKET) LARECOMP_CLOSESOCK(link_sock);
     link_sock = INVALID_SOCKET;
@@ -4023,6 +4029,7 @@ int main(int argc, char** argv) {
     link_members.clear();
     link_guests.clear();
     link_players.clear();
+    link_rooms_told.clear();
     here_heard.clear();
     link_peer_boot = 0;
     link_quiet_since = NowMs();
@@ -4164,6 +4171,11 @@ int main(int argc, char** argv) {
     // A spoke whose hub answers only passes the message on, with who sends it. The hub checks the ticket and
     // the signature again. With a sync go the names of who else is in the room without a proven key.
     if (link_up && link_end && link_end->role() == link::Role::kSpoke) {
+      // By player, however many connections carry the same name.
+      LinkPlayer& from = link_players[id];
+      from.addr = src;
+      from.heard = now;
+      if (!from.messages.Take(link::kMessagesPerPlayer, now)) return;
       const Peer* host = nullptr;
       for (const auto& kv : peers)
         if (kv.second.info.is_host && kv.second.room == sp->room) {
@@ -4173,17 +4185,19 @@ int main(int argc, char** argv) {
       const Proof* proof = proof_of(*sp, now);
       const std::vector<uint8_t> who = link::PackMember(member_of(*sp, id, host), &proof->ticket);
       link_send(link::Kind::kMember, who.data(), who.size());
-      if (type == nf::kSync) {
+      if (type == nf::kSync && now - link_rooms_told[sp->room] >= link::kGuestsEveryMs) {
+        link_rooms_told[sp->room] = now;
+        int sent = 0;
         for (const auto& kv : peers) {
           const Peer& p = kv.second;
           if (p.room != sp->room || proof_of(p, now) || nick_of(p).empty()) continue;
+          if (++sent > link::kGuestsPerRoom) break;
           const std::vector<uint8_t> guest = link::PackMember(guest_of(p), nullptr);
           link_send(link::Kind::kMember, guest.data(), guest.size());
         }
       }
       const std::vector<uint8_t> what = link::PackPlayer(id, type, body, len);
       link_send(link::Kind::kFromPlayer, what.data(), what.size());
-      link_players[id] = {src, now};
       return;
     }
     if (link_end) here_heard[id] = now;
@@ -4198,7 +4212,7 @@ int main(int argc, char** argv) {
     if (!link::UnpackMember(body, m, ticket)) return false;
     m.relay = 1;
     if (m.guest) {
-      if (m.nick.empty()) return false;
+      if (m.nick.empty() || !link_guest_budget.Take(link::kGuestPacketsPerSecond, now)) return false;
       m.id = guest_id(m.nick);
       const std::pair<larecomp::friends::Id, uint32_t> where{m.id, m.room};
       if (link_guests.size() >= link::kMaxLinkPlayers && !link_guests.count(where)) return false;
@@ -4207,6 +4221,9 @@ int main(int argc, char** argv) {
     }
     const auto at = link_members.find(m.id);
     if (at == link_members.end() && link_members.size() >= link::kMaxLinkPlayers) return false;
+    // The player's own share first: what that refuses costs the others nothing.
+    if (at != link_members.end() && !at->second.reports.Take(link::kMessagesPerPlayer, now)) return false;
+    if (!link_budget.Take(link::kPacketsPerSecond, now)) return false;
     // Who the player is comes from the nick server: the ticket names this key and this name. A ticket may
     // run out while its player is still admitted here, hence the margin.
     const int64_t then = ident::NowUnix() - ident::kAdmitSec;
@@ -4271,12 +4288,12 @@ int main(int argc, char** argv) {
       // would hear it only with the next keepalive.
       if (hub || new_run) link_send(link::Kind::kAlive, nullptr, 0);
     } else if (hub && kind == link::Kind::kMember) {
-      if (link_budget.Take(link::kPacketsPerSecond, now)) link_take_member(body, now);
+      link_take_member(body, now);
     } else if (hub && kind == link::Kind::kFromPlayer) {
-      if (!link_budget.Take(link::kPacketsPerSecond, now)) return;
       if (!link::UnpackPlayer(body, true, id, type, what, len)) return;
       const auto at = link_members.find(id);
       if (at == link_members.end() || !at->second.messages.Take(link::kMessagesPerPlayer, now)) return;
+      if (!link_budget.Take(link::kPacketsPerSecond, now)) return;
       friends_serve(id, type, what, len, now, [&](uint8_t out_type, const void* out, size_t out_size) {
         const std::vector<uint8_t> packed = link::PackPlayer(id, out_type, out, out_size);
         link_send(link::Kind::kToPlayer, packed.data(), packed.size());
@@ -4286,7 +4303,7 @@ int main(int argc, char** argv) {
       // Only to a player here, still the one who wrote.
       const auto at = link_players.find(id);
       if (at == link_players.end()) return;
-      const Peer* p = peer_by_addr(at->second.first);
+      const Peer* p = peer_by_addr(at->second.addr);
       larecomp::friends::Id still{};
       if (!p || !friend_id(*p, now, still) || still != id) return;
       std::vector<uint8_t> out(sizeof(MsgHeader) + len);
@@ -4295,7 +4312,7 @@ int main(int argc, char** argv) {
       h->version = kProtocolVersion;
       h->type = type;
       std::memcpy(out.data() + sizeof(MsgHeader), what, len);
-      send_to(out.data(), static_cast<int>(out.size()), at->second.first);
+      send_to(out.data(), static_cast<int>(out.size()), at->second.addr);
     }
   };
 
@@ -4319,7 +4336,9 @@ int main(int argc, char** argv) {
     for (auto it = here_heard.begin(); it != here_heard.end();)
       it = now - it->second > stale ? here_heard.erase(it) : std::next(it);
     for (auto it = link_players.begin(); it != link_players.end();)
-      it = now - it->second.second > stale ? link_players.erase(it) : std::next(it);
+      it = now - it->second.heard > stale ? link_players.erase(it) : std::next(it);
+    for (auto it = link_rooms_told.begin(); it != link_rooms_told.end();)
+      it = now - it->second > stale ? link_rooms_told.erase(it) : std::next(it);
     if (hub) return;
     // A silent hub may have handed over to a new process behind the same address: a new port reaches it.
     if (link_sock != INVALID_SOCKET && now - (std::max)(link_heard, link_opened) > link::kNewSocketAfterMs)
