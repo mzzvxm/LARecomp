@@ -1407,9 +1407,10 @@ void PbrLightChecks() {
     float diffuse_lit = ul.law == LL_LAW_HEADLIGHT ? lit * tm.headlight_response : lit;
     if (ul.source == LL_SOURCE_NEON && hm.character) diffuse_lit *= hlsl_shim::LpNeonCharacterReach(hw.y - ul.pos.y);
     const hlsl_shim::float3 old_light = hlsl_shim::LpPixelLight(ul, g, hw, hn, ha, diffuse_lit);
+    const bool diffuse_only = ul.source == LL_SOURCE_NEON && hm.planting;
     if (on && !game_lit) ++pbr_cases;
     if (on && game_lit) ++game_cases;
-    if (!on || game_lit) {
+    if (!on || game_lit || diffuse_only) {
       if (got.x != old_light.x || got.y != old_light.y || got.z != old_light.z) ++(game_lit && on ? game_differs : off_differs);
     }
     ++cases;
@@ -1476,6 +1477,20 @@ void PbrLightChecks() {
       if (height > 0.4f) Check(on_person.x == 0.0f, "a character's chest and face take no underglow");
       if (height == 0.1f) Check(on_person.x > 0.0f && on_person.x < full.x, "the underglow fades up a character's legs");
     }
+  }
+
+  // Soil, grass and leaves take a neon light's diffuse light alone: at a grazing angle the highlight drew bright lines on them. Paved ground keeps the model.
+  for (const uint32_t cls : {GB_CLASS_TERRAIN, GB_CLASS_FOLIAGE, GB_CLASS_ROAD, GB_CLASS_SIDEWALK, GB_CLASS_WORLD}) {
+    const bool planting = cls == GB_CLASS_TERRAIN || cls == GB_CLASS_FOLIAGE;
+    const auto ground = hlsl_shim::LpMakeMaterial(0.05f, cls, false, true, false);
+    const hlsl_shim::float3 at(10.5f, lamp_pos[1] - 0.45f, 0.0f), up(0.0f, 1.0f, 0.0f);
+    const auto lit = hlsl_shim::LpLightAt(neon_light, receiver_globals, at, up, white, 1.0f, ground);
+    const auto diffuse = hlsl_shim::LpPixelLight(neon_light, receiver_globals, at, up, white, 1.0f);
+    Check(diffuse.x > 0.0f && (lit.x == diffuse.x) == planting, "only soil, grass and leaves drop the underglow's highlight");
+    Check(hlsl_shim::LpUsesPbr(neon_light, ground) != planting, "the model shades the underglow on paved ground and walls only");
+    auto owned = neon;
+    owned.source = LightSource::kLamp;
+    Check(hlsl_shim::LpUsesPbr(hlsl_shim::LlUnpack(ShimRow(owned)), ground), "a street lamp the pass owns keeps the model on planting");
   }
 
   // THE CALIBRATION: a rough dielectric under a lamp or a headlight is the first model's brightness up to the (1 - F) split and a faint highlight; a metal has no diffuse light

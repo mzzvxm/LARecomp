@@ -387,6 +387,7 @@ struct Material {
   float headlight_response = 1.0f;
   bool vehicle = false;
   bool character = false;
+  bool planting = false;
 };
 // How much of a neon light a character takes `height` metres above the tube (LpNeonCharacterReach).
 inline constexpr float kNeonCharacterLow = -0.2f, kNeonCharacterHigh = 0.4f;
@@ -403,6 +404,7 @@ inline Material MakeMaterial(float smoothness, uint32_t surface_class, bool meta
   m.on = pbr_on;
   m.vehicle = vehicle;
   m.character = surface_class == uint32_t(SurfaceClass::kSkin);
+  m.planting = surface_class == uint32_t(SurfaceClass::kTerrain) || surface_class == uint32_t(SurfaceClass::kFoliage);
   if (vehicle && (surface_class == uint32_t(SurfaceClass::kPaint) || surface_class == uint32_t(SurfaceClass::kChrome) || surface_class == uint32_t(SurfaceClass::kMetal))) {
     // The Sunset white and dark rear-paint sweep from 5.5 to 65 m set the response. Keep this in step with LP_BODY_HEADLIGHT_RESPONSE.
     m.headlight_response = 0.03125f;
@@ -411,6 +413,7 @@ inline Material MakeMaterial(float smoothness, uint32_t surface_class, bool meta
 }
 // Headlights on non-vehicle surfaces and lamps the game already lights use the forward-compatible term.
 inline bool UsesPbr(const Light& l, const Material& m) {
+  if (l.source == LightSource::kNeon && m.planting) return false;  // diffuse only (LpUsesPbr)
   return m.on && (l.flags & kLightFlagGameLit) == 0 && (m.vehicle || l.law != LightLaw::kHeadlight);
 }
 
