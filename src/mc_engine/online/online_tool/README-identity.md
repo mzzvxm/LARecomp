@@ -23,7 +23,7 @@ identity rename           --nick NEW --config larecomp.toml <profile>
 Some things to know before you use it:
 
 - Passwords and recovery codes are read from standard input. The tool refuses them on the command line.
-- Anything that changes a file needs `--game-exe <path to larecomp.exe>` and a closed game.
+- Anything that changes your profile needs `--game-exe <path to larecomp.exe>` and a closed game.
 - `check --claim` registers the name if it's free. Without it, `check` changes nothing.
 - A key is never deleted. `restore` over a different key needs `--replace` and keeps the old one.
 - `recover` starts a move that the name's owner can stop with `cancel`. The move completes later, by default after a week.

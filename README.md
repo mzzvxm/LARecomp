@@ -40,7 +40,7 @@ Get the launcher from the [latest release](https://github.com/mzzvxm/LARecomp/re
 3. Choose **Stable** and press **Install**. The launcher downloads what it needs and builds the game on your machine.
 4. Press **Play** and create a profile. Xenia and RPCS3 saves can be imported here.
 
-The launcher is not signed, so Windows and macOS will warn you the first time. On Windows use **More info > Run anyway**. On Mac use **System Settings > Privacy & Security > Open Anyway**.
+The launcher is not signed, so Windows and macOS will warn you the first time. On Windows use **More info > Run anyway**; if Smart App Control blocks it instead, see [Troubleshooting](https://github.com/mzzvxm/LARecomp/wiki/Troubleshooting). On Mac use **System Settings > Privacy & Security > Open Anyway**.
 
 Stuck? Try [Getting Started](https://github.com/mzzvxm/LARecomp/wiki/Getting-Started) and [Troubleshooting](https://github.com/mzzvxm/LARecomp/wiki/Troubleshooting), or ask on [Discord](https://discord.gg/ARdmCzT8e4).
 
@@ -65,7 +65,7 @@ Reports are public, so check them for personal details before you post.
 <tr><td><b>Controls</b></td><td>Keyboard and mouse, controllers, wheels and DualSense triggers</td></tr>
 </table>
 
-Press **F6** in game for servers, friends and mods. Everything else is under **SETTINGS** in the pause menu. What the graphics menu offers depends on your card.
+Press **F6** in game for servers, friends and mods (**Fn+F6** on some Macs). Everything else is under **SETTINGS** in the pause menu. What the graphics menu offers depends on your card.
 
 More on the wiki: [online play](https://github.com/mzzvxm/LARecomp/wiki/Online-Play), [mod loader](https://github.com/mzzvxm/LARecomp/wiki/Mod-Loader), [custom music](https://github.com/mzzvxm/LARecomp/wiki/Custom-Music), [photo mode](https://github.com/mzzvxm/LARecomp/wiki/Photo-Mode), [all settings](https://github.com/mzzvxm/LARecomp/wiki/Settings-Reference).
 
@@ -86,6 +86,8 @@ git submodule update --init --recursive
 cmake --preset win-amd64-relwithdebinfo -DCMAKE_PREFIX_PATH=<sdk>
 cmake --build out/build/win-amd64-relwithdebinfo
 ```
+
+A build that isn't Release logs everything, which is enough to make the game stutter. Set the `REX_LOG_LEVEL` environment variable to `warn` before you play one.
 
 The release presets are `win-amd64-release`, `linux-amd64-release` and `mac-arm64-release`. To build the SDK together with the game, use `-DREXSDK_DIR=<LAR-RXSDK checkout>` instead of `CMAKE_PREFIX_PATH`.
 
