@@ -9414,6 +9414,17 @@
   ],
   "pp_depth": 0
  },
+ "script_keys": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Input",
+  "help": "\"Keys answer the game scripts that read the controller itself (the car choice at a wager or pink \"\n    \"slip hangout). Off = only a controller answers them.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "script_pad_latch_ms": {
   "type": "i32",
   "default": "100",
