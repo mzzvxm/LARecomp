@@ -37,22 +37,21 @@ struct PomConstants {
   float vp_inv[4] = {};   // x = vp.x, y = vp.y, z = 1/vp.width, w = 1/vp.height
   float cam_pos[4] = {};  // xyz = camera world pos, w = road_depth (0 = off)
   float sun_dir[4] = {};  // xyz = active sun/moon dir (toward light), w = shadow_strength
-  float params0[4] = {};  // x = road_source, y = sidewalk_source, z = terrain_source, w = smoothing
+  float params0[4] = {};  // x = road_source, y = ground_source, z = invert (0/1), w = smoothing
   float params1[4] = {};  // x = max_steps, y = grazing_limit, z = fade_start, w = fade_end
   float params2[4] = {};  // x = tarmac_boost, y = puddle_flatten, z = shadow_fade_end, w = debug_mode (0..6)
-  float params3[4] = {};  // x = sidewalk_depth, y = terrain_depth, z = highpass_gain, w = highpass_lod
+  float params3[4] = {};  // x = ground_depth, y = reserved, z = highpass_gain, w = highpass_lod
 };
 static_assert(sizeof(PomConstants) == 176);
 
 struct SettingsSnapshot {
   bool enable = true;
+  bool invert = false;
   float road_depth = 0.024f;
-  float sidewalk_depth = 0.028f;
-  float terrain_depth = 0.038f;
+  float ground_depth = 0.030f;
 
-  int32_t road_source = 5;      // 5 = Hybrid Asphalt + Raised Black Tarmac Repairs
-  int32_t sidewalk_source = 2;  // 2 = High-Pass Diffuse (Bright = High)
-  int32_t terrain_source = 0;   // 0 = Diffuse Luminance (Bright = High)
+  int32_t road_source = 5;    // 5 = Hybrid Asphalt + Raised Black Tarmac Repairs
+  int32_t ground_source = 2;  // 2 = High-Pass Diffuse (Bright = High)
 
   float highpass_gain = 1.60f;
   float highpass_lod = 3.50f;
