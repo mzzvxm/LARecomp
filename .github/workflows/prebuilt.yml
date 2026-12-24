@@ -2,7 +2,8 @@ name: Prebuilt host code
 
 on:
   push:
-    branches: [main, 'ci-test/**']
+    # A release branch's tip is not main's, so it gets its own packages, under the same checks.
+    branches: [main, 'release/**', 'ci-test/**']
   workflow_dispatch:
 
 permissions:
@@ -12,12 +13,12 @@ env:
   PREBUILT_RELEASE_REPO: ${{ vars.PREBUILT_RELEASE_REPO || 'mzzvxm/LAR-RXSDK' }}
 
 concurrency:
-  group: prebuilt-${{ github.ref }}-${{ github.sha }}
+  group: prebuilt-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
   draft:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-24.04
     outputs:
       release-id: ${{ steps.prepare.outputs.release-id }}
@@ -31,7 +32,7 @@ jobs:
         run: python3 -B tools/prebuilt/release.py prepare
 
   test-build:
-    if: github.ref != 'refs/heads/main'
+    if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release/')
     uses: ./.github/workflows/prebuilt-build.yml
     strategy:
       fail-fast: false
@@ -43,7 +44,7 @@ jobs:
       cpu: ${{ matrix.cpu }}
 
   release-linux-baseline:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')
     needs: draft
     uses: ./.github/workflows/prebuilt-build.yml
     with:
@@ -52,7 +53,7 @@ jobs:
       transfer-package: ${{ needs.draft.outputs.release-id != '' }}
 
   release-linux-v3:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')
     needs: draft
     uses: ./.github/workflows/prebuilt-build.yml
     with:
@@ -61,7 +62,7 @@ jobs:
       transfer-package: ${{ needs.draft.outputs.release-id != '' }}
 
   release-linux-v4:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')
     needs: draft
     uses: ./.github/workflows/prebuilt-build.yml
     with:
@@ -70,7 +71,7 @@ jobs:
       transfer-package: ${{ needs.draft.outputs.release-id != '' }}
 
   release-windows-baseline:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')
     needs: draft
     uses: ./.github/workflows/prebuilt-build.yml
     with:
@@ -79,7 +80,7 @@ jobs:
       transfer-package: ${{ needs.draft.outputs.release-id != '' }}
 
   release-windows-v3:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')
     needs: draft
     uses: ./.github/workflows/prebuilt-build.yml
     with:
@@ -88,7 +89,7 @@ jobs:
       transfer-package: ${{ needs.draft.outputs.release-id != '' }}
 
   release-windows-v4:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')
     needs: draft
     uses: ./.github/workflows/prebuilt-build.yml
     with:
@@ -97,7 +98,7 @@ jobs:
       transfer-package: ${{ needs.draft.outputs.release-id != '' }}
 
   upload:
-    if: github.ref == 'refs/heads/main' && needs.draft.outputs.release-id != ''
+    if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && needs.draft.outputs.release-id != ''
     needs: [draft, release-linux-baseline, release-linux-v3, release-linux-v4, release-windows-baseline, release-windows-v3, release-windows-v4]
     runs-on: ubuntu-24.04
     steps:
@@ -135,7 +136,7 @@ jobs:
           done
 
   index:
-    if: github.ref == 'refs/heads/main' && needs.draft.outputs.release-id != ''
+    if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && needs.draft.outputs.release-id != ''
     needs: [draft, upload, release-linux-baseline, release-linux-v3, release-linux-v4, release-windows-baseline, release-windows-v3, release-windows-v4]
     runs-on: ubuntu-24.04
     steps:
