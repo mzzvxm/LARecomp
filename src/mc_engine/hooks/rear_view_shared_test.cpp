@@ -324,6 +324,8 @@ void TestStates() {
       const bool hidden = !m.hud ? true : (m.shared && vis == 0);
       Check(rs::FrameHidden(m, vis != 0) == hidden, "FrameHidden form=" + std::to_string(vis) + tag);
       Check(rs::HudStamp(m, vis != 0) == (m.hud && vis != 0), "HudStamp form=" + std::to_string(vis) + tag);
+      Check(rs::HudOnScreen(m, vis != 0, false) == (m.hud && vis != 0), "HudOnScreen form=" + std::to_string(vis) + tag);
+      Check(rs::HudOnScreen(m, vis != 0, true) == (m.hud && vis != 0 && !m.shared), "HudOnScreen, the cabin's mirror shows it, form=" + std::to_string(vis) + tag);
     }
     for (int cars = 0; cars < 2; ++cars) {
       Check(rs::CarsInView(m, cars != 0) == (cars != 0 || forced), "CarsInView cars=" + std::to_string(cars) + tag);
@@ -715,6 +717,19 @@ void TestEffectiveEvery() {
   Check(rs::EffectiveEvery(1, big, true) == int(vlink::kMaxEvery), "a host cadence over the range is held at the top");
 }
 
+// The middle places put the mirror's picture in the middle of the screen (the picture, which the frame ring is not centred on).
+void TestPlaces() {
+  int middle = 0;
+  for (const auto& p : rs::kPresets) {
+    const std::string name = p.name;
+    if (name.rfind("middle_", 0) != 0) continue;
+    ++middle;
+    Check(std::fabs(rs::PictureCentreX(p.x) - 640.0) <= 0.5, "a middle place centres the picture on the screen");
+  }
+  Check(middle == 2, "both middle places are in the table");
+  Check(rs::PictureCentreX(0) == 1030.5, "the unshifted picture is at x 916, 229 wide");
+}
+
 }  // namespace
 
 int main() {
@@ -734,6 +749,7 @@ int main() {
   TestHudField();
   TestLampUpdateFlow();
   TestEffectiveEvery();
+  TestPlaces();
   std::printf("rear_view_shared_test: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
 }

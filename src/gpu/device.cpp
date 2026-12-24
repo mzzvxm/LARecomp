@@ -4,8 +4,10 @@
 
 #include "crash_diag_rules.h"
 #include "device_fault_format.h"
+#include "driver_version.h"
 #include "format.h"
 #include "car_rt_scene.h"
+#include "compat_switches_settings.h"
 #include "gpu_class.h"
 #include "msaa_plan.h"
 #include "output_guard.h"
@@ -192,6 +194,17 @@ bool Device::Initialize(const Options& options) {
                 crash_diagnostics_requested_ ? "on" : "off", previous_loss ? "yes" : "no");
   }
   requested_backend_ = options.backend;
+  {
+    const auto decompress = compat::ParseCpuDecompress(larecomp::settings::mcla_gpu_cpu_decompress.Get());
+    const bool coarse = larecomp::settings::mcla_gpu_alpha_floor_coarse.Get();
+    compat::g_alpha_floor = coarse ? compat::kAlphaFloorCoarse : compat::kAlphaFloorDefault;
+    const compat::D3D12Switches set = compat::SetD3D12();
+    const std::string switches = compat::Describe(decompress, coarse, set.discard_targets, set,
+                                                  larecomp::settings::mcla_gpu_d3d12_compare_all.Get());
+    if (!switches.empty()) {
+      REXLOG_INFO("[gpu] comparison switches set: {}", switches);
+    }
+  }
   // The backend asked for, then the other one the build has. Running another
   // than the one asked for is never quiet: logged here, and the caller tells
   // the user (fell_back()).
@@ -394,15 +407,23 @@ bool Device::Open(const Options& options) {
   const auto vram = QueryVideoMemory();
   REXLOG_INFO(
       "[gpu] {} on {} | dedicated VRAM {} MiB, budget {} | bindless={} bda={} "
-      "present_wait={} gpu_upload_heap={} uma={}",
+      "present_wait={} gpu_upload_heap={} uma={} | driver {}",
       backend_info_, device_->getDescription().name,
       device_->getDescription().dedicatedVideoMemory >> 20,
       vram.budget ? std::to_string(vram.budget >> 20) + " MiB" : std::string("not reported"),
       caps.descriptorIndexing, caps.bufferDeviceAddress, caps.presentWait, caps.gpuUploadHeap,
-      caps.uma);
+      caps.uma,
+      DriverVersionText(device_->getDescription().driverVersion, ActiveBackend() == Backend::kVulkan, uint32_t(device_->getDescription().vendor)));
   // How that budget was made (which heaps or segments, the RAM cap and the floor of a shared-memory
   // GPU), once: the answer to "is the budget the caches trim against the memory the GPU can use".
   REXLOG_INFO("[gpu] {}", backend::DescribeVideoMemory(device_.get()));
+  if (ActiveBackend() == Backend::kD3D12) {
+    const std::string mode = larecomp::settings::mcla_gpu_d3d12_own_textures.Get();
+    const bool own = compat::OwnsMemory(compat::ParseOwnTextures(mode), true,
+                                        IsIntelArc(uint32_t(device_->getDescription().vendor), device_->getDescription().name), true);
+    REXLOG_INFO("[gpu] sampled textures with zeroed memory of their own: {} (mcla_gpu_d3d12_own_textures = {})",
+                own ? "yes" : "no", mode);
+  }
   // What a compatibility report asks of a player's log: one line.
   if (const std::string capabilities = backend::DescribeCapabilities(device_.get());
       !capabilities.empty()) {
@@ -514,7 +535,18 @@ std::unique_ptr<plume::RenderTexture> Device::CreateTexture(const plume::RenderT
   if (Blocked(backoff_key)) {
     return nullptr;
   }
-  auto texture = device_->createTexture(desc);
+  const compat::D3D12Switches compare = compat::RunningD3D12();
+  plume::RenderTextureDesc made = desc;
+  constexpr plume::RenderTextureFlags kWritten = plume::RenderTextureFlag::RENDER_TARGET |
+                                                 plume::RenderTextureFlag::DEPTH_TARGET |
+                                                 plume::RenderTextureFlag::UNORDERED_ACCESS |
+                                                 plume::RenderTextureFlag::STORAGE;
+  made.committed = desc.committed ||
+                   compat::OwnsMemory(compat::ParseOwnTextures(larecomp::settings::mcla_gpu_d3d12_own_textures.Get()),
+                                      ActiveBackend() == Backend::kD3D12,
+                                      IsIntelArc(uint32_t(device_->getDescription().vendor), device_->getDescription().name),
+                                      (desc.flags & kWritten) == 0);
+  auto texture = device_->createTexture(made);
   if (backend::IsNullBacked(texture.get())) {
     if (LogThisFailure()) {
       REXLOG_ERROR("[gpu] texture '{}' failed: {}x{}x{} mips={} fmt={} flags={:#x} samples={}",
@@ -527,7 +559,31 @@ std::unique_ptr<plume::RenderTexture> Device::CreateTexture(const plume::RenderT
     return nullptr;
   }
   Name(*texture, name);
+  const bool depth = (desc.flags & plume::RenderTextureFlag::DEPTH_TARGET) != 0;
+  if (compat::DiscardsAtCreation(compare.discard_targets, ActiveBackend() == Backend::kD3D12,
+                                 depth || (desc.flags & plume::RenderTextureFlag::RENDER_TARGET) != 0)) {
+    DiscardNow(*texture, depth);
+  }
   return texture;
+}
+
+// A list of its own, run and waited for at once: the caller may use the texture in the list it is
+// recording now, which is submitted later. Plume keeps the state the barrier leaves it in.
+void Device::DiscardNow(plume::RenderTexture& texture, bool depth) {
+  auto list = queue_->createCommandList();
+  auto fence = device_->createCommandFence();
+  if (!list || !fence) {
+    return;
+  }
+  list->begin();
+  list->barriers(plume::RenderBarrierStage::GRAPHICS,
+                 plume::RenderTextureBarrier(&texture, depth ? plume::RenderTextureLayout::DEPTH_WRITE
+                                                             : plume::RenderTextureLayout::COLOR_WRITE));
+  list->discardTexture(&texture);
+  list->end();
+  const plume::RenderCommandList* lists[] = {list.get()};
+  queue_->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, fence.get());
+  queue_->waitForCommandFence(fence.get());
 }
 
 std::unique_ptr<plume::RenderTextureView> Device::CreateTextureView(

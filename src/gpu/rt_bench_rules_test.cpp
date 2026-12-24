@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "driver_version.h"
 #include "rt_bench_rules.h"
 
 namespace rb = mcla::gpu::rt_bench;
@@ -347,9 +348,61 @@ void CheckAction() {
   Check(rb::ActionFor("AUTO", true) == rb::Action::kUseCache, "an unknown word is auto, with a cache");
 }
 
+// The start's limit: a quick benchmark is waited for and used; a held one is left behind at the limit, told to stop, and what is kept for it makes no later
+// start wait.
+void CheckStartLimit() {
+  using namespace std::chrono_literals;
+  {
+    auto watch = std::make_shared<rb::Watch>();
+    auto value = std::make_shared<int>(0);
+    const bool in_time = rb::RunWithLimit(watch, [value] { *value = 7; }, rb::kStartLimit);
+    Check(in_time && *value == 7 && !watch->abandoned.load(), "work that is over in time is waited for and not abandoned");
+  }
+  {
+    auto watch = std::make_shared<rb::Watch>();
+    auto release = std::make_shared<std::atomic<bool>>(false);
+    auto saw_abandoned = std::make_shared<std::atomic<bool>>(false);
+    const auto start = std::chrono::steady_clock::now();
+    const bool in_time = rb::RunWithLimit(
+        watch,
+        [watch, release, saw_abandoned] {
+          // Held as a driver call would be; the bound keeps a broken limit from hanging the test.
+          for (int i = 0; i < 2000 && !release->load(); ++i) std::this_thread::sleep_for(1ms);
+          saw_abandoned->store(watch->abandoned.load());
+        },
+        50ms);
+    const auto waited = std::chrono::steady_clock::now() - start;
+    Check(!in_time && watch->abandoned.load(), "work held past the limit is left behind and marked");
+    Check(waited < 1500ms, "the start does not wait for held work");
+    release->store(true);
+    rb::WaitDone(*watch);
+    Check(saw_abandoned->load(), "the work sees that it was left behind");
+  }
+  Check(rb::kStartLimit >= 1000ms && rb::kStartLimit <= 5000ms, "the limit: well over the benchmark's fraction of a second, a few seconds at most");
+  rb::KeyFacts key;
+  key.name = "a card";
+  std::string kept_key;
+  rb::Result kept;
+  Check(rb::ParseRecord(rb::SerializeRecord(key, rb::GivenUp()), &kept_key, &kept) && rb::KeyMatches(kept_key, key), "a given-up benchmark is kept");
+  Check(!kept.usable(), "it moves no tier");
+  Check(rb::ActionFor("auto", true) == rb::Action::kUseCache, "and the next start does not run it");
+}
+
+void CheckDriverVersion() {
+  using mcla::gpu::DriverVersionText;
+  const uint64_t d3d = (uint64_t(32) << 48) | (uint64_t(0) << 32) | (uint64_t(101) << 16) | 6314u;
+  Check(DriverVersionText(d3d, false, 0x8086) == "32.0.101.6314", "d3d12: four parts");
+  Check(DriverVersionText((uint64_t(551) << 22) | (86u << 14), true, 0x10DE) == "551.86", "vulkan, NVIDIA");
+  Check(DriverVersionText((101u << 14) | 6314u, true, 0x8086, true) == "101.6314", "vulkan, Intel on Windows");
+  Check(DriverVersionText((25u << 22) | (1u << 12) | 3u, true, 0x8086, false) == "25.1.3", "vulkan, Mesa");
+  Check(DriverVersionText((2u << 22) | (0u << 12) | 302u, true, 0x1002) == "2.0.302", "vulkan, AMD");
+}
+
 }  // namespace
 
 int main() {
+  CheckStartLimit();
+  CheckDriverVersion();
   CheckScene();
   CheckWorkload();
   CheckPlan();

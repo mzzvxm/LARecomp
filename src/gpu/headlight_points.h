@@ -39,6 +39,8 @@ struct Point {
   bool has_dir = false;
   float intensity = 0.0f;
   bool player = false;    // the player's vehicle
+  float color[3] = {};    // the lamp's colour as the game's own glow takes it (light_points.h), when `has_color`
+  bool has_color = false;
   uint32_t vehicle = 0;   // the vehicle's guest address; 0 for a point with no owner
   uint32_t index = 0;     // the point's place in its set
 };

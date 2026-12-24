@@ -1965,7 +1965,8 @@ ResolveCache::Summary ResolveCache::Execute(const ResolveRecord& r,
           p->format == plume::RenderFormat::R16G16B16A16_FLOAT;
       if (capture) {
         *capture = {p, src_key, level, std::max(p->scale.Edge(key.width) >> level, 1u),
-                    std::max(p->scale.Edge(key.height) >> level, 1u), tx0, ty0, tx1, ty1, pre_tone_scene};
+                    std::max(p->scale.Edge(key.height) >> level, 1u), tx0, ty0, tx1, ty1, pre_tone_scene,
+                    std::ldexp(1.0f, int32_t(int8_t(uint8_t((flags >> 26) << 2)) >> 2)), (full_mode & kFlagSwapRedBlue) != 0, (full_mode & kFlagSourceCeiling7e3) != 0};
       }
       if (capture_hdr && pre_tone_scene) {
         summary.visual_scene = p;

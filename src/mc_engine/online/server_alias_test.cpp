@@ -31,8 +31,11 @@ void Spellings() {
     Check(alias::ShownAddress("62.83.162.75:443") == "62.83.162.75:443", "another address is another server");
     Check(alias::ShownAddress("example.com:443") == "example.com:443", "another name is left alone");
     Check(alias::ShownAddress("").empty(), "empty stays empty");
-    Check(alias::DialAddress("play.larecomp.com:443") == "62.83.162.74:443", "the client is given the number");
-    Check(alias::DialAddress("62.83.162.74:443") == "62.83.162.74:443", "a saved old address still dials");
+    Check(alias::DialAddress("play.larecomp.com:443") == "62.83.235.134:443", "the client is given the number");
+    Check(alias::DialAddress("62.83.162.74:443") == "62.83.235.134:443", "a saved old address dials the server, not the old number");
+    Check(alias::ShownAddress("62.83.235.134:443") == "play.larecomp.com:443", "the number is shown as the name");
+    Check(alias::ShownAddress("eu.larecomp.com:443") == "eu.larecomp.com:443", "the European relay is another server");
+    Check(alias::DialAddress("eu.larecomp.com:443") == "eu.larecomp.com:443", "and is left to the client");
     Check(alias::DialAddress("example.com:443") == "example.com:443", "a typed name is left to the client");
 
     namespace js = larecomp::browser::joinserver;
@@ -63,12 +66,26 @@ void Lookups() {
     Reset();
     Check(!alias::Adopt({}), "a failed look-up changes nothing");
     Check(alias::DialHost(alias::kName) == alias::kBuiltInAddress, "and the built-in address stays");
-    Check(!alias::Adopt(Addresses({"203.0.113.9", "62.83.162.74"})), "the address in use among the answers stays");
+    Check(alias::Adopt(Addresses({alias::kFormerAddress})) && alias::DialHost(alias::kName) == alias::kFormerAddress,
+          "the name has the last word, even with the former number");
+    Check(alias::ShownAddress(std::string(alias::kFormerAddress) + ":443") == "play.larecomp.com:443",
+          "which is still the official server");
+    Check(alias::DialAddress("play.larecomp.com:443") == std::string(alias::kFormerAddress) + ":443",
+          "and the client is given it");
+    Reset();
+    Check(!alias::Adopt(Addresses({"203.0.113.9", alias::kBuiltInAddress})), "the address in use among the answers stays");
     Check(alias::Adopt(Addresses({"203.0.113.9"})), "another address is taken");
     Check(alias::DialHost(alias::kName) == "203.0.113.9", "the client is given the new one");
     Check(alias::DialAddress("62.83.162.74:443") == "203.0.113.9:443", "the old number follows the server");
     Check(alias::ShownAddress("203.0.113.9:443") == "play.larecomp.com:443", "the new number is the same server");
     Reset();
+    Check(alias::Adopt(Addresses({alias::kFormerAddress, "203.0.113.9"})) &&
+              alias::DialHost(alias::kName) == alias::kFormerAddress,
+          "the first answer is taken, the former number like any other");
+    alias::SetPairForTests("official.invalid", "127.0.0.9");
+    Check(!alias::IsOfficial(alias::kFormerAddress), "a test pair has no former address");
+    Reset();
+    Check(alias::IsOfficial(alias::kFormerAddress), "and the official pair has it back");
 
     for (const char* useless : {"0.0.0.0", "127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.1", "192.168.1.1",
                                 "169.254.3.4", "100.64.0.1", "224.0.0.1"})

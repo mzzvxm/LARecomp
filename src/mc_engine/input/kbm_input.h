@@ -215,6 +215,12 @@ public:
         if (!Valid(id)) return;
         held_[Word(id)].fetch_and(~Mask(id), std::memory_order_acq_rel);
     }
+    // A press that turns out not to be the player's (steam_echo_core.h): not held, not waiting.
+    void Cancel(int id) {
+        if (!Valid(id)) return;
+        held_[Word(id)].fetch_and(~Mask(id), std::memory_order_acq_rel);
+        tapped_[Word(id)].fetch_and(~Mask(id), std::memory_order_acq_rel);
+    }
     // A wheel notch: no up event follows, so it is down for exactly the next poll.
     void Pulse(int id) {
         if (!Valid(id)) return;

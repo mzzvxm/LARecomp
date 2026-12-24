@@ -2208,17 +2208,17 @@ void InitThemePalette() {
 }
 
 #if defined(LARECOMP_HAS_GPU)
-// HUD WIDTH (hud_width, ultrawide.h HudWidthFraction): on a picture wider than 16:9, how far the HUD's
+// HUD POSITION (hud_width, ultrawide.h HudWidthFraction): on a picture that is not 16:9, how far the HUD's
 // corner pieces (the minimap, speedometer, race position, lap and time, the phone) move out toward the screen
-// edges, in percent. The row names three steps (the launcher's the same): CENTERED (0, the default)
-// keeps the whole HUD in the middle 16:9, WIDER (50) moves the pieces halfway out, FULL (100) puts each
-// piece as far from its edge as on a 16:9 screen. Live, NATIVE only (the renderer moves the pieces).
-// Another value set by hand in larecomp.toml (60) gets an entry of its own, shown as its number
-// (value_label). Grey with "(16X9: NO EFFECT)" while the picture is the game's own 16:9, where the setting
-// moves nothing (a wider picture moves the pieces to the sides, a taller one to the top and the bottom).
-// Width: "HUD WIDTH (16X9: NO EFFECT)" 27 (grey: no value), "HUD WIDTH" 9 with
-// "CENTERED" 8.
-constexpr double kHudWidthVals[] = {0, 50, 100};
+// edges, in percent. The row names four choices (the launcher's the same): AUTO (-1, the default) is EDGES on a
+// screen taller than 16:9 and CENTERED on a wider one, CENTERED (0) keeps the whole HUD in the middle 16:9,
+// HALFWAY (50) moves the pieces halfway out, EDGES (100) puts each piece as far from its edge as on a 16:9
+// screen. Live, NATIVE only (the renderer moves the pieces). Another value set by hand in larecomp.toml (60)
+// gets an entry of its own, shown as its number (value_label). Grey with "(16X9: NO EFFECT)" while the picture
+// is the game's own 16:9, where the setting moves nothing (a wider picture moves the pieces to the sides, a
+// taller one to the top and the bottom).
+// Width: "HUD POSITION (16X9: NO EFFECT)" 30 (grey: no value), "HUD POSITION" 12 with "CENTERED" 8.
+constexpr double kHudWidthVals[] = {-1, 0, 50, 100};
 #endif
 
 const ItemDef kUiItems[] = {
@@ -2229,7 +2229,7 @@ const ItemDef kUiItems[] = {
     Str ("PM_RxSpeedUnits",  "speed_units",              "SPEED UNITS: ",
          kSpeedUnitVals, kSpeedUnitNames, 3),
 #if defined(LARECOMP_HAS_GPU)
-    NativeOnly(Dbl("PM_RxHudWidth", "hud_width", "HUD WIDTH: ", kHudWidthVals,
+    NativeOnly(Dbl("PM_RxHudWidth", "hud_width", "HUD POSITION: ", kHudWidthVals,
                                 int(sizeof(kHudWidthVals) / sizeof(kHudWidthVals[0])), "%g")),
 #endif
     // (BUTTON LAYOUT is on the CONTROLLER page now, kControllerItems.)
@@ -2799,7 +2799,7 @@ std::string RuleNumberLabel(const ItemDef& item, double number) {
         if (number < 0.0) id = -1.0;
         else if (number > 0.0) id = 30.0;  // all positive caps share the same label template
     }
-    if (key == "PM_RxHudWidth") id = std::clamp(number, 0.0, 100.0);
+    if (key == "PM_RxHudWidth") id = std::clamp(number, -1.0, 100.0);
     if (id <= 0 && (key == "PM_RxGpuHdrWhite" || key == "PM_RxGpuHdrPeak")) {
         const char* fact = key == "PM_RxGpuHdrWhite" ? "features.hdr.auto_paper_white_nits" : "features.hdr.auto_peak_nits";
         const auto automatic = expr::Evaluate(expr::Parse(fact), env);
@@ -2848,7 +2848,7 @@ const MenuDef kMenus[] = {
     {"PM_RxTabCtrl", "CONTROLLER", "Vibration, triggers, sticks and buttons.",
      "RxCtrlMenu",
      kControllerItems, int(sizeof(kControllerItems) / sizeof(kControllerItems[0]))},
-    {"PM_RxTabIface", "INTERFACE", "Menu colors, HUD width and language.",
+    {"PM_RxTabIface", "INTERFACE", "Menu colors, HUD position and language.",
      "RxIfaceMenu",
      kIfaceHubItems, int(sizeof(kIfaceHubItems) / sizeof(kIfaceHubItems[0]))},
     {"PM_RxTabExtras", "EXTRAS", "Extra things to watch and do.",
@@ -2928,7 +2928,7 @@ const MenuDef kMenus[] = {
     {"PM_RxTabCut", "CUTSCENES", "Watch the story cutscenes again.",
      "RxCutMenu",
      kCutsceneItems, int(sizeof(kCutsceneItems) / sizeof(kCutsceneItems[0]))},
-    {"PM_RxTabUi", "UI", "Colors of the menus, speed units and HUD width.",
+    {"PM_RxTabUi", "UI", "Colors of the menus, speed units and HUD position.",
      "RxUiMenu",
      kUiItems, int(sizeof(kUiItems) / sizeof(kUiItems[0]))},
     // The hidden DEBUG menu (debug_menu_pages.cpp): a hub button before QUIT and a set of pages filtered by renderer.

@@ -449,14 +449,17 @@ states = [
   { when = "!(live.ultrawide_active ?? true)", enabled = false, suffix = " (16X9: NO EFFECT)" },
 ]
 
+[rows.PM_RxHudWidth.value."-1"]
+label = "AUTO"
+
 [rows.PM_RxHudWidth.value."0"]
 label = "CENTERED"
 
 [rows.PM_RxHudWidth.value."50"]
-label = "WIDER"
+label = "HALFWAY"
 
 [rows.PM_RxHudWidth.value."100"]
-label = "FULL"
+label = "EDGES"
 
 [rows.PM_RxAiDiff]
 format = "%.0f%%"

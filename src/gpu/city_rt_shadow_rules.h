@@ -80,6 +80,16 @@ inline float CoverageFadeStart(float range) {
 }
 
 // ---------------------------------------------------------------------------
+// which frames are traced
+// ---------------------------------------------------------------------------
+// The game lights the people in its films by its own sun shadow mask, which leaves them in the low sun. The city's structures hold geometry that shades
+// those shots (the people of the film that opens a career stood about 30 m from it and turned black), so a film's frames are lit by the game's sun
+// shadows alone. `trace_films` is the hidden setting that traces them too, to compare.
+constexpr bool SunTraced(bool wanted, bool contact, bool indoor, bool film, bool trace_films) {
+  return wanted && contact && !indoor && (!film || trace_films);
+}
+
+// ---------------------------------------------------------------------------
 // the ray's origin
 // ---------------------------------------------------------------------------
 // The ray starts on the surface the depth image shows, lifted along its normal: by a few millimetres, and by three pixel footprints (what the depth, which the

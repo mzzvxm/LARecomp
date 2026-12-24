@@ -94,6 +94,16 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1);
 // thing driving the cursor -- put it down and the stick gets its magnet back.
 bool MCLA_MapCursorMagnetGuard();
 
+// The other half of hovering, for a pointer: the view stays where it is (sub_826290C0 @0x82629268 and
+// sub_82626300 @0x826263AC fly to the selected icon), and the hover tick sounds once per icon
+// (sub_826281E8, which stops and restarts it on every pick: @0x82628200 and @0x82628230).
+// MCLA_MapCursorPicked notes which icon is being selected (sub_826290C0 @0x826291F4).
+bool MCLA_MapCursorCentreGuard();
+bool MCLA_MapCursorPanCentreGuard();
+void MCLA_MapCursorPicked(PPCRegister& r31);
+bool MCLA_MapCursorTickStopGuard();
+bool MCLA_MapCursorTickGuard(PPCRegister& r3, PPCRegister& r31);
+
 // sub_82625368 @0x82625424 -- guard for a hole in the boundary sweep.
 //
 // sub_82624EC8(boundary, from, to, &node, &neighbour) always writes the node

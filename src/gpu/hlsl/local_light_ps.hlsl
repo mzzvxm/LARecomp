@@ -53,6 +53,7 @@
 #include "lamp_shadow_lookup.hlsli"
 #include "nan_guard.hlsli"
 #include "rt_mask_read.hlsli"
+#include "lamp_grid.hlsli"
 
 #ifndef LL_PASS_MS
 #define LL_PASS_MS 0
@@ -297,7 +298,37 @@ uint LpReachMask(uint first, uint count, float3 world) {
 // through the lamps' table. A light the GAME lights (a street lamp: its grid has added the term) is only ever TAKEN AWAY from: the colour is negative (the blend is ADD) and is the shadowed share. The
 // w is 1 when the light adds anything and 0 when it does not (it is not in the sum: its own draw would have discarded the pixel); a debug picture (the rays' or the lamps' visibility) is returned with w = 1.
 // The table's header says which bindless depth plane the views are in.
-float4 LpShadowed(LlLight l, LpGlobals g, uint flags, int2 p, float3 world, float3 normal, float3 add) {
+
+// lamp_grid.hlsli's seam: the grid's textures are point sampled, clamped at their edges.
+float4 LgFetch(uint slot, float2 uv) {
+  uint width, height;
+  g_textures[BindlessTexture2DIndex(slot)].GetDimensions(width, height);
+  const int2 texel = int2(clamp(uv * float2(width, height), float2(0.0f, 0.0f), float2(width, height) - 1.0f));
+  return g_textures[BindlessTexture2DIndex(slot)].Load(int3(texel, 0));
+}
+
+// How much of a game lamp's light may be taken away at this pixel: what the game's grid added for it here (lamp_grid.hlsli), never more than the pass's own term `add`. Nothing where the
+// pixel's cell does not hold the lamp, or no grid was seen this frame: taking away light the game never added leaves black.
+float3 LpGameAdded(LlLight l, LpGlobals g, float3 world, float3 normal, float3 lit_albedo, float3 add) {
+  LgGrid grid;
+  const uint4 a = g_lights.Load4(LP_GRID_OFFSET);
+  const uint4 b = g_lights.Load4(LP_GRID_OFFSET + 16u);
+  grid.index1 = a.x;
+  grid.index2 = a.y;
+  grid.position = a.z;
+  grid.color1 = a.w;
+  grid.color2 = b.x;
+  grid.valid = b.y;
+  grid.height_scale = asfloat(b.z);
+  grid.height_bias = asfloat(b.w);
+  grid.cell = asfloat(g_lights.Load4(LP_GRID_OFFSET + 32u));
+  grid.fill = asfloat(g_lights.Load(LP_GRID_OFFSET + 48u));
+  const LgLamp lamp = LgFind(grid, world, l.pos);
+  const float3 game = lit_albedo * LgTerm(grid, lamp, world, normal, l.pos, l.dir, g.night) * (min(g.gain, 1.0f) * g.exposure * LpOcclusion(g.occ, world.y));
+  return min(NgFinite3(game), add);
+}
+
+float4 LpShadowed(LlLight l, LpGlobals g, uint flags, int2 p, float3 world, float3 normal, float3 add, float3 lit_albedo) {
   // The ray traced visibility of this light: its channel of the filtered images at this pixel; 1 for a light with none.
   const bool rt_ref = (flags & uint(LP_FLAG_RT_MASK)) != 0u && (l.flags & uint(LL_FLAG_RT_VISIBILITY)) != 0u;
   float rt_vis = 1.0f;
@@ -325,7 +356,7 @@ float4 LpShadowed(LlLight l, LpGlobals g, uint flags, int2 p, float3 world, floa
       if (!game_lit) {
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
       }
-      return float4(-add, 1.0f);
+      return float4(-LpGameAdded(l, g, world, normal, lit_albedo, add), 1.0f);
     }
     float lamp_vis = 1.0f;
     if (l.shadow_kind == uint(LL_SHADOW_ATLAS) && l.view_count != 0u) {
@@ -360,7 +391,11 @@ float4 LpShadowed(LlLight l, LpGlobals g, uint flags, int2 p, float3 world, floa
     if (rt_ref) {
       lamp_vis = RtmCombine(lamp_vis, rt_vis);   // the product of the atlas's visibility and the ray's (each 1 where the lamp has none)
     }
-    add = game_lit ? -add * (1.0f - lamp_vis) : add * lamp_vis;
+    if (game_lit) {
+      add = lamp_vis < 1.0f ? -LpGameAdded(l, g, world, normal, lit_albedo, add) * (1.0f - lamp_vis) : float3(0.0f, 0.0f, 0.0f);
+    } else {
+      add *= lamp_vis;
+    }
     if (!any(add != 0.0f)) {
       return float4(0.0f, 0.0f, 0.0f, 0.0f);
     }
@@ -406,7 +441,7 @@ float4 LpOneLight(uint index, LpGlobals g, uint flags, int2 p, bool contact, flo
       return float4(0.0f, 0.0f, 0.0f, 0.0f);
     }
   }
-  return LpShadowed(l, g, flags, p, world, normal, add);
+  return LpShadowed(l, g, flags, p, world, normal, add, albedo * saturate(lit));
 }
 
 // The lights of a draw of three or four (a car's neon tube) at a pixel that takes the contact term, with the term's reads capped: every light's term first, then the depth is marched
@@ -448,7 +483,7 @@ float4 LpCappedLights(uint first, uint count, uint reach_mask, LpGlobals g, uint
     if (j < count && any(add[j] > 0.0f)) {
       float3 one = add[j] * visibility[j];
       if (any(one > 0.0f)) {
-        const float4 shadowed = LpShadowed(l[j], g, flags, p, world, normal, one);
+        const float4 shadowed = LpShadowed(l[j], g, flags, p, world, normal, one, albedo * saturate(lit));
         if (shadowed.w > 0.0f) {
           total += shadowed.xyz;
           any_light = true;

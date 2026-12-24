@@ -558,6 +558,8 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     temporal_.Initialize(device_, frames_, passes_, pass_timing_, textures_, resolve_,
                          edram_);
     temporal_.SetRrGuidePass(&rr_guides_);  // the upscale runs the guide pass where Ray Reconstruction (or a guide view) wants it
+    temporal_.SetMirrorView(&mirror_view_);
+    temporal_.SetCarFrame(&car_frame_);
     // Frame generation: probed on a worker thread; the setting is taken at a frame boundary.
     fg_.Initialize(device_, frames_, passes_, pass_timing_, layers_, temporal_, swap_chain_);
     using VramSetting = vram_warning::Setting;
@@ -694,6 +696,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     guest_layout_.Shutdown();
     heap_.Shutdown();
     frames_.Shutdown();
+    rt_bench::Release();
     device_.Shutdown();
     overlay_host_.reset();
     return false;
@@ -1081,6 +1084,7 @@ bool Renderer::Shutdown(bool fast_exit) {
     // instance), each one call into the driver that returns by itself. It is where 1.4 to 4.7 s went in the slow closes of 11-20 to 11-22,
     // with another game running (close_watchdog.h), so the close watchdog gives these calls more time than a stage of ours.
     clock.Stage("the device (the driver's own teardown)", true);
+    rt_bench::Release();
     device_.Shutdown([&clock](const char* part) { clock.Stage(part, true); });
     REXLOG_INFO("[gpu] shutdown: full GPU teardown complete");
   }

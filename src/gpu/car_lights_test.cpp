@@ -392,6 +392,16 @@ void ReadPointChecks() {
   CheckNear(p.right[0], -0.88, 1e-6, "the right row (+0)");
   CheckNear(p.up[1], 1.0, 1e-6, "the up row (+16)");
   CheckNear(p.intensity, 2.0, 1e-6, "the intensity is the two floats' product");
+  Check(!p.has_color, "a light object with no colour written gives none");
+  FakeMem coloured = owned;
+  coloured.Vec(kObject + 96 + 16 * 3, 0.1f, 0.2f, 1.0f);
+  coloured.Vec(kObject + 96 + 16 * 4, 1.0f, 0.0f, 0.0f);  // the next kind's
+  lp::Point c;
+  Check(lp::ReadPoint(coloured, RegsOf(3, 0), kVehicle, &c) && c.has_color, "the object's colour of the point's kind is read");
+  CheckNear(c.color[0], 0.1, 1e-6, "... red");
+  CheckNear(c.color[2], 1.0, 1e-6, "... blue");
+  const hp::Point rig = lp::ToHeadlightPoint<hp::Point>(c);
+  Check(rig.has_color && rig.color[0] == c.color[0] && rig.color[2] == c.color[2], "the rig's table gets it");
   Check(p.peak == p.intensity, "the first reading is its own peak");
   lp::Point q;
   Check(lp::ReadPoint(owned, RegsOf(3, 0), 0xBF000000u, &q) && !q.player, "another vehicle is the player's: no");
@@ -781,6 +791,18 @@ void LightsChecks() {
   std::vector<Light> nothing;
   cl::MakePointLights(*car3, 0u, &nothing);
   Check(nothing.empty(), "no family asked, no light");
+
+  // a point's lamp colour reaches the car's lamp (the ray traced headlight reads it there)
+  auto coloured = traffic;
+  for (lp::Point& p : coloured) {
+    p.color[0] = 0.25f;
+    p.color[2] = 1.0f;
+    p.has_color = true;
+  }
+  cl::CarLightsFrame blue;
+  cl::Build(coloured, {}, nullptr, &blue);
+  Check(!blue.cars.empty() && blue.cars[0].lamp_count > 0 && blue.cars[0].lamps[0].has_color && blue.cars[0].lamps[0].color[0] == 0.25f && blue.cars[0].lamps[0].color[2] == 1.0f,
+        "a car's lamp keeps the colour of its point");
 
   // the player's lamps carry the player's flag
   const auto racer_off_and_player = Parse(kRecorded_frame_3603, 0xBF100000u);

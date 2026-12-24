@@ -228,7 +228,7 @@ bool TestRefreshPlanning() {
 
 // A non-divisible cap carries its remainder across refresh boundaries.
 bool TestFractionalCadence() {
-  for (const auto [period, refresh] : {std::pair<int64_t, int64_t>{24, 10}, {240, 100}, {1000, 999}}) {
+  for (const auto [period, refresh] : {std::pair<int64_t, int64_t>{24, 10}, {240, 100}, {1000, 990}}) {
     rules::Plan plan;
     plan.latency = 1;
     rules::AdvanceRefresh(plan, 1, period, 1, refresh, 1);
@@ -254,6 +254,35 @@ bool TestFractionalCadence() {
   rules::AdvanceRefresh(fast, 1, 3, 1, 10, 1);
   for (int i = 0; i < 100; ++i)
     if (rules::AdvanceRefresh(fast, 1, 3, 1, 10, 1) != 10) return false;
+  return true;
+}
+
+// A limit within a fifth of a percent of a whole number of blanks counts blanks: every
+// step is the same. A limit further off keeps its own mean, also one FPS below a fast screen.
+bool TestLimitFollowsScreen() {
+  constexpr int64_t frequency = 60'000'000;
+  constexpr int64_t ntsc = 1'001'000;  // 59.94 Hz
+  constexpr int64_t fast = 999'667;    // 60.02 Hz
+  struct Case { int cap; int64_t refresh; int64_t blanks; };
+  for (const Case c : {Case{30, ntsc, 2}, Case{60, ntsc, 1}, Case{60, fast, 1}, Case{30, fast, 2}, Case{120, ntsc / 2, 1}})
+    for (const int64_t phase : {int64_t{1}, int64_t{0}}) {  // with and without display statistics
+      rules::Plan plan;
+      plan.latency = 1;
+      rules::AdvanceRefresh(plan, 1, frequency / c.cap, 1, c.refresh, phase);
+      for (int i = 0; i < 4000; ++i)
+        if (rules::AdvanceRefresh(plan, 1, frequency / c.cap, 1, c.refresh, phase) != c.blanks * c.refresh) return false;
+    }
+  struct Own { int cap; int hz; };
+  for (const Own c : {Own{58, 60}, Own{239, 240}, Own{359, 360}, Own{30, 144}, Own{30, 165}}) {
+    const int64_t period = frequency / c.cap, refresh = frequency / c.hz;
+    if (rules::FollowRefresh(period, refresh) != period) return false;
+    rules::Plan own;
+    own.latency = 1;
+    rules::AdvanceRefresh(own, 1, period, 1, refresh, 1);
+    const int64_t first = own.target;
+    for (int i = 0; i < 100 * c.cap; ++i) rules::AdvanceRefresh(own, 1, period, 1, refresh, 1);
+    if (std::abs(own.target - first - 100 * c.cap * period) > refresh) return false;
+  }
   return true;
 }
 
@@ -790,6 +819,7 @@ int main(int argc, char** argv) {
   pass &= check("one skipped hold keeps the plan", TestHorizonSingleSkip());
   pass &= check("burst of skipped holds recovers", TestHorizonBurstRecovers());
   pass &= check("fractional refresh cadence preserves its mean", TestFractionalCadence());
+  pass &= check("a limit near the screen's rate follows the screen", TestLimitFollowsScreen());
   pass &= check("unmeasured phase uses the free plan without drift ticks", TestNoStatistics());
   pass &= check("refresh measurement rejects game-paced VRR", TestMeasuredPeriodBounds());
   pass &= check("planner marks only a displaced blank near refresh rate", TestRecoveryMark());

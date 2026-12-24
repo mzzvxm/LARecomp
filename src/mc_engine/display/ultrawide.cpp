@@ -38,9 +38,9 @@ std::atomic<uint64_t> g_window{0};
 std::atomic<double> g_aspect{kBaseAspect};
 // The choice in force (mc::frame::Choice), -1 until the first Recompute.
 std::atomic<int> g_choice{-1};
-// The setting hud_width, 0 to 100: from Init and its change callback; read by the guest hooks that name
-// the HUD's pieces and by the renderer (HudWidthFraction).
-std::atomic<int> g_hud_width{0};
+// The setting hud_width, 0 to 100 or mc::frame::kHudWidthAuto: from Init and its change callback; read by the
+// guest hooks that name the HUD's pieces and by the renderer (HudWidthFraction).
+std::atomic<int> g_hud_width{mc::frame::kHudWidthAuto};
 
 // The layout in force and what the last setting or window changed in it (frame_fit.h Tracker): one
 // writer at a time, no cvar is read or set while this is held.
@@ -193,8 +193,14 @@ mc::frame::Rect FrameRect() {
   return FrameFor(uint32_t(window >> 32), uint32_t(window & 0xFFFFFFFFu));
 }
 
+// The setting as it applies to the picture in force: asked at every use, so a window that changes its shape
+// while driving moves the HUD with it.
+static int HudWidthNow() {
+  return mc::frame::HudWidthPercent(g_hud_width.load(std::memory_order_relaxed), DisplayAspect());
+}
+
 double HudWidthFraction() {
-  const int percent = g_hud_width.load(std::memory_order_relaxed);
+  const int percent = HudWidthNow();
   return percent > 0 && Active() ? double(percent) / 100.0 : 0.0;
 }
 
@@ -471,18 +477,18 @@ thread_local uint32_t t_open_piece = 0;
 // with a prompt bar, PROMPTMOVIE's `allprompts` is the one drawn straight onto the screen; PAUSEMOVIE's is
 // inside the pause menu's card, NAVSYSMOVIE's and POPUPMOVIE's belong to their own panels). It sits at the
 // screen's right edge on a wide picture (the bottom edge on a tall one), as far from it as on a 16:9 screen,
-// whatever hud_width is (centred, it looked out of place under the wide title view). Only until the game is
-// entered (NoteGameEntered: the player's control map is first built, after the title and the sign-in steps;
-// the driving HUD's movie is no sign of it, it is drawn hidden from the first title frame): later prompts of
-// the same movie belong to screens whose menus stay in the middle.
+// whatever hud_width is (centred, it looked out of place under the wide title view). Once the game is entered
+// (NoteGameEntered: the player's control map is first built, after the title and the sign-in steps; the driving
+// HUD's movie is no sign of it, it is drawn hidden from the first title frame) a wide picture keeps the bar in
+// the middle with the menus; a tall one keeps it at the bottom edge (mc::frame::PromptBarAtEdge).
 
 std::atomic<bool> g_game_entered{false};
 std::atomic<bool> g_title_prompt_logged{false};
 
 // `instance` is PROMPTMOVIE's `screen` (the root's child that holds the whole bar: the player draws a movie's
-// root's children through sub_825FB348, not the root itself) and the game has not been entered yet.
-bool IsTitlePrompt(const uint8_t* base, uint32_t instance) {
-  if (!PlausibleEa(instance) || g_game_entered.load(std::memory_order_relaxed) ||
+// root's children through sub_825FB348, not the root itself).
+bool IsPromptBar(const uint8_t* base, uint32_t instance) {
+  if (!PlausibleEa(instance) ||
       !GuestNameIs(base, ReadGuestU32(base, instance + kInstName), "screen")) {
     return false;
   }
@@ -494,13 +500,19 @@ bool IsTitlePrompt(const uint8_t* base, uint32_t instance) {
   return larecomp::swf::FindMovie(base, "PROMPTMOVIE", movie) && movie.root == parent;
 }
 
+// The same, on the title screen (the game has not been entered yet).
+bool IsTitlePrompt(const uint8_t* base, uint32_t instance) {
+  return !g_game_entered.load(std::memory_order_relaxed) && IsPromptBar(base, instance);
+}
+
 }  // namespace
 
 void NoteGameEntered() {
   if (run_ready::Pending(run_ready::Event::Roam)) run_ready::NoteEntered();
   if (!g_game_entered.exchange(true, std::memory_order_relaxed) &&
       g_title_prompt_logged.load(std::memory_order_relaxed)) {
-    LARECOMP_APP_INFO("ultrawide: the game is entered: the prompt bar stays in the middle from now on");
+    LARECOMP_APP_INFO("ultrawide: the game is entered: from now on the prompt bar is at the edge of a tall "
+                      "picture only");
   }
 }
 
@@ -530,18 +542,17 @@ void NoteUiPiece(uint32_t instance, bool begin) {
   if (!base) {
     return;
   }
-  if (!g_game_entered.load(std::memory_order_relaxed)) {
-    if (IsTitlePrompt(base, instance)) {
-      if (!g_title_prompt_logged.exchange(true, std::memory_order_relaxed)) {
-        LARECOMP_APP_INFO("ultrawide: the title's prompt bar (PROMPTMOVIE) is at the {} edge until the game is entered",
-                          Tall() ? "bottom" : "right");
-      }
-      t_open_piece = instance;
-      mcla::gpu::OnGuestSceneComposited(Tall() ? kUiEdgeBottom : kUiEdgeRight);
-      return;
+  const bool entered = g_game_entered.load(std::memory_order_relaxed);
+  if (mc::frame::PromptBarAtEdge(entered, DisplayAspect()) && IsPromptBar(base, instance)) {
+    if (!entered && !g_title_prompt_logged.exchange(true, std::memory_order_relaxed)) {
+      LARECOMP_APP_INFO("ultrawide: the prompt bar (PROMPTMOVIE) is at the {} edge on the title screen",
+                        Tall() ? "bottom" : "right");
     }
+    t_open_piece = instance;
+    mcla::gpu::OnGuestSceneComposited(Tall() ? kUiEdgeBottom : kUiEdgeRight);
+    return;
   }
-  if (g_hud_width.load(std::memory_order_relaxed) == 0) {
+  if (HudWidthNow() == 0) {
     return;
   }
   const Piece* piece = PieceOf(base, instance);
@@ -568,16 +579,17 @@ void Init() {
     g_ask = larecomp::settings::aspect_ratio.Get();
     g_ask_known = true;
   }
-  g_hud_width.store(std::clamp<int32_t>(larecomp::settings::hud_width.Get(), 0, 100), std::memory_order_relaxed);
+  g_hud_width.store(std::clamp<int32_t>(larecomp::settings::hud_width.Get(), mc::frame::kHudWidthAuto, 100),
+                    std::memory_order_relaxed);
   larecomp::cvar::RegisterChangeCallback("hud_width", [](std::string_view, std::string_view value) {
     int32_t percent = 0;
     const char* end = value.data() + value.size();
     if (std::from_chars(value.data(), end, percent).ec != std::errc()) {
       return;
     }
-    percent = std::clamp<int32_t>(percent, 0, 100);
+    percent = std::clamp<int32_t>(percent, mc::frame::kHudWidthAuto, 100);
     if (g_hud_width.exchange(percent, std::memory_order_relaxed) != percent) {
-      LARECOMP_APP_INFO("ultrawide: hud_width is {}%{}", percent,
+      LARECOMP_APP_INFO("ultrawide: hud_width is {} ({}% in this picture){}", percent, HudWidthNow(),
                         Active() ? "" : " (the picture is 16:9: nothing moves)");
     }
   });
@@ -596,6 +608,20 @@ void Init() {
 }  // namespace mc::ultrawide
 
 // --- guest hooks (larecomp_config.toml, [[midasm_hook]]) -------------------------------------------
+
+namespace {
+// f1 = the card camera's vertical field of view in degrees, f2 its aspect ratio (mc::frame::CardFov).
+void CardCameraFov(PPCRegister& f1, const PPCRegister& f2) {
+  if (mc::ultrawide::Tall()) {
+    f1.f64 = double(float(mc::frame::CardFov(f1.f64, f2.f64, mc::ultrawide::DisplayAspect())));
+  }
+}
+}  // namespace
+
+// sub_82725B20 (draws a Flash movie on a card in a 3D view): the two calls of grcViewport::Perspective, one
+// for each way the movie is drawn (0x82725E2C and 0x82725F28, `bl sub_8217D460`).
+void Patch_CardCameraFov_82725E2C(PPCRegister& f1, PPCRegister& f2) { CardCameraFov(f1, f2); }
+void Patch_CardCameraFov_82725F28(PPCRegister& f1, PPCRegister& f2) { CardCameraFov(f1, f2); }
 
 // sub_82289530 (the floating gamertag over a car, a Flash clip of the HUD movie): after
 // `fmuls f7,f9,f13` (0x82289808) f7 is the clip's x on the 1280 stage, (ndc_x + 1) * 0.5 * 1280 from

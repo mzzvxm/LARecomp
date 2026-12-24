@@ -472,6 +472,48 @@ int main() {
         std::filesystem::remove(file);
     }
 
+    // A player met earlier, and gone since, is asked or blocked by name: the list keeps the name.
+    {
+        const auto id = [](uint8_t key) {
+            Id i;
+            i.fill(key);
+            return i;
+        };
+        List list;
+        list.recents[id(1)] = {"ValleyVic", 1000, false};
+        list.recents[id(2)] = {"RammerJammer", 1000, false};
+        list.recents[id(3)] = {"SunsetSam", 1000, false};
+        CHECK(list.Act("add", id(1), 2000).reply == "Request sent to ValleyVic");
+        list.Run("block RammerJammer", 2000);
+        list.Run("add SunsetSam", 2000);
+        CHECK(list.contacts[id(1)].nick == "ValleyVic");
+        CHECK(list.contacts[id(2)].nick == "RammerJammer" && list.contacts[id(2)].kind == Kind::kBlocked);
+        list.Run("remove SunsetSam", 2000);
+        CHECK(!list.contacts.count(id(3)));
+
+        // A list saved with the names already lost takes back the ones the recent players still have.
+        list.contacts[id(1)].nick.clear();
+        list.contacts[id(4)] = {Kind::kPendingOut, "", false, 1000, 0};
+        CHECK(list.Save(file));
+        List healed;
+        healed.Load(file);
+        CHECK(healed.contacts[id(1)].nick == "ValleyVic");
+        CHECK(healed.contacts[id(4)].nick == "Player");
+        CHECK(healed.dirty);  // the file gets the names too
+        std::filesystem::remove(file);
+    }
+    // One without a name gets it when that player is met again, before any answer.
+    {
+        World met;
+        Player asker, other;
+        met.Join(asker, "Asker", 31, 500, 0x0A000031);
+        met.Join(other, "Other", 32, 500, 0x0A000031);
+        asker.list.contacts[other.id] = {Kind::kPendingOut, "Player", false, 1000, 0};
+        met.Round();
+        CHECK(asker.list.contacts[other.id].kind == Kind::kPendingOut);
+        CHECK(asker.list.contacts[other.id].nick == "Other");
+    }
+
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

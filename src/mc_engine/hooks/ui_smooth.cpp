@@ -25,8 +25,8 @@
 // are what the guest's own D3D calls consume afterwards), so it does not depend on which
 // renderer sits below the guest. The picture is one step behind the game's state, which
 // is the price of the smoothness (up to 33 ms at 30 steps a second). Nothing is blended
-// while fewer than about one and a half frames are drawn per step (under about 47 FPS:
-// WorthBlending).
+// while a frame is about as long as a step (at 33 FPS and below: WorthBlending). The blend
+// itself is ui_glide_core.h.
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "settings/larecomp_settings.h"
@@ -45,6 +45,7 @@
 
 #include "hooks.h"
 #include "hooks_internal.h"
+#include "ui_glide_core.h"
 #include "../cinematic/capture_mode.h"
 #include "mc_engine/menus/swf_dom.h"
 
@@ -108,23 +109,9 @@ StepState& SlotFor(uint32_t context) {
     return s;
 }
 
-// Whether the draw blends this movie's last step: only while several frames are drawn per step,
-// else it would only add delay. `frame_us` is the movie's own time between updates, smoothed. A
-// single line would sit on a frame cap: a cap of 50 is a frame of exactly 0.6 of a step (20 ms
-// against 33.3), so the smoothed frame time crossed it both ways all the time and blending went
-// on and off from one frame to the next, the UI one step behind and then not, which stutters.
-// Two lines, both between the caps of 45 and 50 (22.2 and 20 ms), keep each cap on one side:
-// blending starts at a frame of 0.63 of a step or less (21 ms, 47.6 FPS) and stops only above
-// 0.65 (21.7 ms, 46.2 FPS).
+// Whether the draw blends this movie's last step (ui_glide_core.h Worth). `frame_us` is the movie's own time between updates, smoothed.
 bool WorthBlending(const StepState& s, uint32_t frame_us, uint32_t period_us) {
-    if (!frame_us || !period_us) return false;
-    const uint64_t frame = uint64_t(frame_us) * 100;
-    bool on = s.blending.load(std::memory_order_relaxed);
-    if (on && frame > uint64_t(period_us) * 65) {
-        on = false;
-    } else if (!on && frame <= uint64_t(period_us) * 63) {
-        on = true;
-    }
+    const bool on = larecomp::uiglide::Worth(s.blending.load(std::memory_order_relaxed), frame_us, period_us);
     s.blending.store(on, std::memory_order_relaxed);
     return on;
 }
@@ -159,12 +146,11 @@ struct Inst {
     uint32_t ctx = 0, def = 0, parent = 0;
     uint16_t depth = 0, charid = 0;
     uint32_t serial = 0;  // the step serial at the last draw of it
-    uint64_t t0_us = 0;   // when the glide in progress started (the step it was seen at)
     uint64_t seen_us = 0;
     uint32_t changed_serial = 0;      // the step that last changed its matrix or colour transform
     double last_dx = 0, last_dy = 0;  // how far that step moved it (tx, ty)
-    float from_m[6]{}, to_m[6]{}, shown_m[6]{};
-    int8_t from_c[8]{}, to_c[8]{}, shown_c[8]{};
+    larecomp::uiglide::Glide<float, 6> m;
+    larecomp::uiglide::Glide<int8_t, 8> c;
 };
 
 // One time for all the nodes of a frame (and of the passes that draw it more than once):
@@ -281,22 +267,17 @@ void Hook_UiSmoothDraw(PPCRegister& r30, PPCRegister& r31) {
         e.charid = charid;
         e.parent = parent;
         e.serial = serial;
-        e.t0_us = step_us;
-        std::memcpy(e.from_m, live_m, sizeof live_m);
-        std::memcpy(e.to_m, live_m, sizeof live_m);
-        std::memcpy(e.shown_m, live_m, sizeof live_m);
-        std::memcpy(e.from_c, live_c, sizeof live_c);
-        std::memcpy(e.to_c, live_c, sizeof live_c);
-        std::memcpy(e.shown_c, live_c, sizeof live_c);
-    } else if (std::memcmp(live_m, e.to_m, sizeof live_m) != 0 ||
-               std::memcmp(live_c, e.to_c, sizeof live_c) != 0) {
-        // A step changed this node (or something else did): glide from what was shown to
+        e.m.Reset(live_m, step_us);
+        e.c.Reset(live_c, step_us);
+    } else if (std::memcmp(live_m, e.m.to, sizeof live_m) != 0 ||
+               std::memcmp(live_c, e.c.to, sizeof live_c) != 0) {
+        // A step changed this node (or something else did): glide from where it is to
         // the new values, unless steps went by without a draw of it (then nothing to glide
         // from).
         const bool gap = serial - e.serial > 1;
         // How far this step moved the node (against the last step's value, not against
-        // what was shown).
-        const double dx = double(live_m[4]) - e.to_m[4], dy = double(live_m[5]) - e.to_m[5];
+        // the glide).
+        const double dx = double(live_m[4]) - e.m.to[4], dy = double(live_m[5]) - e.m.to[5];
         const double step_move = std::hypot(dx, dy);
         // Whether the step before this one moved it too, and the other way: the mark of a
         // wrap (a ticker that has run off one end and comes in at the other), which is a
@@ -306,56 +287,46 @@ void Hook_UiSmoothDraw(PPCRegister& r30, PPCRegister& r31) {
         const double last_move = std::hypot(prev_dx, prev_dy);
         const bool turned = followed && step_move > kTurnPx && dx * prev_dx + dy * prev_dy < 0 &&
                             step_move > 8.0 * last_move;
-        std::memcpy(e.from_m, gap ? live_m : e.shown_m, sizeof live_m);
-        std::memcpy(e.from_c, gap ? live_c : e.shown_c, sizeof live_c);
-        std::memcpy(e.to_m, live_m, sizeof live_m);
-        std::memcpy(e.to_c, live_c, sizeof live_c);
-        e.t0_us = step_us;
+        if (gap) {
+            e.m.Reset(live_m, step_us);
+            e.c.Reset(live_c, step_us);
+        } else {
+            e.m.Step(live_m, step_us, window_us);
+            e.c.Step(live_c, step_us, window_us);
+        }
         e.changed_serial = serial;
         e.last_dx = dx;
         e.last_dy = dy;
         // A cut, a wrap or a flip is not a movement: shown at once.
         double scale_jump = 0;
         for (int k = 0; k < 4; k++) {
-            scale_jump = std::max(scale_jump, std::fabs(double(e.to_m[k]) - double(e.from_m[k])));
+            scale_jump = std::max(scale_jump, std::fabs(double(e.m.to[k]) - double(e.m.from[k])));
         }
-        const bool jumped = std::fabs(double(e.to_m[4]) - e.from_m[4]) > kSnapPx ||
-                            std::fabs(double(e.to_m[5]) - e.from_m[5]) > kSnapPx;
+        const bool jumped = std::fabs(double(e.m.to[4]) - e.m.from[4]) > kSnapPx ||
+                            std::fabs(double(e.m.to[5]) - e.m.from[5]) > kSnapPx;
         if (jumped || turned || scale_jump > kScaleJump) {
-            std::memcpy(e.from_m, live_m, sizeof live_m);
+            e.m.Reset(live_m, step_us);
         }
     }
     e.serial = serial;
     e.seen_us = real_now;
 
-    double alpha = 1.0;
-    if (now < e.t0_us) {
-        alpha = 0.0;
-    } else if (now - e.t0_us < window_us) {
-        alpha = double(now - e.t0_us) / double(window_us);
-    }
+    float shown_m[6];
+    int8_t shown_c[8];
+    e.m.Eval(now, window_us, shown_m);
+    e.c.Eval(now, window_us, shown_c);
     bool m_diff = false, c_diff = false;
-    for (int k = 0; k < 6; k++) {
-        e.shown_m[k] = alpha >= 1.0
-                           ? e.to_m[k]
-                           : float(double(e.from_m[k]) + (double(e.to_m[k]) - e.from_m[k]) * alpha);
-        m_diff |= e.shown_m[k] != live_m[k];
-    }
-    for (int k = 0; k < 8; k++) {
-        e.shown_c[k] = alpha >= 1.0 ? e.to_c[k]
-                                    : int8_t(std::lround(double(e.from_c[k]) +
-                                                         (double(e.to_c[k]) - e.from_c[k]) * alpha));
-        c_diff |= e.shown_c[k] != live_c[k];
-    }
+    for (int k = 0; k < 6; k++) m_diff |= shown_m[k] != live_m[k];
+    for (int k = 0; k < 8; k++) c_diff |= shown_c[k] != live_c[k];
     if (!apply || (!m_diff && !c_diff)) return;
     if (m_diff) {
         float w[6];
-        ComposeWorld(e.shown_m, parent_w, w);
+        ComposeWorld(shown_m, parent_w, w);
         for (int k = 0; k < 6; k++) PutF32(base, inst + 32 + 4 * k, w[k]);
     }
     if (c_diff) {
         uint8_t cx[8];
-        CombineCxform(e.shown_c, parent_c, tint, cx);
+        CombineCxform(shown_c, parent_c, tint, cx);
         for (int k = 0; k < 8; k++) base[inst + 64 + k] = cx[k];
     }
 }
@@ -458,9 +429,8 @@ struct Series {
     uint32_t ctx = 0;
     int n = 0;
     uint32_t seen_serial = 0;  // the step serial at the last read
-    uint64_t t0_us = 0;        // when the glide in progress started (the step it was seen at)
     uint64_t seen_us = 0;
-    float from[3]{}, to[3]{}, shown[3]{};
+    larecomp::uiglide::Glide<float, 3> glide;
 };
 std::unordered_map<uint64_t, Series>& g_series = larecomp::Leak<std::unordered_map<uint64_t, Series>>();  // under g_inst_mutex
 uint64_t g_series_sweep_us = 0;
@@ -515,16 +485,13 @@ bool SceneBlend(uint32_t ctx, uint32_t obj, const SceneSpec& spec, float* v, int
         s = {};
         s.ctx = ctx;
         s.n = n;
-        std::memcpy(s.from, v, bytes);
-        std::memcpy(s.to, v, bytes);
-        std::memcpy(s.shown, v, bytes);
-        s.t0_us = step_us;
-    } else if (std::memcmp(v, s.to, bytes) != 0) {
-        // A step changed it: glide from what was shown to the new value, unless steps went
+        s.glide.Reset(v, step_us, n);
+    } else if (std::memcmp(v, s.glide.to, bytes) != 0) {
+        // A step changed it: glide from where it is to the new value, unless steps went
         // by without a read of it or the change is a cut.
         double move2 = 0;
         for (int k = 0; k < n; k++) {
-            const double d = double(v[k]) - double(s.to[k]);
+            const double d = double(v[k]) - double(s.glide.to[k]);
             move2 += d * d;
         }
         const double move = std::sqrt(move2);
@@ -533,27 +500,20 @@ bool SceneBlend(uint32_t ctx, uint32_t obj, const SceneSpec& spec, float* v, int
         const bool own_cut = move > spec.snap;
         const bool cut = own_cut || cut_serial == serial;
         if (own_cut) cut_serial = serial;
-        std::memcpy(s.from, (gap || cut) ? v : s.shown, bytes);
-        std::memcpy(s.to, v, bytes);
-        s.t0_us = step_us;
+        if (gap || cut)
+            s.glide.Reset(v, step_us, n);
+        else
+            s.glide.Step(v, step_us, window_us, n);
     }
     s.seen_serial = serial;
     s.seen_us = real_now;
 
-    double alpha = 1.0;
-    if (now < s.t0_us) {
-        alpha = 0.0;
-    } else if (now - s.t0_us < window_us) {
-        alpha = double(now - s.t0_us) / double(window_us);
-    }
+    float shown[3];
+    s.glide.Eval(now, window_us, shown, n);
     bool diff = false;
-    for (int k = 0; k < n; k++) {
-        s.shown[k] = alpha >= 1.0 ? s.to[k]
-                                  : float(double(s.from[k]) + (double(s.to[k]) - s.from[k]) * alpha);
-        diff |= s.shown[k] != v[k];
-    }
+    for (int k = 0; k < n; k++) diff |= shown[k] != v[k];
     if (!diff) return false;
-    std::memcpy(v, s.shown, bytes);
+    std::memcpy(v, shown, bytes);
     return true;
 }
 

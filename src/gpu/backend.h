@@ -91,7 +91,7 @@ bool ParseBackend(std::string_view text, Backend& out);
 
 // graphics_backend = "auto": kDefaultBackend, except on Windows when the GPU the renderer will
 // use is NVIDIA and has no display output (a hybrid laptop: that GPU renders, the integrated one
-// drives the screen). That case gets Vulkan. `preferred_adapter` is mcla_gpu_adapter; the GPU is
+// drives the screen) or is Intel Arc. Those get Vulkan (AutoVulkanFor). `preferred_adapter` is mcla_gpu_adapter; the GPU is
 // that one, else the one Device::Open takes by default (DefaultAdapterName, else Plume's rule).
 // With Vulkan chosen, `adapter` is that GPU's name, for the Vulkan device to be created on
 // (Plume's own Vulkan rule could take another); otherwise it is empty. Logs one line with the

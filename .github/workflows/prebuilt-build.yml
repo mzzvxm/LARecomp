@@ -51,7 +51,7 @@ jobs:
           CPU_LEVEL: ${{ inputs.cpu }}
         shell: bash
         run: python -B tools/prebuilt/build.py --platform "$PLATFORM" --cpu "$CPU_LEVEL" --work "$RUNNER_TEMP/prebuilt" --jobs 4
-      - if: inputs.transfer-package && github.ref == 'refs/heads/main'
+      - if: inputs.transfer-package && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))
         name: Transfer the verified package
         id: transfer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

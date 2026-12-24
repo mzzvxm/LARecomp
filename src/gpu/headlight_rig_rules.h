@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "headlight_color.h"
 #include "headlight_points.h"
 #include "light_influence.h"
 #include "light_laws.h"
@@ -83,7 +84,8 @@ inline constexpr float kInnerDegrees = 12.0f;     // half angle inside which it 
 inline constexpr float kDipDegrees = 2.0f;        // the axis points this far below the car's forward (a low beam)
 inline constexpr float kRange = 70.0f;            // m: the reach; the term falls to 0 at it
 inline constexpr float kNudge = 0.12f;             // m: the lamp is put this far in front of the lens
-inline constexpr float kColor[3] = {1.0f, 0.93f, 0.78f};  // a warm white, before the strength and the fade
+// The beam of a lamp in the game's stock colour: a warm white, before the strength and the fade (headlight_color.h turns it for the other colours).
+inline constexpr const float (&kColor)[3] = headlight_color::kBeam;
 
 constexpr double kPi = 3.14159265358979323846;
 
@@ -547,6 +549,8 @@ struct CarLamp {
   uint32_t total = 0;  // lenses of the car seen
   double spread = 0.0; // the extent of the lenses along the forward axis (a car has lenses at both ends)
   double half_span = 0.0;  // m: half the distance between the car's two headlamps (across the car); 0: not known (LampOffset then takes kDefaultHalfSpan)
+  float color[3] = {};     // the lamps' colour as the game has it (GuestPoint::color), when `has_color`
+  bool has_color = false;
 };
 
 // The headlamps of a car are a pair: the light the rig makes is the middle of the pair, and the shadow maps are made from each lamp (local_shadow.h). Half the distance
@@ -678,6 +682,8 @@ struct PointMatch {
   bool player = false;
   uint32_t vehicle = 0;
   double span = 0.0;         // the greatest distance between two of the points (a car's two Headlight points are its two lamps, 1.2 m apart on the player's)
+  float color[3] = {};       // the colour of the first point that has one
+  bool has_color = false;
 };
 
 // Gives every Headlight point to the nearest of the `count` lamps (positions in `lamps`, world) within kPointRadius; `taken` (size of points) says which point
@@ -711,6 +717,10 @@ inline std::vector<PointMatch> AssignPoints(const std::vector<GuestPoint>& point
     }
     if (points[p].has_dir) {
       m.has_dir = true;
+    }
+    if (points[p].has_color && !m.has_color) {
+      std::copy(points[p].color, points[p].color + 3, m.color);
+      m.has_color = true;
     }
     m.intensity = std::max(m.intensity, points[p].intensity);
     m.player = m.player || points[p].player;
@@ -768,6 +778,10 @@ inline void ApplyPoints(const PointMatch& match, CarLamp* lamp, double* on, bool
   if (match.count >= 2) {
     lamp->half_span = 0.5 * match.span;  // the two Headlight points are the two lamps: their distance is the pair's (the lens lamp's own guess is dropped)
   }
+  if (match.has_color) {
+    std::copy(match.color, match.color + 3, lamp->color);
+    lamp->has_color = true;
+  }
   *on = OnOf(match.intensity);
 }
 
@@ -804,6 +818,10 @@ inline std::vector<PointLamp> LampsFromPoints(const std::vector<GuestPoint>& poi
       places.emplace_back();
     }
     places[at].push_back({double(point.pos[0]), double(point.pos[1]), double(point.pos[2])});
+    if (point.has_color && !out[at].lamp.has_color) {
+      std::copy(point.color, point.color + 3, out[at].lamp.color);
+      out[at].lamp.has_color = true;
+    }
     for (int c = 0; c < 3; ++c) {
       sums[at][size_t(c)] += double(point.pos[c]);
       backs[at][size_t(c)] += double(point.dir[c]);
@@ -865,13 +883,23 @@ struct Tracked {
   double position[3] = {};  // one frame ahead by the track's own velocity
   double forward[3] = {0, 0, 1};
   double up[3] = {0, 1, 0};
-  float fade = 0.0f;        // 0 .. 1: fades in over a few frames, out over as many once the car is gone or not picked
+  float fade = 0.0f;        // 0 .. 1: fades in over a few frames, out over a quarter of a second once the car is gone or not picked
   bool guest = false;       // the game's own light points said whether the lights are on: `on` is that (0 to 1)
   double on = 1.0;
   double half_span = 0.0;   // CarLamp::half_span of the track (smoothed; 0: not known)
   bool coasting = false;    // the game no longer draws the car (it left the frame) and its light goes on, moved on by its velocity, while its beam is in the view
+  float color[3] = {};      // the lamps' colour (CarLamp::color), when `has_color`
+  bool has_color = false;
   double reach = 1.0;       // how much of its beam is in the view (light_influence.h BeamReach); 1 when the tracker had no view
 };
+
+// The colour a tracked car's light goes into the set with: its lamps' colour as a beam (headlight_color.h), times the strength and the fade.
+inline void LightColor(const Tracked& t, float scale, float out[3]) {
+  headlight_color::BeamColor(t.color, t.has_color, out);
+  for (int c = 0; c < 3; ++c) {
+    out[c] *= scale;
+  }
+}
 
 struct TrackerTuning {
   double match_radius = 6.0;        // m: a car is the same car when its lamp is this near where the track's was (moved by its velocity)
@@ -882,7 +910,7 @@ struct TrackerTuning {
   double linger = 6.0;              // frames: a track not seen has its score halved this often
   uint32_t drop_after = 24;         // frames without a sighting before a track is forgotten
   float fade_in = 0.12f;            // a frame's fade step up
-  float fade_out = 0.12f;           // ... and down
+  float fade_out = 1.0f / 15.0f;    // ... and down: a quarter of a second from full to out
 
   // headlight fade at the frame edge (traffic cars' headlights turn off near the frame's edge). With a view (EndFrame's third argument) a car is worth what its BEAM adds to
   // the picture, not where its lamp is, and a car the game stops drawing because it left the frame keeps its light while the beam is in the view.
@@ -953,7 +981,7 @@ class Tracker {
   // `view`: the frame's camera (light_influence.h), or null when this frame has none (no lens draw gave it, the setting is off): with it a car's score is its distance
   // times how much of its BEAM is in the view (ReachWeight), a car is lit by distance (DistanceFade), and a picked car that the game no longer draws because it left through the
   // picture's edge keeps its light, moved on by its own velocity, for up to coast_frames while its beam reaches the view. Without it the first version's rules: the lamp's place
-  // on the screen (Candidate::on_screen) and a fade out of 8 frames as soon as the car is not seen.
+  // on the screen (Candidate::on_screen) and a fade out of a quarter of a second as soon as the car is not seen.
   //
   // `now_s`: the scene clock's time of this frame in seconds (mc::cinematic::SceneClockNowMs / 1000), for the unified mode's ages and fades; NaN (the default) is the frame's number at the
   // reference rate (light_pick.h TimeOfFrame), which is the legacy pick.
@@ -1112,20 +1140,62 @@ class Tracker {
     for (Track& t : tracks_) {
       t.picked_now = false;
     }
-    size_t picked = 0;
+    // The player's car as a new track takes over the weight of the one it was (light_pick.h PickFading).
+    for (Track& fresh : tracks_) {
+      if (!fresh.player || fresh.last_seen != frame || fresh.fade > 0.0f) {
+        continue;
+      }
+      for (Track& old : tracks_) {
+        if (old.player && old.last_seen != frame && old.fade > 0.0f) {
+          fresh.fade = old.fade;
+          old.fade = 0.0f;
+          break;
+        }
+      }
+    }
+    // A light nobody can see gives its weight up at once (light_pick.h PickFading).
+    for (Track& t : tracks_) {
+      if (influence && t.last_seen != frame && !CanCoast(t, influence) && (t.reach < tuning_.coast_reach_off || t.distance > tuning_.fade_far)) {
+        t.fade = 0.0f;
+      }
+    }
+    // A light with weight keeps its slot until the weight is out; a wanted car with none takes only a free one (light_pick.h PickFading: no light switches).
+    size_t lit = 0;
+    for (const Track& t : tracks_) {
+      lit += t.fade > 0.0f ? 1u : 0u;
+    }
+    // The player's car does not wait for a slot: the lowest ranked of the others gives its own up.
+    for (const Track& fresh : tracks_) {
+      if (lit < kMaxLights || !fresh.player || fresh.last_seen != frame || fresh.fade > 0.0f) {
+        continue;
+      }
+      for (size_t k = ranked.size(); k-- > 0;) {
+        Track& other = tracks_[ranked[k]];
+        if (!other.player && other.fade > 0.0f) {
+          other.fade = 0.0f;
+          --lit;
+          break;
+        }
+      }
+    }
+    size_t free_slots = kMaxLights > lit ? kMaxLights - lit : 0;
+    size_t wanted = 0;
     for (const size_t t : ranked) {
       Track& track = tracks_[t];
-      if (picked < kMaxLights && frame == track.last_seen) {  // a car seen this frame is newly picked, or kept
-        track.picked_now = true;
-        ++picked;
-      } else if (picked < kMaxLights && CanCoast(track, influence)) {  // a car picked before that left the frame keeps its light while its beam is in the view
-        track.picked_now = true;
-        track.coasting = true;
-        ++picked;
-      } else if (picked < kMaxLights && track.picked && track.fade > 0.0f) {  // a picked one that is gone fades out in its slot
-        track.picked_now = false;
-        ++picked;
+      const bool seen = frame == track.last_seen;
+      const bool coast = !seen && CanCoast(track, influence);  // a car picked before that left the frame keeps its light while its beam is in the view
+      if (wanted >= kMaxLights || (!seen && !coast)) {
+        continue;
       }
+      ++wanted;
+      if (track.fade <= 0.0f) {
+        if (free_slots == 0) {
+          continue;  // it waits for the light it beat to go out
+        }
+        --free_slots;
+      }
+      track.picked_now = true;
+      track.coasting = track.coasting || coast;
     }
 
     // 3. Fades, and the output: every track with a fade left, the strongest four (the player's first). The target is 1 for a picked car, less with a distance beyond fade_near
@@ -1174,6 +1244,8 @@ class Tracker {
       light.guest = track.guest;
       light.on = track.on;
       light.half_span = track.half_span;
+      std::copy(track.color, track.color + 3, light.color);
+      light.has_color = track.has_color;
       light.coasting = track.coasting;
       light.reach = track.reach;
       coasting_ += track.coasting ? 1u : 0u;
@@ -1249,6 +1321,8 @@ class Tracker {
       light.guest = track.guest;
       light.on = track.on;
       light.half_span = track.half_span;
+      std::copy(track.color, track.color + 3, light.color);
+      light.has_color = track.has_color;
       light.coasting = track.coasting;
       light.reach = track.reach;
       coasting_ += track.coasting ? 1u : 0u;
@@ -1272,6 +1346,8 @@ class Tracker {
     bool guest = false;
     double on = 1.0;
     double half_span = 0.0;   // the pair's half distance, smoothed over the sightings that knew it
+    float color[3] = {};      // the colour of the last sighting that had one
+    bool has_color = false;
     uint64_t last_seen = 0;
     double last_seen_s = 0.0;  // the scene clock's time of the last sighting (the unified mode's ages)
     float fade = 0.0f;
@@ -1323,6 +1399,10 @@ class Tracker {
     t->distance = car.camera_distance;
     t->on_screen = car.on_screen;
     t->guest = car.guest;
+    if (car.lamp.has_color) {
+      std::copy(car.lamp.color, car.lamp.color + 3, t->color);
+      t->has_color = true;
+    }
     t->on = car.on;
     // The lens boxes jitter a little from frame to frame: the pair's span is smoothed over the sightings that had one; a sighting with none keeps the last.
     if (car.lamp.half_span > 0.0) {

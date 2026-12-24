@@ -157,6 +157,9 @@ class ResolveCache {
     uint32_t width = 0, height = 0;
     int32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     bool pre_tone_scene = false;
+    float gain = 1.0f;       // a colour copy: 2 to its exponent bias
+    bool swap_rb = false;    // red and blue change places
+    bool ceiling_7e3 = false;  // the source is held to the console's 7e3 range first
   };
 
   ResolveCache() = default;

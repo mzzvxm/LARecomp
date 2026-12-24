@@ -680,6 +680,38 @@ void PrintTables() {
   }
 }
 
+// The motion blur layer's cut under the HUD stamp: the tone map's result at a pixel is the sharp scene where the alpha it samples (bilinearly, from the half size layer) is zero. Known answer: with
+// blur everywhere else in the layer, every pixel of the mirror samples exactly zero at any size of the picture, and a pixel a little away keeps its blur.
+void TestBlurCut() {
+  const struct { int layer_w, layer_h, out_w, out_h; } sizes[] = {{640, 360, 1280, 720}, {960, 540, 1920, 1080}, {640, 360, 3840, 2160}, {688, 387, 1376, 774}, {1280, 720, 2560, 1440}};
+  const mirror_draws::Rect places[] = {{916, 62, 229, 44}, {525, 4, 229, 44}, {525, 627, 229, 44}};
+  for (const auto& size : sizes) {
+    for (const auto& r : places) {
+      const IRect cut = BlurCutRect(r, 0.0, 0.0, double(size.layer_w), double(size.layer_h));
+      const auto alpha_at = [&](double x, double y) {  // a bilinear fetch at (x, y) of the 1280x720 screen
+        const double tx = x / 1280.0 * size.layer_w - 0.5, ty = y / 720.0 * size.layer_h - 0.5;
+        const int x0 = int(std::floor(tx)), y0 = int(std::floor(ty));
+        const double fx = tx - x0, fy = ty - y0;
+        const auto texel = [&](int i, int j) {
+          i = std::clamp(i, 0, size.layer_w - 1);
+          j = std::clamp(j, 0, size.layer_h - 1);
+          return i >= cut.left && i < cut.right && j >= cut.top && j < cut.bottom ? 0.0 : 1.0;
+        };
+        return (texel(x0, y0) * (1 - fx) + texel(x0 + 1, y0) * fx) * (1 - fy) + (texel(x0, y0 + 1) * (1 - fx) + texel(x0 + 1, y0 + 1) * fx) * fy;
+      };
+      double worst = 0.0;
+      const double px = 1280.0 / size.out_w, py = 720.0 / size.out_h;  // an output pixel in screen units
+      for (double y = r.y + py * 0.5; y < r.y + r.h; y += py)
+        for (double x = r.x + px * 0.5; x < r.x + r.w; x += px) worst = std::max(worst, alpha_at(x, y));
+      Check(worst == 0.0, "no pixel of the mirror samples any blur");
+      Check(alpha_at(r.x - 8.0, r.y + 20.0) == 1.0 && alpha_at(r.x + r.w + 8.0, r.y + 20.0) == 1.0, "the road eight pixels beside the mirror keeps its blur");
+      Check(alpha_at(r.x + 100.0, r.y + r.h + 8.0) == 1.0, "and below it");
+    }
+  }
+  Check(BlurCutRect(mirror_draws::Rect{}, 0, 0, 640, 360).empty() && BlurCutRect(places[0], 0, 0, 0, 360).empty(), "no stamp or no layer: nothing is cut");
+  Check(CopyConversion{}.gain == 1.0f && !CopyConversion{}.swap_rb, "a stamp into the main colour converts nothing");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -702,6 +734,7 @@ int main(int argc, char** argv) {
   TestPlanForRect();
   TestLifetime();
   TestMaps();
+  TestBlurCut();
   if (argc > 1 && std::strcmp(argv[1], "--table") == 0) {
     PrintTables();
   }

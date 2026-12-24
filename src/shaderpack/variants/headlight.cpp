@@ -30,7 +30,8 @@ namespace {
 // g_HlShadowOf = the first shadow view of each of the four lights and g_HlShadowOfB the second (0xFFFFFFFF: none): a light is a car's, and a car with its two
 // headlamps apart has a view for each, the light's share is the mean of the two; g_HlAtlas.x / .y = the atlas texture's and its sampler's bindless slots
 // (0xFFFFFFFF: none, every light is lit); g_HlShadow(6 v + 0..3) = the view's world_to_shadow rows, + 4 = its atlas rectangle (u0 v0 u1 v1), + 5 = the
-// depth bias and the texel size as a share of the tile (src/gpu/local_shadow_types.h LocalShadowView), for up to eight views.
+// depth bias and the texel size as a share of the tile (src/gpu/local_shadow_types.h LocalShadowView), w = the share of the shadow still missing while the views
+// pass to another car, for up to eight views.
 constexpr std::string_view kHelper = R"HLSL(// LARecomp variant headlight (src/shaderpack/variants/headlight.cpp): the cars' headlights as spot lights, one more term of the sum the shader multiplies
 // by the surface. 1072 bytes after the shared constants (src/gpu/headlight_rig.h HeadlightConstants).
 static const float kHlPeak = 2.0;
@@ -294,12 +295,12 @@ float4 HeadlightLight(float3 world)
             float views = 0.0;
             if (viewA != kHlNoView)
             {
-                seen += HeadlightShadow(viewA, world, normal);
+                seen += lerp(HeadlightShadow(viewA, world, normal), 1.0, saturate(g_HlShadow(viewA * 6u + 5u).w));  // w: the share of the view's shadow still missing
                 views += 1.0;
             }
             if (viewB != kHlNoView)
             {
-                seen += HeadlightShadow(viewB, world, normal);
+                seen += lerp(HeadlightShadow(viewB, world, normal), 1.0, saturate(g_HlShadow(viewB * 6u + 5u).w));
                 views += 1.0;
             }
             if (views > 0.0)
