@@ -196,7 +196,8 @@ class List {
         // A list saved without some of its names: the recent players may still have them.
         for (auto& [who, c] : contacts) {
             const auto r = recents.find(who);
-            if (c.nick == kNoName && r != recents.end()) c.nick = r->second.nick;
+            if (c.nick == kNoName && r != recents.end() && r->second.nick != kNoName)
+                c.nick = r->second.nick, dirty = true;
         }
     }
 
