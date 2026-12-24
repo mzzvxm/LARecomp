@@ -103,15 +103,15 @@ class CloudSettingsOwner final : public rex::SettingOwner {
               "Physically Based Sky: tints MCLA's sky gradient with Hillaire 2020 Rayleigh, aerosol (Mie) and ozone scattering calibrated to MCLA's timecycle. Live.");
   REX_SETTING(rex::f64, mcla_gpu_pbr_sky_strength, 0.65,
               "PBR Sky blend strength between stock gradient (0.0) and physical sky (1.0). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_exposure, 0.80,
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_exposure, 0.7500,
               "PBR Sky HDR brightness / dimming multiplier (0.1 to 2.0; lower values tame MCLA's bright HDR sky). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_blue_depth, 0.95,
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_blue_depth, 0.7500,
               "PBR Sky cyan-to-deep-blue hue shift (0.0 = stock cyan-blue, 1.0 = deep cobalt/sapphire blue; leaves warm sunsets intact). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_palette, 0.50,
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_palette, 0.6000,
               "PBR Sky timecycle colour match (1.0 = exact MCLA zenith/horizon tint, 0.0 = pure physical colours at MCLA brightness). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_turbidity, 10.00,
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_turbidity, 8.00,
               "PBR Sky aerosol/haze density (0.0 to 10.0). Live.");
-  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_rayleigh, 1.25,
+  REX_SETTING(rex::f64, mcla_gpu_pbr_sky_rayleigh, 1.5500,
               "PBR Sky air density / Rayleigh scattering (0.0 to 4.0). Live.");
   REX_SETTING(rex::f64, mcla_gpu_pbr_sky_ozone, 2.00,
               "PBR Sky ozone absorption for deep twilight blues (0.0 to 4.0). Live.");
