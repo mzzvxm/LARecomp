@@ -5,7 +5,7 @@
 // (larecomp_shader_build.cpp), which LarecompApp::OnInit calls BEFORE the command-line modes (--build_shader_packs,
 // --precache_pipelines) return, so those modes and a normal start take the same folder.
 //
-// WHY. README: the packs go in `cache\shaders` next to the executable, and the launcher's shader step (ShadersStep.cs) says the same:
+// WHY. The packs go in `cache\shaders` next to the executable, and the launcher's shader step (ShadersStep.cs) says the same:
 // "shader_pack_dir, a cache folder the player named, else game\cache\shaders". Only a cache folder the player NAMED moves them
 // (larecomp.toml, the environment, --cache_root). LARecomp itself gives cache_root a value on every start (LarecompApp::ChooseUserFolder:
 // "{app.user_root}/cache" at the title layer, the SDK's folder for its own shader storage), so the value being there says nothing: on
