@@ -207,6 +207,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/frame_timing.cpp
     src/mc_engine/hooks/frame_pacing.cpp
     src/mc_engine/hooks/timer_precision.cpp
+    src/mc_engine/hooks/replay_check.cpp
     src/mc_engine/hooks/timing_log.cpp
     src/mc_engine/hooks/graphics.cpp
     src/mc_engine/hooks/dev_options.cpp
@@ -787,6 +788,12 @@ target_include_directories(larecomp_bound_node_guard_test PRIVATE src/mc_engine/
 add_executable(larecomp_host_helpers_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/host_helpers_test.cpp)
 target_include_directories(larecomp_host_helpers_test PRIVATE src src/mc_engine/hooks)
+# The clock that carries its fraction of a millisecond (timer_carry.h) and the record a replay is checked against (replay_check_rules.h) need no game:
+#   cmake --build <build dir> --target larecomp_timer_carry_test larecomp_replay_check_test, then run them (exit 0 = passed).
+add_executable(larecomp_timer_carry_test EXCLUDE_FROM_ALL src/mc_engine/hooks/timer_carry_test.cpp)
+add_executable(larecomp_replay_check_test EXCLUDE_FROM_ALL src/mc_engine/hooks/replay_check_test.cpp)
+target_compile_features(larecomp_timer_carry_test PRIVATE cxx_std_20)
+target_compile_features(larecomp_replay_check_test PRIVATE cxx_std_20)
 # The native versions of the Race Line's two hottest functions (hooks/race_line_native.h) against reference checks (exit 0 = passed):
 #   cmake --build <build dir> --target larecomp_race_line_test, then run <build dir>/larecomp_race_line_test.
 # This target runs the reference checks without game codegen. For the comparisons against the recompiled functions and the path twins,
