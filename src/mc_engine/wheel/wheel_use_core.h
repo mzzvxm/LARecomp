@@ -68,7 +68,7 @@ public:
     }
     bool used() const { return used_; }
     // The wheel has read something and its steering has not moved for this long (force feedback's own
-    // check pushes the wheel, so it waits for that).
+    // check pushes the wheel, so a wheel nobody has set up waits for that).
     bool StillFor(int64_t ms, int64_t now_ms) const { return seen_ && now_ms - still_since_ >= ms; }
 
 private:
@@ -83,6 +83,14 @@ private:
 // and a setup just finished count without waiting for it to be used.
 inline bool Counts(std::string_view wheel_mode, bool used, bool test_wheel, bool setup_done) {
     return wheel_mode != "gamepad" && (used || test_wheel || setup_done || wheel_mode == "wheel");
+}
+
+// Force feedback starts by pushing the wheel a little to find which way it turns, and a hand on the wheel can
+// spoil that. So it starts as soon as the wheel is found, while the game is loading, except for a listed model
+// nobody has set up: the game did not find those before, so it may only be plugged in. That one waits until it
+// has been used and is held still, outside the driving.
+inline bool FeedbackAtOnce(bool test_wheel, bool setup_done, bool own_profile, bool listed) {
+    return test_wheel || setup_done || own_profile || !listed;
 }
 
 // Which of two used controllers drives (wheel_mode auto). Judged by what the wheel does, not where it is.
