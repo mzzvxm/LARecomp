@@ -490,6 +490,16 @@ int main() {
         CHECK(list.contacts[id(2)].nick == "RammerJammer" && list.contacts[id(2)].kind == Kind::kBlocked);
         list.Run("remove SunsetSam", 2000);
         CHECK(!list.contacts.count(id(3)));
+
+        // A list saved with the names already lost takes back the ones the recent players still have.
+        list.contacts[id(1)].nick.clear();
+        list.contacts[id(4)] = {Kind::kPendingOut, "", false, 1000, 0};
+        CHECK(list.Save(file));
+        List healed;
+        healed.Load(file);
+        CHECK(healed.contacts[id(1)].nick == "ValleyVic");
+        CHECK(healed.contacts[id(4)].nick == "Player");
+        std::filesystem::remove(file);
     }
 
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
