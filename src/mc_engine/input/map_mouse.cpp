@@ -240,6 +240,7 @@ std::atomic<uint32_t> g_focus_gains{0};
 // Game thread only: what of the above the map has seen, and whether the game is inside the pick.
 larecomp::mapmouse::MapMouseSinceOpen g_seen;
 bool g_in_pick = false;
+bool g_cursor_behind = false;
 // Game thread only: the icon the game last put the cursor on, and the hover tick's memory.
 uint32_t g_picked_icon = 0;
 larecomp::mapmouse::MapHoverTick g_hover_tick;
@@ -828,6 +829,7 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
     if (!driving) {
         ReleaseMouse();
         g_hover_tick.Reset();
+        g_cursor_behind = false;
         return;
     }
 
@@ -858,7 +860,7 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
     // A pointer that has not moved must not keep re-placing the cursor. A zoom
     // in flight and an edge pan move the world out from under a parked
     // pointer, so they count as motion.
-    if (!mouse_moved && !zoomed && !panned) {
+    if (!mouse_moved && !zoomed && !panned && !g_cursor_behind) {
         if (keys_pan) KeepCursorInView(screen, width, height, dt);
         return;
     }
@@ -871,7 +873,13 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
     // the cursor at them was what fenced it into a box.
     const Vec3& world = aim;
 
+    const auto away = [&] {
+        const Vec3 at = ReadGuestVec3(screen + kCursorPos);
+        return std::sqrt((world.x - at.x) * (world.x - at.x) + (world.z - at.z) * (world.z - at.z));
+    };
+    const float before = away();
     const bool placed = StepCursorTowards(screen, world, dt);
+    g_cursor_behind = larecomp::mapmouse::MapCursorStillBehind(before, away());
 
     // The left button is the pad's A, on whatever the cursor is on now.
     if (news.click && larecomp::mapmouse::MapClickAccepts(true, focused, overlay, larecomp::keyboard::MouseMenuBound(1)))

@@ -186,6 +186,12 @@ inline float MapPanDistance(float direction, float cursor_speed, float seconds) 
   return direction * cursor_speed * 25.0f * seconds;
 }
 
+// A tick's cursor steps are bounded, so after a jump of the pointer the cursor can be short of it. It goes on while it gets closer; one held by the
+// map's border does not.
+inline bool MapCursorStillBehind(float distance_before, float distance_after) {
+  return distance_after > 1.0f && distance_after < distance_before - 0.5f;
+}
+
 // The hover tick sounds when the cursor comes onto a target, not again while it stays on it. `target` is 0 for none.
 class MapHoverTick {
  public:
