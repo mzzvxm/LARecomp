@@ -59,8 +59,30 @@ constexpr bool DiscardsAtCreation(bool enabled, bool d3d12, bool render_or_depth
   return enabled && d3d12 && render_or_depth_target;
 }
 
+// Switches that act on Direct3D 12 only, for telling apart what it does differently from Vulkan.
+struct D3D12Switches {
+  bool own_memory = false;         // every texture gets memory of its own (a committed resource)
+  bool no_mips = false;            // textures and resolved pictures are read at their largest level only
+  bool static_depth_bias = false;  // the depth bias is part of each pipeline, not set on the list
+  bool discard_targets = false;    // mcla_gpu_discard_new_targets
+  bool operator==(const D3D12Switches&) const = default;
+};
+
+// What runs: nothing outside D3D12; `all` turns every one of them on.
+constexpr D3D12Switches EffectiveD3D12(const D3D12Switches& set, bool all, bool d3d12) {
+  if (!d3d12) return {};
+  if (all) return {true, true, true, true};
+  return set;
+}
+
+// The mip levels a texture's view shows.
+constexpr uint32_t ViewLevels(const D3D12Switches& on, uint32_t levels) {
+  return on.no_mips ? 1u : levels;
+}
+
 // The one line for the log; empty when every switch is at its default.
-inline std::string Describe(CpuDecompress mode, bool coarse_alpha_floor, bool discard_targets) {
+inline std::string Describe(CpuDecompress mode, bool coarse_alpha_floor, bool discard_targets,
+                            const D3D12Switches& set = {}, bool all = false) {
   std::string line;
   const auto add = [&line](std::string_view text) {
     if (!line.empty()) line += ", ";
@@ -71,6 +93,10 @@ inline std::string Describe(CpuDecompress mode, bool coarse_alpha_floor, bool di
   if (mode == CpuDecompress::kAll) add("mcla_gpu_cpu_decompress = all");
   if (coarse_alpha_floor) add("mcla_gpu_alpha_floor_coarse = true");
   if (discard_targets) add("mcla_gpu_discard_new_targets = true");
+  if (set.own_memory) add("mcla_gpu_d3d12_own_memory = true");
+  if (set.no_mips) add("mcla_gpu_d3d12_no_mips = true");
+  if (set.static_depth_bias) add("mcla_gpu_d3d12_static_depth_bias = true");
+  if (all) add("mcla_gpu_d3d12_compare_all = true");
   return line;
 }
 

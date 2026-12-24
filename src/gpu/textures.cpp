@@ -10,7 +10,7 @@
 
 #include "textures.h"
 
-#include "compat_switches.h"
+#include "compat_switches_settings.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -428,6 +428,8 @@ uint16_t GuestToHostSwizzle(uint16_t fetch_swizzle, uint16_t host_format_swizzle
 uint32_t TextureViews::Slot(Device& device, BindlessHeap& heap,
                             const plume::RenderTexture& texture, plume::RenderFormat format,
                             uint32_t levels, uint16_t host_swizzle, const char* name) {
+  // mcla_gpu_d3d12_no_mips (compat_switches.h): every view made here then shows level 0 only.
+  levels = compat::ViewLevels(compat::RunningD3D12(), levels);
   for (const View& v : views_) {
     if (v.host_swizzle == host_swizzle && v.levels == levels) {
       return v.slot;

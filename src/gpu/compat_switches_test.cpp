@@ -39,5 +39,14 @@ int main() {
   if (!Describe(CpuDecompress::kOff, false, false).empty()) return 10;
   if (Describe(CpuDecompress::kDxt5, true, true) !=
       "mcla_gpu_cpu_decompress = dxt5, mcla_gpu_alpha_floor_coarse = true, mcla_gpu_discard_new_targets = true") return 11;
+  // The D3D12 switches: nothing on another backend, everything with "all".
+  const D3D12Switches none, every{true, true, true, true}, one{false, true, false, false};
+  if (EffectiveD3D12(every, true, false) != none) return 12;
+  if (EffectiveD3D12(none, true, true) != every) return 13;
+  if (EffectiveD3D12(one, false, true) != one || EffectiveD3D12(none, false, true) != none) return 14;
+  if (ViewLevels(none, 9) != 9 || ViewLevels(one, 9) != 1) return 15;
+  if (Describe(CpuDecompress::kOff, false, false, D3D12Switches{true, true, true, false}, true) !=
+      "mcla_gpu_d3d12_own_memory = true, mcla_gpu_d3d12_no_mips = true, "
+      "mcla_gpu_d3d12_static_depth_bias = true, mcla_gpu_d3d12_compare_all = true") return 16;
   return 0;
 }
