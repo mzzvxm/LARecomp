@@ -116,6 +116,10 @@ class TemporalMotion {
   bool Record(plume::RenderCommandList* list, const Frame& frame, bool upscaling, bool lean,
               bool verify);
 
+  // After the upscaler has read them: the kept vectors of a rectangle (left, top, right, bottom, render pixels,
+  // inside the image) become zero. Frame generation reads them at the present.
+  void ZeroMotion(plume::RenderCommandList* list, const int32_t rect[4]);
+
   Kept kept() const;
 
   // The upscalers' masks: the Scene draws the draws they take again into their coverage images

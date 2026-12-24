@@ -8,6 +8,7 @@
 // Vulkan frame generation, written by the same author (patches/rexglue-frame-generation.patch).
 
 #include "frame_generation.h"
+#include "mirror_draws.h"
 #if defined(LARECOMP_GPU_HAS_METAL)
 #include "frame_generation_metal.h"
 #endif
@@ -120,6 +121,8 @@ struct ComposePush {  // hlsl/fg_compose_ps.hlsl
   uint32_t out_height;
   uint32_t gap;  // the same, for the UI layer
   float ui_alpha;  // the HUD fade (FrameLayers::UiAlphaFor, ui_fade.h)
+  uint32_t current;    // the real frame's scene at the generation size, bindless slot
+  uint32_t mirror[4];  // where it is shown instead of the generated one: the HUD mirror, left, top, right, bottom
 };
 struct CopyPush {  // hlsl/fg_copy_ps.hlsl
   uint32_t source;
@@ -998,6 +1001,10 @@ FrameGeneration::Generated FrameGeneration::Generate(plume::RenderCommandList* l
     push.out_height = gen_h;
     push.gap = layer.gap;
     push.ui_alpha = layers_->UiAlphaFor(layer);
+    // The HUD mirror is not interpolated: the trees moving around it tear it, whatever its own vectors say.
+    push.current = color_.slot;
+    mirror_draws::ScaleRectOut(temporal_->hud_mirror(), kept.depth->width, kept.depth->height, gen_w, gen_h,
+                               push.mirror);
     passes_->DrawInto(list, composed_, compose_pipeline_.get(), &push, sizeof(push));
   }
   ++stats_.generated;

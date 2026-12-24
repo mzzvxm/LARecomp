@@ -440,6 +440,21 @@ void TemporalMotion::RecordMotion(plume::RenderCommandList* list, const Frame& f
   }
 }
 
+void TemporalMotion::ZeroMotion(plume::RenderCommandList* list, const int32_t rect[4]) {
+  if (!recorded_ || !motion_.framebuffer) {
+    return;
+  }
+  list->barriers(plume::RenderBarrierStage::GRAPHICS,
+                 plume::RenderTextureBarrier(motion_.texture.get(), plume::RenderTextureLayout::COLOR_WRITE));
+  list->setFramebuffer(motion_.framebuffer.get());
+  const plume::RenderRect area(rect[0], rect[1], rect[2], rect[3]);
+  list->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 0.0f), &area, 1);
+  list->setFramebuffer(nullptr);
+  list->barriers(plume::RenderBarrierStage::GRAPHICS_AND_COMPUTE,
+                 plume::RenderTextureBarrier(motion_.texture.get(), plume::RenderTextureLayout::SHADER_READ));
+  motion_.layout = plume::RenderTextureLayout::SHADER_READ;
+}
+
 TemporalMotion::Kept TemporalMotion::kept() const {
   Kept k;
   if (!recorded_) {

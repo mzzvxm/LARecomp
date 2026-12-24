@@ -27,6 +27,8 @@ struct ComposePush {
   uint out_height;
   uint gap;         // the UI layer's first columns and rows that hold no picture (Frame::gap): read at `gap`
   float ui_alpha;   // the HUD fade (ui_fade.h): the UI layer's share of the frame, 0..1
+  uint current;     // the real frame's scene at the generation size (fg_prepare_ps.hlsl's image), bindless slot
+  uint mirror_left, mirror_top, mirror_right, mirror_bottom;  // inside: `current` is shown (the HUD mirror)
 };
 
 #ifdef __spirv__
@@ -51,7 +53,11 @@ float Expand(float v) {
 }
 
 float4 main(float4 position : SV_Position) : SV_Target {
-  float3 scene = g_textures[BindlessTexture2DIndex(g_push.generated)].Load(int3(int2(position.xy), 0)).rgb;
+  const uint2 pixel = uint2(position.xy);
+  const bool mirror = pixel.x >= g_push.mirror_left && pixel.x < g_push.mirror_right &&
+                      pixel.y >= g_push.mirror_top && pixel.y < g_push.mirror_bottom;
+  const uint source = mirror ? g_push.current : g_push.generated;
+  float3 scene = g_textures[BindlessTexture2DIndex(source)].Load(int3(pixel, 0)).rgb;
   if ((g_push.flags & kFlagFloatScene) != 0u) {
     scene = float3(Expand(scene.x), Expand(scene.y), Expand(scene.z));
   }
