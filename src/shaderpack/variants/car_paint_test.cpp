@@ -95,6 +95,7 @@ void TestOnRetailShaders(const fs::path& cars_dir, const fs::path& gbuffer_hlsli
       {"xCarPaintCustomizable__PS_CarPaint.hlsl", "xCarPaintCustomizable__PS_CarPaint", "PS_CarPaint", sp::kCarPaint.key, true, true},
       {"xAmbientCarPaint__PSAmbientCarPaint.hlsl", "xAmbientCarPaint__PSAmbientCarPaint", "PSAmbientCarPaint", sp::kTrafficPaint.key, true, true},
       {"xCarGlass__PS_GlassFront.hlsl", "xCarGlass__PS_GlassFront", "PS_CarGlass", sp::kCarGlass.key, false, false},
+      {"xCarGlass__PS_InteriorGlass.hlsl", "xCarGlass__PS_InteriorGlass", "PS_InteriorGlass", sp::kInteriorGlass.key, false, false},
       {"xAmbientCarGlass__PSAmbientGlassFront.hlsl", "xAmbientCarGlass__PSAmbientGlassFront", "PS_TrafficGlass", sp::kTrafficGlass.key, false, false},
       {"xBlackOpaqueGlass__PS_GlassFront.hlsl", "xBlackOpaqueGlass__PS_GlassFront", "PS_OpaqueGlass", sp::kOpaqueGlass.key, false, true},
   };

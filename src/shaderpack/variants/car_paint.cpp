@@ -74,59 +74,79 @@ float2 CarPaintHash22(float2 p)
     return frac((p3.xx + p3.yz) * p3.zy);
 }
 
-// Single-layer static raindrop beads on a 2D surface panel.
-float CarRainStaticLayer(float2 uv, float scale, float amount, float seed)
+// Single-layer animated static raindrop beads on a 2D surface panel.
+// Each cell has an independent organic pop-in / swell / fade-out lifecycle driven by game-clock timeS.
+float CarRainStaticLayer(float2 uv, float scale, float amount, float timeS, float seed)
 {
-    float2 gv = uv * scale;
+    // Subtle non-periodic domain warp breaks up any regular grid tiling across large panels/windshields.
+    float2 warp = float2(sin(uv.y * 3.1f + seed * 2.3f), cos(uv.x * 2.7f + seed * 4.1f)) * 0.025f;
+    float2 gv = (uv + warp) * scale;
     float2 id = floor(gv);
     float2 f = frac(gv) - 0.5f;
     float2 rnd = CarPaintHash22(id + seed);
     float appear = CarPaintHash12(id * 1.37f + seed * 7.13f);
     if (appear > amount) return 0.0f;
 
-    float2 center = (rnd - 0.5f) * 0.56f;
+    // Animated per-droplet lifecycle (materializes, swells, evaporates; freezes cleanly when timeS stops).
+    float rate = lerp(0.11f, 0.27f, rnd.y);
+    float phase = frac(timeS * rate + appear * 6.17f + rnd.x * 3.71f);
+    float life = smoothstep(0.0f, 0.12f, phase) * smoothstep(1.0f, 0.78f, phase);
+    if (life <= 0.01f) return 0.0f;
+
+    // Cycle cell center subtly per lifecycle generation so new drops appear in fresh spots.
+    float gen = floor(timeS * rate + appear * 6.17f + rnd.x * 3.71f);
+    float2 rndGen = CarPaintHash22(id + gen * 19.31f + seed);
+    float2 center = (rndGen - 0.5f) * 0.62f;
     float2 d = f - center;
-    float r = lerp(0.09f, 0.23f, rnd.x) * lerp(0.65f, 1.0f, saturate((amount - appear) * 3.0f));
+    float r = lerp(0.085f, 0.22f, rndGen.x) * lerp(0.65f, 1.0f, saturate((amount - appear) * 3.0f)) * lerp(0.70f, 1.05f, life);
     float distSq = dot(d, d);
     float rSq = r * r;
     if (distSq >= rSq) return 0.0f;
     float h = sqrt(max(0.0f, 1.0f - distSq / max(rSq, 1e-6f)));
-    return h * h * (3.0f - 2.0f * h);
+    return h * h * (3.0f - 2.0f * h) * life;
 }
 
-// Running raindrop layer with sinusoidal wobble, teardrop head, trailing wet streak, and wake clearing.
+// Running raindrop layer flowing strictly DOWNWARD (+uv.y = -objPos.y) with sinusoidal wobble,
+// leading teardrop head at bottom (+f.y), trailing wet streak above (-f.y), and wake bead absorption.
 // Returns float3(headHeight, trailWetness, wakeClearMask).
 float3 CarRainRunningLayer(float2 uv, float timeS, float scale, float amount, float seed)
 {
-    float2 aspect = float2(scale, scale * 0.24f);
-    float2 gv = uv * aspect;
+    // Gentle low-frequency warp prevents visible column/row tiling on hoods and windshields.
+    float2 warpedUv = uv + float2(sin(uv.y * 2.1f + seed * 1.7f) * 0.045f, cos(uv.x * 1.9f + seed * 2.9f) * 0.035f);
+    float2 aspect = float2(scale, scale * 0.22f);
+    float2 gv = warpedUv * aspect;
     float2 colId = floor(float2(gv.x, 0.0f));
     float colRnd = CarPaintHash12(colId + seed * 13.7f);
     if (colRnd > saturate(amount * 1.15f)) return float3(0.0f, 0.0f, 0.0f);
 
-    float speed = lerp(0.55f, 1.25f, frac(colRnd * 17.3f));
+    float speed = lerp(0.45f, 1.15f, frac(colRnd * 17.3f));
     float yShift = timeS * speed + colRnd * 37.0f;
-    float yCell = floor(gv.y + yShift);
+    // Subtract yShift so constant phase moves toward LARGER gv.y (= LOWER objPos.y = DOWNWARD).
+    float yMoved = gv.y - yShift;
+    float yCell = floor(yMoved);
     float2 cellId = float2(colId.x, yCell);
     float2 rnd = CarPaintHash22(cellId + seed * 3.1f);
     if (rnd.y > saturate(amount * 1.25f)) return float3(0.0f, 0.0f, 0.0f);
 
-    float2 f = float2(frac(gv.x) - 0.5f, frac(gv.y + yShift) - 0.5f);
-    float wobble = sin((gv.y + yShift) * 6.28318f + rnd.x * 19.0f) * 0.14f;
-    float xOff = (rnd.x - 0.5f) * 0.42f + wobble;
+    float2 f = float2(frac(gv.x) - 0.5f, frac(yMoved) - 0.5f);
+    float wobble = sin(gv.y * 5.2f + rnd.x * 19.0f) * 0.15f;
+    float xOff = (rnd.x - 0.5f) * 0.46f + wobble;
     float dx = f.x - xOff;
 
-    float headY = -0.22f + (rnd.y - 0.5f) * 0.16f;
+    // Leading teardrop head near bottom of cell (+f.y ~ +0.24).
+    float headY = 0.24f + (rnd.y - 0.5f) * 0.16f;
     float2 hd = float2(dx * 1.15f, (f.y - headY) * 2.4f);
-    float headR = lerp(0.15f, 0.23f, rnd.x);
+    float headR = lerp(0.14f, 0.22f, rnd.x);
     float head = saturate(1.0f - dot(hd, hd) / max(headR * headR, 1e-6f));
     head = head * head;
 
-    float behind = smoothstep(headY - 0.02f, headY + 0.06f, f.y) * smoothstep(0.50f, headY + 0.05f, f.y);
-    float trailW = lerp(0.05f, 0.10f, rnd.x) * lerp(1.0f, 0.45f, saturate((f.y - headY) * 1.5f));
+    // Wet trail behind (ABOVE) the head (f.y < headY).
+    float behind = smoothstep(headY + 0.02f, headY - 0.06f, f.y) * smoothstep(-0.50f, headY - 0.05f, f.y);
+    float trailW = lerp(0.045f, 0.095f, rnd.x) * lerp(1.0f, 0.45f, saturate((headY - f.y) * 1.5f));
     float trail = behind * exp(-(dx * dx) / max(trailW * trailW, 1e-5f));
 
-    float microY = frac((f.y - headY) * 6.0f) - 0.5f;
+    // Residual micro-beads left inside the wake above the head.
+    float microY = frac((headY - f.y) * 5.5f) - 0.5f;
     float micro = behind * saturate(1.0f - (dx * dx * 85.0f + microY * microY * 18.0f)) * 0.45f;
 
     float wake = saturate(behind * smoothstep(trailW * 2.2f, trailW * 0.5f, abs(dx)));
@@ -135,9 +155,9 @@ float3 CarRainRunningLayer(float2 uv, float timeS, float scale, float amount, fl
 
 // Combined triplanar raindrop field in MCLA car-body object space (Y-up, Z-forward).
 // Returns float2(heightMask, wetTrail).
-float2 CarRainTriplanar(float3 objPos, float3 objN, float3 worldN, float amount, float timeS, float runningAmt, float sizeScale)
+float2 CarRainTriplanar(float3 objPos, float3 objN, float3 worldN, float amount, float timeS, float runningAmt, float sizeScale, bool isGlass)
 {
-    float upward = smoothstep(-0.35f, 0.12f, worldN.y);
+    float upward = isGlass ? 1.0f : smoothstep(-0.35f, 0.12f, worldN.y);
     if (upward <= 0.001f || amount <= 0.001f) return float2(0.0f, 0.0f);
 
     float3 an = abs(objN);
@@ -145,34 +165,39 @@ float2 CarRainTriplanar(float3 objPos, float3 objN, float3 worldN, float amount,
     w /= max(w.x + w.y + w.z, 1e-4f);
 
     float invSize = rcp(max(sizeScale, 0.25f));
-    float staticScale1 = 24.0f * invSize;
-    float staticScale2 = 42.0f * invSize;
-    float runScale = 10.5f * invSize;
+    float staticScale1 = 22.0f * invSize;
+    float staticScale2 = 37.3f * invSize;
+    float runScale1 = 9.5f * invSize;
+    float runScale2 = 15.7f * invSize;
 
-    // Sides (w.x): flow straight down -Y.
+    // Sides (w.x): flow straight down -Y (+uv.y = -objPos.y).
     float2 uvX = float2(objPos.z, -objPos.y);
-    // Front/rear bumpers & sloped windshields (w.z): flow straight down -Y.
+    // Front/rear bumpers & sloped windshields (w.z): flow straight down -Y (+uv.y = -objPos.y).
     float2 uvZ = float2(objPos.x, -objPos.y);
-    // Roof/hood/trunk (w.y): static beads + gentle runoff outward along +/-Z (masked to top-facing).
-    float flowZ = (objPos.z >= 0.0f) ? -1.0f : 1.0f;
+    // Roof/hood/trunk (w.y): static animated beads + gentle runoff outward along +/-Z (masked to top-facing).
+    float flowZ = (objPos.z >= 0.0f) ? 1.0f : -1.0f;
     float2 uvY = float2(objPos.x, objPos.z * flowZ);
-    float topMask = smoothstep(-0.05f, 0.25f, objN.y);
+    float topMask = isGlass ? 1.0f : smoothstep(-0.05f, 0.25f, objN.y);
 
-    float sx1 = CarRainStaticLayer(uvX, staticScale1, amount, 1.1f);
-    float sx2 = CarRainStaticLayer(uvX, staticScale2, amount * 0.85f, 5.7f);
-    float3 rx = CarRainRunningLayer(uvX, timeS, runScale, amount * runningAmt, 2.3f);
+    float sx1 = CarRainStaticLayer(uvX, staticScale1, amount, timeS, 1.1f);
+    float sx2 = CarRainStaticLayer(uvX, staticScale2, amount * 0.85f, timeS, 5.7f);
+    float3 rx1 = CarRainRunningLayer(uvX, timeS, runScale1, amount * runningAmt, 2.3f);
+    float3 rx2 = CarRainRunningLayer(uvX + float2(0.37f, 0.19f), timeS * 0.82f, runScale2, amount * runningAmt * 0.75f, 8.9f);
+    float3 rx = max(rx1, rx2);
 
-    float sz1 = CarRainStaticLayer(uvZ, staticScale1, amount, 3.3f);
-    float sz2 = CarRainStaticLayer(uvZ, staticScale2, amount * 0.85f, 7.9f);
-    float3 rz = CarRainRunningLayer(uvZ, timeS, runScale, amount * runningAmt, 4.7f);
+    float sz1 = CarRainStaticLayer(uvZ, staticScale1, amount, timeS, 3.3f);
+    float sz2 = CarRainStaticLayer(uvZ, staticScale2, amount * 0.85f, timeS, 7.9f);
+    float3 rz1 = CarRainRunningLayer(uvZ, timeS, runScale1, amount * runningAmt, 4.7f);
+    float3 rz2 = CarRainRunningLayer(uvZ + float2(0.29f, 0.43f), timeS * 0.82f, runScale2, amount * runningAmt * 0.75f, 12.1f);
+    float3 rz = max(rz1, rz2);
 
-    float sy1 = CarRainStaticLayer(uvY, staticScale1 * 1.1f, amount, 9.1f) * topMask;
-    float sy2 = CarRainStaticLayer(uvY, staticScale2 * 1.1f, amount * 0.85f, 11.3f) * topMask;
-    float3 ry = CarRainRunningLayer(uvY, timeS * 0.35f, runScale * 1.1f, amount * runningAmt * 0.45f, 6.1f) * topMask;
+    float sy1 = CarRainStaticLayer(uvY, staticScale1 * 1.1f, amount, timeS, 9.1f) * topMask;
+    float sy2 = CarRainStaticLayer(uvY, staticScale2 * 1.1f, amount * 0.85f, timeS, 11.3f) * topMask;
+    float3 ry = CarRainRunningLayer(uvY, timeS * 0.35f, runScale1 * 1.1f, amount * runningAmt * 0.45f, 6.1f) * topMask;
 
-    float hX = max(max(sx1, sx2 * 0.7f) * (1.0f - rx.z * 0.85f), rx.x);
-    float hZ = max(max(sz1, sz2 * 0.7f) * (1.0f - rz.z * 0.85f), rz.x);
-    float hY = max(max(sy1, sy2 * 0.7f) * (1.0f - ry.z * 0.85f), ry.x);
+    float hX = max(max(sx1, sx2 * 0.72f) * (1.0f - rx.z * 0.85f), rx.x);
+    float hZ = max(max(sz1, sz2 * 0.72f) * (1.0f - rz.z * 0.85f), rz.x);
+    float hY = max(max(sy1, sy2 * 0.72f) * (1.0f - ry.z * 0.85f), ry.x);
 
     float heightMask = (hX * w.x + hY * w.y + hZ * w.z) * upward;
     float wetTrail = saturate((rx.y * w.x + ry.y * w.y + rz.y * w.z) * upward);
@@ -336,24 +361,25 @@ CarPaintEvalOut CarPaintEvaluate(
         CarPaintWorldToObj(worldPos, worldN, objPos, objN, hasObj);
         if (hasObj)
         {
-            rainMask = CarRainTriplanar(objPos, objN, worldN, rainAmount, g_CarPaintRain0.y, g_CarPaintRain0.z, g_CarPaintRain1.x);
+            rainMask = CarRainTriplanar(objPos, objN, worldN, rainAmount, g_CarPaintRain0.y, g_CarPaintRain0.z, g_CarPaintRain1.x, false);
             N = CarRainBumpNormal(worldN, worldPos, rainMask.x, g_CarPaintRain0.w, viewDist);
         }
     }
     res.normal = N;
 
-    // 2. Classify MCLA paint finish from live DL0/DL1/DL4 + vinyl alpha.
-    float specGloss = saturate(specIntensity);
-    float clearcoatMask = smoothstep(0.18f, 0.55f, specGloss);
-    float flakeMask = saturate(abs(flakeAmp) * 4.0f) * (1.0f - saturate(vinylAlpha));
+    // 2. Classify MCLA paint finish from live DL0/DL1/DL4 + vinyl alpha (calibrated from live MCLA telemetry:
+    // DL0.y ~ 0.1..2.0, DL0.w ~ 0.5..4.0, DL1.y ~ 0.03..0.15, DL4.y ~ 0.0..0.5).
+    float specGloss = saturate(specIntensity * 0.65f);
+    float clearcoatMask = smoothstep(0.15f, 0.55f, specGloss);
+    float flakeMask = saturate(abs(flakeAmp) * 3.2f) * (1.0f - saturate(vinylAlpha));
     float wetness = saturate(rainAmount * 0.45f + rainMask.y * 0.55f + rainMask.x * 0.35f) * g_CarPaintRain1.z;
 
-    float powerNorm = saturate((specPower - 4.0f) / 48.0f);
-    float coatRough = lerp(0.15f, 0.065f, powerNorm);
-    coatRough = lerp(coatRough, 0.045f, wetness * 0.65f);
-    float matteRough = lerp(0.54f, 0.34f, powerNorm);
-    matteRough = lerp(matteRough, 0.20f, wetness * 0.70f);
-    float flakeRough = lerp(0.30f, 0.16f, powerNorm);
+    float powerNorm = saturate((specPower - 0.5f) / 3.0f);
+    float coatRough = lerp(0.13f, 0.055f, powerNorm);
+    coatRough = lerp(coatRough, 0.040f, wetness * 0.65f);
+    float matteRough = lerp(0.52f, 0.32f, powerNorm);
+    matteRough = lerp(matteRough, 0.18f, wetness * 0.70f);
+    float flakeRough = lerp(0.28f, 0.15f, powerNorm);
 
     // Subtle wet darkening + overcast droplet dome shading (so beads read clearly even in overcast storms).
     float3 outColor = baseColorOut;
@@ -445,7 +471,7 @@ CarPaintEvalOut CarPaintEvaluate(
     return res;
 }
 
-// Glass evaluation for vehicle windshields & windows (xCarGlass, xAmbientCarGlass, xBlackOpaqueGlass).
+// Glass evaluation for exterior & first-person interior windshields & windows.
 float4 CarGlassEvaluate(
     float4 baseOut,
     float3 worldPos,
@@ -453,11 +479,13 @@ float4 CarGlassEvaluate(
     float3 viewVecIn,
     float shadowVis,
     float invColorExpBias,
+    bool flipForInterior,
     out float3 outNormal)
 {
     float3 worldN = normalize(worldNIn + 1e-6f);
     float viewDist = length(viewVecIn);
     float3 V = viewVecIn * rcp(max(viewDist, 1e-5f));
+    if (flipForInterior && dot(worldN, V) < 0.0f) worldN = -worldN;
 
     float rainAmount = saturate(g_CarPaintRain0.x);
     float2 rainMask = float2(0.0f, 0.0f);
@@ -469,20 +497,23 @@ float4 CarGlassEvaluate(
         CarPaintWorldToObj(worldPos, worldN, objPos, objN, hasObj);
         if (hasObj)
         {
-            rainMask = CarRainTriplanar(objPos, objN, worldN, rainAmount, g_CarPaintRain0.y, g_CarPaintRain0.z, g_CarPaintRain1.x);
-            N = CarRainBumpNormal(worldN, worldPos, rainMask.x, g_CarPaintRain0.w * 1.15f, viewDist);
+            rainMask = CarRainTriplanar(objPos, objN, worldN, rainAmount, g_CarPaintRain0.y, g_CarPaintRain0.z, g_CarPaintRain1.x, true);
+            N = CarRainBumpNormal(worldN, worldPos, rainMask.x, g_CarPaintRain0.w * 1.25f, viewDist);
         }
     }
     outNormal = N;
 
     float4 res = baseOut;
-    float distFade = smoothstep(38.0f, 8.0f, viewDist);
-    if (rainMask.x > 0.01f)
+    float distFade = smoothstep(38.0f, 6.0f, viewDist);
+    if (rainMask.x > 0.01f || rainMask.y > 0.02f)
     {
-        float domeSky = saturate((N.y - worldN.y) * 2.8f);
+        float domeSky = saturate((N.y - worldN.y) * 3.0f);
+        float domeDark = saturate((worldN.y - N.y) * 2.0f);
         float fres = pow(1.0f - saturate(dot(N, V)), 3.0f);
-        res.xyz += (domeSky * 0.18f + fres * rainMask.x * 0.14f) * distFade * invColorExpBias;
-        res.w = saturate(res.w + (rainMask.x * 0.18f + rainMask.y * 0.06f) * distFade);
+        float beadRim = saturate(rainMask.x * 0.45f + rainMask.y * 0.20f);
+        res.xyz = res.xyz * (1.0f - domeDark * 0.22f * distFade)
+                + (domeSky * 0.22f + fres * rainMask.x * 0.16f + beadRim * 0.06f) * distFade * invColorExpBias;
+        res.w = saturate(res.w + (rainMask.x * 0.26f + rainMask.y * 0.09f) * distFade);
     }
 
     float ggxStrength = g_CarPaintSun.w;
@@ -539,17 +570,22 @@ constexpr std::string_view kTrafficPaintTail =
 constexpr std::string_view kCarGlassTail =
     "\t// car_paint (car_paint.cpp): windshield/window GTR/GGX specular + procedural raindrops\n"
     "\tfloat3 carPaintN = iTexCoord2.xyz;\n"
-    "\toC0 = CarGlassEvaluate(oC0, iTexCoord1.xyz, iTexCoord2.xyz, iTexCoord3.xyz, carPaintShadow, gInvColorExpBias.x, carPaintN);\n";
+    "\toC0 = CarGlassEvaluate(oC0, iTexCoord1.xyz, iTexCoord2.xyz, iTexCoord3.xyz, carPaintShadow, gInvColorExpBias.x, false, carPaintN);\n";
+
+constexpr std::string_view kInteriorGlassTail =
+    "\t// car_paint (car_paint.cpp): first-person cockpit windshield/window raindrops + GTR/GGX specular\n"
+    "\tfloat3 carPaintN = iTexCoord2.xyz;\n"
+    "\toC0 = CarGlassEvaluate(oC0, iTexCoord1.xyz, iTexCoord2.xyz, gViewInverse(3).xyz - iTexCoord1.xyz, 1.0f, gInvColorExpBias.x, true, carPaintN);\n";
 
 constexpr std::string_view kTrafficGlassTail =
     "\t// car_paint (car_paint.cpp): traffic windshield/window GTR/GGX specular + procedural raindrops\n"
     "\tfloat3 carPaintN = iTexCoord1.xyz;\n"
-    "\toC0 = CarGlassEvaluate(oC0, iTexCoord0.xyz, iTexCoord1.xyz, gViewInverse(3).xyz - iTexCoord0.xyz, carPaintShadow, gInvColorExpBias.x, carPaintN);\n";
+    "\toC0 = CarGlassEvaluate(oC0, iTexCoord0.xyz, iTexCoord1.xyz, gViewInverse(3).xyz - iTexCoord0.xyz, carPaintShadow, gInvColorExpBias.x, false, carPaintN);\n";
 
 constexpr std::string_view kOpaqueGlassTail =
     "\t// car_paint (car_paint.cpp): opaque tinted window GTR/GGX specular + procedural raindrops\n"
     "\tfloat3 carPaintN = iTexCoord2.xyz;\n"
-    "\toC0 = CarGlassEvaluate(oC0, iTexCoord1.xyz, iTexCoord2.xyz, iTexCoord3.xyz, 1.0f, gInvColorExpBias.x, carPaintN);\n";
+    "\toC0 = CarGlassEvaluate(oC0, iTexCoord1.xyz, iTexCoord2.xyz, iTexCoord3.xyz, 1.0f, gInvColorExpBias.x, false, carPaintN);\n";
 
 }  // namespace
 
@@ -565,9 +601,10 @@ VariantTransformResult TransformCarPaintHlsl(const VariantShader& shader, std::s
   const bool custom_paint = shader.key == kCarPaint.key;
   const bool traffic_paint = shader.key == kTrafficPaint.key;
   const bool car_glass = shader.key == kCarGlass.key;
+  const bool interior_glass = shader.key == kInteriorGlass.key;
   const bool traffic_glass = shader.key == kTrafficGlass.key;
   const bool opaque_glass = shader.key == kOpaqueGlass.key;
-  if (!custom_paint && !traffic_paint && !car_glass && !traffic_glass && !opaque_glass) {
+  if (!custom_paint && !traffic_paint && !car_glass && !interior_glass && !traffic_glass && !opaque_glass) {
     result.skip = true;
     result.error = "not a vehicle paint or glass pixel shader";
     return result;
@@ -656,6 +693,11 @@ VariantTransformResult TransformCarPaintHlsl(const VariantShader& shader, std::s
                            "car glass alpha test anchor", &err)) {
       return fail("car glass tail evaluation: " + err);
     }
+  } else if (interior_glass) {
+    if (!ReplaceAllExactly(text, kAlphaTestAnchor, std::string(kInteriorGlassTail) + "\t" + std::string(kAlphaTestAnchor), 1,
+                           "interior glass alpha test anchor", &err)) {
+      return fail("interior glass tail evaluation: " + err);
+    }
   } else if (traffic_glass) {
     if (!ReplaceAllExactly(text, kTrafficGlassShadowAnchor,
                            std::string(kTrafficGlassShadowAnchor) + "\n\tfloat carPaintShadow = ps;", 1,
@@ -691,7 +733,7 @@ VariantDef MakeCarPaintVariant() {
   def.name = "car_paint";
   def.version = kCarPaintVersion;
   def.needs_rpf = true;
-  def.pixel_shaders = {kCarPaint, kTrafficPaint, kCarGlass, kTrafficGlass, kOpaqueGlass};
+  def.pixel_shaders = {kCarPaint, kTrafficPaint, kCarGlass, kInteriorGlass, kTrafficGlass, kOpaqueGlass};
   def.transform = TransformCarPaintHlsl;
   return def;
 }
