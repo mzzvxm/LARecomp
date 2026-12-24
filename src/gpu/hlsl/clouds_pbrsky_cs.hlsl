@@ -104,42 +104,45 @@ void main(uint3 tid : SV_DispatchThreadID) {
   const float3 safe_stock = max(stock, float3(stock_lum * 0.35f, stock_lum * 0.35f, stock_lum * 0.35f));
   const float3 raw_ratio = pbr / safe_stock;
   const float day_w = smoothstep(-0.08f, 0.12f, sun.y);
-  const float hor_band = 1.0f - smoothstep(0.00f, 0.12f, saturate(d.y));
+  const float noon_w = smoothstep(0.50f, 0.88f, sun.y);
+  const float hor_band = 1.0f - smoothstep(0.00f, 0.22f, saturate(d.y));
   const float raw_ratio_lum = max(rfx_sky_lum(raw_ratio), 1e-4f);
   float3 ratio;
   if (dbg != 0) {
     // Debug views (1=Physical colours, 3=Raw model) bypass tight clamping so they display accurately.
     ratio = clamp(raw_ratio, 0.02f, 4.0f);
   } else {
-    // Keep the low horizon strip bright and airy instead of dipping into muddy brown extinction.
-    const float min_lum = lerp(0.55f, 1.05f, hor_band * day_w);
+    // Keep the low horizon strip airy without creating a bright shelf against the upper dome at noon.
+    const float min_lum = lerp(0.62f, lerp(1.02f, 0.96f, noon_w), hor_band * day_w);
     float target_lum = max(raw_ratio_lum, min_lum);
-    if (target_lum > 1.12f) {
-      // Smooth soft-knee shoulder: allows bright Mie sun aureole up to ~1.75x without HDR blowout.
-      const float over = target_lum - 1.12f;
-      target_lum = 1.12f + (over * 0.63f) / (over + 0.63f);
+    if (target_lum > 1.15f) {
+      // Smooth soft-knee shoulder: allows bright Mie sun aureole up to ~1.80x without HDR blowout.
+      const float over = target_lum - 1.15f;
+      target_lum = 1.15f + (over * 0.65f) / (over + 0.65f);
     }
-    ratio = clamp(raw_ratio * (target_lum / raw_ratio_lum), 0.25f, 2.00f);
+    ratio = clamp(raw_ratio * (target_lum / raw_ratio_lum), 0.30f, 2.00f);
   }
 
-  // Cyan-to-deep-blue shift: attenuates cyan green/red cast in blue-dominant daytime sky while
-  // leaving warm golden-hour / sunset oranges and reds completely untouched. Starts right above
-  // the short horizon band (d.y ~0.02..0.16) so the upper sky blue reaches cleanly down to it.
+  // Luminance-preserving cyan-to-deep-blue shift: deepens cyan sky toward rich cobalt/sapphire blue
+  // without dimming the upper sky dome (especially at high noon), leaving warm sunsets untouched.
   const float pbr_w = (dbg != 0) ? 1.0f : (saturate(pbr0.y) * smoothstep(-0.25f, -0.08f, sun.y));
   const float3 preview_sky = max(stock * ratio, 0.0f);
   const float blue_dom = saturate((preview_sky.b - preview_sky.r) / max(preview_sky.b, 0.02f));
-  const float sky_elev = smoothstep(0.02f, 0.16f, saturate(d.y));
+  const float sky_elev = smoothstep(0.03f, 0.28f, saturate(d.y));
   const float blue_shift = saturate(pbr3.y) * blue_dom * lerp(0.15f, 1.0f, sky_elev) * day_w * pbr_w;
-  const float3 deep_mul = float3(1.0f - 0.38f * blue_shift,
-                                 1.0f - 0.26f * blue_shift,
-                                 1.0f + 0.16f * blue_shift);
+  float3 deep_mul = float3(1.0f - 0.34f * blue_shift,
+                           1.0f - 0.18f * blue_shift,
+                           1.0f + 0.24f * blue_shift);
+  const float dm_lum = max(rfx_sky_lum(deep_mul), 0.25f);
+  deep_mul /= lerp(1.0f, dm_lum, 0.85f);
   if (dbg == 0) {
     ratio *= deep_mul;
-    // Apply the horizon lift only where the horizon is still dim (< 1.15), so the already-bright
-    // sun-side Mie glow during 7:00-10:30 and 14:00-17:30 isn't double-boosted.
+    // Gentle horizon lift at low/mid sun where the horizon can be dim; dialed back at high noon
+    // while lifting overall noon dome radiance so 10:30-14:30 feels sunlit and cohesive.
     const float dim_hor = 1.0f - smoothstep(0.75f, 1.15f, raw_ratio_lum);
-    const float hor_lift = lerp(1.0f, 1.28f, hor_band * day_w * pbr_w * dim_hor);
-    const float exp_mul = lerp(1.0f, clamp(pbr3.x, 0.10f, 2.0f), pbr_w) * hor_lift;
+    const float hor_lift = lerp(1.0f, lerp(1.18f, 1.04f, noon_w), hor_band * day_w * pbr_w * dim_hor);
+    const float noon_lift = lerp(1.0f, 1.22f, noon_w * pbr_w);
+    const float exp_mul = lerp(1.0f, clamp(pbr3.x, 0.10f, 2.0f), pbr_w) * hor_lift * noon_lift;
     ratio = clamp(ratio * exp_mul, 0.05f, 2.40f);
   }
   const float3 final_ratio = all(isfinite(ratio)) ? ratio : 1.0f.xxx;
