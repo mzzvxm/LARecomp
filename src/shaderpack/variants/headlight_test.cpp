@@ -372,9 +372,10 @@ void CheckHelper() {
   // A light is a car's and has up to two views, one for each lamp: its share is the mean of the views it has.
   Check(Contains(helper, "uint4 shadowOfB = g_HlShadowOfB;") && Contains(helper, "uint viewA = shadowOf[i];") && Contains(helper, "uint viewB = shadowOfB[i];"),
         "a light's two views are read from the two tables");
-  Check(Count(helper, "HeadlightShadow(view") == 2 && Contains(helper, "seen += HeadlightShadow(viewA, world, normal);") && Contains(helper, "seen += HeadlightShadow(viewB, world, normal);") &&
-            Contains(helper, "scale *= seen / views;"),
-        "each view of a light is looked up once and the share is the mean of the views it has");
+  // A view's w word is the share of its shadow still missing while the views pass to another car (local_shadow_types.h SetShadowFade).
+  Check(Count(helper, "HeadlightShadow(view") == 2 && Contains(helper, "seen += lerp(HeadlightShadow(viewA, world, normal), 1.0, saturate(g_HlShadow(viewA * 6u + 5u).w));") &&
+            Contains(helper, "seen += lerp(HeadlightShadow(viewB, world, normal), 1.0, saturate(g_HlShadow(viewB * 6u + 5u).w));") && Contains(helper, "scale *= seen / views;"),
+        "each view of a light is looked up once, faded by its own word, and the share is the mean of the views it has");
   Check(Contains(helper, "if (scale > 0.0 && atlas.x != 0xFFFFFFFFu)"), "no shadow lookup for a term that is zero already, and none with no atlas");
   Check(Contains(helper, "dist2 >= range2 || dist2 < 1.0e-6") && Contains(helper, "if (cosine <= b.w)"), "the helper's early-outs are the rules' (reach, cone)");
   Check(Contains(helper, "ddx(world)") && Contains(helper, "ddy(world)"), "the derivatives are taken before the early-out");
