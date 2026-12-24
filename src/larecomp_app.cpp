@@ -39,6 +39,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include <rex/xam/title_channel.h>
 
 #include "settings/cli_rules.h"
+#include "settings/game_screen.h"
 #include "settings/input_defaults.h"
 #include "settings/larecomp_settings.h"
 #if defined(LARECOMP_MAC_NATIVE_ONLY)
@@ -558,6 +559,9 @@ void LarecompApp::ApplyStartupDefaults(rex::SettingsRegistry&) {
   const char* rr = std::getenv("MCLA_REFRESH_RATE");
   def("ui.video_mode_refresh_rate", (rr && *rr) ? rr : "60");
 
+  // The game's own screen is 1280x720 whatever size the window is (game_screen.h).
+  ls::PinGameScreen(def);
+
   // The window's title is the plain "LARecomp", as in 0.10. With ui.title empty the SDK (UIModule::Init, after this runs) names the
   // window "<app name> [rexglue-v<version>-<config>]"; a non-empty title here keeps that build label out, on both renderers and
   // every platform (the SDK's SDL window takes it at creation). A ui.title in larecomp.toml, the environment or the command line
@@ -702,6 +706,8 @@ static void InstallTerminationSignals() {
   }
 }
 
+static void PublishWindowSize(rex::ui::IUISystem& ui);
+
 rex::Result<void> LarecompApp::OnInit() {
   // The SDK has finished loading the file. Store the legacy words in their
   // canonical form so the menu, export and next configuration save agree.
@@ -814,7 +820,7 @@ rex::Result<void> LarecompApp::OnInit() {
   StartOverlays();
 
   ui_listener_ = GetUI().AddEventListener(*this);  // resize, focus, close
-  mc::ultrawide::SetWindowSize(GetUI().GetVideoMode().width, GetUI().GetVideoMode().height);  // CHECK: window pixel size, not the video mode
+  PublishWindowSize(GetUI());  // the window is open: its real size, whether or not a resize event follows
 
 #if defined(LARECOMP_HAS_GPU)
   // The Plume renderer starts BEFORE LaunchTitle: LaunchTitle runs the first-launch profile prompt and the DLC folder
