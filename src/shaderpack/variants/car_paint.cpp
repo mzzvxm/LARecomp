@@ -54,9 +54,9 @@ constexpr std::string_view kCarPaintHelper = R"HLSL(// LARecomp variant car_pain
 //   g_CarPaintRain1 : x = rain_size, y = flake_spec, z = wet_gloss, w = debug_view (0..3)
 //   g_CarPaintInvM0..2 : 3x4 row-major inverse of the car's live gWorld matrix (CPU-computed per draw)
 //   g_CarPaintPt0Pos   : xyz = dynamic point light 0 world pos (garage/traffic/lamp), w = invRange (0 = off)
-//   g_CarPaintPt0Col   : xyz = dynamic point light 0 linear RGB radiance, w = unused
+//   g_CarPaintPt0Col   : xyz = dynamic point light 0 linear RGB radiance, w = rain_density (0.1..2.5)
 //   g_CarPaintPt1Pos   : xyz = dynamic point light 1 world pos, w = invRange (0 = off)
-//   g_CarPaintPt1Col   : xyz = dynamic point light 1 linear RGB radiance, w = unused
+//   g_CarPaintPt1Col   : xyz = dynamic point light 1 linear RGB radiance, w = rain_static (0.0..2.0)
 
 static const float kCarPaintPi = 3.14159265f;
 
@@ -157,14 +157,20 @@ float3 CarRainRunningLayer(float2 uv, float timeS, float scale, float amount, fl
 // Returns float2(heightMask, wetTrail).
 float2 CarRainTriplanar(float3 objPos, float3 objN, float3 worldN, float amount, float timeS, float runningAmt, float sizeScale, bool isGlass)
 {
-    float upward = isGlass ? 1.0f : smoothstep(-0.35f, 0.12f, worldN.y);
+    // Lower doors, curved fenders, and side skirts curve inward (worldN.y down to -0.45);
+    // only mask out the flat chassis underbody/belly (worldN.y < -0.78).
+    float upward = isGlass ? 1.0f : smoothstep(-0.78f, -0.30f, worldN.y);
     if (upward <= 0.001f || amount <= 0.001f) return float2(0.0f, 0.0f);
+
+    float density = max(g_CarPaintPt0Col.w, 0.05f);
+    float staticGain = max(g_CarPaintPt1Col.w, 0.0f);
+    float effAmt = saturate(amount * density);
 
     float3 an = abs(objN);
     float3 w = pow(max(an, 1e-4f), 4.0f);
     w /= max(w.x + w.y + w.z, 1e-4f);
 
-    float invSize = rcp(max(sizeScale, 0.25f));
+    float invSize = rcp(max(sizeScale, 0.15f));
     float staticScale1 = 22.0f * invSize;
     float staticScale2 = 37.3f * invSize;
     float runScale1 = 9.5f * invSize;
@@ -177,27 +183,27 @@ float2 CarRainTriplanar(float3 objPos, float3 objN, float3 worldN, float amount,
     // Roof/hood/trunk (w.y): static animated beads + gentle runoff outward along +/-Z (masked to top-facing).
     float flowZ = (objPos.z >= 0.0f) ? 1.0f : -1.0f;
     float2 uvY = float2(objPos.x, objPos.z * flowZ);
-    float topMask = isGlass ? 1.0f : smoothstep(-0.05f, 0.25f, objN.y);
+    float topMask = isGlass ? 1.0f : smoothstep(-0.15f, 0.18f, objN.y);
 
-    float sx1 = CarRainStaticLayer(uvX, staticScale1, amount, timeS, 1.1f);
-    float sx2 = CarRainStaticLayer(uvX, staticScale2, amount * 0.85f, timeS, 5.7f);
-    float3 rx1 = CarRainRunningLayer(uvX, timeS, runScale1, amount * runningAmt, 2.3f);
-    float3 rx2 = CarRainRunningLayer(uvX + float2(0.37f, 0.19f), timeS * 0.82f, runScale2, amount * runningAmt * 0.75f, 8.9f);
+    float sx1 = CarRainStaticLayer(uvX, staticScale1, effAmt, timeS, 1.1f) * staticGain;
+    float sx2 = CarRainStaticLayer(uvX, staticScale2, effAmt * 0.85f, timeS, 5.7f) * staticGain;
+    float3 rx1 = CarRainRunningLayer(uvX, timeS, runScale1, effAmt * runningAmt, 2.3f);
+    float3 rx2 = CarRainRunningLayer(uvX + float2(0.37f, 0.19f), timeS * 0.82f, runScale2, effAmt * runningAmt * 0.75f, 8.9f);
     float3 rx = max(rx1, rx2);
 
-    float sz1 = CarRainStaticLayer(uvZ, staticScale1, amount, timeS, 3.3f);
-    float sz2 = CarRainStaticLayer(uvZ, staticScale2, amount * 0.85f, timeS, 7.9f);
-    float3 rz1 = CarRainRunningLayer(uvZ, timeS, runScale1, amount * runningAmt, 4.7f);
-    float3 rz2 = CarRainRunningLayer(uvZ + float2(0.29f, 0.43f), timeS * 0.82f, runScale2, amount * runningAmt * 0.75f, 12.1f);
+    float sz1 = CarRainStaticLayer(uvZ, staticScale1, effAmt, timeS, 3.3f) * staticGain;
+    float sz2 = CarRainStaticLayer(uvZ, staticScale2, effAmt * 0.85f, timeS, 7.9f) * staticGain;
+    float3 rz1 = CarRainRunningLayer(uvZ, timeS, runScale1, effAmt * runningAmt, 4.7f);
+    float3 rz2 = CarRainRunningLayer(uvZ + float2(0.29f, 0.43f), timeS * 0.82f, runScale2, effAmt * runningAmt * 0.75f, 12.1f);
     float3 rz = max(rz1, rz2);
 
-    float sy1 = CarRainStaticLayer(uvY, staticScale1 * 1.1f, amount, timeS, 9.1f) * topMask;
-    float sy2 = CarRainStaticLayer(uvY, staticScale2 * 1.1f, amount * 0.85f, timeS, 11.3f) * topMask;
-    float3 ry = CarRainRunningLayer(uvY, timeS * 0.35f, runScale1 * 1.1f, amount * runningAmt * 0.45f, 6.1f) * topMask;
+    float sy1 = CarRainStaticLayer(uvY, staticScale1 * 1.1f, effAmt, timeS, 9.1f) * topMask * staticGain;
+    float sy2 = CarRainStaticLayer(uvY, staticScale2 * 1.1f, effAmt * 0.85f, timeS, 11.3f) * topMask * staticGain;
+    float3 ry = CarRainRunningLayer(uvY, timeS * 0.35f, runScale1 * 1.1f, effAmt * runningAmt * 0.45f, 6.1f) * topMask;
 
-    float hX = max(max(sx1, sx2 * 0.72f) * (1.0f - rx.z * 0.85f), rx.x);
-    float hZ = max(max(sz1, sz2 * 0.72f) * (1.0f - rz.z * 0.85f), rz.x);
-    float hY = max(max(sy1, sy2 * 0.72f) * (1.0f - ry.z * 0.85f), ry.x);
+    float hX = saturate(max(max(sx1, sx2 * 0.72f) * (1.0f - rx.z * 0.85f), rx.x));
+    float hZ = saturate(max(max(sz1, sz2 * 0.72f) * (1.0f - rz.z * 0.85f), rz.x));
+    float hY = saturate(max(max(sy1, sy2 * 0.72f) * (1.0f - ry.z * 0.85f), ry.x));
 
     float heightMask = (hX * w.x + hY * w.y + hZ * w.z) * upward;
     float wetTrail = saturate((rx.y * w.x + ry.y * w.y + rz.y * w.z) * upward);
