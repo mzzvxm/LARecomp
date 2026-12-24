@@ -2967,6 +2967,8 @@ else()
     if(WIN32)
         target_link_libraries(larecomp_server_alias_test PRIVATE ws2_32)
     endif()
+    # Which of the two official servers AUTO and Quick Match pick (server_auto.h): pure logic.
+    add_executable(larecomp_server_auto_test EXCLUDE_FROM_ALL src/mc_engine/online/server_auto_test.cpp)
     add_executable(larecomp_online_version_test EXCLUDE_FROM_ALL src/mc_engine/online/online_version_test.cpp)
     # Which tournament replies may still be written into the game, and the server browser's refresh pace and master-list reuse:
     # pure logic, no SDK. cmake --build <build dir> --target <name>, then run it (exit 0 = passed).
