@@ -364,6 +364,7 @@ set(LARECOMP_SOURCES
     # the Director panel's own needs: path.set (a route written again) and the camera's path in the snapshot
     src/mc_engine/cinematic/director/handlers_panel.cpp
 
+    src/mc_engine/gameplay/achievement_awards.cpp
     src/mc_engine/gameplay/map_warp.cpp
     src/mc_engine/gameplay/real_weather.cpp
     src/mc_engine/gameplay/squash_stretch.cpp
@@ -670,6 +671,9 @@ target_compile_features(larecomp_friends_test PRIVATE cxx_std_20)
 add_executable(larecomp_card_choice_test EXCLUDE_FROM_ALL src/mc_engine/online/friends/card_choice_test.cpp
     thirdparty/monocypher/monocypher.c)
 target_compile_features(larecomp_card_choice_test PRIVATE cxx_std_20)
+# Achievements the save says are earned and the file lacks (gameplay/achievement_awards_core.h).
+add_executable(larecomp_achievement_awards_test EXCLUDE_FROM_ALL src/mc_engine/gameplay/achievement_awards_test.cpp)
+target_compile_features(larecomp_achievement_awards_test PRIVATE cxx_std_20)
 # The online window's key closing it (ui/close_key_latch.h).
 add_executable(larecomp_close_key_latch_test EXCLUDE_FROM_ALL src/mc_engine/ui/close_key_latch_test.cpp)
 target_compile_features(larecomp_close_key_latch_test PRIVATE cxx_std_20)
