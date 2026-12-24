@@ -69,6 +69,7 @@ constexpr uint32_t kCameraPos = 1104;      // float x3
 constexpr uint32_t kCameraHeightMin = 1124;
 constexpr uint32_t kCameraHeightMax = 1128;
 constexpr uint32_t kCameraDistance = 1132;  // float, camera -> map plane
+constexpr uint32_t kSelected = 600;          // the selected icon
 constexpr uint32_t kCursorSpeed = 1180;    // float, the stick's world units/sec
 constexpr uint32_t kInputEnabled = 1427;   // u8
 constexpr uint32_t kPad0Buttons = 0x82905388u + 8;  // raw pad 0 buttons, BE32
@@ -218,6 +219,9 @@ Vec3 ReadGuestVec3(uint32_t ea) {
 // never was.
 std::atomic<uint64_t> g_mouse_xy{0};
 std::atomic<uint64_t> g_mouse_seq{0};       // bumped on every motion event
+// Game thread only: the icon the game last put the cursor on, and the hover tick's memory.
+uint32_t g_picked_icon = 0;
+larecomp::mapmouse::MapHoverTick g_hover_tick;
 // Raw scroll units, not detents: a high-resolution wheel reports fractions of
 // kScrollPerDetent and rounding each event on its own would throw all of them
 // away. The hook takes whole detents out and leaves the remainder here.
@@ -588,6 +592,8 @@ void TickMapMouse() {
     g_mouse_owns.store(false, std::memory_order_relaxed);
     g_map_wants_pointer.store(false, std::memory_order_relaxed);
     g_map_takes_input.store(false, std::memory_order_relaxed);
+    g_hover_tick.Reset();
+    g_picked_icon = 0;
 }
 
 bool MapScreenTakesInput() {
@@ -719,6 +725,7 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
                    g_mouse_owns.load(std::memory_order_relaxed);
     if (!driving) {
         ReleaseMouse();
+        g_hover_tick.Reset();
         return;
     }
 
@@ -801,6 +808,29 @@ bool MCLA_MapCursorCentreGuard() {
     return larecomp::settings::map_mouse.Get() && g_mouse_owns.load(std::memory_order_relaxed);
 }
 
+// At 0x826291F4 in sub_826290C0: r31 is the icon being selected.
+void MCLA_MapCursorPicked(PPCRegister& r31) {
+    g_picked_icon = r31.u32;
+}
+
+// At 0x82628200 in the pick, sub_826281E8, which stops the tick before it asks what is under the cursor.
+// With the mouse the pick runs on every movement: the stop would cut the one tick short. True = do not stop it.
+bool MCLA_MapCursorTickStopGuard() {
+    g_picked_icon = 0;
+    return MCLA_MapCursorCentreGuard();
+}
+
+// At 0x82628230, after the pick asked: r3 says whether something is under the cursor, r31 is the screen.
+// True = no tick.
+bool MCLA_MapCursorTickGuard(PPCRegister& r3, PPCRegister& r31) {
+    if (!MCLA_MapCursorCentreGuard()) {
+        g_hover_tick.Reset();
+        return false;
+    }
+    const uint64_t target = (r3.u32 & 0xFF) ? (uint64_t(g_picked_icon) << 32) | ReadGuestBE32(r31.u32 + kSelected) : 0;
+    return !g_hover_tick.Step(target);
+}
+
 bool MCLA_MapCursorSweepNullGuard(PPCRegister& r31, PPCRegister& r30,
                                   PPCRegister& r26) {
     //   0x82625418  bl   sub_82624EC8
@@ -845,6 +875,9 @@ bool MapMouseHidesCursor() { return false; }
 void Hook_MapInputTick(PPCRegister&, PPCRegister&) {}
 bool MCLA_MapCursorMagnetGuard() { return false; }
 bool MCLA_MapCursorCentreGuard() { return false; }
+void MCLA_MapCursorPicked(PPCRegister&) {}
+bool MCLA_MapCursorTickStopGuard() { return false; }
+bool MCLA_MapCursorTickGuard(PPCRegister&, PPCRegister&) { return false; }
 bool MCLA_MapCursorSweepNullGuard(PPCRegister&, PPCRegister&, PPCRegister&) {
     return false;
 }

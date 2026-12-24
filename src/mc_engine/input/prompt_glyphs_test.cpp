@@ -945,6 +945,18 @@ void TestMapMouseOwnership() {
     CHECK(MapOwnershipAfter(true, false, false) && !MapOwnershipAfter(true, true, true));
 }
 
+void TestMapMouseTargets() {
+    using namespace larecomp::mapmouse;
+    MapHoverTick tick;
+    CHECK(!tick.Step(0));
+    CHECK(tick.Step(7));                   // comes onto a target
+    CHECK(!tick.Step(7) && !tick.Step(7));  // moves about on it
+    CHECK(tick.Step(9));                   // straight onto the next
+    CHECK(!tick.Step(0) && tick.Step(9));  // leaves and comes back
+    tick.Reset();
+    CHECK(tick.Step(9));
+}
+
 // Photo mode's Pan, Zoom and Rotate prompts are made of pictures in src/keycaps: each must be there at the prompt's 64x64.
 void TestCameraPromptPictures() {
     const auto folder = std::filesystem::path(__FILE__).parent_path() / "../../keycaps";
@@ -988,6 +1000,7 @@ int main() {
     TestSlotBackdrops();
     TestPhotoKeyRouting();
     TestMapMouseOwnership();
+    TestMapMouseTargets();
     TestMapKeyPan();
     TestPhotoMousePrompt();
     std::printf("prompt_glyphs_test: %d checks, %d failed\n", g_checks, g_failed);

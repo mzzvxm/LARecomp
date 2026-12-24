@@ -27797,6 +27797,28 @@ address = 0x826263AC
 name = "MCLA_MapCursorCentreGuard"
 jump_address_on_true = 0x826263B0
 
+# Full map: with a mouse, one tick per icon.
+#
+# The pick runs on every frame the mouse moves. It stops the tick (0x82628200),
+# asks what is under the cursor, and plays the tick (0x82628240) if anything is.
+# sub_826290C0 notes the icon it selects on the way (0x826291F4, past the
+# magnet guard above).
+[[midasm_hook]]
+address = 0x826291F4
+name = "MCLA_MapCursorPicked"
+registers = ["r31"]
+
+[[midasm_hook]]
+address = 0x82628200
+name = "MCLA_MapCursorTickStopGuard"
+jump_address_on_true = 0x82628204
+
+[[midasm_hook]]
+address = 0x82628230
+name = "MCLA_MapCursorTickGuard"
+registers = ["r3", "r31"]
+jump_address_on_true = 0x82628244
+
 # Full map: null guard for the cursor's boundary sweep.
 #
 # sub_82624EC8(boundary, from, to, &node, &neighbour) always writes the node

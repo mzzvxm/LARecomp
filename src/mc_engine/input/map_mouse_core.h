@@ -96,4 +96,18 @@ class MapKeyPanTail {
   int left_ = 0;
 };
 
+// The hover tick sounds when the cursor comes onto a target, not again while it stays on it. `target` is 0 for none.
+class MapHoverTick {
+ public:
+  bool Step(uint64_t target) {
+    const bool fresh = target != 0 && target != last_;
+    last_ = target;
+    return fresh;
+  }
+  void Reset() { last_ = 0; }
+
+ private:
+  uint64_t last_ = 0;
+};
+
 }  // namespace larecomp::mapmouse
