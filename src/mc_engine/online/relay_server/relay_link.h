@@ -255,14 +255,17 @@ inline std::vector<uint8_t> PackPlayer(const friends::Id& id, uint8_t type, cons
     return out;
 }
 
-// `data` points into `body`.
-inline bool UnpackPlayer(const std::vector<uint8_t>& body, friends::Id& id, uint8_t& type, const uint8_t*& data,
-                         size_t& len) {
+// `data` points into `body`. `to_hub` says which way it came: each way has its own messages.
+inline bool UnpackPlayer(const std::vector<uint8_t>& body, bool to_hub, friends::Id& id, uint8_t& type,
+                         const uint8_t*& data, size_t& len) {
     PlayerHead h{};
     if (body.size() < sizeof(h)) return false;
     std::memcpy(&h, body.data(), sizeof(h));
     if (h.len > friends::kBodyMax || body.size() != sizeof(h) + h.len) return false;
-    if (h.type < friends::kFirstType || h.type > friends::kLastType) return false;
+    const bool from_game = h.type == friends::kSync || h.type == friends::kAction ||
+                           h.type == friends::kProfileGet || h.type == friends::kProfile;
+    const bool from_service = h.type == friends::kState || h.type == friends::kReply || h.type == friends::kProfile;
+    if (to_hub ? !from_game : !from_service) return false;
     std::memcpy(id.data(), h.id, friends::kIdSize);
     type = h.type;
     data = body.data() + sizeof(h);
