@@ -1,13 +1,13 @@
 // A check that needs no game: which SDL the exe's own SDL code talks to (sdl_instance.h): the one-SDL
 // predicate, the wheel thread's two gates (wait for the SDK's gamepad layer, announce the pads present at
-// launch) and the SDL_GAMECONTROLLER_IGNORE_DEVICES list with its command-line reader.
+// launch), and that the game leaves SDL_GAMECONTROLLER_IGNORE_DEVICES alone.
 // Build: cmake --build <build dir> --target larecomp_sdl_instance_test, then run it; exit 0 = passed.
-// What it cannot show (the SDL side, the process-start timing, a wheel) is in the report of the change.
+// What it cannot show: SDL itself with a wheel connected.
 
 #include <cstdio>
-#include <iterator>
+#include <filesystem>
+#include <fstream>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include "mc_engine/input/sdl_instance.h"
@@ -27,29 +27,6 @@ int g_failed = 0;
             std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
         }                                                               \
     } while (0)
-
-bool Contains(const std::string& list, std::string_view entry) {
-    size_t pos = 0;
-    while (pos <= list.size()) {
-        size_t comma = list.find(',', pos);
-        if (comma == std::string::npos) comma = list.size();
-        if (std::string_view(list).substr(pos, comma - pos) == entry) return true;
-        pos = comma + 1;
-    }
-    return false;
-}
-
-int Count(const std::string& list, std::string_view entry) {
-    int n = 0;
-    size_t pos = 0;
-    while (pos <= list.size()) {
-        size_t comma = list.find(',', pos);
-        if (comma == std::string::npos) comma = list.size();
-        if (std::string_view(list).substr(pos, comma - pos) == entry) ++n;
-        pos = comma + 1;
-    }
-    return n;
-}
 
 // The four situations the predicate has to tell apart.
 void TestOneSdl() {
@@ -122,75 +99,35 @@ void TestAnnounce() {
     }
 }
 
-void TestIgnoreList() {
-    const std::string known = IgnoreDevicesList("", "");
-    CHECK(!known.empty());
-    CHECK(known.find(' ') == std::string::npos);
-    CHECK(known.front() != ',' && known.back() != ',');
-    CHECK(Contains(known, "0x046d/0xc24f"));   // Logitech G29
-    CHECK(Contains(known, "0x046d/0xc294"));   // Driving Force
-    CHECK(Contains(known, "0x044f/0xb66e"));   // Thrustmaster T300 RS
-    CHECK(Contains(known, "0x044f/0xb664"));
-    const int entries = int(std::size(kKnownWheels));
-    int commas = 0;
-    for (char c : known) commas += c == ',';
-    CHECK(commas + 1 == entries);
-
-    // The user's own list is kept, first and unchanged.
-    const std::string with_user = IgnoreDevicesList("0x1234/0x5678", "");
-    CHECK(with_user.rfind("0x1234/0x5678,", 0) == 0);
-    CHECK(Contains(with_user, "0x046d/0xc24f"));
-    // Blanks and empty pieces in what the user had are dropped, not copied.
-    const std::string messy = IgnoreDevicesList(" 0x1234/0x5678 ,, ,0x0001/0x0002", "");
-    CHECK(Contains(messy, "0x1234/0x5678") && Contains(messy, "0x0001/0x0002"));
-    CHECK(messy.find(",,") == std::string::npos && messy.find(' ') == std::string::npos);
-
-    // A device named as vendor:product is added (in the SDL spelling, lower case).
-    const std::string named = IgnoreDevicesList("", "ABCD:12ef");
-    CHECK(Contains(named, "0xabcd/0x12ef"));
-    CHECK(named.size() == known.size() + 1 + std::string("0xabcd/0x12ef").size());
-    // A name, "auto", "off", the wrong length or non-hex digits add nothing.
-    for (const char* not_an_id : {"auto", "off", "G29 Racing Wheel", "", "046d:c24", "046d-c24f", "046d:c24ff", "zzzz:c24f",
-                                  "046d:c2g4"}) {
-        CHECK(IgnoreDevicesList("", not_an_id) == known);
+// SDL drops a device named in SDL_GAMECONTROLLER_IGNORE_DEVICES from the joystick list too, so a game that
+// lists wheels there never finds them. SDL offers no way to ask that rule without the device itself (a
+// virtual joystick is not filtered), so what is checked is that no source of the game names the variable
+// except the one that reports its value in the log.
+void TestNobodyWritesTheIgnoreList() {
+    namespace fs = std::filesystem;
+    int files = 0;
+    std::vector<std::string> writers;
+    for (const auto& entry : fs::recursive_directory_iterator(fs::path(LARECOMP_SOURCE_DIR) / "src")) {
+        const std::string ext = entry.path().extension().string();
+        const std::string name = entry.path().filename().string();
+        if (!entry.is_regular_file() || (ext != ".cpp" && ext != ".h") || name.find("_test.cpp") != std::string::npos) {
+            continue;
+        }
+        ++files;
+        std::ifstream in(entry.path());
+        for (std::string line; std::getline(in, line);) {
+            const size_t first = line.find_first_not_of(" \t");
+            if (first != std::string::npos && line.compare(first, 2, "//") == 0) continue;
+            const bool named = line.find("\"SDL_GAMECONTROLLER_IGNORE_DEVICES\"") != std::string::npos ||
+                               line.find("SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES") != std::string::npos;
+            if (named && !(name == "own_sdl.h" && line.find("hint(") != std::string::npos)) {
+                writers.push_back(name + ": " + line);
+            }
+        }
     }
-    // A named device that is already a known wheel is not listed twice.
-    const std::string g29 = IgnoreDevicesList("", "046d:c24f");
-    CHECK(g29 == known && Count(g29, "0x046d/0xc24f") == 1);
-
-    // Applying it to its own output changes nothing: the list is set at process start and again when the settings
-    // are known, and the second call must not grow the value.
-    CHECK(IgnoreDevicesList(known, "") == known);
-    CHECK(IgnoreDevicesList(named, "abcd:12ef") == named);
-    CHECK(IgnoreDevicesList(with_user, "") == with_user);
-    // ... but a wheel that only the settings name is appended to what the start already set.
-    const std::string late = IgnoreDevicesList(known, "1234:abcd");
-    CHECK(late.rfind(known + ",", 0) == 0 && Contains(late, "0x1234/0xabcd"));
-    // The user's spelling of an entry in another case counts as present.
-    CHECK(Count(IgnoreDevicesList("0x046D/0xC24F", ""), "0x046d/0xc24f") == 0);
-    CHECK(Count(IgnoreDevicesList("0x046D/0xC24F", ""), "0x046D/0xC24F") == 1);
-}
-
-void TestCommandLine() {
-    CHECK(SplitCommandLine("").empty());
-    CHECK(SplitCommandLine("   \t ").empty());
-    const std::vector<std::string> w = SplitCommandLine("a  \"b c\"\t--x=\"y z\" \"\"");
-    CHECK(w.size() == 4 && w[0] == "a" && w[1] == "b c" && w[2] == "--x=y z" && w[3].empty());
-
-    CHECK(OptionValue("larecomp.exe", "wheel_device").empty());
-    CHECK(OptionValue("larecomp.exe --wheel_device=046d:c24f", "wheel_device") == "046d:c24f");
-    CHECK(OptionValue("larecomp.exe --wheel_device 046d:c24f --x", "wheel_device") == "046d:c24f");
-    CHECK(OptionValue("\"C:\\Games\\MCLA\\larecomp.exe\" --wheel_device=\"046d:c24f\"", "wheel_device") == "046d:c24f");
-    // The last one wins, as on the app's own command line.
-    CHECK(OptionValue("x --wheel_device=1111:2222 --wheel_device=3333:4444", "wheel_device") == "3333:4444");
-    // Another option that starts with the name is not it; a flag at the end or followed by another option has no value.
-    CHECK(OptionValue("x --wheel_device_range=900", "wheel_device").empty());
-    CHECK(OptionValue("x --wheel_device", "wheel_device").empty());
-    CHECK(OptionValue("x --wheel_device --other=1", "wheel_device").empty());
-    CHECK(OptionValue("x wheel_device=046d:c24f", "wheel_device").empty());  // no dashes: not an option
-    // End to end: what the process-start step feeds the list builder.
-    const std::string cmd = "larecomp.exe --wheel_device=0eb7:0e03";
-    CHECK(Contains(IgnoreDevicesList("", OptionValue(cmd, "wheel_device")), "0x0eb7/0x0e03"));
+    CHECK(files > 100);
+    for (const std::string& w : writers) std::printf("  names the ignore list: %s\n", w.c_str());
+    CHECK(writers.empty());
 }
 
 }  // namespace
@@ -199,8 +136,7 @@ int main() {
     TestOneSdl();
     TestGate();
     TestAnnounce();
-    TestIgnoreList();
-    TestCommandLine();
+    TestNobodyWritesTheIgnoreList();
     if (g_failed != 0) {
         std::printf("sdl_instance_test: %d of %d checks FAILED\n", g_failed, g_checks);
         return 1;

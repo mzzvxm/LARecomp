@@ -1,5 +1,10 @@
 // The official server has a name and a numeric address, and both are the same server.
 //
+// The server moved from kFormerAddress to kBuiltInAddress. Settings files and typed addresses still hold the
+// old number, so it keeps meaning the official server, and is not what gets dialled: that machine is now the
+// European relay, which is only ever called by its own name, kEuropeName. The name has the last word: if it
+// ever answers the old number again, the server is there.
+//
 // What the player sees, what is compared, proved to the nick server and saved uses the name. The online
 // client (in the SDK) looks its server up on the thread that asked for the network, so its setting always
 // holds the numeric address: that look-up returns at once. The name is looked up once at start on a thread
@@ -24,7 +29,9 @@
 namespace larecomp::server_alias {
 
 inline constexpr const char* kName = "play.larecomp.com";
-inline constexpr const char* kBuiltInAddress = "62.83.162.74";
+inline constexpr const char* kBuiltInAddress = "62.83.235.134";
+inline constexpr const char* kFormerAddress = "62.83.162.74";
+inline constexpr const char* kEuropeName = "eu.larecomp.com";
 
 namespace detail {
 
@@ -33,6 +40,7 @@ struct State {
     std::string name = kName;
     std::string built_in = kBuiltInAddress;
     std::string current = kBuiltInAddress;  // what the SDK is given: the built-in one until the name says another
+    std::string former = kFormerAddress;    // still means the official server when a file or a player has it
     bool looked_up_at_start = false;        // the game: nobody waits for the name
     bool asked = false;                     // otherwise the first connection asks it, once
     std::mutex asking;
@@ -70,7 +78,8 @@ inline std::string Name() {
 inline bool IsOfficial(const std::string& host) {
     detail::State& s = detail::Get();
     std::lock_guard<std::mutex> lock(s.mutex);
-    return detail::SameText(host, s.name) || host == s.built_in || host == s.current;
+    return detail::SameText(host, s.name) || host == s.built_in || host == s.current ||
+           (!s.former.empty() && host == s.former);
 }
 
 // The host as it is shown, compared, signed and saved.
@@ -168,13 +177,15 @@ inline std::string ConnectHost(const std::string& host, const Resolver& resolve,
     return DialHost(host);
 }
 
-// Tests: another pair in place of the official one, and back with the official values as arguments.
+// Tests: another pair in place of the official one, and back with the official values as arguments. A test
+// pair has no former address.
 inline void SetPairForTests(const std::string& name, const std::string& address) {
     detail::State& s = detail::Get();
     std::lock_guard<std::mutex> lock(s.mutex);
     s.name = name;
     s.built_in = address;
     s.current = address;
+    s.former = name == kName && address == kBuiltInAddress ? kFormerAddress : "";
     s.looked_up_at_start = false;
     s.asked = false;
 }

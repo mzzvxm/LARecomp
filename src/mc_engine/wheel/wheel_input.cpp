@@ -21,6 +21,7 @@
 #include "wheel_input.h"
 #include "settings/immortal.h"
 #include "wheel_ffb.h"
+#include "wheel_use_core.h"
 
 #include "settings/larecomp_settings.h"
 
@@ -86,6 +87,7 @@ constexpr int kMaxButtons = 32;
 struct Profile {
     std::string name = "generic";
     std::string origin = "built-in defaults";
+    bool own = false;  // its owner set this model up (wheel_profiles.ini)
     int steer_axis = 0;
     int throttle_axis = -1;  // -1: found by the rest-position heuristic
     int brake_axis = -1;
@@ -136,6 +138,11 @@ struct Device {
     std::array<int, kMaxAxes> seen{};            // farthest pedal travel seen (auto-range); INT_MIN = none yet
     dinput::Pad* di = nullptr;  // when set, the state is read through DirectInput instead of SDL
     bool di_tried = false;
+    use::Use use;             // whether the player has used this wheel (wheel_use_core.h)
+    bool setup_done = false;  // its setup was finished this session
+    bool in_use = false;
+    bool at_start = false;    // found while the game was starting
+    bool ffb_opened = false;
     Device() { seen.fill(INT_MIN); }
 };
 
@@ -189,7 +196,7 @@ struct Shared {
     bool ffb_released = false;        // the force-feedback handle was closed to see if it was starving the input
     bool was_present = false;
     Clock::time_point last_switch{};
-    float last_steer = 0.0f;
+    use::Handover handover;
 
     // The car, from the HUD hook.
     std::mutex tele_mutex;
@@ -213,6 +220,8 @@ struct Shared {
     uint64_t sh_release_frame = 0;      // the frame it was let go on
 
     std::string offered;                 // vid:pid already asked about this session (wheel thread)
+    std::string setup_finished;          // vid:pid whose setup was just finished (wheel thread)
+    Clock::time_point sdl_since{};       // when the joystick layer came up
     std::atomic<bool> any_wheel{false};  // a wheel is open (wheel thread); read by the HUD hook
     std::atomic<bool> started{false};
 };
@@ -345,6 +354,7 @@ Profile LoadProfile(uint16_t vid, uint16_t pid) {
     }
     for (const auto& kv : def_keys) ApplyKey(p, kv.first, kv.second);
     for (const auto& kv : exact_keys) ApplyKey(p, kv.first, kv.second);
+    for (const auto& kv : exact_keys) p.own = p.own || use::SetUpKey(kv.first);
     if (!exact_keys.empty()) p.origin = "wheel_profiles.ini [" + want + "]";
     else if (!def_keys.empty()) p.origin = "wheel_profiles.ini [default]";
     return p;
@@ -488,6 +498,11 @@ void OpenDevice(Shared& sh, SDL_JoystickID id, bool virt) {
             "brake={}). See wheel_report.txt and set throttle_axis / brake_axis in wheel_profiles.ini.",
             d.name, d.throttle, d.brake);
     }
+    d.at_start = Clock::now() - sh.sdl_since < std::chrono::seconds(10);
+    if (sh.setup_finished == Hex4(d.vid) + ":" + Hex4(d.pid)) {
+        d.setup_done = true;
+        sh.setup_finished.clear();
+    }
     sh.dev = std::move(d);
     sh.have_dev = true;
     {
@@ -501,7 +516,6 @@ void OpenDevice(Shared& sh, SDL_JoystickID id, bool virt) {
                           "full lock at {} deg (x{:.2f}); if that is not what the wheel's driver is set to, set "
                           "device_range in wheel_profiles.ini", dev, game, double(dev) / double(std::max(1, game)));
     }
-    ffb::DeviceOpened(sh.dev.virt, sh.dev.vid, sh.dev.pid);
 }
 
 void CloseDevice(Shared& sh) {
@@ -1321,6 +1335,7 @@ void RunWizard(Shared& sh) {
         if (prof.device_range > 0) body << "device_range = " << prof.device_range << "\n";
         else body << "# device_range = 900   (the lock-to-lock rotation the wheel is set to, in degrees)\n";
         SaveProfileSection(d.vid, d.pid, body.str());
+        sh.setup_finished = Hex4(d.vid) + ":" + Hex4(d.pid);
         Say("Done. Saved [" + Hex4(d.vid) + ":" + Hex4(d.pid) + "] to wheel_profiles.ini (the old file is wheel_profiles.ini.bak).");
         Say("If the wheel is set to something other than 900 degrees in its driver, add device_range = <degrees> to that section.");
     } else {
@@ -1362,7 +1377,7 @@ std::wstring Widen(const std::string& u8) {
 // A wheel with no profile gets one question, once: set it up now? The answer yes starts the setup; no leaves
 // a marker section so it is not asked again (the section holds no values, so the generic profile still applies).
 void OfferSetup(Shared& sh) {
-    if (!sh.have_dev || !larecomp::settings::wheel_auto_setup.Get() || larecomp::settings::wheel_learn.Get()) return;
+    if (!sh.have_dev || !sh.dev.at_start || !larecomp::settings::wheel_auto_setup.Get() || larecomp::settings::wheel_learn.Get()) return;
     const std::string key = Hex4(sh.dev.vid) + ":" + Hex4(sh.dev.pid);
     if (sh.offered == key) return;
     if (ProfileSectionExists(sh.dev.vid, sh.dev.pid)) {
@@ -1470,6 +1485,7 @@ void WheelThread() {
                 continue;
             }
             sh.sdl_up = true;
+            sh.sdl_since = Clock::now();
             sh.last_scan = Clock::time_point{};
             sdlinst::SilenceOwnCopyEvents(backend);  // two SDLs: nothing drains this copy's queue, state is polled
             LARECOMP_APP_INFO("[wheel] SDL joystick layer up on the wheel thread");
@@ -1531,7 +1547,7 @@ void WheelThread() {
                         "the wheel's state, so the wheel is ignored and the gamepad drives until it is. If it does not "
                         "come back, start with --wheel_ffb=false (force feedback holds the wheel exclusively) and "
                         "send the log.", sh.dev.name);
-                    if (!sh.dev.virt && !sh.ffb_released) {
+                    if (!sh.dev.virt && !sh.ffb_released && sh.dev.ffb_opened) {
                         sh.ffb_released = true;
                         LARECOMP_APP_WARN("[wheel] ffb: releasing the force-feedback handle to see if it was starving "
                                           "the input; force feedback stays off for this session");
@@ -1544,11 +1560,40 @@ void WheelThread() {
             sh.input_dead = false;
             sh.ffb_released = false;
         }
+        const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+        if (sh.have_dev) {
+            Device& d = sh.dev;
+            const auto axis = [&d](int i) { return i >= 0 && i < d.naxes ? Ax(d, i) : 0; };
+            use::Raw raw;
+            raw.steer = axis(d.prof.steer_axis);
+            raw.pedal[0] = axis(d.throttle);
+            raw.pedal[1] = axis(d.brake);
+            raw.pedal[2] = axis(d.clutch);
+            for (int i = 0; i < d.nbuttons && i < 64; ++i) {
+                if (Bt(d, i)) raw.buttons |= uint64_t(1) << i;
+            }
+            raw.hat = d.nhats > 0 ? Ht(d, 0) : 0;
+            const std::string mode = Lower(larecomp::settings::wheel_mode.Get());
+            const bool used = use::Counts(mode, d.use.Feed(raw, now_ms), d.virt, d.setup_done);
+            if (used && !d.in_use) LARECOMP_APP_INFO("[wheel] '{}' is in use: the game sees a wheel now", d.name);
+            d.in_use = used;
+            bool on_the_road;
+            {
+                std::lock_guard<std::mutex> l(sh.tele_mutex);
+                on_the_road = now - sh.tele_stamp < std::chrono::milliseconds(400);
+            }
+            if (!d.ffb_opened && !sh.ffb_released &&
+                (use::FeedbackAtOnce(d.virt, d.setup_done, d.prof.own, KnownWheel(d.vid, d.pid)) ||
+                 (used && !on_the_road && d.use.StillFor(use::kSettleMs, now_ms)))) {
+                d.ffb_opened = true;
+                ffb::DeviceOpened(d.virt, d.vid, d.pid);
+            }
+        }
         WheelFrame frame_now;
         {
             std::lock_guard<std::mutex> l(sh.snap_mutex);
-            sh.snap_present = sh.have_dev && !sh.input_dead;
-            sh.any_wheel.store(sh.have_dev && !sh.input_dead, std::memory_order_relaxed);
+            sh.snap_present = sh.have_dev && !sh.input_dead && sh.dev.in_use;
+            sh.any_wheel.store(sh.snap_present, std::memory_order_relaxed);
             if (sh.have_dev) {
                 sh.snap_frame = ReadFrame(sh.dev);
                 frame_now = sh.snap_frame;
@@ -1618,11 +1663,6 @@ bool PadMoved(const PadIn& p) {
     return stick > 11500 || p.lt > 90 || p.rt > 90 || (p.buttons & (kLb | kRb | kBtnX | kBtnY)) != 0;
 }
 
-bool WheelMoved(const WheelFrame& f, float last_steer) {
-    return std::fabs(f.steer - last_steer) > 0.03f || std::fabs(f.steer) > 0.25f ||
-           f.throttle > 0.2f || f.brake > 0.2f || (f.buttons & ~kMenuMask) != 0;
-}
-
 // The latest snapshot, or false if there is no wheel or the wheel thread has gone quiet (a stale
 // snapshot would hold the last pedal position forever).
 bool Snapshot(WheelFrame& out) {
@@ -1636,80 +1676,6 @@ bool Snapshot(WheelFrame& out) {
 
 }  // namespace
 
-#ifdef _WIN32
-namespace {
-
-constexpr const char* kIgnoreVar = "SDL_GAMECONTROLLER_IGNORE_DEVICES";
-
-std::string EnvA(const char* name) {
-    const DWORD n = GetEnvironmentVariableA(name, nullptr, 0);
-    if (n == 0) return {};
-    std::string v(size_t(n), '\0');
-    const DWORD got = GetEnvironmentVariableA(name, v.data(), n);
-    v.resize(got < n ? got : 0);
-    return v;
-}
-
-// What the process-start step did, for the log line EarlyInit writes once logging is up.
-struct IgnoreAtStart {
-    bool ran = false;
-    std::string value;
-    std::string clock;
-    long long ms_after_process_start = -1;
-};
-
-IgnoreAtStart& AtStart() {
-    static IgnoreAtStart& a = larecomp::Leak<IgnoreAtStart>();
-    return a;
-}
-
-// Puts `wheel_device` (when it is a vendor:product pair) and the known wheel models into the environment variable
-// next to whatever the user had there. Returns whether the value changed.
-bool SetIgnoreVariable(const std::string& wheel_device, std::string& value_out) {
-    const std::string before = EnvA(kIgnoreVar);
-    value_out = sdlinst::IgnoreDevicesList(before, wheel_device);
-    if (value_out == before) return false;
-    SetEnvironmentVariableA(kIgnoreVar, value_out.c_str());
-    return true;
-}
-
-// WHEN this runs is the point. SDL reads its hints from the process environment through a snapshot taken on
-// the first SDL call of each SDL copy in the process. On the 0.10 line the SDK's SDL (inside rexruntime.dll)
-// makes that first call when it opens the window, in wWinMain, long before the app exists, so a variable set in
-// SetupEnvironment (EarlyInit) is too late for it (it never hid a wheel from the SDK's gamepad layer); and an
-// SDL_SetHint from this exe cannot reach that copy at all. A static initialiser of the executable runs before
-// wWinMain and after the DLLs are loaded (their loading calls no SDL), so the variable is in the environment
-// when the SDK's SDL takes the snapshot. On the 0.11 line (one SDL, SDL3.dll) the same holds: the SDK's UI and
-// input modules start SDL before OnInit. The settings are not read yet, so only the known models and a
-// --wheel_device given on the command line can be in the list; EarlyInit adds one named in larecomp.toml.
-struct IgnoreDevicesAtProcessStart {
-    IgnoreDevicesAtProcessStart() {
-        IgnoreAtStart& a = AtStart();
-        SetIgnoreVariable(sdlinst::OptionValue(GetCommandLineA(), "wheel_device"), a.value);
-        a.ran = true;
-        SYSTEMTIME st;
-        GetLocalTime(&st);
-        char hms[16];
-        std::snprintf(hms, sizeof hms, "%02u:%02u:%02u.%03u", unsigned(st.wHour), unsigned(st.wMinute),
-                      unsigned(st.wSecond), unsigned(st.wMilliseconds));
-        a.clock = hms;
-        FILETIME created, exited, kernel, user, now_ft;
-        if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
-            GetSystemTimeAsFileTime(&now_ft);
-            ULARGE_INTEGER c, n;
-            c.LowPart = created.dwLowDateTime;
-            c.HighPart = created.dwHighDateTime;
-            n.LowPart = now_ft.dwLowDateTime;
-            n.HighPart = now_ft.dwHighDateTime;
-            a.ms_after_process_start = n.QuadPart >= c.QuadPart ? (long long)((n.QuadPart - c.QuadPart) / 10000) : 0;
-        }
-    }
-};
-const IgnoreDevicesAtProcessStart g_ignore_devices_at_process_start;
-
-}  // namespace
-#endif
-
 void EarlyInit() {
     larecomp::cvar::RegisterChangeCallback("wheel_mode", [](std::string_view, std::string_view value) {
         g_steer_wheel_allowed.store(Lower(std::string(value)) != "gamepad", std::memory_order_release);
@@ -1720,35 +1686,6 @@ void EarlyInit() {
     g_steer_wheel_allowed.store(Lower(larecomp::settings::wheel_mode.Get()) != "gamepad", std::memory_order_release);
     const auto fake = larecomp::settings::wheel_fake.Get();
     g_steer_fake_wheel.store(fake == "pad" || fake == "keys", std::memory_order_release);
-    // Wheels SDL is likely to also map as a gamepad would otherwise be opened twice: by the SDK's SDL input
-    // driver as a stick on user 0, and by us. Known models are hidden from the gamepad layer only; they stay
-    // visible as joysticks. The list went into the environment at process start (above), the one moment before
-    // the SDK's SDL reads it; what is left to do here is the wheel the settings name, for the SDL copies that have
-    // not read the environment yet (this exe's own).
-#ifdef _WIN32
-    const IgnoreAtStart& at_start = AtStart();
-    if (at_start.ran) {
-        // The SDK's SDL reads the environment on its first call, which opens the window; its "SDL video driver:"
-        // line comes right after. This line's time (at {}) is the moment the variable was set: earlier than that
-        // line means the SDK's SDL saw it.
-        LARECOMP_APP_INFO("[wheel] {} set at process start, {} ms after the process began, at {} (the SDK's SDL reads "
-                          "the environment when it opens the window: that is the 'SDL video driver:' line, later than "
-                          "this time): {}",
-                          kIgnoreVar, at_start.ms_after_process_start, at_start.clock, at_start.value);
-    } else {
-        LARECOMP_APP_WARN("[wheel] {} was NOT set at process start: the SDK's SDL has not seen the known wheels", kIgnoreVar);
-    }
-    std::string late;
-    if (SetIgnoreVariable(Lower(larecomp::settings::wheel_device.Get()), late)) {
-        // A wheel named only in the settings file: known now, too late for the SDK's SDL on the 0.10 line (its
-        // snapshot was taken). Hint it into this exe's SDL as well, which is the SDK's own when there is one SDL.
-        SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES, late.c_str());
-        LARECOMP_APP_INFO("[wheel] wheel_device '{}' came from the settings, after process start: added to {} and "
-                          "hinted to this exe's SDL ({}): {}", larecomp::settings::wheel_device.Get(), kIgnoreVar,
-                          sdlinst::kExeSdlIsSdks ? "the SDK's too" : "not the SDK's, which has read the environment",
-                          late);
-    }
-#endif
     EnsureThread();
 }
 
@@ -1888,33 +1825,41 @@ bool ApplyToState(PadIn& pad, bool manual_transmission) {
         return false;
     }
     WheelFrame f;
-    if (!Snapshot(f)) return false;
+    const bool present = Snapshot(f);
 
     std::lock_guard<std::mutex> lock(sh.policy_mutex);
+    if (!present) {
+        sh.was_present = false;
+        return false;
+    }
     const std::string mode = Lower(larecomp::settings::wheel_mode.Get());
     const Clock::time_point now = Clock::now();
+    const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
     if (!sh.was_present) {
-        // A wheel just appeared (or came back): it drives until the gamepad is moved.
+        // A wheel just came into use: it drives until the gamepad is moved.
         sh.was_present = true;
         sh.wheel_active = true;
         sh.last_switch = now;
-        sh.last_steer = f.steer;
+        sh.handover.Switched(f.steer, f.throttle, f.brake, now_ms);
     }
+    sh.handover.Feed(f.steer, f.throttle, f.brake, now_ms);
+    const bool wheel_button = (f.buttons & ~kMenuMask) != 0;
 
     if (mode == "wheel") {
         sh.wheel_active = true;
     } else if (now - sh.last_switch > std::chrono::milliseconds(1500)) {
-        if (sh.wheel_active && PadMoved(pad) && !WheelMoved(f, sh.last_steer)) {
+        if (sh.wheel_active && PadMoved(pad) && !sh.handover.Busy(now_ms) && !sh.handover.PedalDown(f.throttle, f.brake) && !wheel_button) {
             sh.wheel_active = false;
             sh.last_switch = now;
+            sh.handover.Switched(f.steer, f.throttle, f.brake, now_ms);
             LARECOMP_APP_INFO("[wheel] gamepad moved: the gamepad drives");
-        } else if (!sh.wheel_active && WheelMoved(f, sh.last_steer)) {
+        } else if (!sh.wheel_active && (sh.handover.Claimed(f.steer, f.throttle, f.brake) || wheel_button)) {
             sh.wheel_active = true;
             sh.last_switch = now;
+            sh.handover.Switched(f.steer, f.throttle, f.brake, now_ms);
             LARECOMP_APP_INFO("[wheel] wheel moved: the wheel drives");
         }
     }
-    sh.last_steer = f.steer;
     sh.driving.store(sh.wheel_active, std::memory_order_relaxed);
 
     // The game takes a dead zone off every analog axis it reads; give it back (wheel_cancel_game_deadzone).
@@ -1930,11 +1875,11 @@ bool ApplyToState(PadIn& pad, bool manual_transmission) {
     f.throttle = lift(f.throttle, 0.004f);
     f.brake = lift(f.brake, 0.004f);
 
-    // A wheel shows no left stick Y or right stick.
-    pad.ly = pad.rx = pad.ry = 0;
     uint16_t shift_bits = 0;
     if (sh.wheel_active) shift_bits = ShifterBits(sh, f, manual_transmission, now);
     if (sh.wheel_active) {
+        // A wheel shows no left stick Y or right stick.
+        pad.ly = pad.rx = pad.ry = 0;
         pad.lx = int16_t(std::lround(f.steer * 32767.0f));
         pad.rt = uint8_t(std::lround(f.throttle * 255.0f));
         pad.lt = uint8_t(std::lround(f.brake * 255.0f));
