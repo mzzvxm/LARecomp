@@ -60,7 +60,7 @@ class UISettings final : public rex::SettingOwner {
     "what moved in the last step is drawn between where it was and where it is: "
     "needles, the song ticker, the menus' lists and highlights, page changes and "
     "fades glide instead of stepping. The picture is one step (up to 33 ms) behind the "
-    "game; nothing is blended below about 47 FPS. Off, only the movies named in "
+    "game; nothing is blended at about 33 FPS and below. Off, only the movies named in "
     "ui_movie_pacing step at 30 a second and nothing is blended. A developer switch (the hidden debug "
     "menu's FIXES page): it is on for everyone and is never saved.", rex::kDebugOnly);
 

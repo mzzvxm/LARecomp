@@ -9571,7 +9571,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/UI",
-  "help": "\"Smooth UI. Every UI movie (menus, pop-ups, map panels and the HUD) steps at the \"\n    \"console's 30 a second, so they run at the console's speed at any frame rate, and \"\n    \"what moved in the last step is drawn between where it was and where it is: \"\n    \"needles, the song ticker, the menus' lists and highlights, page changes and \"\n    \"fades glide instead of stepping. The picture is one step (up to 33 ms) behind the \"\n    \"game; nothing is blended below about 47 FPS. Off, only the movies named in \"\n    \"ui_movie_pacing step at 30 a second and nothing is blended. A developer switch (the hidden debug \"\n    \"menu's FIXES page): it is on for everyone and is never saved.\"",
+  "help": "\"Smooth UI. Every UI movie (menus, pop-ups, map panels and the HUD) steps at the \"\n    \"console's 30 a second, so they run at the console's speed at any frame rate, and \"\n    \"what moved in the last step is drawn between where it was and where it is: \"\n    \"needles, the song ticker, the menus' lists and highlights, page changes and \"\n    \"fades glide instead of stepping. The picture is one step (up to 33 ms) behind the \"\n    \"game; nothing is blended at about 33 FPS and below. Off, only the movies named in \"\n    \"ui_movie_pacing step at 30 a second and nothing is blended. A developer switch (the hidden debug \"\n    \"menu's FIXES page): it is on for everyone and is never saved.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
