@@ -238,6 +238,12 @@ inline bool FrameHidden(const Mode& m, bool form_visible) {
 // Does the host draw the HUD stamp into the rectangle? The HUD mirror on and its form visible.
 inline bool HudStamp(const Mode& m, bool form_visible) { return m.hud && form_visible; }
 
+// Is the HUD mirror's picture on the screen, the guest's own mirror or the host's stamp? `cabin_hides`: the shared
+// view's HUD mirror is hidden while the cockpit's mirror shows the same picture.
+inline bool HudOnScreen(const Mode& m, bool form_visible, bool cabin_hides) {
+  return HudStamp(m, form_visible) && !(m.shared && cabin_hides);
+}
+
 // Do the racers' cars join the phase (CARS IN REAR VIEW)? The player's setting, or the side mirrors' need: a side mirror that never shows the car alongside is not a mirror. One view
 // serves both readers, so the HUD mirror's stamp also holds the racers when it is active.
 inline bool CarsInView(const Mode& m, bool cars_setting) { return cars_setting || (m.shared && m.side_need); }

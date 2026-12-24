@@ -324,6 +324,8 @@ void TestStates() {
       const bool hidden = !m.hud ? true : (m.shared && vis == 0);
       Check(rs::FrameHidden(m, vis != 0) == hidden, "FrameHidden form=" + std::to_string(vis) + tag);
       Check(rs::HudStamp(m, vis != 0) == (m.hud && vis != 0), "HudStamp form=" + std::to_string(vis) + tag);
+      Check(rs::HudOnScreen(m, vis != 0, false) == (m.hud && vis != 0), "HudOnScreen form=" + std::to_string(vis) + tag);
+      Check(rs::HudOnScreen(m, vis != 0, true) == (m.hud && vis != 0 && !m.shared), "HudOnScreen, the cabin's mirror shows it, form=" + std::to_string(vis) + tag);
     }
     for (int cars = 0; cars < 2; ++cars) {
       Check(rs::CarsInView(m, cars != 0) == (cars != 0 || forced), "CarsInView cars=" + std::to_string(cars) + tag);

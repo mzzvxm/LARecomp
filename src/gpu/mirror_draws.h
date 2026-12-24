@@ -63,6 +63,18 @@ inline std::atomic<uint64_t> g_rect{0};
 inline void Publish(const Rect& r) { g_rect.store(Pack(r), std::memory_order_relaxed); }
 // The guest thread: the mirror is off or not on the screen.
 inline void Withdraw() { g_rect.store(0, std::memory_order_relaxed); }
+
+// The same rectangle while the HUD mirror's picture is in it (g_rect also stands while only the side mirrors want the view).
+inline std::atomic<uint64_t> g_hud_rect{0};
+// The guest thread, at every tick: `r` while the HUD mirror is on the screen, else an empty one.
+inline void PublishHud(const Rect& r) { g_hud_rect.store(Pack(r), std::memory_order_relaxed); }
+// The render thread.
+inline Rect CurrentHud() { return Unpack(g_hud_rect.load(std::memory_order_relaxed)); }
+// The guest thread: no mirror at all.
+inline void WithdrawAll() {
+  Withdraw();
+  PublishHud({});
+}
 // The render thread.
 inline Rect Current() { return Unpack(g_rect.load(std::memory_order_relaxed)); }
 
@@ -72,6 +84,36 @@ inline constexpr int64_t HostEdge(int64_t guest, uint32_t twentieths) {
   const int64_t v = guest * n + 10;
   // floor division for a negative edge
   return v >= 0 ? v / 20 : -((-v + 19) / 20);
+}
+
+// The part of the motion vector image (`width` x `height` render pixels) the HUD mirror covers, left, top, right,
+// bottom. The mirror stands still on the screen and its pixels are not the scene's: with the scene's vectors there,
+// frame generation drags it along the road. False: nothing to clear.
+inline bool MotionClearRect(const Rect& r, uint32_t twentieths, uint32_t width, uint32_t height, int32_t out[4]) {
+  if (!r.valid() || twentieths == 0) {
+    return false;
+  }
+  const int64_t x0 = HostEdge(r.x, twentieths), y0 = HostEdge(r.y, twentieths);
+  const int64_t x1 = HostEdge(int64_t(r.x) + r.w, twentieths), y1 = HostEdge(int64_t(r.y) + r.h, twentieths);
+  const auto clamp = [](int64_t v, uint32_t size) { return int32_t(v < 0 ? 0 : v > int64_t(size) ? int64_t(size) : v); };
+  out[0] = clamp(x0, width);
+  out[1] = clamp(y0, height);
+  out[2] = clamp(x1, width);
+  out[3] = clamp(y1, height);
+  return out[2] > out[0] && out[3] > out[1];
+}
+
+// That part in the pixels of an image of `to` size, for one of `from` size, outwards. Frame generation's picture has
+// its own size; there the current frame's mirror is laid over the generated one (hlsl/fg_compose_ps.hlsl).
+inline void ScaleRectOut(const int32_t in[4], uint32_t from_width, uint32_t from_height, uint32_t to_width,
+                         uint32_t to_height, uint32_t out[4]) {
+  const uint64_t from[2] = {from_width ? from_width : 1, from_height ? from_height : 1};
+  const uint64_t to[2] = {to_width, to_height};
+  for (int i = 0; i < 4; ++i) {
+    const uint64_t v = uint64_t(in[i] > 0 ? in[i] : 0) * to[i & 1];
+    const uint64_t scaled = (v + (i < 2 ? 0 : from[i & 1] - 1)) / from[i & 1];
+    out[i] = uint32_t(scaled < to[i & 1] ? scaled : to[i & 1]);
+  }
 }
 
 // True when a draw's host viewport (x, y, width, height in host pixels, as ComputeViewport made it) is the mirror's rectangle at that scale. The
