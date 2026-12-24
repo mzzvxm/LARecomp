@@ -989,6 +989,10 @@ void TestMapMouseEdgesAndTargets() {
     CHECK(!tick.Step(0) && tick.Step(9));  // leaves and comes back
     tick.Reset();
     CHECK(tick.Step(9));
+
+    CHECK(MapClickAccepts(true, true, false, false));
+    CHECK(!MapClickAccepts(false, true, false, false) && !MapClickAccepts(true, false, false, false));
+    CHECK(!MapClickAccepts(true, true, true, false) && !MapClickAccepts(true, true, false, true));
 }
 
 // Photo mode's Pan, Zoom and Rotate prompts are made of pictures in src/keycaps: each must be there at the prompt's 64x64.
