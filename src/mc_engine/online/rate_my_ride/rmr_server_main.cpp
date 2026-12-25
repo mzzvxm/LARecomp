@@ -440,6 +440,14 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
       ok = action == "delete-row"
           ? boards.AdminDeleteRow(static_cast<uint32_t>(view), owner, &detail)
           : boards.AdminRestoreRow(static_cast<uint32_t>(view), owner, &detail);
+    } else if (decals && (action == "block-decal" || action == "unblock-decal")) {
+      larecomp::decals::Hash hash{};
+      if (!larecomp::decals::FromHex(QueryParam(query, "decal"), hash)) {
+        plain(400, "bad decal\n");
+        return;
+      }
+      ok = action == "block-decal" ? decals->AdminBlock(hash, &detail)
+                                   : decals->AdminUnblock(hash, &detail);
     } else {
       plain(400, "bad action\n");
       return;

@@ -39,6 +39,9 @@ class Store {
     // `owner` is made from the request's token, `address` from the connection.
     Reply Handle(const Request& q, uint64_t owner, const std::string& address, std::string* line);
 
+    bool AdminBlock(const Hash& hash, std::string* detail);
+    bool AdminUnblock(const Hash& hash, std::string* detail);
+
     Usage usage();
     std::string Summary();
 

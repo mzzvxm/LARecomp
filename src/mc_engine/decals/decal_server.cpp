@@ -283,6 +283,39 @@ Reply Store::Report(const Request& q, uint64_t owner, std::string* line) {
     return a;
 }
 
+bool Store::AdminBlock(const Hash& hash, std::string* detail) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    SqliteStatement s, d, r;
+    if (!s.Prepare(db_, "INSERT OR IGNORE INTO blocked(hash, created) VALUES(?1, ?2);") ||
+        !s.BindBlob(1, hash.data(), hash.size()) || !s.BindInt(2, Now()) || !s.StepDone() ||
+        !d.Prepare(db_, "DELETE FROM pictures WHERE hash = ?;") ||
+        !d.BindBlob(1, hash.data(), hash.size()) || !d.StepDone() ||
+        !r.Prepare(db_, "DELETE FROM reports WHERE hash = ?;") ||
+        !r.BindBlob(1, hash.data(), hash.size()) || !r.StepDone()) {
+        *detail = "the decal cannot be blocked: " + db_.LastError();
+        return false;
+    }
+    bytes_ = uint64_t(Number("SELECT COALESCE(SUM(size), 0) FROM pictures;"));
+    *detail = "decal " + ToHex(hash) + " blocked";
+    return true;
+}
+
+bool Store::AdminUnblock(const Hash& hash, std::string* detail) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!Any("SELECT 1 FROM blocked WHERE hash = ?;", hash.data(), hash.size())) {
+        *detail = "blocked decal not found";
+        return false;
+    }
+    SqliteStatement s;
+    if (!s.Prepare(db_, "DELETE FROM blocked WHERE hash = ?;") ||
+        !s.BindBlob(1, hash.data(), hash.size()) || !s.StepDone()) {
+        *detail = "the decal cannot be unblocked: " + db_.LastError();
+        return false;
+    }
+    *detail = "decal " + ToHex(hash) + " unblocked";
+    return true;
+}
+
 Store::Usage Store::usage() {
     std::lock_guard<std::mutex> lock(mutex_);
     Usage u;
