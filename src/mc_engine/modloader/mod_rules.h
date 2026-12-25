@@ -170,6 +170,10 @@ inline bool LogoFits(unsigned width, unsigned height) {
     return width <= kLogoSide && height <= kLogoSide;
 }
 
+// Whether a part can be remembered as bought: it has a purchase bit only below
+// the number its category holds, and past that the bits are the next one's.
+inline bool HasPurchaseBit(int variant, int bits) { return variant < bits; }
+
 // Writes `pieces` parts of one thing, all or none: `place` writes part `i` into a
 // copy of `state`, which replaces `state` only when every part has gone in.
 template <class State, class Place>

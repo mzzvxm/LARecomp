@@ -1,10 +1,13 @@
 // Check of mod_rules.h and the other modloader pieces that need no game.
 #include "mod_rules.h"
 #include "objmesh.h"
+#include "rim_shop.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <string>
 #include <vector>
@@ -160,9 +163,57 @@ void BadVertices() {
           "mesh: the parts still hold their own vertices");
 }
 
+void PurchaseBits() {
+    Check(rules::HasPurchaseBit(149, 150), "bought: the last wheel with a bit");
+    Check(!rules::HasPurchaseBit(150, 150) && !rules::HasPurchaseBit(400, 150),
+          "bought: past the bits nothing is remembered");
+}
+
+// Two mods' shops with the same brand id, one with a logo of its own.
+void RimShop() {
+    namespace shop = larecomp::rim_shop;
+    const std::filesystem::path file =
+        std::filesystem::temp_directory_path() / "larecomp_mod_rules_test_rim_shop.txt";
+    std::vector<shop::Brand> brands;
+    std::vector<std::string> errors;
+    std::ofstream(file) << "brand juiced 2\nlogo art.png\nrim a 100 First one\nrim b 200\n";
+    shop::Parse(file, "one", brands, errors);
+    std::ofstream(file) << "brand juiced 3\nlogo old.bitmap art.png\nrim c 300\nrim gone 1\n"
+                           "logo ../art.png\n";
+    shop::Parse(file, "two", brands, errors);
+    std::error_code ec;
+    std::filesystem::remove(file, ec);
+    Check(brands.size() == 2 && brands[0].logo.filename() == "art.png" &&
+              brands[1].logo.filename() == "art.png" && brands[0].wheels.size() == 2 &&
+              brands[0].wheels[0].label == "First one",
+          "shop: brands, logos and names read");
+    Check(errors.size() == 1, "shop: a logo outside the mod's folder is refused");
+
+    std::string menu =
+        "<scxml>\n  <state id=\"rim_stock\">\n    <data name=\"fs_mfr\" expr=\"5\"></data>\n"
+        "  </state>\n</scxml>\n";
+    std::string tabs =
+        "<state id=\"RimSelectMenu\">\n    <onenter expr=\"nav.setFlashArray('tabs',0,5)\">"
+        "</onenter>\n</state>\n";
+    errors.clear();
+    const size_t listed = shop::Merge(brands, {"z", "a", "b", "c"}, menu, tabs, errors);
+    Check(listed == 3 && errors.size() == 1, "shop: a wheel in no list is named and left out");
+    Check(menu.find("id=\"rim_juiced\"") != std::string::npos &&
+              menu.find("id=\"rim_juiced_2\"") != std::string::npos,
+          "shop: two brands of one id get a state each");
+    Check(menu.find("name=\"index\" expr=\"3\"") != std::string::npos,
+          "shop: a wheel names its place in the catalog");
+    Check(tabs.find("'tabs',1,2)") != std::string::npos &&
+              tabs.find("'tabs',2,3)") != std::string::npos,
+          "shop: a tab per brand, with its logo");
+    Check(shop::Rows() == 2 && shop::Tabs() == 3, "shop: rows and tabs counted");
+}
+
 }  // namespace
 
 int main() {
+    PurchaseBits();
+    RimShop();
     LogoSize();
     BadVertices();
     GtrTune();
