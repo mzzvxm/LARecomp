@@ -94,6 +94,18 @@ void UnlistedReport() {
     Check(rules::ReportUnlisted("wheel.v2", {"wheel"}), "unlisted: said for one no list names");
 }
 
+void UnbuiltWheel() {
+    const auto game = [](const std::string& name) { return name == "stock" || name == "donor"; };
+    const auto model = [&](const char* asset, const char* donor, bool built) {
+        return rules::StandInModel(asset, donor, "placeholder", built, game);
+    };
+    Check(model("mine", "donor", false) == "donor", "unbuilt: a new wheel looks like its donor");
+    Check(model("mine", "", false) == "placeholder" && model("mine", "gone", false) == "placeholder",
+          "unbuilt: the placeholder without a donor the game has");
+    Check(model("mine", "donor", true).empty(), "unbuilt: a built wheel keeps its model");
+    Check(model("stock", "donor", false).empty(), "unbuilt: a shipped wheel keeps the game's");
+}
+
 void RepeatedNames() {
     using Names = std::vector<std::string>;
     Check(rules::NameLess("ab", "a_mod"), "order: '_' after letters, as Windows lists them");
@@ -242,6 +254,7 @@ int main() {
     RepeatedNames();
     CatalogNames();
     UnlistedReport();
+    UnbuiltWheel();
     SplitPasses();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
