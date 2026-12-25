@@ -214,8 +214,9 @@ bool TakePlannedTicks(uint64_t& ticks);
 // Frames are being planned: the renderer holds them to their times, which also
 // keeps the FPS LIMIT, so the frame limiter stands down.
 bool Active();
-// Patch_60FPS_Byte, at every guest swap: gives the renderer the frame's time.
-void OnGuestSwap(bool timed);
+// Patch_60FPS_Byte, at every guest swap: gives the renderer the time of the
+// frame the game handed over, if this swap is that frame's.
+void OnGuestSwap();
 // cam_trace: the plan of the update in progress (QPC) and the latency L (ms).
 void TraceState(int64_t& target, double& latency_ms);
 // F3 reads the latest published plan from the UI thread.

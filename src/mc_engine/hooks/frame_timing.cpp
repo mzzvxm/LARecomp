@@ -210,7 +210,7 @@ bool Patch_60FPS_Byte(PPCRegister& r11) {
     // Capture mode: gives the frame's present record the stamp its hand-over made (the update it shows, whether it is the take's).
     mc::cinematic::CaptureOnSwap();
     HoldUntimedSwap(timed);
-    mc::pacing::OnGuestSwap(timed);
+    mc::pacing::OnGuestSwap();
     mc::camtrace::OnGuestSwap(timed);
     if (larecomp::settings::real_frame_delta.Get()) {
         r11.u64 = 1; // Replaces the original value with 1 (li r11, 1)
