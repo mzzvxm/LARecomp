@@ -996,6 +996,9 @@ struct AdminCmd {
   std::shared_ptr<std::promise<SayResult>> said;  // say: the answer for the panel
 };
 
+// The line a drain sends. The players stay connected and are served until they leave.
+constexpr const char* kRestartLine = "This server is going to restart. You can keep playing for now.";
+
 // A server line goes to this many players at a time, then waits this long.
 constexpr int kSayBatch = 32;
 constexpr int64_t kSayEveryMs = 20;
@@ -4605,6 +4608,7 @@ int main(int argc, char** argv) {
       }
       drain_deadline = NowMs() + static_cast<int64_t>(max_sec) * 1000;
       LogInfo("drain: no longer announcing; serving %zu peer(s), max %d s\n", peers.size(), max_sec);
+      say(kRestartLine, 0, NowMs());
     }
     poll_vip_blocks(NowMs());
     // Block until a packet arrives (instant wake -> no fixed poll latency) or a
