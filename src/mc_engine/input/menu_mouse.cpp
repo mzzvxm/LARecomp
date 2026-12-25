@@ -52,12 +52,10 @@ namespace mm = larecomp::menumouse;
 
 // ── guest addresses and layouts ─────────────────────────────────────────
 
-// mcListViewFixed (ui_forms.cpp / pause_menu.cpp): row pointers at +176, row count (u16) at +180, the highlighted row at +184, the first row on screen at +256 when +260 is set.
+// mcListViewFixed (ui_forms.cpp / pause_menu.cpp): row pointers at +176, row count (u16) at +180, the highlighted row at +184.
 constexpr uint32_t kListRows = 176;
 constexpr uint32_t kListCount = 180;
 constexpr uint32_t kListSelect = 184;
-constexpr uint32_t kListScroll = 256;
-constexpr uint32_t kListScrolls = 260;
 // vfunc 162 of the list: select a row (list, index). It is what the list's own UP / DOWN handler (sub_826334D0) calls after it has worked out the row and played the sound.
 constexpr uint32_t kVfSelectRow = 648;
 
@@ -902,21 +900,30 @@ bool ReadList(const uint8_t* b, uint32_t list, ListRead* out) {
     }
     const int n = RowCountOf(b, list);
     const int sel = int(int32_t(R32(b, list + kListSelect)));
-    const bool scrolls = R32(b, list + kListScrolls) != 0;
-    const int scroll = scrolls ? int(int32_t(R32(b, list + kListScroll))) : 0;
-    switch (mm::JudgeList(true, n, sel, scrolls, scroll)) {
+    switch (mm::JudgeList(true, n, sel, false, 0)) {
         case mm::Verdict::BadCount:
             std::snprintf(out->why, sizeof(out->why), "row count %d (adapter 0x%08X, table 0x%08X, half word %d)", n, R32(b, list + kListAdapter), R32(b, list + kListTable), int(R16(b, list + kListCount)));
             return false;
         case mm::Verdict::BadHighlight: std::snprintf(out->why, sizeof(out->why), "highlight %d of %d rows", sel, n); return false;
-        case mm::Verdict::BadScroll: std::snprintf(out->why, sizeof(out->why), "scroll %d of %d rows", scroll, n); return false;
         default: break;
+    }
+    mm::RowWindow window;
+    const auto ask = [&](uint32_t slot, int* answer) {
+        const uint32_t fn = VSlot(b, list, slot);
+        uint32_t r = 0;
+        if (!fn || !CallAt(fn, &r, list)) return false;
+        *answer = int(int32_t(r));
+        return true;
+    };
+    if (!mm::AskRowWindow(ask, n, &window)) {
+        std::snprintf(out->why, sizeof(out->why), "no window of its %d rows (vtable 0x%08X)", n, R32(b, list));
+        return false;
     }
     out->count = n;
     out->selected = sel;
-    out->scrolls = scrolls;
-    out->scroll = scroll;
-    out->max_rows = int(int32_t(R32(b, list + kListMaxRows)));
+    out->scrolls = window.scrolls;
+    out->scroll = window.scroll;
+    out->max_rows = window.rows_fit;
     out->ok = true;
     return true;
 }
@@ -1424,9 +1431,9 @@ void DumpList(const uint8_t* b, const char* label, uint32_t list, uint32_t seq) 
         std::snprintf(read, sizeof(read), "does not read: %s", lr.why);
     }
     MC_INFO("[menu-mouse] dump: {} list 0x{:08X} (rendered #{}, a page of ours: {}): vtable 0x{:08X}, select slot 0x{:08X}, flags 0x{:08X}; +176 rows 0x{:08X}, +180 0x{:08X}, +184 highlight {}, "
-            "+188 rows that fit {}, +192 table 0x{:08X}, +196 vhsm state 0x{:08X}, +256 scroll {} (+260 {}); {}",
+            "+188 rows that fit {}, +192 table 0x{:08X}, +196 vhsm state 0x{:08X}; {}",
         label, list, seq, PauseMenuIsOurList(list) ? "yes" : "no", R32(b, list), VSlot(b, list, kVfSelectRow), R32(b, list + kObjFlags), R32(b, list + kListRows), R32(b, list + kListCount),
-        int32_t(R32(b, list + kListSelect)), R32(b, list + kListMaxRows), R32(b, list + kListTable), R32(b, list + kListAdapter), int32_t(R32(b, list + kListScroll)), R32(b, list + kListScrolls), read);
+        int32_t(R32(b, list + kListSelect)), R32(b, list + kListMaxRows), R32(b, list + kListTable), R32(b, list + kListAdapter), read);
     // The vhsm state a pause page's rows come from: its name (+20) and its first children's (the state's children at +44, each next at +36, as Hook_ListViewPopulate's diagnostics walk them).
     const uint32_t adapter = R32(b, list + kListAdapter);
     if (Plausible(adapter)) {
