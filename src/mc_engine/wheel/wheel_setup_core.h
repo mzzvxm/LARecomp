@@ -59,6 +59,7 @@ inline constexpr int64_t kHoldMs = 1000;   // a wheel held at one side
 inline constexpr int64_t kRestMs = 700;    // a pedal let go
 inline constexpr int kStartRows = 5;           // the start page's choices, in Mode's order, then the test
 inline constexpr int kLockToLock = 20000;  // left and right have to be at least this far apart
+inline constexpr const char* kShifterInGear = "Take the shifter out of gear first.";
 
 struct Device {
     const multi::Input* in = nullptr;
@@ -530,6 +531,18 @@ private:
             }
             for (int i = 0; i < in.Buttons() && i < multi::kButtons; ++i) was_[d][size_t(i)] = in.Button(i);
         }
+        // A lever that is in gear already says nothing until it is moved, so the first gear page says what to do.
+        if (step_ == Step::kGear && index_ == 0 && LeverDown()) note_ = kShifterInGear;
+    }
+
+    // A button that could be a shifter's is down: any that has not been given to something else.
+    bool LeverDown() const {
+        for (const Device& d : devices_) {
+            for (int i = 0; i < d.in->Buttons() && i < multi::kButtons; ++i) {
+                if (d.in->Button(i) && !Taken(d.id, i)) return true;
+            }
+        }
+        return false;
     }
 
     void Track() {
@@ -755,6 +768,7 @@ private:
 
     // Shifters stay in gear, so a gear is taken as it goes in.
     void GearStepUpdate() {
+        if (note_ == kShifterInGear && !LeverDown()) note_.clear();
         for (size_t d = 0; d < devices_.size(); ++d) {
             const multi::Input& in = *devices_[d].in;
             for (int i = 0; i < in.Buttons() && i < multi::kButtons; ++i) {

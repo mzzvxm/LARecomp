@@ -523,6 +523,69 @@ void WheelAlone() {
     CHECK(a.r.m.closed() && !a.r.m.saved());
 }
 
+// A lever in gear is a button that stays down. The first gear page says to take it out, and a lever left in a gear
+// answers nothing when it comes out later.
+void ShifterAlreadyInGear() {
+    Alone a;
+    a.r.m.Open(true, kBase, 0);
+    a.r.m.Choose(Mode::kButtons);
+    a.r.Run(100);
+    a.Press(2);  // RB
+    a.r.Run(50);
+    a.wheel.button[6] = true;  // the lever goes into gear before the gear pages
+    a.r.Run(100);
+    a.wheel.button[6] = false;
+    a.r.Run(100);
+    CHECK(a.r.m.draft().button[1].button == 6);  // (that one was taken as LB)
+    a.wheel.button[2] = true;  // a button with a job is no lever
+    for (int i = 2; i < setup::kButtonCount; ++i) a.Dpad(Alone::kDown);
+    CHECK(a.At() == Step::kGear && a.r.m.Note().empty());
+    a.wheel.button[2] = false;
+    a.r.m.Back();
+    a.r.Run(100);
+    a.wheel.button[5] = true;  // in gear as the 1st gear page opens
+    a.r.Run(100);
+    a.Dpad(Alone::kDown);
+    CHECK(a.At() == Step::kGear && a.r.m.Note() == "Take the shifter out of gear first.");
+    a.r.Run(5000);
+    CHECK(a.At() == Step::kGear);
+    a.wheel.button[5] = false;
+    a.r.Run(100);
+    CHECK(a.At() == Step::kGear && a.r.m.Note().empty());
+    a.wheel.button[5] = true;  // 1st, and it stays in
+    a.r.Run(5000);
+    CHECK(a.r.m.draft().gear[1].button == 5 && !a.r.m.draft().gear[2].Set());
+    CHECK(a.r.m.Note().empty());  // only the first gear page says it
+    a.wheel.button[5] = false;    // out of 1st and back in: that is not 2nd
+    a.r.Run(100);
+    a.wheel.button[5] = true;
+    a.r.Run(100);
+    CHECK(a.At() == Step::kGear && !a.r.m.draft().gear[2].Set() && !a.r.m.Note().empty());
+    a.Dpad(Alone::kDown);  // no more forward gears
+    a.wheel.button[5] = false;
+    a.r.Run(100);
+    a.wheel.button[7] = true;  // reverse, and it stays in
+    a.r.Run(100);
+    CHECK(a.At() == Step::kDone);
+    a.wheel.button[7] = false;  // taken out on the last page
+    a.r.Run(100);
+    CHECK(a.At() == Step::kDone && !a.r.m.saved());
+}
+
+// A switch that stays on is taken for a lever on the first gear page only.
+void SwitchLeftOn() {
+    Alone a;
+    a.r.m.Open(true, kBase, 0);
+    a.r.m.Choose(Mode::kButtons);
+    a.wheel.button[3] = true;
+    a.r.Run(100);
+    for (int i = 0; i < setup::kButtonCount; ++i) a.Dpad(Alone::kDown);
+    CHECK(a.At() == Step::kGear && !a.r.m.Note().empty());
+    a.wheel.button[5] = true;  // 1st
+    a.r.Run(200);
+    CHECK(a.r.m.draft().gear[1].button == 5 && a.r.m.Note().empty());
+}
+
 // Pedals redone as one axis on the wheel take the brake over from the device that had it.
 void CombinedOnTheWheelAgain() {
     const std::string ini =
@@ -554,6 +617,8 @@ int main() {
     SaveFails();
     WheelAnswersTheQuestion();
     WheelAlone();
+    ShifterAlreadyInGear();
+    SwitchLeftOn();
     CombinedOnTheWheelAgain();
     std::printf(g_failed ? "%d check(s) failed\n" : "wheel_setup_test: passed\n", g_failed);
     return g_failed ? 1 : 0;
