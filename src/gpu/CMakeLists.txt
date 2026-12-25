@@ -1404,6 +1404,13 @@ if("VULKAN" IN_LIST LARECOMP_GPU_BACKENDS)
     add_executable(larecomp_vulkan_creation_loader_test EXCLUDE_FROM_ALL vulkan_creation_loader_test.cpp)
     target_include_directories(larecomp_vulkan_creation_loader_test SYSTEM PRIVATE
         "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/Vulkan-Headers/include")
+    # The images a swap chain gets, on a real driver. Linux's Plume takes an SDL window: there the file's
+    # own header says how to run it on a headless surface.
+    if(WIN32)
+        add_executable(larecomp_swap_chain_images_test EXCLUDE_FROM_ALL swap_chain_images_test.cpp)
+        target_compile_features(larecomp_swap_chain_images_test PRIVATE cxx_std_20)
+        target_link_libraries(larecomp_swap_chain_images_test PRIVATE plume user32)
+    endif()
 endif()
 if("METAL" IN_LIST LARECOMP_GPU_BACKENDS)
     add_executable(larecomp_metal_auto_plan_test EXCLUDE_FROM_ALL metal_auto_plan_test.cpp)
