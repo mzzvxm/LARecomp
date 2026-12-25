@@ -221,6 +221,34 @@ int main() {
               requests.empty() && deferred.empty(),
           "F4 cached refusal shows the version words and makes no request");
 
+    // Boot online on a server with a name: the game's thread only waits for the address, and asks the number.
+    namespace names = larecomp::online;
+    larecomp::relay_info::range = {2, 2, true};
+    larecomp::relay_info::cached = true;
+    larecomp::relay_info::configured_host = "relay.example";
+    larecomp::toast_notices.clear();
+    cvar::flag = "true";
+    names::name_address = "192.0.2.7";
+    names::awaited.clear();
+    g_online_boot = -1;
+    InitOnlineSettings();
+    Check(g_online_boot == 1 && names::awaited == std::vector<std::string>{"relay.example"} &&
+              larecomp::relay_info::queried_host == "192.0.2.7",
+          "boot waits for the name and queries its address");
+
+    // And one that never answers: offline, said so, and no query of the name.
+    larecomp::relay_info::queried_host.clear();
+    cvar::writes.clear();
+    cvar::flag = "true";
+    names::name_address.clear();
+    g_online_boot = -1;
+    InitOnlineSettings();
+    Check(g_online_boot == 0 && larecomp::relay_info::queried_host.empty() &&
+              cvar::writes == std::vector<std::string>{"mcla_online_enable=false"} &&
+              larecomp::toast_notices == std::vector<std::string>{
+                                             "The server did not answer: online could not be switched on"},
+          "boot with a name that does not answer starts offline and says so");
+
     Rows rows;
     const mcla_menu::OnlineMenuIds lan = mcla_menu::AddSystemLinkRows(
         1, [&](const char* k) { return rows.New(k); },
