@@ -49,6 +49,31 @@ constexpr int64_t PacingGap(int64_t handed_apart_us, int64_t slot_wait_us, int64
   return fence_wait_us < kFenceReadyUs ? handed_apart_us - slot_wait_us : handed_apart_us;
 }
 
+// A second back buffer that does not come free costs its wait on every frame for as long as the
+// pacer asks for two at once. After kMissedLimit pairs in a row without one it stops asking, for that
+// swap chain: `chain` is any number that changes when the chain is made or resized.
+class SecondImage {
+ public:
+  static constexpr uint32_t kMissedLimit = 5;
+
+  bool Wanted(uint64_t chain) const { return chain != chain_ || missed_ < kMissedLimit; }
+
+  // What a pair that asked for two got. True once, when this one reaches the limit.
+  bool Note(uint64_t chain, bool missed) {
+    if (chain != chain_) {
+      chain_ = chain;
+      missed_ = 0;
+    }
+    if (missed_ >= kMissedLimit) return false;  // a pair handed over before the limit was reached
+    missed_ = missed ? missed_ + 1 : 0;
+    return missed_ == kMissedLimit;
+  }
+
+ private:
+  uint64_t chain_ = 0;
+  uint32_t missed_ = 0;
+};
+
 enum class PacerWait { kAcquire, kFrameFence, kCopyFence, kDrainFence, kPause, kRetainedStop, kStop };
 
 constexpr std::chrono::seconds WaitLimit(PacerWait kind) {

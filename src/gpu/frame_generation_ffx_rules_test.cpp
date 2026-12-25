@@ -66,6 +66,24 @@ int main() {
     std::fputs("the frame fence threshold is wrong\n", stderr);
     return 1;
   }
+  SecondImage second;
+  for (uint32_t pair = 1; pair < SecondImage::kMissedLimit; ++pair) second.Note(7, true);
+  second.Note(7, false);  // one that came: the run starts again
+  bool early = false;
+  for (uint32_t pair = 1; pair < SecondImage::kMissedLimit; ++pair) early |= second.Note(7, true);
+  if (early || !second.Wanted(7)) {
+    std::fputs("a second image was given up on too soon\n", stderr);
+    return 1;
+  }
+  if (!second.Note(7, true) || second.Wanted(7) || second.Note(7, true) || second.Note(7, false) ||
+      second.Wanted(7)) {
+    std::fputs("a second image that never comes is still asked for, or said twice\n", stderr);
+    return 1;
+  }
+  if (!second.Wanted(8) || second.Note(8, true) || !second.Wanted(8)) {
+    std::fputs("a new swap chain does not ask for a second image again\n", stderr);
+    return 1;
+  }
   using namespace std::chrono_literals;
   struct Limit { PacerWait kind; std::chrono::seconds limit; const char* name; };
   for (const Limit test : {Limit{PacerWait::kAcquire, 1s, "acquire"},

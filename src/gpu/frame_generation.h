@@ -73,7 +73,8 @@
 // (the frame's list leaves the present images in SHADER_READ with a barrier) and before the next
 // frame's, which the render thread does not submit until the copies are in (WaitForCopies). The pacer
 // then holds two back buffers, so the chain gets one more (swap_chain.cpp); when a second image
-// cannot be had, that picture is copied after the first is presented, as with a queue of its own.
+// cannot be had, that picture is copied after the first is presented, as with a queue of its own, and
+// after a few such pairs in a row the chain goes back to that way altogether (ffx_fg::SecondImage).
 //
 // Back-pressure: two slots. ExecutePresentGenerated takes a free slot before it records the present
 // images and waits for one up to a second; after that (the pacer is stalled) it does not wait again
@@ -386,6 +387,7 @@ class FrameGeneration {
     uint64_t latency_frame = 0;
     bool guest_frame = false;
     bool early_copy = false;  // copy both pictures at once (a shared queue, above)
+    uint64_t chain = 0;       // the swap chain's display_revision at the hand-over
     int64_t handed_us = 0;
     // How long the render thread waited for a free slot since the last guest frame was handed over:
     // left out of the rendered interval the pacer paces from, unless the GPU was behind
@@ -402,6 +404,7 @@ class FrameGeneration {
   // A picture copied into a back buffer and submitted, not yet presented.
   struct Copy {
     uint32_t back = 0;
+    bool no_second_image = false;  // CopyImage gave up: no second back buffer came free
 #if defined(LARECOMP_GPU_HAS_METAL)
     metal_frame_log::CopyToken metal_copy{};
 #endif
@@ -548,6 +551,7 @@ class FrameGeneration {
   Lane lanes_[2];
   bool shared_queue_ = false;   // the present queue and the render queue are one native queue
   bool early_copy_ = false;     // shared_queue_, and the copies go ahead of the next frame
+  ffx_fg::SecondImage second_image_;  // under mu_
   bool copies_pending_ = false;  // under mu_: a pair is handed over whose copies are not yet in
   std::unique_ptr<plume::RenderCommandList> idle_list_;
   std::unique_ptr<plume::RenderCommandFence> idle_fence_;
