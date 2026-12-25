@@ -15,7 +15,7 @@ class OnlineSettings final : public rex::SettingOwner {
  public:
   OnlineSettings() : SettingOwner("larecomp") {}
 
-  REX_SETTING(bool, net_lift_big_session_limits, false, "Sessions of more than 8 players keep damage, debris, world props, the Traffic option and the "
+  REX_SETTING(bool, net_lift_big_session_limits, true, "Sessions of more than 8 players keep damage, debris, world props, the Traffic option and the "
     "default session settings that MCLA turns off above 8. Applies to the next "
     "session you host or join.");
 
