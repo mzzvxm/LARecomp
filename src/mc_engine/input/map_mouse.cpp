@@ -381,7 +381,8 @@ bool UnprojectToMapPlane(uint32_t screen, int32_t mx, int32_t my,
                          up * (ndc_y * tan_half));
     if (std::fabs(dir.y) < 1e-5f) return false;
 
-    float plane_y = ReadGuestFloat(screen + kCursorPos + 4);
+    float plane_y = larecomp::mapmouse::MapPlaneHeight(ReadGuestU8(screen + kCursorActive) != 0,
+                                                       ReadGuestFloat(screen + kCursorPos + 4));
     float t = (plane_y - eye.y) / dir.y;
     if (t <= 0.0f) return false;
 
@@ -786,8 +787,8 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
     // back and hands the magnet with it; the mouse takes it back by moving.
     const float cax = ReadGuestFloat(screen + kCursorAxisX);
     const float cay = ReadGuestFloat(screen + kCursorAxisY);
-    const float vax = ReadGuestFloat(screen + kViewAxisX);
-    const float vay = ReadGuestFloat(screen + kViewAxisY);
+    const float vax = larecomp::mapmouse::MapViewAxis(takes.cursor, ReadGuestFloat(screen + kViewAxisX));
+    const float vay = larecomp::mapmouse::MapViewAxis(takes.cursor, ReadGuestFloat(screen + kViewAxisY));
     const bool nav_key = larecomp::keyboard::MapNavigationKeyHeld();
     static larecomp::mapmouse::MapKeyPanTail key_pan;
     const bool keys_pan = key_pan.Step(larecomp::keyboard::MapKeyPanHeld());
