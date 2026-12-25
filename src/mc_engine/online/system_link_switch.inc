@@ -31,6 +31,10 @@ std::atomic<int> g_link_applied{-1};
 // Set while this file writes the cvar itself, so the change callback in
 // pause_menu.cpp does not take that for the player's own switch.
 thread_local bool t_setting_cvar = false;
+// Set around this file's switch-offs that are not flagged so, which are no give-up of the client.
+thread_local bool t_own_off = false;
+// The switch off asked for last is the SDK's own: its client gave up on a server that never answered.
+std::atomic<bool> g_client_gave_up{false};
 // A change of relay: the addresses, whether the game was online before it, and
 // the net update the new one went in at (0 = none to judge). Apart from
 // g_link_request, which the SDK's own switch-off overwrites.
@@ -40,6 +44,7 @@ std::string g_relay_previous;
 bool g_relay_was_online = false;
 bool g_relay_for_now = false;  // not written down, whether the server answers or not
 bool g_relay_was_auto = false;
+bool g_relay_saved_choice = false;  // the online choice held for the file before the move asked for it
 std::atomic<uint32_t> g_relay_settle{0};
 // The last change of server did not happen.
 std::atomic<bool> g_move_failed{false};
@@ -56,6 +61,13 @@ void SetOnlineCvar(bool on) {
     t_setting_cvar = true;
     larecomp::cvar::SetFlagByName(kOnlineCvar, on ? "true" : "false");
     t_setting_cvar = false;
+}
+
+// Off, with pause_menu.cpp taking it for the file too.
+void SwitchOffForTheFile() {
+    t_own_off = true;
+    larecomp::cvar::SetFlagByName(kOnlineCvar, "false");
+    t_own_off = false;
 }
 
 // Unknown until the first switch says otherwise: by the time anything asks,
@@ -80,7 +92,7 @@ void SetServer(const std::string& address, bool for_now) {
 // The new relay has had its time: keep it, or go back to the one before.
 void JudgeRelay() {
     std::string next, previous;
-    bool was_online = false, for_now = false, was_auto = false;
+    bool was_online = false, for_now = false, was_auto = false, saved_choice = false;
     {
         std::lock_guard<std::mutex> lock(g_relay_mutex);
         next = g_relay_next;
@@ -88,6 +100,7 @@ void JudgeRelay() {
         was_online = g_relay_was_online;
         for_now = g_relay_for_now;
         was_auto = g_relay_was_auto;
+        saved_choice = g_relay_saved_choice;
     }
     // Still online is not enough: a client that never got the new address is still on the old server.
     const bool moved = OnlineLive() && larecomp::online::ClientIsOn(next);
@@ -112,7 +125,9 @@ void JudgeRelay() {
     if (!for_now) larecomp::server_auto::ChoiceFailed(was_auto);
     if (!was_online) {
         // The SDK has usually switched it off already.
-        if (OnlineLive()) larecomp::cvar::SetFlagByName(kOnlineCvar, "false");
+        if (OnlineLive()) SwitchOffForTheFile();
+        // The move's own switch on was held for the file: what was saved before comes back.
+        SystemLinkKeepChoice(saved_choice);
         return;
     }
     // Not flagged as this file's own write: pause_menu.cpp holds it again.
@@ -137,17 +152,20 @@ void DropMove() {
 // The new server's name gave no address in time, or a session came up while it was waited for.
 void GiveUpMove() {
     std::string next;
-    bool was_online = false;
+    bool was_online = false, saved_choice = false;
     {
         std::lock_guard<std::mutex> lock(g_relay_mutex);
         next = g_relay_next;
         was_online = g_relay_was_online;
+        saved_choice = g_relay_saved_choice;
     }
     LARECOMP_APP_WARN("[online] not moving to {}: {}", next,
                       SystemLinkSessionUp() ? "a session came up" : "its name did not answer");
     DropMove();
-    // Not flagged as this file's own write: pause_menu.cpp takes it back for the file too.
-    if (!was_online) larecomp::cvar::SetFlagByName(kOnlineCvar, "false");
+    if (!was_online) {
+        SwitchOffForTheFile();
+        SystemLinkKeepChoice(saved_choice);
+    }
     larecomp::OnlineToastNotice(was_online ? kNotMoved : kNoAnswer);
 }
 
@@ -165,6 +183,7 @@ bool SystemLinkRelayRequest(const std::string& address, bool for_now) {
         g_relay_was_online = was_online;
         g_relay_for_now = for_now;
         g_relay_was_auto = was_auto;
+        g_relay_saved_choice = SystemLinkSavedChoice();
     }
     g_move_failed.store(false);
     larecomp::online::EndServerNameWait();
@@ -180,6 +199,14 @@ void SystemLinkOnlineRequest(bool on) {
     const int queued = g_link_request.load();
     // A change of server on its way ends online by itself: a switch on must not take its place.
     if (on && (queued == kLinkRelay || queued == kLinkRelayFlip)) return;
+    // A switch off whose sockets are closing is not replaced, or the cvar never goes off. One the player asked for
+    // stays theirs when the client gives up on a new server while the sockets close: nothing to tell them.
+    if (!on && queued == kLinkOfflineFlip) return;
+    // Already off on a guest thread and not by this file: the SDK, inside the game's ask for its address.
+    // The menu asks while online is still on, and F4 writes from a host thread.
+    g_client_gave_up.store(!on && !t_own_off && !OnlineLive() && SystemLinkOnGuestThread());
+    // Nor is a change of server replaced by the client giving up on the server being left.
+    if (!on && queued == kLinkRelayFlip && g_client_gave_up.load()) return;
     if (queued == kLinkRelay) DropMove();
     larecomp::online::EndServerNameWait();
     // A request is always a flip of what is set up now; the first one is
@@ -214,6 +241,8 @@ bool SystemLinkMoveFailed() { return g_move_failed.load(); }
 bool SystemLinkOnlineConnected() { return OnlineLive() && Applied() == 1; }
 
 bool SystemLinkOnlineSettingCvar() { return t_setting_cvar; }
+
+bool SystemLinkClientGaveUp() { return g_client_gave_up.load(); }
 
 // 0x82500FC8 in sub_82500F98, reached while the net hardware is up (state !=
 // 0), right after `bl sub_8244A680`: r3 is XNetGetEthernetLinkStatus. A zero
@@ -288,7 +317,8 @@ void Hook_NetLinkWhileUp(PPCRegister& r3) {
     if (done) return;
 
     g_picked_for = 0;
-    if (!live) SetOnlineCvar(true);
+    // A server that never answered gets no goodbye: switching its client on again would only wait for it again.
+    if (!live && (on || !g_client_gave_up.load())) SetOnlineCvar(true);
     if (on) {
         RefreshLocalPlayers(mem);
         g_link_applied.store(1);
@@ -318,6 +348,8 @@ void Hook_NetLinkWhileDown(PPCRegister& r3) {
         }
         g_relay_settle.store(g_net_updates.load() + 1);
         SetServer(next, for_now);
+        // Off if the client gave up on the old server while the sockets closed.
+        if (!OnlineLive()) SetOnlineCvar(true);
         g_link_applied.store(1);
         RefreshLocalPlayers(mem);
         return;
@@ -331,4 +363,11 @@ void Hook_NetLinkWhileDown(PPCRegister& r3) {
     RefreshLocalPlayers(mem);
     g_link_applied.store(0);
     LARECOMP_APP_INFO("[online] switched off; sockets reopen offline");
+    if (!g_client_gave_up.load()) return;
+    // Not while a change of server from online is judged: that one goes back to the old server.
+    {
+        std::lock_guard<std::mutex> lock(g_relay_mutex);
+        if (g_relay_settle.load() != 0 && g_relay_was_online) return;
+    }
+    larecomp::OnlineToastNotice(kNoAnswer);
 }

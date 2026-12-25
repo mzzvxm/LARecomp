@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -67,14 +68,36 @@ larecomp::online::ServerNames* g_names = nullptr;
 
 std::string Host(const std::string& server) { return server.substr(0, server.rfind(':')); }
 
+// Servers that never answer, and the times the game's thread waited for one.
+std::set<std::string> g_silent;
+int g_waits = 0;
+// Who is writing: the SDK and the menu run on a guest thread, the F4 overlay does not.
+bool g_guest_thread = true;
+// The sockets were closed with online on, so what the game sends then still reached the server.
+bool g_closed_online = false;
+// The online choice held for larecomp.toml.
+bool g_saved_online = false;
+
 // The online client, as the SDK's: it connects when the game asks for its address, and one that cannot resolve a
 // new server stays on the old one.
 struct Client {
     std::string endpoint, address;  // what it was last connected to
     bool busy = false;              // its sockets are still open, so a new server is put off
+    std::chrono::steady_clock::time_point gave_up{};
+
+    // Asked for the address with a silent server set: it switches online off, and waits for the server first
+    // unless it has only just given up.
+    bool Silent() {
+        if (g_settings["mcla_online_enable"] != "true" || !g_silent.count(g_settings["mcla_online_server"]))
+            return false;
+        const auto now = std::chrono::steady_clock::now();
+        if (now - gave_up >= milliseconds(100)) ++g_waits, gave_up = now;
+        larecomp::cvar::SetFlagByName("mcla_online_enable", "false");
+        return true;
+    }
 
     void Connect() {
-        if (g_settings["mcla_online_enable"] != "true") return;
+        if (g_settings["mcla_online_enable"] != "true" || Silent()) return;
         const std::string server = g_settings["mcla_online_server"];
         if (server == endpoint || (busy && !endpoint.empty())) return;
         std::string number;
@@ -100,7 +123,10 @@ std::string GetFlagByName(std::string_view name) { return g_settings[std::string
 bool SetFlagByName(std::string_view name, std::string_view value) {
     g_settings[std::string(name)] = value;
     // pause_menu.cpp's change callback.
-    if (name == "mcla_online_enable" && !SystemLinkOnlineSettingCvar()) SystemLinkOnlineRequest(value == "true");
+    if (name == "mcla_online_enable" && !SystemLinkOnlineSettingCvar()) {
+        SystemLinkOnlineRequest(value == "true");
+        if (value == "true" || !SystemLinkClientGaveUp()) g_saved_online = value == "true";
+    }
     return true;
 }
 }  // namespace cvar
@@ -140,6 +166,9 @@ std::filesystem::path GetExecutableFolder() { return "."; }
 }  // namespace rex::platform
 
 bool SystemLinkSessionUp() { return g_session; }
+bool SystemLinkOnGuestThread() { return g_guest_thread; }
+bool SystemLinkSavedChoice() { return g_saved_online; }
+void SystemLinkKeepChoice(bool on) { g_saved_online = on; }
 
 namespace {
 int g_memory;
@@ -167,6 +196,9 @@ void Frame() {
         if (link.u64 == 0) {
             ++g_resets;
             down = 1;
+            // The sockets close, and in the same update the game asks for its address again.
+            g_closed_online = g_settings["mcla_online_enable"] == "true";
+            g_client.Silent();
         } else if (reopen && --reopen == 0) {
             g_client.Connect();
         }
@@ -192,11 +224,16 @@ void Start(bool online) {
     g_names = all.back();
     g_settings = {{"mcla_online_enable", online ? "true" : "false"}, {"mcla_online_server", kOld}};
     g_client = {};
+    g_silent.clear();
     if (online) g_client.Connect();
     g_link_request.store(0);
     g_link_applied.store(online ? 1 : 0);
     g_relay_settle.store(0);
-    g_resets = g_chosen = g_choice_failed = 0;
+    g_resets = g_chosen = g_choice_failed = g_waits = 0;
+    g_client_gave_up.store(false);
+    g_guest_thread = true;
+    g_closed_online = false;
+    g_saved_online = online;
     g_saved.clear();
     g_notices.clear();
     g_session = false;
@@ -328,6 +365,147 @@ void AFirstConnect() {
           "a move from offline that fails leaves online off");
 }
 
+const std::vector<std::string> kSaidNoAnswer{"The server did not answer: online could not be switched on"};
+
+// Offline, at rest, after at most this many waits and one reset.
+void OfflineAtRest(const std::string& when, int waits) {
+    Check(!Online() && SystemLinkOnlinePending() == 0 && !SystemLinkOnlineConnected(), when + ": offline");
+    Check(g_waits == waits && g_resets == 1,
+          when + ": " + std::to_string(g_waits) + " waits and " + std::to_string(g_resets) + " resets");
+}
+
+void AServerThatNeverAnswers() {
+    // At boot: the game's first ask, well before the first net update.
+    Start(true);
+    g_silent = {kOld};
+    g_link_applied.store(-1);
+    g_client = {};
+    g_client.Connect();
+    std::this_thread::sleep_for(milliseconds(200));
+    Settle();
+    OfflineAtRest("silent at boot", 1);
+    Check(g_notices == kSaidNoAnswer && SystemLinkClientGaveUp() && !g_closed_online,
+          "silent at boot: said once, not the player's choice, no goodbye to nobody");
+
+    // Switched on by hand.
+    Start(false);
+    g_silent = {kOld};
+    SystemLinkOnlineRequest(true);
+    Settle();
+    Check(!Online() && SystemLinkOnlinePending() == 0 && g_waits == 1 && g_resets == 2,
+          "silent, switched on by hand: one wait, then off again (" + std::to_string(g_waits) + " waits, " +
+              std::to_string(g_resets) + " resets)");
+    Check(g_notices == kSaidNoAnswer && SystemLinkClientGaveUp(), "silent, by hand: and the player is told");
+
+    // Then another server is chosen: the client still waits for the old one once, and the move happens.
+    g_notices.clear();
+    g_waits = 0;
+    std::this_thread::sleep_for(milliseconds(150));
+    SystemLinkRelayRequest("192.0.2.6:31000");
+    Settle();
+    Check(Online() && g_client.address == "192.0.2.6" && g_settings["mcla_online_server"] == "192.0.2.6:31000" &&
+              g_waits == 1 && g_notices.empty(),
+          "leaving a silent server: the move happens (" + std::to_string(g_waits) + " waits)");
+}
+
+void ASwitchOffByHand() {
+    Start(true);
+    SystemLinkOnlineRequest(false);
+    Settle();
+    OfflineAtRest("off from the menu", 0);
+    Check(g_closed_online && !SystemLinkClientGaveUp() && g_notices.empty(), "off from the menu: says goodbye");
+
+    Start(true);
+    g_guest_thread = false;
+    larecomp::cvar::SetFlagByName("mcla_online_enable", "false");
+    g_guest_thread = true;
+    Settle();
+    OfflineAtRest("off from F4", 0);
+    Check(g_closed_online && !SystemLinkClientGaveUp() && g_notices.empty(), "off from F4: says goodbye");
+
+    Start(false);
+    Settle();
+    Check(!Online() && g_resets == 0 && g_waits == 0 && g_notices.empty(), "starting offline: nothing happens");
+}
+
+void AMoveToASilentServer() {
+    Start(true);
+    g_silent = {"192.0.2.11:31000"};
+    SystemLinkRelayRequest("192.0.2.11:31000");
+    Settle();
+    Check(Online() && SystemLinkOnlineConnected() && g_client.address == "192.0.2.1" &&
+              g_settings["mcla_online_server"] == kOld && g_saved.empty() && SystemLinkMoveFailed(),
+          "silent new server: back on the old one");
+    Check(g_waits == 1 && g_notices.empty(), "silent new server: one wait, and no word that online is off");
+
+    Start(false);
+    g_silent = {"192.0.2.11:31000"};
+    SystemLinkRelayRequest("192.0.2.11:31000");
+    Settle();
+    Check(!Online() && SystemLinkOnlinePending() == 0 && g_settings["mcla_online_server"] == kOld &&
+              g_waits == 1 && g_notices == kSaidNoAnswer,
+          "silent new server from offline: stays offline, told once");
+}
+
+// What larecomp.toml gets after a move that stays silent, and after a name that does not answer.
+void AFailedMoveAndTheSavedChoice() {
+    for (const bool online : {false, true}) {
+        const std::string when = online ? "online, move to a silent server" : "offline, move to a silent server";
+        Start(online);
+        g_silent = {"192.0.2.11:31000"};
+        SystemLinkRelayRequest("192.0.2.11:31000");
+        Settle();
+        Check(SystemLinkMoveFailed() && g_saved_online == online, when + ": the saved choice is as before");
+    }
+    // Saved on and offline, as after a client gave up: it stays on.
+    Start(false);
+    g_saved_online = true;
+    g_silent = {"192.0.2.11:31000"};
+    SystemLinkRelayRequest("192.0.2.11:31000");
+    Settle();
+    Check(!Online() && g_saved_online, "saved on but offline, move to a silent server: stays saved on");
+    for (const bool saved : {false, true}) {
+        Start(false);
+        g_saved_online = saved;
+        Answers("never.example", 900, "192.0.2.10");
+        SystemLinkRelayRequest("never.example:31000");
+        Settle();
+        Check(!Online() && g_saved_online == saved && !SystemLinkClientGaveUp(),
+              std::string("offline, move to a name that does not answer: saved ") + (saved ? "on" : "off") + " stays");
+    }
+}
+
+// The server was changed while online (F4) to a silent one, then online is switched off: the client gives up while
+// the sockets close.
+void ASwitchOffTheClientGivesUpIn() {
+    Start(true);
+    g_silent = {"192.0.2.11:31000"};
+    g_settings["mcla_online_server"] = "192.0.2.11:31000";
+    g_saved_online = false;  // the menu holds its own choice before it asks
+    SystemLinkOnlineRequest(false);
+    Settle();
+    OfflineAtRest("off from the menu after a change to a silent server", 1);
+    Check(g_notices.empty() && !g_saved_online && !SystemLinkClientGaveUp(),
+          "off from the menu after a change to a silent server: the player's switch off, nothing to tell");
+}
+
+// A move from offline that leaves the client on the old server is switched off by this file: that is no give-up,
+// and the old server, which did answer, gets its goodbye.
+void AMoveFromOfflineSwitchedOffAgain() {
+    Start(true);
+    g_saved_online = false;  // as the menu does before it asks
+    SystemLinkOnlineRequest(false);
+    Settle();
+    g_client.busy = true;
+    g_resets = 0;
+    g_closed_online = false;
+    SystemLinkRelayRequest("192.0.2.8:31000");
+    Settle();
+    Check(!Online() && SystemLinkMoveFailed() && !SystemLinkClientGaveUp() && g_closed_online && g_notices.empty() &&
+              !g_saved_online,
+          "offline, a move the client never got: switched off as the player's own, with a goodbye");
+}
+
 }  // namespace
 
 int main() {
@@ -338,6 +516,12 @@ int main() {
     AThirdServerChosenMeanwhile();
     AClientThatNeverGotTheAddress();
     AFirstConnect();
+    AServerThatNeverAnswers();
+    ASwitchOffByHand();
+    AMoveToASilentServer();
+    AFailedMoveAndTheSavedChoice();
+    ASwitchOffTheClientGivesUpIn();
+    AMoveFromOfflineSwitchedOffAgain();
     std::this_thread::sleep_for(milliseconds(1000));  // the last lookups
     std::printf("server switch: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

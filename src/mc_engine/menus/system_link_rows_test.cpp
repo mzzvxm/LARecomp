@@ -134,6 +134,8 @@ void SetDeferred(const char* key, const char* value) {
 }
 bool SystemLinkOnlineSettingCvar() { return false; }
 void SystemLinkOnlineRequest(bool on) { requests.push_back(on); }
+bool client_gave_up = false;
+bool SystemLinkClientGaveUp() { return client_gave_up; }
 void StartOnlineSwitchCheck(const std::string& host, uint16_t port, bool from_f4) {
     started_checks.push_back({host, port, from_f4});
 }
@@ -220,6 +222,19 @@ int main() {
     Check(refused_called && refusal_from_f4 && refusal_message.find("too old") != std::string::npos &&
               requests.empty() && deferred.empty(),
           "F4 cached refusal shows the version words and makes no request");
+
+    // Off from F4 is kept for the file; the client giving up is not.
+    requests.clear();
+    deferred.clear();
+    if (cvar::callback) cvar::callback(kOnlineEnableCvar, "false");
+    Check(requests == std::vector<bool>{false} && deferred == std::vector<std::string>{"mcla_online_enable=false"},
+          "F4 off saves the player's choice");
+    requests.clear();
+    deferred.clear();
+    client_gave_up = true;
+    if (cvar::callback) cvar::callback(kOnlineEnableCvar, "false");
+    Check(requests == std::vector<bool>{false} && deferred.empty(), "a client that gave up leaves the choice saved");
+    client_gave_up = false;
 
     // Boot online on a server with a name: the game's thread only waits for the address, and asks the number.
     namespace names = larecomp::online;
