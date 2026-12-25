@@ -147,7 +147,8 @@ inline std::string ManualText(std::string_view driver, bool written) {
 // the pause menu's QUIT, a failed start that told the player). A start that is still unfinished when the next one begins was ended from
 // outside: a crash or a kill. The count of such starts is one number in a file next to the log (renderer_start.txt); no file means 0. At
 // kOfferAfterUnfinished in a row the next start offers the compatibility renderer, once: choosing "keep trying" starts the count again.
-// Only the native renderer arms it, so the XENIA renderer, the batch actions and a PC with no file access never count anything.
+// Only the native renderer arms it, so the XENIA renderer, the batch actions and a PC with no file access never count anything, and neither
+// does a copy started while another one is running (ArmStart).
 inline constexpr int kOfferAfterUnfinished = 2;
 inline constexpr int kFramesToFinish = 120;
 inline constexpr std::string_view kStartFileName = "renderer_start.txt";
@@ -191,6 +192,20 @@ class StartWatch {
     frames_.store(0, std::memory_order_relaxed);
     armed_.store(true, std::memory_order_release);
     return before;
+  }
+
+  // Arm for a start of the game. While another copy of it is running (game_marker.h) this one counts nothing and leaves the file alone:
+  // that copy may only be slow to start, and the count in the file is its own. `trying` is the one try of the normal renderer after an
+  // update (renderer_retry.h): only a start that found itself alone begins one, so it is counted even if a second copy has appeared since,
+  // and its count begins clean, because the try has its own way back.
+  int ArmStart(std::filesystem::path file, bool other_copy, bool trying) {
+    if (other_copy && !trying) {
+      return 0;
+    }
+    if (trying) {
+      ClearUnfinished(file);
+    }
+    return Arm(std::move(file));
   }
 
   // Called once when a start has presented its frames, on the guest thread. Set before Arm.
