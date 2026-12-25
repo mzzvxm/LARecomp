@@ -163,11 +163,11 @@ bool ConnectionReset() {
 // GET http://host:port/path, body handed to `sink` as it arrives (sink returns
 // false to stop). Plain HTTP/1.1 with Content-Length, which is what the relay
 // sends; anything else is an error. `resolved` spares the look-up of `host`.
-// `busy` comes back true when the request can be made again: the server had no
-// room for another download, or closed without an answer.
+// `again` says whether the request can be made again: kBusy when the server had
+// no room for another download, kDropped when it closed without an answer.
 bool HttpGet(const std::string& host, uint16_t port, const std::string& path,
              const std::function<bool(const char*, size_t)>& sink, uint64_t* length, std::string* error,
-             const sockaddr_in* resolved = nullptr, bool* busy = nullptr) {
+             const sockaddr_in* resolved = nullptr, download::FetchTry::Result* again = nullptr) {
     EnsureWinsock();
     sockaddr_in address{};
     if (resolved)
@@ -203,7 +203,8 @@ bool HttpGet(const std::string& host, uint16_t port, const std::string& path,
     for (;;) {
         const int n = int(recv(s, buf.data(), int(buf.size()), 0));
         if (n <= 0) {
-            if (!in_body && head.empty() && busy && (n == 0 || ConnectionReset())) *busy = true;
+            if (!in_body && head.empty() && again && (n == 0 || ConnectionReset()))
+                *again = download::FetchTry::Result::kDropped;
             break;
         }
         const char* p = buf.data();
@@ -218,14 +219,14 @@ bool HttpGet(const std::string& host, uint16_t port, const std::string& path,
             const int status = std::atoi(head.c_str() + (head.find(' ') == std::string::npos ? 0 : head.find(' ') + 1));
             if (status != 200) {
                 *error = "server answered HTTP " + std::to_string(status);
-                if (status == 503 && busy) {
+                if (status == 503 && again) {
                     // The relay says which of its two 503 answers this is.
                     while (head.size() < 16384) {
                         const int more = int(recv(s, buf.data(), int(buf.size()), 0));
                         if (more <= 0) break;
                         head.append(buf.data(), size_t(more));
                     }
-                    *busy = head.find("too many downloads") != std::string::npos;
+                    if (head.find("too many downloads") != std::string::npos) *again = download::FetchTry::Result::kBusy;
                 }
                 ok = false;
                 break;
@@ -521,7 +522,7 @@ void SetProgress(ModDownload::State& st, const std::function<void(ModDownload::P
 // One file of a mod into the staging folder, checked against the manifest.
 download::FetchTry FetchModFile(const std::string& host, uint16_t port, const sockaddr_in& address,
                                 const std::string& mod, const ModFile& f, const fs::path& dst,
-                                ModDownload::State& st, const std::atomic<bool>& stop,
+                                ModDownload::State& st, const std::atomic<bool>& stop, download::DownloadLine& line,
                                 const std::function<void()>& note_activity) {
     using Result = download::FetchTry::Result;
     std::ofstream out(dst, std::ios::binary | std::ios::trunc);
@@ -530,7 +531,7 @@ download::FetchTry FetchModFile(const std::string& host, uint16_t port, const so
     Fnv1a64 h;
     uint64_t got = 0;
     std::string error;
-    bool busy = false;
+    Result again = Result::kFailed;
     const bool ok = HttpGet(
         host, port, std::string(kModFilePrefix) + UrlEncodePath(mod + "/" + f.path),
         [&](const char* d, size_t n) {
@@ -539,13 +540,17 @@ download::FetchTry FetchModFile(const std::string& host, uint16_t port, const so
             out.write(d, std::streamsize(n));
             h.Add(d, n);
             got += n;
-            SetProgress(st, [&](ModDownload::Progress& p) { p.done += n; });
+            line.received += n;
+            SetProgress(st, [&](ModDownload::Progress& p) {
+                p.done += n;
+                p.waiting = false;
+            });
             return bool(out);
         },
-        nullptr, &error, &address, &busy);
+        nullptr, &error, &address, &again);
     out.close();
     if (!out) return {Result::kFailed, "Cannot finish writing " + Utf8(dst) + "."};
-    if (!ok) return {busy ? Result::kBusy : Result::kFailed, error};
+    if (!ok) return {again, error};
     if (got != f.bytes || h.h != f.hash)
         return {Result::kFailed, mod + "/" + f.path + " arrived damaged (size or hash differ)"};
     return {};
@@ -553,7 +558,8 @@ download::FetchTry FetchModFile(const std::string& host, uint16_t port, const so
 
 // `address` is the server's, looked up once by the first mod that needs it.
 bool DownloadMod(const std::string& host, uint16_t port, const ServerMod& mod, ModDownload::State& st,
-                 const fs::path& models, std::optional<sockaddr_in>& address, std::string& error) {
+                 const fs::path& models, std::optional<sockaddr_in>& address, download::DownloadLine& line,
+                 std::string& error) {
     std::error_code ec;
     const auto root = fs::absolute(models, ec);
     if (ec) {
@@ -612,11 +618,16 @@ bool DownloadMod(const std::string& host, uint16_t port, const ServerMod& mod, M
             std::lock_guard<std::mutex> lock(activity);
             attempt.NoteActivity();
         };
-        error = download::FetchFiles(wanted.size(), download::kModDownloadStreams, st.cancel,
-                                     [&](size_t i, const std::atomic<bool>& stop) {
-                                         return FetchModFile(host, port, *address, mod.name, *wanted[i].first,
-                                                             wanted[i].second, st, stop, note_activity);
-                                     });
+        const auto fetch = [&](size_t i, const std::atomic<bool>& stop) {
+            return FetchModFile(host, port, *address, mod.name, *wanted[i].first, wanted[i].second, st, stop, line,
+                                note_activity);
+        };
+        // The staging folder stays fresh however long the server stays busy.
+        const auto waiting = [&] {
+            note_activity();
+            SetProgress(st, [](ModDownload::Progress& p) { p.waiting = true; });
+        };
+        error = download::FetchFiles(wanted.size(), download::kModDownloadStreams, st.cancel, line, fetch, waiting);
         if (!error.empty()) return false;
     }
     if (st.cancel.load()) {
@@ -641,9 +652,10 @@ ModDownload::ModDownload(std::string host, uint16_t http_port, std::vector<Serve
         std::string error;
         bool ok = true;
         std::optional<sockaddr_in> address;
+        download::DownloadLine line;
         for (const auto& m : mods) {
             const fs::path models = models_dir.empty() ? ModelsDir() : models_dir;
-            if (!DownloadMod(host, http_port, m, *st, models, address, error)) {
+            if (!DownloadMod(host, http_port, m, *st, models, address, line, error)) {
                 ok = false;
                 break;
             }
