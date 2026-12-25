@@ -62,6 +62,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <utility>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -153,10 +154,11 @@ rules::Plan g_plan;
 thread_local bool t_game_clock = false;
 bool g_have_step = false;
 uint64_t g_step_ticks = 0;
-// T of the update in progress, then of the frame the render thread draws.
+// T of the update in progress, and whether its hand-over is still to come.
 int64_t g_update_target = 0;
+bool g_update_planned = false;
 #if defined(LARECOMP_HAS_GPU)
-std::atomic<mcla::gpu::PresentTarget> g_render_target{};
+rules::FrameTarget<mcla::gpu::PresentTarget> g_frame_target;
 #endif
 std::atomic<bool> g_active{false};
 std::atomic<uint64_t> g_performance_plan{0};
@@ -197,6 +199,7 @@ int64_t PlanFrame(int64_t now) {
     if (!Wanted()) {
         g_plan = {};
         g_update_target = 0;
+        g_update_planned = false;
         g_active.store(false, std::memory_order_relaxed);
         return now;
     }
@@ -240,6 +243,7 @@ int64_t PlanFrame(int64_t now) {
         g_have_step = g_step_ticks > 0;
     }
     g_update_target = g_plan.target;
+    g_update_planned = true;
     if (mcla::performance::ActiveSession()) {
         const auto latency_us = static_cast<uint32_t>(1000.0 * g_plan.latency / ms + 0.5);
         const auto step_us = static_cast<uint32_t>(1000.0 * g_plan.step / ms + 0.5);
@@ -266,12 +270,12 @@ bool Active() {
     return g_active.load(std::memory_order_relaxed);
 }
 
-void OnGuestSwap(bool timed) {
+void OnGuestSwap() {
 #if defined(LARECOMP_HAS_GPU)
-    if (!timed || !Active() || mcla::gpu::latency::XellPacedHandOver()) return;
-    mcla::gpu::SetNextPresentTarget(g_render_target.load(std::memory_order_acquire));
-#else
-    (void)timed;
+    // Taken even when unused, so that it cannot reach a later frame.
+    const auto target = g_frame_target.TakeAtSwap();
+    if (!Active() || mcla::gpu::latency::XellPacedHandOver()) return;
+    mcla::gpu::SetNextPresentTarget(target);
 #endif
 }
 
@@ -331,7 +335,9 @@ extern "C" REX_FUNC(rex_sub_822C1FA8) {
 // update that just ran next.
 extern "C" REX_FUNC(rex_sub_82305B38) {
 #if defined(LARECOMP_HAS_GPU)
-    g_render_target.store({g_update_target, g_plan.skipped_refresh}, std::memory_order_release);
+    g_frame_target.HandOver(std::exchange(g_update_planned, false)
+                                ? mcla::gpu::PresentTarget{g_update_target, g_plan.skipped_refresh}
+                                : mcla::gpu::PresentTarget{});
 #endif
     mc::camtrace::OnHandOver();
     mc::cinematic::scenery::OnHandOver();
@@ -356,7 +362,7 @@ namespace mc::pacing {
 bool TakePlannedTicks(uint64_t&) { return false; }
 bool Active() { return false; }
 bool ReadPerformancePlan(double&, double&) { return false; }
-void OnGuestSwap(bool) {}
+void OnGuestSwap() {}
 void TraceState(int64_t& target, double& latency_ms) {
     target = 0;
     latency_ms = 0;
