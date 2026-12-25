@@ -2235,31 +2235,42 @@ int ReceiveWithShutdown(socket_t s, char* data, int size, http::Deadline deadlin
   }
 }
 
+// The clock and the socket calls of a transfer. A test gives its own, so that it
+// moves the time itself.
+struct SocketIo {
+  http::Deadline Now() { return http::Clock::now(); }
+  bool Ready(socket_t s, bool write, http::Deadline until) { return http::Ready(s, write, until); }
+  int Send(socket_t s, const char* data, int size) {
+    return static_cast<int>(send(s, data, size, larecomp::online::SendFlags()));
+  }
+};
+
 // Send with the same short slices; with a non-zero idle timeout the transfer
 // may take as long as it keeps progressing.
+template <typename Io = SocketIo>
 bool SendWithShutdown(socket_t s, const char* data, size_t size, http::Deadline deadline,
-                      std::chrono::milliseconds idle = std::chrono::milliseconds(0)) {
-  const int flags = larecomp::online::SendFlags();
-  auto idle_deadline = idle.count() > 0 ? http::Clock::now() + idle : deadline;
+                      std::chrono::milliseconds idle = std::chrono::milliseconds(0), Io&& io = Io{}) {
+  auto idle_deadline = idle.count() > 0 ? io.Now() + idle : deadline;
   while (size) {
     if (ShutdownRequested()) return false;
-    const auto now = http::Clock::now();
+    const auto now = io.Now();
     const auto limit = (std::min)(deadline, idle_deadline);
     if (now >= limit) return false;
     const auto slice = (std::min)(limit, now + std::chrono::milliseconds(100));
-    if (!http::Ready(s, true, slice)) continue;
+    if (!io.Ready(s, true, slice)) continue;
     const int count = static_cast<int>(size > 65536 ? 65536 : size);
-    const int n = send(s, data, count, flags);
+    const int n = io.Send(s, data, count);
     if (n <= 0) return false;
     data += n;
     size -= static_cast<size_t>(n);
-    if (idle.count() > 0) idle_deadline = http::Clock::now() + idle;
+    if (idle.count() > 0) idle_deadline = io.Now() + idle;
   }
   return true;
 }
 
+template <typename Io = SocketIo>
 bool SendHttpHead(socket_t c, const char* status, const char* ctype, uint64_t length,
-                  http::Deadline deadline) {
+                  http::Deadline deadline, Io&& io = Io{}) {
   std::string h = "HTTP/1.1 ";
   h += status;
   h += "\r\nContent-Type: ";
@@ -2273,28 +2284,31 @@ bool SendHttpHead(socket_t c, const char* status, const char* ctype, uint64_t le
          "style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; "
          "form-action 'none'; frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff";
   h += "\r\n\r\n";
-  return SendWithShutdown(c, h.data(), h.size(), deadline);
+  return SendWithShutdown(c, h.data(), h.size(), deadline, std::chrono::milliseconds(0), io);
 }
 
+template <typename Io = SocketIo>
 void SendHttpReply(socket_t c, const char* status, const char* ctype, const std::string& body,
-                   http::Deadline deadline) {
-  if (SendHttpHead(c, status, ctype, body.size(), deadline) && !body.empty())
-    SendWithShutdown(c, body.data(), body.size(), deadline);
+                   http::Deadline deadline, Io&& io = Io{}) {
+  if (SendHttpHead(c, status, ctype, body.size(), deadline, io) && !body.empty())
+    SendWithShutdown(c, body.data(), body.size(), deadline, std::chrono::milliseconds(0), io);
 }
 
+template <typename Io = SocketIo>
 void ServeModFile(socket_t c, ModFile f, http::Deadline deadline,
-                  std::chrono::milliseconds idle = std::chrono::seconds(30)) {
-  const auto header_deadline = (std::min)(deadline, http::Clock::now() + idle);
+                  std::chrono::milliseconds idle = std::chrono::seconds(30), Io&& io = Io{}) {
+  const auto header_deadline = (std::min)(deadline, io.Now() + idle);
   std::ifstream in(f.abs, std::ios::binary);
   std::error_code ec;
   const uint64_t size_now = in ? fs::file_size(f.abs, ec) : 0;
   if (!in || ec) {
-    SendHttpReply(c, "404 Not Found", "text/plain", "not found", header_deadline);
+    SendHttpReply(c, "404 Not Found", "text/plain", "not found", header_deadline, io);
   } else if (size_now != f.size) {
     // Changed since the manifest was built; the next pass lists it again.
-    SendHttpReply(c, "503 Service Unavailable", "text/plain", "file changed; fetch the manifest again", header_deadline);
+    SendHttpReply(c, "503 Service Unavailable", "text/plain", "file changed; fetch the manifest again",
+                  header_deadline, io);
   } else {
-    if (!SendHttpHead(c, "200 OK", "application/octet-stream", f.size, header_deadline)) return;
+    if (!SendHttpHead(c, "200 OK", "application/octet-stream", f.size, header_deadline, io)) return;
     std::vector<char> buf(kDownloadChunk);
     uint64_t left = f.size;
     while (left > 0) {
@@ -2303,7 +2317,7 @@ void ServeModFile(socket_t c, ModFile f, http::Deadline deadline,
       const std::streamsize got = in.gcount();
       // A short file ends the body early; the client sees fewer bytes than
       // Content-Length and the hash check fails, so it retries.
-      if (got <= 0 || !SendWithShutdown(c, buf.data(), static_cast<size_t>(got), deadline, idle)) break;
+      if (got <= 0 || !SendWithShutdown(c, buf.data(), static_cast<size_t>(got), deadline, idle, io)) break;
       left -= static_cast<uint64_t>(got);
     }
   }
