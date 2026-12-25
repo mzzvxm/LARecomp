@@ -36,6 +36,7 @@
 
 #include "settings/larecomp_settings.h"
 #include <rex/ppc/context.h>
+#include <rex/ppc/recompiled_code.h>
 #include <rex/kernel/title_runtime.h>
 
 #include <atomic>
@@ -221,6 +222,8 @@ void TimeOfDay_SceneHour(float hour) {
 
 namespace {
 
+// The game's day while something of ours holds the hour. Update thread only, scripts included.
+larecomp::tod::HeldDay g_held_day;
 // The last hour the setting was given while the day ran by itself.
 float g_followed_hour = -1.0f;
 bool g_hour_picked = false;
@@ -381,13 +384,6 @@ void Hook_TimeOfDay(PPCRegister& r3) {
                           mgr, want_pin ? frame.previous_hour : ReadF32(base, mgr + kTodCurrent));
     }
 
-    // The auto-advance byte is the game's, not ours. Pinning an hour clears it,
-    // so it has to be put back the moment we stop pinning — otherwise the day
-    // cycle stays dead for the rest of the session and every later request to
-    // just rescale it silently does nothing, because there is no advance left to
-    // scale. That is exactly what made time_of_day_speed look broken.
-    static larecomp::tod::HeldDay s_held_day;
-
     const bool from_scene = want_pin && frame.from_scene;
     static bool s_scene_hour = false;
     if (from_scene != s_scene_hour) {
@@ -419,7 +415,12 @@ void Hook_TimeOfDay(PPCRegister& r3) {
     }
 
     if (!want_pin) {
-        if (const auto runs = s_held_day.Release(mgr)) {
+        // The auto-advance byte is the game's, not ours. Pinning an hour clears it,
+        // so it has to be put back the moment we stop pinning — otherwise the day
+        // cycle stays dead for the rest of the session and every later request to
+        // just rescale it silently does nothing, because there is no advance left to
+        // scale. That is exactly what made time_of_day_speed look broken.
+        if (const auto runs = g_held_day.Release(mgr)) {
             base[mgr + kTodAuto] = *runs ? 1 : 0;  // hand the day cycle back
             LARECOMP_APP_INFO("[TimeOfDay] the hour is no longer held: the day {}", *runs ? "runs on" : "stands still, as the game wants it here");
         }
@@ -447,7 +448,7 @@ void Hook_TimeOfDay(PPCRegister& r3) {
         return;
     }
 
-    s_held_day.Hold(mgr, base[mgr + kTodAuto] != 0);
+    g_held_day.Hold(mgr, base[mgr + kTodAuto] != 0);
 
     // Keep the hour sampled before fog through the stock render-slot publish.
     // The game can request a warp between the two hooks.
@@ -464,6 +465,18 @@ void Hook_TimeOfDay(PPCRegister& r3) {
         int m = static_cast<int>((hour - h) * 60.0f);
         LARECOMP_APP_INFO("[TimeOfDay] holding at {:02d}:{:02d} ({:.2f})", h, m, hour);
     }
+}
+
+// The scripts' "turn the day on or off, and what was it?" While an hour is held they work on the game's own value.
+REX_EXTERN(__imp__sub_82304F20);
+extern "C" REX_FUNC(sub_82304F20) {
+    const uint32_t mgr = ReadU32(base, kLightingMgrPtr);
+    const bool held = mgr >= 0x10000u && g_held_day.Holds(mgr);
+    if (held) base[mgr + kTodAuto] = g_held_day.Runs() ? 1 : 0;
+    __imp__sub_82304F20(ctx, base);
+    if (!held) return;
+    g_held_day.Script(base[mgr + kTodAuto] != 0);
+    base[mgr + kTodAuto] = 0;
 }
 
 #else  // REXGLUE_HAS_XEO3_TARGET

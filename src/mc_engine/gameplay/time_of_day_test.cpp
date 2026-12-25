@@ -113,9 +113,9 @@ void CheckHooks(const std::filesystem::path& root) {
     Check(publish.find("WriteF32(base, mgr + kTodCurrent, frame.hour);") <
           publish.find("mcla::gpu::world_clock::Publish("),
           "the late hook publishes the hour fog used even if the request has changed");
-    Check(publish.contains("if (const auto runs = s_held_day.Release(mgr)) {") &&
+    Check(publish.contains("if (const auto runs = g_held_day.Release(mgr)) {") &&
           publish.contains("base[mgr + kTodAuto] = *runs ? 1 : 0;") &&
-          publish.contains("s_held_day.Hold(mgr, base[mgr + kTodAuto] != 0);"),
+          publish.contains("g_held_day.Hold(mgr, base[mgr + kTodAuto] != 0);"),
           "release restores auto-advance on the manager that was pinned");
 }
 
@@ -286,6 +286,23 @@ void CheckHeldDay() {
     day.Hold(1, false);
     day.Hold(1, false);
     Check(day.Release(1) == false, "a day the game stopped before the hold stays stopped");
+
+    // A script stops the day and puts back what it found, as the wrapped call does it.
+    const auto swap = [&day](bool runs) { const bool old = day.Runs(); day.Script(runs); return old; };
+    day.Hold(1, true);
+    const bool found = swap(false);
+    Check(found, "a script sees the game's own value under a hold, not the cleared flag");
+    day.Hold(1, false);
+    Check(day.Release(1) == false, "the day stays stopped when the hold ends inside a script that stopped it");
+    day.Hold(1, true);
+    swap(swap(false));
+    day.Hold(1, false);
+    Check(day.Release(1) == true, "a script that ran wholly under the hold leaves the day running");
+    day.Hold(1, false);  // the hold began while a script had the day stopped
+    swap(true);
+    day.Hold(1, false);
+    Check(day.Release(1) == true, "the script's own restore counts under the hold");
+    Check(!day.Holds(1), "nothing is held after the release");
 
     day.Hold(1, true);
     day.Hold(2, false);
