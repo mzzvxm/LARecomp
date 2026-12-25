@@ -857,28 +857,30 @@ void TestRowWindow() {
     CHECK(!AskRowWindow([](uint32_t, int*) { return false; }, 8, &w));
 }
 
-// The after-race page has seven rows and the movie shows six of them: down past the sixth scrolls it by one, and it stays there until the highlight leaves what is shown. Slot 0 then shows row 1.
-void TestMovieScroll() {
-    MovieScroll m;
-    CHECK(m.Follow(0x40001000, 7, 6, 0) == 0);
-    m.Note(5);
-    CHECK(m.top == 0);
-    m.Note(6);
-    CHECK(m.top == 1);
-    m.Note(3);  // pointed at, or walked up to: the view stays
-    CHECK(m.top == 1);
-    CHECK(m.Follow(0x40001000, 7, 6, 3) == 1);
-    m.Note(0);  // wrapped to the first row
-    CHECK(m.top == 0);
-    m.Note(6);  // and back up to the last
-    CHECK(m.top == 1);
-    m.Note(-1);
-    m.Note(99);  // not a highlight of this list
-    CHECK(m.top == 1);
-    // Fewer slots for a moment (the page filling) does not move it; a list that fits does not scroll.
-    CHECK(m.Follow(0x40001000, 7, 1, 3) == 1);
-    CHECK(m.Follow(0x40002000, 4, 4, 3) == 0);
-    CHECK(m.Follow(0x40002000, 9, 6, 0) == 0);
+// The after-race page has seven rows and the movie six slots: slot 0 shows row ScrollOffset. The answer depends on nothing seen before, so keys pressed before the pointer ever moved, a
+// page opened again, and a first read with some slots still to fill are the same case.
+void TestMovieTopRow() {
+    const auto movie = [](int offset, int slot) { return MovieScroll{true, offset, slot, 6}; };
+    // Down four or five times before the first read, which saw four of the six slots: still row 0.
+    CHECK(MovieTopRow(7, 4, 4, movie(0, 4)) == 0);
+    CHECK(MovieTopRow(7, 4, 5, movie(0, 5)) == 0);
+    CHECK(MovieTopRow(7, 6, 5, movie(0, 5)) == 0);
+    // Down to the seventh, then back up to the third with the keys, never pointed at: the view stayed at row 1.
+    CHECK(MovieTopRow(7, 6, 6, movie(1, 5)) == 1);
+    CHECK(MovieTopRow(7, 6, 2, movie(1, 1)) == 1);
+    // Eighteen rows.
+    CHECK(MovieTopRow(18, 4, 5, movie(0, 5)) == 0);
+    CHECK(MovieTopRow(18, 6, 17, movie(12, 5)) == 12);
+    // A highlight the movie has not drawn yet, numbers of another page, or none at all: no row is pointed at.
+    CHECK(MovieTopRow(7, 6, 6, movie(0, 5)) == -1);
+    CHECK(MovieTopRow(7, 6, 3, movie(1, 3)) == -1);
+    CHECK(MovieTopRow(7, 6, 5, movie(5, 0)) == -1);   // offset past what six rows on screen allow
+    CHECK(MovieTopRow(7, 6, 7, movie(1, 6)) == -1);   // a highlight slot the movie does not have
+    CHECK(MovieTopRow(7, 6, -1, movie(0, 0)) == -1);
+    CHECK(MovieTopRow(7, 6, 0, MovieScroll{}) == -1);
+    // A list with every row on screen starts at its first whatever the movie last scrolled.
+    CHECK(MovieTopRow(2, 2, 0, movie(1, 0)) == 0);
+    CHECK(MovieTopRow(6, 6, 4, MovieScroll{}) == 0);
 }
 
 void TestJudging() {
@@ -1520,7 +1522,7 @@ int main() {
     TestWorldMatrix();
     TestListWindow();
     TestRowWindow();
-    TestMovieScroll();
+    TestMovieTopRow();
     TestJudging();
     TestModelLayout();
     TestCardFixtures();

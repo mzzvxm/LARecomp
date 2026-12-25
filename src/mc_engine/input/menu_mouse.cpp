@@ -37,6 +37,7 @@
 #include "mc_engine/keyboard_native.h"
 #include "mc_engine/menus/pause_menu.h"
 #include "mc_engine/menus/swf_dom.h"
+#include "mc_engine/menus/swf_import.h"
 #include "mc_engine/sdk_access.h"
 #include "mc_engine/ui/imgui_theme.h"
 #include "mc_engine/ui/settings.h"
@@ -46,6 +47,8 @@
 REX_EXTERN(__imp__rex_sub_821E6800);  // play a UI sound by name
 
 namespace larecomp {
+REX_EXTERN(__imp__rex_sub_825EE1C8);  // (swfCONTEXT, name, float*): a _global number
+
 namespace {
 
 namespace mm = larecomp::menumouse;
@@ -491,7 +494,6 @@ struct State {
     uint64_t input_context = 0;
     uint64_t menu_hint = 0;
     mm::WalkWatch walk{8};
-    mm::MovieScroll movie_scroll;      // the top row of a list the movie scrolls itself
     mm::GarageTracker garage;          // which UIMenu is the garage's first menu (mm::GarageTracker)
     int walk_target = -1;
     uint32_t walk_obj = 0;
@@ -878,6 +880,26 @@ int RowCountOf(const uint8_t* b, uint32_t list) {
     return int(int32_t(n));
 }
 
+// A number of the movie's _global, as its script reads it.
+bool MovieNumber(const uint8_t* b, uint32_t ctx, uint32_t name, uint32_t out, int* value) {
+    if (!name || !larecomp::guest::Call<uint32_t>(__imp__rex_sub_825EE1C8, ctx, name, out)) return false;
+    const float f = ReadGuestF32(b, out);
+    if (!std::isfinite(f) || f < -1.0f || f > 1024.0f) return false;
+    *value = int(std::lround(f));
+    return true;
+}
+
+// Where the pause movie has scrolled its list (mm::MovieScroll).
+mm::MovieScroll ReadMovieScroll(const uint8_t* b, uint32_t ctx) {
+    static const uint32_t offset = larecomp::swf::GuestString("ScrollOffset");
+    static const uint32_t selection = larecomp::swf::GuestString("List_Selection");
+    static const uint32_t slots = larecomp::swf::GuestString("tempListMax");
+    static const uint32_t out = larecomp::swf::GuestScratch(4);
+    mm::MovieScroll m;
+    m.read = ctx && out && MovieNumber(b, ctx, offset, out, &m.offset) && MovieNumber(b, ctx, selection, out, &m.highlight_slot) && MovieNumber(b, ctx, slots, out, &m.slots);
+    return m;
+}
+
 // A live mcListViewFixed: the vtable has the select slot, the counts make sense.
 bool ReadList(const uint8_t* b, uint32_t list, ListRead* out) {
     *out = ListRead{};
@@ -1085,6 +1107,7 @@ void ReadMenuRaw(const uint8_t* b, MenuView& view) {
         view.clip_world = sl.world;
     };
 
+    const mm::MovieScroll scrolled = pause_movie ? ReadMovieScroll(b, mv.ctx) : mm::MovieScroll{};
     ListRead model_list;
     uint32_t model_obj = 0;
     // Two passes. The strict one reads every candidate against every slot clip. When nothing passed, the clip called slotsA is read again with the limits opened up (PlausibleRelaxed): shown
@@ -1113,10 +1136,22 @@ void ReadMenuRaw(const uint8_t* b, MenuView& view) {
                 for (int ci = 0; ci < nclips; ++ci) {
                     const Slots& sl = clips[ci];
                     if (relaxed && !IsSlotsAClip(sl)) continue;
+                    // The row slot 0 shows: the list's own scroll, or for a pause card list drawn whole, the movie's.
+                    int top = lr.scroll;
+                    if (pause_movie && !lr.scrolls) {
+                        top = mm::MovieTopRow(lr.count, sl.shown, lr.selected, scrolled);
+                        // Only the row slots are known to move with it.
+                        if (top < 0 || (top > 0 && !IsSlotsAClip(sl))) {
+                            if (!relaxed)
+                                Note(view, "list 0x%08X: the movie's scroll does not say which rows clip %s shows (offset %d, highlight slot %d of %d, list highlight %d of %d rows); ", c.obj, sl.path,
+                                    scrolled.offset, scrolled.highlight_slot, scrolled.slots, lr.selected, lr.count);
+                            continue;
+                        }
+                    }
                     mm::SlotIn shifted[kMaxSlots];
                     for (int k = 0; k < sl.found; ++k) {
                         shifted[k] = sl.in[k];
-                        shifted[k].row += lr.scroll;
+                        shifted[k].row += top;
                         // The relaxed pass takes the slots the list draws and leaves out the rest (a page change leaves the old page's slots shown for a moment).
                         if (relaxed && (shifted[k].row < first || shifted[k].row >= end)) shifted[k].visible = false;
                     }
@@ -1140,11 +1175,6 @@ void ReadMenuRaw(const uint8_t* b, MenuView& view) {
                     view.selected = lr.selected;
                     view.count = lr.count;
                     view.layout = lay;
-                    // Slots 0.. of a list drawn whole are the rows on screen, from wherever the movie has scrolled to.
-                    if (pause_movie && !lr.scrolls && IsSlotsAClip(sl) && lay.rows[0].row == 0) {
-                        const int top = g_state.movie_scroll.Follow(c.obj, lr.count, lay.n, lr.selected);
-                        for (int r = 0; r < view.layout.n; ++r) view.layout.rows[r].row += top;
-                    }
                     view.rows_known = true;
                     view.card = card;
                     view.card_wide = wide;
@@ -1238,6 +1268,16 @@ void ReadMenuRaw(const uint8_t* b, MenuView& view) {
     if (pause_movie && model_obj) {
         int first = 0, end = 0;
         mm::ListWindow(model_list.count, model_list.scrolls, model_list.scroll, model_list.max_rows, &first, &end);
+        if (!model_list.scrolls) {
+            const int slots = scrolled.read && scrolled.slots > 0 ? scrolled.slots : mm::kPauseListSlots;
+            const int top = mm::MovieTopRow(model_list.count, std::min(model_list.count, slots), model_list.selected, scrolled);
+            if (top < 0) {
+                Note(view, "list 0x%08X: the movie's scroll does not say which rows the model would place; ", model_obj);
+                return;
+            }
+            first = top;
+            end = std::min(model_list.count, top + slots);
+        }
         bool values = false;
         for (int r = first; r < end && r < first + mm::kMaxRows; ++r) values = values || IsValueRow(b, model_obj, r, model_list.count);
         const mm::ModelPage page = values ? mm::ModelPage::Settings : mm::ModelPage::Hub;
@@ -1753,12 +1793,6 @@ void Tick(uint8_t* b) {
     }
 
     g_wants_pointer.store(mm::WantsPointer(setting, menu_up || g_garage_camera.load(std::memory_order_acquire), kbm_active, ui->IsFocused()), std::memory_order_relaxed);
-
-    // Before anything returns: the highlight the keys move while the pointer rests scrolls the movie just the same.
-    if (!menu_up)
-        s.movie_scroll = mm::MovieScroll{};
-    else if (s.movie_scroll.list && ReadableWord(s.movie_scroll.list + kListSelect))
-        s.movie_scroll.Note(int(int32_t(R32(b, s.movie_scroll.list + kListSelect))));
 
     if (!setting || !menu_up || over_overlay || !focused) {
         // Nothing of this is the menu's: what the mouse did meanwhile is not saved up for the next menu.
