@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -86,10 +87,18 @@ inline std::string FormatRimOrder(const std::vector<std::string>& names, const R
     return text;
 }
 
+// The owners to keep in rim_order.txt: this run's, and those the file holds for
+// names no installed wheel has.
+inline RimOwners KeptRimOwners(RimOwners now, const RimOwners& held) {
+    now.insert(held.begin(), held.end());
+    return now;
+}
+
 // Two mods can add a wheel of the same name, and one of them would then never be
 // seen: the archive holds one file per path and the catalog one place per name.
 // One keeps the name: the mod `owners` records for it when that mod is
-// installed, else the first in `rims`. The others go in under `own_of(rim)`,
+// installed, else the first in `rims`, which the name then belongs to: a folder
+// that was renamed or updated must not lose it to a later mod. The others go in under `own_of(rim)`,
 // made from their mod's name so that it is the same on every run, and a name
 // `remembered` holds is used again even when the other mod is gone, since saved
 // cars store the place. A copy of the same wheel (`same`) is dropped. Entries
@@ -106,6 +115,8 @@ std::map<std::string, std::map<std::string, std::string>> SeparateRepeated(
         return owner != owners.end() && owner->second == rim.mod_name && adds(rim);
     };
     std::stable_partition(rims.begin(), rims.end(), owns);
+    std::set<std::pair<std::string, std::string>> installed;  // name, mod
+    for (const Entry& rim : rims) installed.emplace(Lower(rim.asset), rim.mod_name);
 
     std::map<std::string, std::map<std::string, std::string>> renames;
     std::map<std::string, size_t> taken;  // name, and which entry of `kept` has it
@@ -148,8 +159,12 @@ std::map<std::string, std::map<std::string, std::string>> SeparateRepeated(
         kept.push_back(std::move(rim));
     }
     rims = std::move(kept);
-    for (const Entry& rim : rims)
-        if (adds(rim)) owners.emplace(Lower(rim.asset), rim.mod_name);
+    for (const Entry& rim : rims) {
+        if (!adds(rim)) continue;
+        const std::string name = Lower(rim.asset);
+        const auto [owner, added] = owners.emplace(name, rim.mod_name);
+        if (!added && !installed.contains({name, owner->second})) owner->second = rim.mod_name;
+    }
     return renames;
 }
 

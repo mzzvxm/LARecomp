@@ -107,6 +107,18 @@ void RepeatedNames() {
           "owner: keeps its name when an earlier mod brings the same one");
     Check(Start({{"abe", "x", ""}}, remembered, owners) == Names{"abe=x_abe"},
           "owner: the other keeps its own name alone");
+    {
+        Names names;
+        rules::RimOwners kept;
+        Start({{"b", "x", ""}}, names, kept);
+        const rules::RimOwners file = kept;
+        Check(Start({{"b2", "x", ""}}, names, kept) == Names{"b2=x"} && kept["x"] == "b2",
+              "owner: a renamed folder takes the name over");
+        Check(rules::KeptRimOwners(kept, file)["x"] == "b2", "owner: the new one is written");
+        Check(Start({{"a", "x", ""}, {"b2", "x", ""}}, names, kept) == Names{"b2=x", "a=x_a"},
+              "owner: a later mod that sorts first does not take it");
+        Check(rules::KeptRimOwners({}, file)["x"] == "b", "owner: kept while no wheel has the name");
+    }
     rules::RimOwners read = rules::ParseRimOwners(rules::FormatRimOrder({"x"}, owners));
     Check(read == owners, "rim_order.txt: owners read back");
     Check(rules::ParseRimOwners("# The rim catalog's order\r\n# end;\r\nx\r\n").empty(),
