@@ -60,7 +60,7 @@ RtDnPixel RtDnLoad(int2 pix) {
   const float3 pc = SsrViewPos(float(pix.x) + 0.5f, float(pix.y) + 0.5f, float(ssr.x), float(ssr.y), signal.w, tan_x, tan_y);
   const int2 texel = min(pix * 2, SsrRender() - 1);
   const SsrSurface surface = SsrSurfaceAt(texel, false);
-  const float smoothness = SsrWetSmooth(surface.cls, surface.smoothness, SsrF(SSR_W_WET));
+  const float smoothness = SsrWetSmooth(surface.cls, surface.flags, surface.smoothness, SsrF(SSR_W_WET));
   float3 n = float3(0.0f, 0.0f, -1.0f);
   const float4 g_normal = SsrViewNormalAt(texel, pc);
   if (g_normal.w >= 0.5f) {

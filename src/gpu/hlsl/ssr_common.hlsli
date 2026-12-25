@@ -207,7 +207,10 @@ uint SsrStubClass(float world_up) {
 }
 
 // What rain does to a road's and a sidewalk's smoothness: the wetness (0 dry .. 1 pouring) pulls it up to the wet number, never down.
-float SsrWetSmooth(uint cls, float smoothness, float wet) {
+float SsrWetSmooth(uint cls, uint flags, float smoothness, float wet) {
+  if ((flags & uint(GB_FLAG_SSR)) == 0u) {
+    return smoothness;   // a covered road (the game's interior entry): the rain does not reach it
+  }
   if (cls == uint(GB_CLASS_ROAD) || cls == uint(GB_CLASS_WET_ROAD)) {
     return lerp(smoothness, max(smoothness, kSsrWetRoadSmooth), saturate(wet));
   }
