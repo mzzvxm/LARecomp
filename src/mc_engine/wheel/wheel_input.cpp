@@ -64,6 +64,7 @@
 #include "mc_engine/input/keyboard_steering_policy.h"
 #include "mc_engine/input/sdl_instance.h"
 #include "wheel_dinput.h"
+#include "wheel_file.h"
 
 namespace larecomp::wheel {
 
@@ -1126,31 +1127,6 @@ WheelFrame ReadFrame(Device& d) {
     return f;
 }
 
-// Writes [vid:pid] into wheel_profiles.ini, replacing the old section and keeping everything else (a
-// copy of the old file goes to wheel_profiles.ini.bak first).
-void SaveProfileSection(uint16_t vid, uint16_t pid, const std::string& body) {
-    const std::string header = "[" + Hex4(vid) + ":" + Hex4(pid) + "]";
-    std::vector<std::string> keep;
-    {
-        std::ifstream in("wheel_profiles.ini");
-        if (in) {
-            std::ofstream bak("wheel_profiles.ini.bak", std::ios::trunc);
-            std::string line;
-            bool skipping = false;
-            while (std::getline(in, line)) {
-                bak << line << "\n";
-                const std::string t = Trim(line);
-                if (!t.empty() && t.front() == '[' && t.back() == ']') skipping = Lower(t) == header;
-                if (!skipping) keep.push_back(line);
-            }
-        }
-    }
-    std::ofstream out("wheel_profiles.ini", std::ios::trunc);
-    for (const std::string& l : keep) out << l << "\n";
-    if (!keep.empty() && !Trim(keep.back()).empty()) out << "\n";
-    out << header << "\n" << body;
-}
-
 // ---------------------------------------------------------------------------
 // Only the centre again (wheel_set_center)
 // ---------------------------------------------------------------------------
@@ -1169,14 +1145,9 @@ void SetCentre(Shared& sh) {
         return;
     }
     std::string text;
-    {
-        std::ifstream in("wheel_profiles.ini", std::ios::binary);
-        if (in) text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    }
-    if (!text.empty()) std::ofstream("wheel_profiles.ini.bak", std::ios::binary | std::ios::trunc) << text;
-    std::ofstream out("wheel_profiles.ini", std::ios::trunc);
-    out << multi::SetKey(text, Hex4(sh.dev.vid) + ":" + Hex4(sh.dev.pid), "steer_center", std::to_string(v));
-    if (!out) {
+    if (!file::Read("wheel_profiles.ini", text) ||
+        !file::Replace("wheel_profiles.ini", text,
+                       multi::SetKey(text, Hex4(sh.dev.vid) + ":" + Hex4(sh.dev.pid), "steer_center", std::to_string(v)))) {
         LARECOMP_APP_WARN("[wheel] centre not set: wheel_profiles.ini cannot be written");
         return;
     }
@@ -1214,17 +1185,12 @@ void OfferSetup(Shared& sh) {
 // The setup window's side on this thread (the steps: wheel_setup_core.h)
 // ---------------------------------------------------------------------------
 
-std::string ReadIni() {
-    std::ifstream in("wheel_profiles.ini", std::ios::binary);
-    if (!in) return {};
-    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-}
-
-void WriteIni(const std::string& old_text, const std::string& text) {
-    if (!old_text.empty()) std::ofstream("wheel_profiles.ini.bak", std::ios::binary | std::ios::trunc) << old_text;
-    std::ofstream out("wheel_profiles.ini", std::ios::trunc);
-    out << text;
-    if (!out) LARECOMP_APP_WARN("[wheel-setup] wheel_profiles.ini cannot be written");
+// Rewrites wheel_profiles.ini with what `change` makes of it, keeping the old one in the .bak.
+bool ChangeIni(const std::function<std::string(const std::string&)>& change) {
+    std::string old;
+    if (file::Read("wheel_profiles.ini", old) && file::Replace("wheel_profiles.ini", old, change(old))) return true;
+    LARECOMP_APP_WARN("[wheel-setup] wheel_profiles.ini cannot be written");
+    return false;
 }
 
 // Every joystick once, for the setup. Gamepads are left out, so the one that works the window is not taken for a
@@ -1296,25 +1262,31 @@ void BeginSetup(Shared& sh) {
     Profile prof;
     const Extra* known = ProfiledStick(sh, prof);
     if (sh.setup_ask.exchange(false)) sh.machine.Ask();
-    else if (known) sh.machine.Open(true, known->ids, prof.steer_axis);
+    else if (known) sh.machine.Open(true, known->ids, prof.steer_axis, prof.device_range);
     else sh.machine.Open(false);
 }
 
-void EndSetup(Shared& sh) {
+// False when Save could not write the file: the window stays open.
+bool EndSetup(Shared& sh) {
     const setup::Draft& draft = sh.machine.draft();
     if (sh.machine.saved() && !draft.wheel.Empty()) {
         std::string name = "wheel";
         for (const Extra& x : sh.sticks) {
             if (x.ids == draft.wheel) name = x.name;
         }
-        const std::string old = ReadIni();
-        WriteIni(old, setup::Apply(old, multi::Format(draft.wheel), draft, sh.machine.mode(), name));
+        const bool written = ChangeIni([&](const std::string& old) {
+            return setup::Apply(old, multi::Format(draft.wheel), draft, sh.machine.mode(), name);
+        });
+        if (!written) {
+            sh.machine.SaveFailed();
+            return false;
+        }
         sh.setup_finished = multi::Format(draft.wheel);
         LARECOMP_APP_INFO("[wheel-setup] saved [{}] to wheel_profiles.ini", multi::Format(draft.wheel));
     } else if (sh.machine.declined() && !sh.offered.empty()) {
-        const std::string old = ReadIni();
-        WriteIni(old, multi::SetKey(old, sh.offered, "setup", "declined"));
-        LARECOMP_APP_INFO("[wheel] setup declined; it will not be asked again for {}", sh.offered);
+        if (ChangeIni([&](const std::string& old) { return multi::SetKey(old, sh.offered, "setup", "declined"); })) {
+            LARECOMP_APP_INFO("[wheel] setup declined; it will not be asked again for {}", sh.offered);
+        }
     } else {
         LARECOMP_APP_INFO("[wheel-setup] closed, nothing saved");
     }
@@ -1324,6 +1296,7 @@ void EndSetup(Shared& sh) {
     sh.setup_running = false;
     sh.last_scan = Clock::time_point{};
     sh.setup_open.store(false);
+    return true;
 }
 
 // What the window draws: every axis that has done something, named by what it was found to be.
@@ -1446,6 +1419,8 @@ void SetupTick(Shared& sh, Clock::time_point now) {
     v.step = sh.machine.step();
     v.text = sh.machine.Text();
     v.note = sh.machine.Note();
+    v.hint = sh.machine.Hint();
+    v.cursor = sh.machine.Cursor();
     v.can = sh.machine.Can();
     v.rotation = sh.machine.draft().rotation;
     v.default_rotation = larecomp::settings::wheel_device_range.Get();
@@ -1454,8 +1429,14 @@ void SetupTick(Shared& sh, Clock::time_point now) {
     }
     if (v.step == setup::Step::kTest) FillTest(sh, now, v);
     else FillBars(sh, previewing, v);
-    const bool over = sh.machine.closed();
-    if (over) EndSetup(sh);
+    bool over = sh.machine.closed();
+    if (over && !EndSetup(sh)) {
+        over = false;
+        v.step = sh.machine.step();
+        v.text = sh.machine.Text();
+        v.note = sh.machine.Note();
+        v.can = sh.machine.Can();
+    }
     std::lock_guard<std::mutex> l(sh.setup_mutex);
     sh.setup_view = over ? SetupView{} : std::move(v);
 }

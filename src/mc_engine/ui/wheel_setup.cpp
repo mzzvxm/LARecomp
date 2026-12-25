@@ -4,6 +4,7 @@
 #include <cfloat>
 #include <chrono>
 #include <cstdio>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -94,8 +95,13 @@ private:
             ImGui::TextWrapped("%s", v.note.c_str());
             ImGui::PopStyleColor();
         }
+        if (!v.hint.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("%s", v.hint.c_str());
+            ImGui::PopStyleColor();
+        }
         ImGui::Spacing();
-        if (v.step == Step::kStart) Start(turned, ready);
+        if (v.step == Step::kStart) Start(v, turned, ready);
         if (v.step == Step::kRotation) Rotation(v, ready);
         if (v.step == Step::kTest) {
             Test(v);
@@ -113,7 +119,7 @@ private:
         }
     }
 
-    void Start(bool turned, bool ready) {
+    void Start(const wheel::SetupView& v, bool turned, bool ready) {
         const struct { const char* label; SetupCommand command; } rows[] = {
             {"Set up everything", SetupCommand::kEverything},
             {"Only the center", SetupCommand::kCentre},
@@ -121,11 +127,12 @@ private:
             {"Only the buttons and shifter", SetupCommand::kButtons},
             {"Test the saved setup", SetupCommand::kTest},
         };
-        bool first = true;
-        for (const auto& row : rows) {
-            if (first && turned) ImGui::SetKeyboardFocusHere();
-            first = false;
-            if (ImGui::Button(row.label, ImVec2(-1.0f, 0.0f)) && ready) wheel::SendSetup(row.command);
+        for (int i = 0; i < int(std::size(rows)); ++i) {
+            if (i == 0 && turned) ImGui::SetKeyboardFocusHere();
+            const bool on = i == v.cursor;
+            if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            if (ImGui::Button(rows[i].label, ImVec2(-1.0f, 0.0f)) && ready) wheel::SendSetup(rows[i].command);
+            if (on) ImGui::PopStyleColor();
         }
     }
 
@@ -197,22 +204,23 @@ private:
         ImGui::Separator();
         const auto button = [&](const char* label, bool enabled, SetupCommand command, bool focus) {
             ImGui::BeginDisabled(!enabled);
-            if (focus && turned) ImGui::SetKeyboardFocusHere();
+            if (focus && enabled && turned) ImGui::SetKeyboardFocusHere();
             const float width = std::max(150.0f, ImGui::CalcTextSize(label).x + 24.0f);
             if (ImGui::Button(label, ImVec2(width, 0.0f)) && ready) wheel::SendSetup(command);
             ImGui::EndDisabled();
             ImGui::SameLine();
         };
         if (v.step == Step::kAsk) {
-            button("Set it up", v.can.next, SetupCommand::kNext, true);
-            button("Not now", true, SetupCommand::kCancel, false);
+            // "Not now" has the focus: the question comes while the player is still pressing past the intro.
+            button("Set it up", v.can.next, SetupCommand::kNext, false);
+            button("Not now", true, SetupCommand::kCancel, true);
             button("Don't ask again", v.can.skip, SetupCommand::kSkip, false);
             ImGui::NewLine();
             return;
         }
         const bool has_next = v.step != Step::kStart && v.step != Step::kNoWheel && v.step != Step::kLeft &&
                               v.step != Step::kRight && v.step != Step::kButton && v.step != Step::kGear;
-        if (v.can.back) button("Back", true, SetupCommand::kBack, false);
+        if (v.can.back) button("Back", true, SetupCommand::kBack, has_next && !v.can.next && !v.can.skip);
         if (v.can.skip) button("Skip", true, SetupCommand::kSkip, !has_next);
         if (has_next) button(next, v.can.next, SetupCommand::kNext, true);
         button("Cancel", true, SetupCommand::kCancel, !has_next && !v.can.skip && v.step != Step::kStart);

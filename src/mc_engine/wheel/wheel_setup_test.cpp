@@ -25,13 +25,14 @@ int g_failed = 0;
 struct Fake : multi::Input {
     std::vector<int> axis;
     std::vector<bool> button;
+    int hats = 0, hat = 0;
     Fake(int axes, int buttons) : axis(size_t(axes), 0), button(size_t(buttons), false) {}
     int Axes() const override { return int(axis.size()); }
     int Buttons() const override { return int(button.size()); }
-    int Hats() const override { return 0; }
+    int Hats() const override { return hats; }
     int Axis(int i) const override { return axis[size_t(i)]; }
     bool Button(int i) const override { return button[size_t(i)]; }
-    int Hat(int) const override { return 0; }
+    int Hat(int) const override { return hat; }
 };
 
 const multi::Id kBase{0x0483, 0xa355}, kPedals{0x30b7, 0x1001}, kRim{0x0483, 0x0100};
@@ -258,7 +259,8 @@ void PartsAndStartPage() {
     r.m.Skip();  // no shifter
     CHECK(r.m.step() == Step::kDone);
     out = setup::Apply(ini, "0483:a355", r.m.draft(), Mode::kButtons, "base");
-    CHECK(!Has(out, "button.3 = A") && Has(out, "button_other.0483:0100.1 = RB") && Has(out, "throttle_axis = 1"));
+    // A was skipped, so what it had stays.
+    CHECK(Has(out, "button.3 = A") && Has(out, "button_other.0483:0100.1 = RB") && Has(out, "throttle_axis = 1"));
 }
 
 void NoWheelAndPlugging() {
@@ -306,6 +308,170 @@ void Question() {
     CHECK(r.m.closed() && !r.m.declined() && !r.m.saved());
 }
 
+// One axis for both pedals that goes down with the accelerator: driving has to turn it round.
+void CombinedDropping() {
+    for (const int gas : {32767, -32767}) {
+        Rig r;
+        r.pedals.axis = {0, 0, 0};
+        r.m.Open(false);
+        r.Steer();
+        r.m.Skip();  // rotation
+        r.Pedal(r.pedals, 0, 0, gas);
+        r.Pedal(r.pedals, 0, 0, -gas);
+        CHECK(r.m.draft().combined);
+        const std::string lines = setup::Lines(r.m.draft(), Mode::kPedals, "");
+        CHECK(Has(lines, "combined_pedals = 1") && Has(lines, "invert_throttle = 1") == (gas < 0));
+    }
+}
+
+// Setting up a part again keeps what the player skips.
+void SkippedStays() {
+    const std::string ini =
+        "[0483:a355]\nsteer_axis = 0\ndevice_range = 540\nclutch_axis = 3\nbutton.1 = A\nbutton.7 = Y\n"
+        "button_other.0483:0100.4 = RB\ngear.1 = 8\ngear_other.r = 0483:0100 15\n";
+    Rig r;
+    r.m.Open(true, kBase, 0, 540);
+    r.m.Choose(Mode::kButtons);
+    r.m.Skip();         // RB: the paddle on the rim stays
+    r.m.Skip();         // LB
+    r.Press(r.rim, 2);  // A moves to the rim
+    for (int i = 3; i < setup::kButtonCount; ++i) r.m.Skip();
+    r.m.Skip();  // no shifter: the saved one stays
+    CHECK(r.m.step() == Step::kDone);
+    std::string out = setup::Apply(ini, "0483:a355", r.m.draft(), Mode::kButtons, "base");
+    CHECK(!Has(out, "button.1 = A") && Has(out, "button_other.0483:0100.2 = A") && Has(out, "button.7 = Y"));
+    CHECK(Has(out, "button_other.0483:0100.4 = RB") && Has(out, "gear.1 = 8") &&
+          Has(out, "gear_other.r = 0483:0100 15"));
+
+    r.pedals.axis = {-32768, -32768, -32768};
+    r.m.Open(true, kBase, 0, 540);
+    r.m.Choose(Mode::kPedals);
+    r.Pedal(r.pedals, 0, -32768, 32767);
+    r.Pedal(r.pedals, 1, -32768, 32767);
+    r.m.Skip();  // clutch
+    out = setup::Apply(ini, "0483:a355", r.m.draft(), Mode::kPedals, "base");
+    CHECK(Has(out, "clutch_axis = 3"));
+
+    // The saved angle is shown, and kept when the page is skipped.
+    r.base.axis[0] = 0;
+    r.m.Open(true, kBase, 0, 540);
+    r.m.Choose(Mode::kEverything);
+    CHECK(r.m.draft().rotation == 540);
+    r.Steer();
+    r.m.Skip();
+    CHECK(r.m.draft().rotation == 540);
+}
+
+void SaveFails() {
+    Rig r;
+    r.m.Open(true, kBase, 0);
+    r.m.Choose(Mode::kCentre);
+    r.Run(100);
+    r.m.Next();
+    r.m.Next();
+    CHECK(r.m.closed() && r.m.saved());
+    r.m.SaveFailed();
+    CHECK(r.m.step() == Step::kDone && !r.m.saved() && !r.m.Note().empty() && r.m.Can().next && r.m.Can().back);
+}
+
+// A wheel and nothing else: its buttons and D-pad work every page.
+void WheelAlone() {
+    Fake wheel(4, 8);
+    wheel.hats = 1;
+    wheel.axis = {0, 32767, 32767, 32767};
+    Rig r;
+    r.devices = {{&wheel, kBase, "wheel"}};
+    auto hat = [&](int bits) {
+        r.Run(50);
+        wheel.hat = bits;
+        r.Run(100);
+        wheel.hat = 0;
+        r.Run(100);
+    };
+    auto hold = [&](int button) {
+        r.Run(50);
+        wheel.button[size_t(button)] = true;
+        r.Run(2300);
+        wheel.button[size_t(button)] = false;
+        r.Run(100);
+    };
+    const int up = 1, down = 4, left = 8;
+
+    // The question ignores buttons pressed to get past the intro, and holding one is "Not now".
+    r.m.Ask();
+    r.Press(wheel, 0);
+    CHECK(r.m.step() == Step::kAsk);
+    r.Run(3000);
+    hold(0);
+    CHECK(r.m.closed() && !r.m.declined());
+    r.m.Ask();
+    r.Run(3200);
+    r.Press(wheel, 0);
+    CHECK(r.m.step() == Step::kCentre && !r.m.Hint().empty());
+
+    r.Press(wheel, 0);
+    CHECK(r.m.step() == Step::kLeft);
+    hat(left);
+    CHECK(r.m.step() == Step::kCentre);
+    r.Press(wheel, 0);
+    wheel.axis[0] = -30000;
+    r.Run(1200);
+    wheel.axis[0] = 30000;
+    r.Run(1200);
+    wheel.axis[0] = 0;
+    CHECK(r.m.step() == Step::kRotation);
+    hat(up);
+    CHECK(r.m.draft().rotation == 540);
+    hat(down);
+    hat(down);
+    CHECK(r.m.draft().rotation == 1080);
+    r.Press(wheel, 0);
+    CHECK(r.m.step() == Step::kThrottle);
+    r.Pedal(wheel, 2, 32767, -32768);
+    r.Pedal(wheel, 3, 32767, -32768);
+    CHECK(r.m.step() == Step::kClutch);
+    r.Run(50);
+    wheel.button[0] = true;
+    r.Run(1000);
+    CHECK(r.m.step() == Step::kClutch);  // not yet two seconds
+    r.Run(1300);
+    CHECK(r.m.step() == Step::kButton);  // skipped
+    r.Run(3000);
+    CHECK(r.m.step() == Step::kButton && !r.m.draft().button[0].Set());  // still held: nothing more
+    wheel.button[0] = false;
+    r.Run(100);
+    CHECK(!r.m.draft().button[0].Set());  // and its release is no answer
+    r.Press(wheel, 4);                    // RB
+    hold(4);                              // LB skipped
+    CHECK(r.m.draft().button[0].button == 4 && !r.m.draft().button[1].Set());
+    for (int i = 2; i < setup::kButtonCount; ++i) hold(5);
+    CHECK(r.m.step() == Step::kGear);
+    hat(down);  // no shifter
+    CHECK(r.m.step() == Step::kDone);
+    r.Press(wheel, 0);
+    CHECK(r.m.closed() && r.m.saved());
+
+    r.m.Open(true, kBase, 0);
+    r.Run(100);
+    hat(up);
+    CHECK(r.m.Cursor() == setup::kStartRows - 1);
+    r.Press(wheel, 0);
+    CHECK(r.m.step() == Step::kTest);
+    r.Press(wheel, 0);  // being tried out
+    hat(left);
+    CHECK(r.m.step() == Step::kTest);
+    hold(0);
+    CHECK(r.m.step() == Step::kStart);
+    hat(down);  // round from the last row to the first
+    hat(down);
+    CHECK(r.m.Cursor() == 1);
+    r.Press(wheel, 0);
+    CHECK(r.m.step() == Step::kCentre && r.m.mode() == Mode::kCentre);
+    hat(left);
+    hat(left);
+    CHECK(r.m.closed() || r.m.step() == Step::kStart);
+}
+
 }  // namespace
 
 int main() {
@@ -315,6 +481,10 @@ int main() {
     PartsAndStartPage();
     NoWheelAndPlugging();
     Question();
+    CombinedDropping();
+    SkippedStays();
+    SaveFails();
+    WheelAlone();
     std::printf(g_failed ? "%d check(s) failed\n" : "wheel_setup_test: passed\n", g_failed);
     return g_failed ? 1 : 0;
 }

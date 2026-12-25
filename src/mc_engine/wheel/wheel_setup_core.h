@@ -57,6 +57,9 @@ inline constexpr int kGearOrder[8] = {1, 2, 3, 4, 5, 6, 7, 0};  // 0 = reverse
 inline constexpr int kHeld = 600;          // raw jitter that still counts as holding still
 inline constexpr int64_t kHoldMs = 1000;   // a wheel held at one side
 inline constexpr int64_t kRestMs = 700;    // a pedal let go
+inline constexpr int64_t kWheelHoldMs = 2000;  // a wheel button held down
+inline constexpr int64_t kAskQuietMs = 3000;   // the question ignores the wheel's buttons at first
+inline constexpr int kStartRows = 5;           // the start page's choices, in Mode's order, then the test
 inline constexpr int kLockToLock = 20000;  // left and right have to be at least this far apart
 
 struct Device {
@@ -90,20 +93,6 @@ struct Draft {
     std::array<Press, 8> gear;  // [0] reverse
 };
 
-// Whether a key of the wheel's section belongs to what `mode` sets up again.
-inline bool Replaces(Mode mode, const std::string& key) {
-    auto starts = [&](const char* p) { return key.rfind(p, 0) == 0; };
-    switch (mode) {
-        case Mode::kEverything: return true;
-        case Mode::kCentre: return key == "steer_center";
-        case Mode::kPedals:
-            return starts("throttle_") || starts("brake_") || starts("clutch_") || key == "combined_pedals" ||
-                   key == "invert_throttle" || key == "invert_brake";
-        case Mode::kButtons: return starts("button.") || starts("button_other.") || starts("gear.") || starts("gear_other.");
-    }
-    return false;
-}
-
 // The lines the draft puts into the wheel's section.
 inline std::string Lines(const Draft& d, Mode mode, const std::string& wheel_name) {
     std::string out;
@@ -133,7 +122,11 @@ inline std::string Lines(const Draft& d, Mode mode, const std::string& wheel_nam
                 other.pedal[i] = {p.dev, p.axis, p.rest, p.full};
             }
         }
-        if (d.combined) add("combined_pedals", "1");
+        if (d.combined) {
+            add("combined_pedals", "1");
+            // Driving reads "above rest" as the accelerator, so an axis that goes down with it is turned round.
+            if (d.pedal[0].full < d.pedal[0].rest) add("invert_throttle", "1");
+        }
     }
     if (mode == Mode::kEverything || mode == Mode::kButtons) {
         for (int i = 0; i < kButtonCount; ++i) {
@@ -150,6 +143,44 @@ inline std::string Lines(const Draft& d, Mode mode, const std::string& wheel_nam
         }
     }
     return out + other.Lines();
+}
+
+// Whether an old line gives way to the draft. When only a part is set up again, what the player skipped stays: a
+// line goes only if the draft has a new answer for the same pedal, action, button or gear.
+inline bool Replaced(const Draft& d, Mode mode, const std::string& key, const std::string& value) {
+    auto same = [](const std::string& a, const std::string& b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            if ((a[i] | 0x20) != (b[i] | 0x20)) return false;
+        }
+        return true;
+    };
+    auto starts = [&key](const char* p) { return key.rfind(p, 0) == 0; };
+    if (mode == Mode::kEverything) return true;
+    if (mode == Mode::kCentre) return key == "steer_center";
+    if (mode == Mode::kPedals) {
+        const bool gas = d.pedal[0].Set(), brake = d.pedal[1].Set();
+        if (key == "combined_pedals") return gas || brake;
+        if (key == "invert_throttle") return gas;
+        if (key == "invert_brake") return brake;
+        return (gas && starts("throttle_")) || (brake && starts("brake_")) || (d.pedal[2].Set() && starts("clutch_"));
+    }
+    if (starts("button.") || starts("button_other.")) {
+        for (int i = 0; i < kButtonCount; ++i) {
+            const Press& b = d.button[size_t(i)];
+            if (!b.Set()) continue;
+            if (same(value, kButtonSteps[i].action)) return true;
+            const std::string n = std::to_string(b.button);
+            if (key == (b.dev == d.wheel ? "button." + n : "button_other." + multi::Format(b.dev) + "." + n)) return true;
+        }
+    }
+    if (starts("gear.") || starts("gear_other.")) {
+        for (int g = 0; g < 8; ++g) {
+            const std::string name = g == 0 ? std::string("r") : std::to_string(g);
+            if (d.gear[size_t(g)].Set() && (key == "gear." + name || key == "gear_other." + name)) return true;
+        }
+    }
+    return false;
 }
 
 // The file's text with the draft in the wheel's section: the keys `mode` sets up again are replaced, the rest of
@@ -189,7 +220,8 @@ inline std::string Apply(const std::string& text, const std::string& section, co
             const size_t eq = t.find('=');
             const std::string key = eq == std::string::npos ? std::string() : lower(trim(t.substr(0, eq)));
             // "setup = declined" goes once anything has been set up.
-            if (!Replaces(mode, key) && key != "setup") kept += line + "\n";
+            const std::string value = eq == std::string::npos ? std::string() : trim(t.substr(eq + 1));
+            if (!Replaced(d, mode, key, value) && key != "setup") kept += line + "\n";
         } else {
             (found ? after : before) += line + "\n";
         }
@@ -209,8 +241,9 @@ class Machine {
 public:
     // Opens the window. has_profile: the wheel has a section already, so ask what to redo. `wheel` and
     // `steer_axis` are what that profile drives with now (kept when only pedals or buttons are redone).
-    void Open(bool has_profile, multi::Id wheel = {}, int steer_axis = -1) {
+    void Open(bool has_profile, multi::Id wheel = {}, int steer_axis = -1, int rotation = 0) {
         *this = Machine();
+        saved_rotation_ = rotation;
         has_profile_ = has_profile;
         wheel_ = wheel;
         steer_axis_ = steer_axis;
@@ -237,6 +270,7 @@ public:
         draft_ = Draft();
         draft_.wheel = wheel_;
         draft_.steer_axis = steer_axis_;
+        draft_.rotation = saved_rotation_;
         entry_ = draft_;
         Enter(mode == Mode::kEverything || mode == Mode::kCentre ? Step::kCentre
               : mode == Mode::kPedals                            ? Step::kThrottle
@@ -268,6 +302,7 @@ public:
         devices_ = devices;
         if (changed) Fresh();  // watching starts over; what was learned stays
         now_ = now_ms;
+        if (WheelButtons(changed)) return;  // a button moved the setup on: the new page starts on the next frame
         if (fresh_) Baseline();
         Track();
         switch (step_) {
@@ -276,8 +311,7 @@ public:
             case Step::kThrottle: PedalStep(0); break;
             case Step::kBrake: PedalStep(1); break;
             case Step::kClutch: PedalStep(2); break;
-            case Step::kButton:
-            case Step::kGear: ButtonStepUpdate(); break;
+            case Step::kGear: GearStepUpdate(); break;
             default: break;
         }
     }
@@ -308,7 +342,7 @@ public:
                 step_ = Step::kClosed;
                 break;
             case Step::kRotation:
-                draft_.rotation = 0;
+                draft_.rotation = saved_rotation_;
                 Enter(Step::kThrottle, 0);
                 break;
             case Step::kClutch: AfterPedals(); break;
@@ -336,6 +370,13 @@ public:
         draft_ = entry_ = s.draft;
         note_.clear();
         Fresh();
+    }
+
+    // The file could not be written after Save: the window stays, with what was learned.
+    void SaveFailed() {
+        step_ = Step::kDone;
+        saved_ = false;
+        note_ = "Could not save. Check that wheel_profiles.ini is not read-only and that the disk is not full.";
     }
 
     void Cancel() {
@@ -381,7 +422,7 @@ public:
                 return "A steering wheel was found. Set it up now? It takes about two minutes, and you can do it later in "
                        "the CONTROLLER menu.";
             case Step::kNoWheel:
-                return "No wheel found. Plug it in, with its pedals, and check that its own driver is installed.";
+                return "No wheel found. Plug it in, with its pedals, and check that your computer sees it.";
             case Step::kStart: return "What do you want to set up?";
             case Step::kCentre: return "Hold the wheel straight, let go of the pedals, then choose Next.";
             case Step::kLeft: return "Turn the wheel all the way left and hold it there.";
@@ -402,6 +443,32 @@ public:
         return {};
     }
 
+    // The start page's row that a wheel button chooses.
+    int Cursor() const { return cursor_; }
+
+    // How to do this page with nothing but the wheel, or empty.
+    std::string Hint() const {
+        std::string hint;
+        switch (step_) {
+            case Step::kAsk: return "Wheel: press a button to set it up, or hold one for Not now.";
+            case Step::kStart: return "Wheel: D-pad up and down to choose, a button to start, hold one to close.";
+            case Step::kCentre:
+            case Step::kThrottle:
+            case Step::kBrake: hint = "Wheel: a button is Next."; break;
+            case Step::kClutch: hint = "Wheel: a button is Next, hold one to Skip."; break;
+            case Step::kRotation: hint = "Wheel: D-pad up and down to choose, a button for Next."; break;
+            case Step::kButton: hint = "To skip, hold any wheel button for two seconds."; break;
+            case Step::kGear: hint = "To skip, press D-pad down, or hold a button you have already set."; break;
+            case Step::kDone: hint = "Wheel: press a button to save."; break;
+            case Step::kTest: return "To go back, hold any wheel button for two seconds.";
+            case Step::kLeft:
+            case Step::kRight: break;
+            default: return hint;
+        }
+        if (Can().back) hint += hint.empty() ? "Wheel: D-pad left is Back." : " D-pad left is Back.";
+        return hint;
+    }
+
     // A second line about what just happened, or empty.
     const std::string& Note() const { return note_; }
 
@@ -410,6 +477,11 @@ private:
         Step step;
         int index;
         Draft draft;
+    };
+    struct Held {
+        multi::Id dev;
+        int button = -1;
+        int64_t since = 0;
     };
     struct AxisTrack {
         multi::Travel travel;
@@ -426,7 +498,6 @@ private:
     void Fresh() {
         fresh_ = true;
         moved_ = {};
-        pressed_ = {};
     }
 
     void Enter(Step step, int index) {
@@ -681,14 +752,8 @@ private:
         return false;
     }
 
-    void ButtonStepUpdate() {
-        if (pressed_.Set()) {  // a button is taken when it comes up again
-            const int d = IndexOf(pressed_.dev);
-            if (d >= 0 && devices_[size_t(d)].in->Button(pressed_.button)) return;
-            draft_.button[size_t(index_)] = pressed_;
-            NextButton();
-            return;
-        }
+    // Shifters stay in gear, so a gear is taken as it goes in.
+    void GearStepUpdate() {
         for (size_t d = 0; d < devices_.size(); ++d) {
             const multi::Input& in = *devices_[d].in;
             for (int i = 0; i < in.Buttons() && i < multi::kButtons; ++i) {
@@ -700,16 +765,124 @@ private:
                     note_ = "That button is already used. Press another one, or choose Skip.";
                     continue;
                 }
-                if (step_ == Step::kButton) {
-                    pressed_ = {devices_[d].id, i};
-                    return;
-                }
-                // A shifter stays in gear, so it is taken as it goes in.
+                held_ = {};  // the press is the answer
                 draft_.gear[size_t(kGearOrder[index_])] = {devices_[d].id, i};
                 if (index_ < 7) Enter(Step::kGear, index_ + 1);
                 else Enter(Step::kDone, 0);
                 return;
             }
+        }
+    }
+
+    bool IsGear(multi::Id id, int button) const {
+        for (const Press& p : draft_.gear) {
+            if (p.Set() && p.dev == id && p.button == button) return true;
+        }
+        return false;
+    }
+
+    // The wheel's own buttons and D-pad work the window, for a player with no mouse, keyboard or gamepad. A press
+    // acts when the button comes up (so it does not reach the game when the window closes), or after kWheelHoldMs
+    // held down. Only presses that began on this page count. True when the page changed.
+    bool WheelButtons(bool devices_changed) {
+        const Step step = step_;
+        const int index = index_;
+        if (devices_changed || step != nav_step_ || index != nav_index_) {
+            nav_step_ = step;
+            nav_index_ = index;
+            nav_since_ = now_;
+            held_ = {};
+            nav_was_.assign(devices_.size(), {});
+            hat_was_.assign(devices_.size(), 0);
+            for (size_t d = 0; d < devices_.size(); ++d) {
+                const multi::Input& in = *devices_[d].in;
+                for (int i = 0; i < in.Buttons() && i < multi::kButtons; ++i) nav_was_[d][size_t(i)] = in.Button(i);
+                if (in.Hats() > 0) hat_was_[d] = in.Hat(0);
+            }
+            return false;
+        }
+        // The question comes up while the game starts, when buttons are pressed to get past the intro.
+        const bool listening = step != Step::kAsk || now_ - nav_since_ >= kAskQuietMs;
+        int hat = 0;
+        for (size_t d = 0; d < devices_.size(); ++d) {
+            const multi::Input& in = *devices_[d].in;
+            const int h = in.Hats() > 0 ? in.Hat(0) : 0;
+            hat |= h & ~hat_was_[d];
+            hat_was_[d] = h;
+            for (int i = 0; i < in.Buttons() && i < multi::kButtons; ++i) {
+                const bool down = in.Button(i);
+                if (down && !nav_was_[d][size_t(i)] && listening) held_ = {devices_[d].id, i, now_};
+                nav_was_[d][size_t(i)] = down;
+            }
+        }
+        if (hat) Hat(hat);
+        if (held_.button >= 0) {
+            const int d = IndexOf(held_.dev);
+            const bool down = d >= 0 && devices_[size_t(d)].in->Button(held_.button);
+            const Held press = held_;
+            if (down && now_ - press.since >= kWheelHoldMs) {
+                held_ = {};
+                LongPress(press);
+            } else if (!down) {
+                held_ = {};
+                ShortPress(press);
+            }
+        }
+        return step_ != step || index_ != index;
+    }
+
+    void Hat(int pressed) {
+        constexpr int kUp = 1, kDown = 4, kLeftward = 8;  // as SDL numbers a hat
+        if (step_ == Step::kTest) return;                 // the D-pad is being tried out
+        if (pressed & kLeftward) {
+            if (Can().back) Back();
+            else Cancel();
+            return;
+        }
+        const int by = (pressed & kDown) ? 1 : (pressed & kUp) ? -1 : 0;
+        if (by == 0) return;
+        // A new button pressed here is taken as a gear at once, so it cannot be held to skip.
+        if (step_ == Step::kGear && by > 0) Skip();
+        if (step_ == Step::kStart) {
+            cursor_ = (cursor_ + by + kStartRows) % kStartRows;
+        } else if (step_ == Step::kRotation) {
+            constexpr int presets[] = {270, 360, 540, 900, 1080};
+            const int now = draft_.rotation > 0 ? draft_.rotation : 900;
+            int at = 0;
+            while (at < 4 && presets[at] < now) ++at;
+            draft_.rotation = presets[at + by < 0 ? 0 : at + by > 4 ? 4 : at + by];
+        }
+    }
+
+    void ShortPress(const Held& press) {
+        switch (step_) {
+            case Step::kButton:
+                if (Taken(press.dev, press.button)) {
+                    note_ = "That button is already used. Press another one, or choose Skip.";
+                    return;
+                }
+                draft_.button[size_t(index_)] = {press.dev, press.button};
+                NextButton();
+                return;
+            case Step::kGear:
+            case Step::kTest: return;
+            case Step::kStart:
+                if (cursor_ == kStartRows - 1) Test();
+                else Choose(Mode(cursor_));
+                return;
+            default: Next(); return;
+        }
+    }
+
+    void LongPress(const Held& press) {
+        switch (step_) {
+            case Step::kAsk:
+            case Step::kStart: Cancel(); return;
+            case Step::kTest: Next(); return;
+            case Step::kGear:
+                if (!IsGear(press.dev, press.button)) Skip();  // a lever left in an earlier gear is no request
+                return;
+            default: Skip(); return;
         }
     }
 
@@ -730,7 +903,12 @@ private:
     std::vector<std::pair<multi::Id, std::array<int, multi::kAxes>>> centre_;
     std::vector<Snapshot> history_;
     Found moved_;
-    Press pressed_;
+    Held held_;
+    Step nav_step_ = Step::kClosed;
+    int nav_index_ = 0, cursor_ = 0, saved_rotation_ = 0;
+    int64_t nav_since_ = 0;
+    std::vector<std::array<bool, multi::kButtons>> nav_was_;
+    std::vector<int> hat_was_;
 };
 
 }  // namespace larecomp::wheel::setup
