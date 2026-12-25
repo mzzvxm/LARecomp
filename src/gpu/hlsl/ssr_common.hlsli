@@ -181,11 +181,10 @@ float SsrClassGain(uint cls, uint flags) {
 
 // Garage paint and bright trim take a restrained screen term over their own
 // environment and self-reflections. Other vehicle materials retain their own shading.
+// The garage floor takes none: the game draws it dull, and so faint a term over so rough
+// a floor never shows the car, only a pale haze that breaks up into dots around it.
 float SsrReceiverGain(uint cls, uint flags, uint frame) {
   if ((frame & SSR_FRAME_GARAGE) != 0u) {
-    if (cls == uint(GB_CLASS_GARAGE_FLOOR)) {
-      return (flags & uint(GB_FLAG_SSR)) != 0u ? 1.0f : 0.0f;
-    }
     if ((flags & uint(GB_FLAG_VEHICLE)) != 0u && (cls == uint(GB_CLASS_PAINT) || cls == uint(GB_CLASS_CHROME))) {
       return 0.35f;
     }
@@ -195,8 +194,7 @@ float SsrReceiverGain(uint cls, uint flags, uint frame) {
 
 // Whether the environment probe may stand in for the share of a receiver's rays that found nothing on screen. Not on the
 // garage's car: its paint and rims already shade with an environment of their own and nothing is subtracted for it, so the
-// probe was added on top and showed as blurred patches across the spokes. The garage floor keeps it: the game gives that
-// floor no reflection, and most of the one seen there is the probe's light around what the rays do find. Glass keeps it too.
+// probe was added on top and showed as blurred patches across the spokes. Glass keeps it.
 bool SsrEnvStandsIn(uint cls, uint frame) {
   return (frame & SSR_FRAME_GARAGE) == 0u || (cls != uint(GB_CLASS_PAINT) && cls != uint(GB_CLASS_CHROME));
 }

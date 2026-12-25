@@ -626,9 +626,8 @@ void TestGate() {
   const uint32_t garage = sr::push::PackFrame(17, true, true);
   Check(garage == (17u | SSR_FRAME_GARAGE) &&
         sr::push::PackFrame(0xC0000011u, false, false) == (17u | SSR_FRAME_LEGACY_NOISE), "the frame's two flags are independent of its phase");
-  Check(hs::SsrReceiverGain(GB_CLASS_GARAGE_FLOOR, ssr, garage) == 1.0f &&
-        hs::SsrReceiverGain(GB_CLASS_GARAGE_FLOOR, 0, garage) == 0.0f &&
-        hs::SsrReceiverGain(GB_CLASS_GARAGE_FLOOR, ssr, 17) == 0.0f, "only the garage floor takes polished-floor SSR");
+  Check(hs::SsrReceiverGain(GB_CLASS_GARAGE_FLOOR, ssr, garage) == 0.0f &&
+        hs::SsrReceiverGain(GB_CLASS_GARAGE_FLOOR, ssr, 17) == 0.0f, "the garage floor stays as dull as the game draws it");
   Check(hs::SsrReceiverGain(GB_CLASS_PAINT, veh, garage) == 0.35f &&
         hs::SsrReceiverGain(GB_CLASS_CHROME, veh, garage) == 0.35f &&
         hs::SsrReceiverGain(GB_CLASS_PAINT, veh, 17) == 0.0f &&
