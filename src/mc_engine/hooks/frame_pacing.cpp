@@ -106,6 +106,9 @@ REX_EXTERN(__imp__rex_sub_82305B38);  // the hand-over's frame-buffer swap
 namespace {
 
 constexpr uint32_t kGameClock = 0x827D7500;
+// The game's input recorder; the bit of its mode byte that says a replay is playing.
+constexpr uint32_t kRecorderPtr = 0x828CCFC4, kRecorderMode = 76;
+constexpr uint8_t kPlaying = 0x40;
 
 namespace rules = mc::pacing::rules;
 
@@ -208,6 +211,9 @@ int64_t PlanFrame(int64_t now) {
 #endif
     const int64_t step = rules::Update(g_plan, now, ms, [&] { FeedReports(ms); }, [&] {
         LogPlan(now);
+        if (const double replay = mc::pacing::ReplayStep(); replay > 0.0) {
+            return static_cast<int64_t>(mc::pacing::UpdatePeriodUs(replay, 0) * ms / 1000.0);
+        }
         int32_t limit = mc::pacing::FpsLimit();
 #if defined(LARECOMP_HAS_GPU)
 #if defined(__APPLE__)
@@ -292,6 +298,10 @@ extern "C" REX_FUNC(rex_sub_821BDA90) {
         __imp__rex_sub_821BDA90(ctx, base);
         return;
     }
+    // Before anything paces this update: f1 is the step a replay recorded for it.
+    const uint32_t recorder = ReadGuestU32(base, kRecorderPtr);
+    const bool playing = recorder && (base[recorder + kRecorderMode] & kPlaying);
+    mc::pacing::g_replay_step.store(mc::pacing::ReplayStepFrom(playing, ctx.f1.f64), std::memory_order_relaxed);
     const int64_t now = PlanFrame(Qpc());
     mc::camtrace::NoteGameClock(now);
     mc::state_watch::PollLocalCar(base, ctx.r13.u32);
