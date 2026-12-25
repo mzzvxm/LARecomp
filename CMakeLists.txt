@@ -459,6 +459,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/net_peer_list.cpp
     src/mc_engine/online/player_list.cpp
     src/mc_engine/online/name_tags.cpp
+    src/mc_engine/online/race_results.cpp
     src/mc_engine/online/net_race.cpp
     src/mc_engine/online/race_data_extra.cpp
     src/mc_engine/online/race_checkpoints_extra.cpp

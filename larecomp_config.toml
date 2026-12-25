@@ -29197,6 +29197,22 @@ registers = ["r4"]
 after_instruction = true
 
 
+# A row per racer in the results of an online race (src/mc_engine/online/race_results.cpp).
+[[midasm_hook]]
+address = 0x826938B8
+name = "RaceResults_826938B8"
+registers = ["r1", "r26"]
+
+[[midasm_hook]]
+address = 0x826C9CD4
+name = "RaceResults_Row"
+registers = ["r31", "r4"]
+
+[[midasm_hook]]
+address = 0x826C9E88
+name = "RaceResults_Row"
+registers = ["r28", "r4"]
+
 # Online races of up to 31 racers: the locked racer list past the 16th
 # (src/mc_engine/online/net_race.cpp). Always on; nothing changes in a race of 16 or fewer.
 [[midasm_hook]]
