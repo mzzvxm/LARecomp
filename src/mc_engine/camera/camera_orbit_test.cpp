@@ -284,6 +284,42 @@ void TestGarageStep() {
   CHECK(Near(GaragePose(low).pos.y, 0.15f, 1e-3f));
 }
 
+// Doc's Garage has a low roof: zoomed out and raised the camera stays under it, at any zoom and without a jump. Elsewhere nothing changes.
+void TestGarageRoof() {
+  const V3 docs{-62.87f, -18.79f, 1338.45f}, hollywood{861.77f, 17.64f, -809.71f};
+  const float floor_below = 0.81f;  // the car's middle above its floor, as measured
+  CHECK(GarageHeightLimit(docs) == kDocsGarageCameraHeight);
+  CHECK(std::isinf(GarageHeightLimit(hollywood)));
+  CHECK(std::isinf(GarageHeightLimit({-3049.5f, -25.0f, 160.0f})));
+  for (const V3& pivot : {docs, hollywood}) {
+    GarageOrbit g;
+    const float floor = pivot.y - floor_below;
+    const AimedPose seat = AimedOrbit(pivot, 6.4f, 0.4f, 0.0f);
+    CHECK(LatchGarageOrbit(g, pivot, floor, {seat.pos, seat.back}));
+    float last = GaragePose(g).pos.y;
+    for (int i = 0; i < 240; ++i) {
+      StepGarageOrbit(g, 127, 0, 1.0f / 60.0f);
+      CHECK(GaragePose(g).pos.y >= last - 1.0e-4f);
+      last = GaragePose(g).pos.y;
+    }
+    // Zoom all the way out and back in while raised.
+    for (float radius = 3.0f; radius <= 8.6f; radius += 0.05f) {
+      g.radius = radius;
+      StepGarageOrbit(g, 127, 0, 1.0f / 60.0f);
+      const float height = GaragePose(g).pos.y - floor;
+      CHECK(height <= GarageHeightLimit(pivot) + 1.0e-3f);
+      if (std::isinf(GarageHeightLimit(pivot))) CHECK(Near(g.elevation, 0.773f, 1e-5f));
+    }
+    last = GaragePose(g).pos.y;
+    for (float radius = 8.6f; radius >= 3.0f; radius -= 0.05f) {
+      g.radius = radius;
+      StepGarageOrbit(g, 127, 0, 1.0f / 60.0f);
+      CHECK(std::fabs(GaragePose(g).pos.y - last) < 0.2f);
+      last = GaragePose(g).pos.y;
+    }
+  }
+}
+
 void TestGarageRelatch() {
   GarageOrbit g;
   const V3 pivot{0.0f, 0.8f, 0.0f}, origin{0.0f, 0.0f, 0.0f}, up{0.0f, 1.0f, 0.0f}, target{1.2f, 0.5f, 0.8f};
@@ -736,6 +772,7 @@ int main(int argc, char** argv) {
   TestGarageZoomWhileTurning();
   TestGaragePivotBounds();
   TestGarageFloorClamp();
+  TestGarageRoof();
   TestLegacyGate();
   TestPlayerAdjust();
   TestShortBoomRig();
