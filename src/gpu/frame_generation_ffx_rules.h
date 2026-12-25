@@ -36,6 +36,19 @@ constexpr PairTiming PresentPair(bool has_generated, int64_t delay, int64_t now,
   return RealPresentTiming(has_generated, presented, shown_at, delay, now, PaceFromAttempts);
 }
 
+// A frame's fence that the pacer had to wait less than this for was already signalled when it got
+// there.
+inline constexpr int64_t kFenceReadyUs = 1000;
+
+// The part of the time between two guest hand-overs that the pacer paces from. The render thread's
+// wait for a free slot is left out only when the pacer itself caused it: it found the frame's fence
+// already signalled, so the GPU was ahead of it, and keeping the wait in would feed the pacer's own
+// slowness back into its pace. When the pacer had to wait for the fence, the GPU is behind, the slot
+// wait is part of what a frame takes, and leaving it out puts the two presents too close together.
+constexpr int64_t PacingGap(int64_t handed_apart_us, int64_t slot_wait_us, int64_t fence_wait_us) {
+  return fence_wait_us < kFenceReadyUs ? handed_apart_us - slot_wait_us : handed_apart_us;
+}
+
 enum class PacerWait { kAcquire, kFrameFence, kCopyFence, kDrainFence, kPause, kRetainedStop, kStop };
 
 constexpr std::chrono::seconds WaitLimit(PacerWait kind) {

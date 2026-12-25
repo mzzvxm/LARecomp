@@ -43,10 +43,11 @@
 // formula of AMD's FidelityFX frame interpolation swap chain, MIT), by a high-resolution waitable
 // timer and a short spin; the generated image goes out first and not before the last present plus
 // that, the real one after it. The rendered interval is the time between the render thread's
-// hand-overs of the last ten guest frames LESS the time it waited for a free slot before each, and a
-// present's time is the start of its Present call: both keep the pacer's own slowness out of the
-// pace it is given (a feedback that held the rate at 77 presents a second on a 240 Hz display, where
-// 232 were wanted: Process, PresentImage). TakeSummary says where the pacer thread's time goes.
+// hand-overs of the last ten guest frames, less the time it waited for a free slot before each when
+// the pacer found the frame already drawn (ffx_fg::PacingGap), and a present's time is the start of
+// its Present call: both keep the pacer's own slowness out of the pace it is given (a feedback that
+// held the rate at 77 presents a second on a 240 Hz display, where 232 were wanted: Process,
+// PresentImage). TakeSummary says where the pacer thread's time goes.
 // Presents are FIFO (no tearing; with variable refresh the display follows);
 // mcla_gpu_frame_generation_tearing asks for immediate presents instead. Never MAILBOX: it could
 // replace a generated image with the real one before it is shown.
@@ -387,7 +388,8 @@ class FrameGeneration {
     bool early_copy = false;  // copy both pictures at once (a shared queue, above)
     int64_t handed_us = 0;
     // How long the render thread waited for a free slot since the last guest frame was handed over:
-    // time the pacer itself caused, left out of the rendered interval it paces from.
+    // left out of the rendered interval the pacer paces from, unless the GPU was behind
+    // (ffx_fg::PacingGap).
     int64_t slot_wait_us = 0;
   };
   // One acquire semaphore, copy list and fence for each present in flight on the pacer's side.

@@ -1367,7 +1367,8 @@ void FrameGeneration::Process(const Item& item) {
     if (stop_ || pause_) return;
   }
 #endif
-  const double fence_ms = double(NowUs() - fence_begin_us) / 1000.0;
+  const int64_t fence_wait_us = NowUs() - fence_begin_us;
+  const double fence_ms = double(fence_wait_us) / 1000.0;
   for (uint32_t i = 0; i < 2; ++i) {
     if (!copied[i]) continue;
     const int64_t copy_begin_us = NowUs();
@@ -1382,10 +1383,11 @@ void FrameGeneration::Process(const Item& item) {
   }
 
   // The rendered interval as the pacer sees it: the time between the hand-overs of the last ten guest
-  // frames, less the time the render thread waited for a free slot before each; a pause of over half
-  // a second starts the window again, a shorter hitch stays in it.
+  // frames, less the time the render thread waited for a free slot before each when the pacer caused
+  // that wait (ffx_fg::PacingGap); a pause of over half a second starts the window again, a shorter
+  // hitch stays in it.
   //
-  // The wait is the pacer's own doing, and it has to stay out. A pacer that is a little slower than
+  // A wait of the pacer's own doing has to stay out. A pacer that is a little slower than
   // the pace it was given holds the render thread back (all slots full); the hand-overs are then as
   // far apart as the pacer's own presents, the delay made from them is half of that, and the pacer
   // is as slow as before or slower: the rate settles wherever a stall or a hitch left it (77 presents
@@ -1398,7 +1400,7 @@ void FrameGeneration::Process(const Item& item) {
   if (item.guest_frame) {
     if (last_handed_us_ != 0) {
       const int64_t raw = item.handed_us - last_handed_us_;
-      const int64_t gap = raw - item.slot_wait_us;
+      const int64_t gap = ffx_fg::PacingGap(raw, item.slot_wait_us, fence_wait_us);
       if (raw > 0 && raw < 500'000) {
         // A frame that took under a millisecond of its own says nothing about the pace.
         if (gap >= 1000) {
