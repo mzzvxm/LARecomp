@@ -159,7 +159,8 @@ void HeldBack() {
     int64_t now = 0;
     for (; now < 60000; now += 4) {
         const Calibration::Out out = c.Tick(now, 0.0f, false);
-        CHECK(!out.set && out.result == Result::kRunning);
+        // Not "keep waiting": the caller plays centring and damping meanwhile, as for a wheel replugged on the road.
+        CHECK(!out.set && out.result == Result::kLater);
     }
     const int64_t open_from = now;
     Calibration::Out out;
@@ -167,7 +168,7 @@ void HeldBack() {
     CHECK(out.percent == 4 && now - open_from >= kFirstStillMs - 8);
     // Closed in the middle of a push: it ends on that tick, and the same one is made again later.
     out = c.Tick(now += 4, 0.0f, false);
-    CHECK(out.set && out.percent == 0 && out.result == Result::kRunning);
+    CHECK(out.set && out.percent == 0 && out.result == Result::kLater);
     while (!(out = c.Tick(now += 4, 0.0f, true)).set && now < open_from + 10000) {}
     CHECK(out.percent == 4);
     // A stall in the middle of a push: what the wheel did meanwhile says nothing.

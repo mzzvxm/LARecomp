@@ -191,8 +191,7 @@ struct Engine {
     bool nudge_on = false;         // the constant effect is playing a nudge
     bool no_strength = false;      // not checked because wheel_ffb_strength was 0
     int retries = 0;               // automatic checks left after two pushes that disagreed
-    Clock::time_point retry_at{};  // a check of an unknown direction is due from then; 0 = none
-    bool retrying = false;         // the check under way is such a one
+    Clock::time_point retry_at{};  // a check of the direction is due from then; 0 = none
 
     uint16_t dev_vid = 0, dev_pid = 0;
     bool dev_virtual = false;
@@ -899,7 +898,6 @@ int64_t Millis(Clock::time_point t) {
 
 void StartCalibration(Engine& e, Clock::time_point now) {
     e.retry_at = {};
-    e.retrying = false;
     e.no_strength = false;
     const std::string mode = larecomp::settings::wheel_ffb_sign.Get();
     if (mode == "normal" || mode == "inverted" || e.log_only) {
@@ -929,18 +927,7 @@ bool NudgeAllowed(const TickIn& in) {
 }
 
 void CalibrationTick(Engine& e, const TickIn& in) {
-    const bool allowed = NudgeAllowed(in);
-    // Driving off in the middle of a second check: back to centring and damping, and again at the next stop.
-    if (e.retrying && !allowed) {
-        EndNudge(e);
-        if (e.state == State::kEmergency) return;
-        e.retrying = false;
-        e.sign = 0;
-        e.retry_at = in.now;
-        Arm(e, in.now);
-        return;
-    }
-    const Calibration::Out out = e.calib.Tick(Millis(in.now), in.pos_raw, allowed);
+    const Calibration::Out out = e.calib.Tick(Millis(in.now), in.pos_raw, NudgeAllowed(in));
     if (out.set && out.percent != 0) {
         e.calib_pos0 = in.pos_raw;
         LARECOMP_APP_INFO("[wheel] ffb: nudge {}: {:+d}% for up to 0.3 s (the wheel is at {:+.3f})", e.calib.step() + 1,
@@ -954,6 +941,16 @@ void CalibrationTick(Engine& e, const TickIn& in) {
         LARECOMP_APP_INFO("[wheel] ffb: the nudge moved the wheel {:+.4f}", in.pos_raw - e.calib_pos0);
     }
     if (out.result == Calibration::Result::kRunning) return;
+    if (out.result == Calibration::Result::kLater) {
+        // A wheel replugged on the road must not stay limp: centring and damping now, the check at the next chance.
+        // With force feedback switched off it goes on waiting, so that nothing is played.
+        if (!larecomp::settings::wheel_ffb.Get()) return;
+        e.sign = 0;
+        e.retry_at = in.now;
+        Arm(e, in.now);
+        SetReport(Report::kChecking);
+        return;
+    }
     e.sign = e.calib.sign();
     if (e.sign == 0) {
         // Centring and damping do not need the direction, so they stay; only the constant forces are withheld.
@@ -1026,7 +1023,6 @@ void DeviceOpened(bool virtual_device, uint16_t vid, uint16_t pid) {
     e.nudge_on = false;
     e.no_strength = false;
     e.retry_at = {};
-    e.retrying = false;
     e.retries = 2;
     SetReport(Report::kNotStarted);
     if (!larecomp::settings::wheel_ffb.Get()) {
@@ -1140,7 +1136,6 @@ void Tick(const TickIn& in) {
         if (fixed || due) {
             NormalStop(e);
             StartCalibration(e, in.now);
-            e.retrying = !fixed && e.state == State::kCalibrating;
             return;
         }
     }

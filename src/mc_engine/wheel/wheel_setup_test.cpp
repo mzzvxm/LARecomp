@@ -630,6 +630,17 @@ void SpareButtons() {
     CHECK(bare.At() == Step::kGear && bare.r.m.Hint().find("D-pad") == std::string::npos);
 }
 
+// Before a wheel is chosen the pages do not speak of a D-pad nobody has.
+void NoDpadAtTheStart() {
+    for (const int hats : {0, 1}) {
+        Alone a;
+        a.wheel.hats = hats;
+        a.r.m.Ask();
+        a.r.Run(100);
+        CHECK(a.At() == Step::kAsk && (a.r.m.Hint().find("D-pad") != std::string::npos) == (hats > 0));
+    }
+}
+
 // The shifter needs Manual: said only when the lever has worked and the style is known to be Automatic.
 void ManualNeeded() {
     for (const Step step : {Step::kGear, Step::kDone, Step::kTest}) CHECK(setup::TellManual(step, true, 0));
@@ -657,6 +668,7 @@ int main() {
     SwitchLeftOn();
     CombinedOnTheWheelAgain();
     SpareButtons();
+    NoDpadAtTheStart();
     ManualNeeded();
     std::printf(g_failed ? "%d check(s) failed\n" : "wheel_setup_test: passed\n", g_failed);
     return g_failed ? 1 : 0;
