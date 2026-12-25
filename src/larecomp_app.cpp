@@ -1361,13 +1361,18 @@ bool LarecompApp::OfferCompatibilityRendererAfterCrashes() {
   namespace fb = mcla::gpu::fallback;
   const std::filesystem::path start_file = LarecompLogFolder() / std::string(fb::kStartFileName);
   if (trying_normal_renderer_) {
-    fb::ClearUnfinished(start_file);  // the try has its own way back: no offer on top of it
     fb::Watch().OnPresented([config = ConfigFilePath(), log = session_log_] {
       mcla::gpu::retry::Presented(config, log);
       LARECOMP_APP_INFO("[renderer] the normal renderer has drawn its pictures; a normal close settles the try");
     });
   }
-  const int unfinished = fb::Watch().Arm(start_file);
+  // A second copy started while the first is still preparing is not a start that failed. The marker is the operating system's and goes away
+  // with its process, however that ends, so a crash cannot leave the count switched off.
+  const bool other_copy = larecomp::marker::OtherRunning();
+  if (other_copy && !trying_normal_renderer_) {
+    LARECOMP_APP_INFO("[renderer] another copy of the game is running: this start is not counted");
+  }
+  const int unfinished = fb::Watch().ArmStart(start_file, other_copy, trying_normal_renderer_);
   if (unfinished > 0) {
     LARECOMP_APP_WARN("[renderer] {} start(s) of the native renderer before this one never finished ({})", unfinished,
                       larecomp::profiles::Utf8FromPath(start_file));

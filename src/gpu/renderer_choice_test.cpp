@@ -339,6 +339,38 @@ void CheckStartWatch() {
     CHECK(!std::filesystem::exists(file));
   }
 
+  // A copy started while another one is running is not counted: the first one's count is not raised, offered on, or cleared when the
+  // second one draws its frames or closes.
+  {
+    CHECK(WriteUnfinished(file, 2));
+    StartWatch second;
+    CHECK(second.ArmStart(file, true, false) == 0);
+    CHECK(!second.Armed());
+    CHECK(ReadUnfinished(file) == 2);
+    for (int i = 0; i < kFramesToFinish; ++i) {
+      second.NoteFrame();
+    }
+    second.CountAgain();
+    second.Finish();
+    CHECK(ReadUnfinished(file) == 2);
+  }
+  // Alone again (a crashed copy no longer counts as running), the start counts as before.
+  {
+    StartWatch alone;
+    CHECK(alone.ArmStart(file, false, false) == 2);
+    CHECK(ReadUnfinished(file) == 3);
+    alone.Finish();
+  }
+  // The try after an update begins with a clean count, and stays counted when a second copy appears after it began.
+  for (const bool other_copy : {false, true}) {
+    CHECK(WriteUnfinished(file, 5));
+    StartWatch trying;
+    CHECK(trying.ArmStart(file, other_copy, true) == 0);
+    CHECK(trying.Armed());
+    CHECK(ReadUnfinished(file) == 1);
+    trying.Finish();
+  }
+
   // A file that holds anything but a small number counts as none; a folder that cannot be written arms nothing.
   WriteAll(file, "banana\n");
   CHECK(ReadUnfinished(file) == 0);
