@@ -7,6 +7,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <utility>
 
 namespace {
@@ -298,6 +299,23 @@ int main(int argc, char** argv) {
         Check(!merge::AddStreamableNames(Bytes(unclosed.begin(), unclosed.end()), {"y"}, out, added,
                                          error),
               "streamables: a list with no closing brace is refused");
+    }
+
+    {
+        // The hash a shipped mod's table holds for this key.
+        Check(merge::StringKeyHash("whl_am_TIS_02") == 0x1A39F46C, "names: the game's hash");
+        const Bytes first = merge::BuildStringTable({{"whl_am_a", u"First"}, {"whl_am_b", u"B"}});
+        const Bytes second = merge::BuildStringTable({{"whl_am_a", u"Second"}, {"whl_am_c", u"C"}});
+        std::set<uint32_t> keys;
+        Check(merge::StringKeys(first, keys, error) && keys.size() == 2 &&
+                  keys.contains(merge::StringKeyHash("whl_am_b")), "names: keys");
+        Check(merge::StringText(first, "whl_am_a") == u"First", "names: text");
+        Check(merge::StringText(first, "whl_am_c").empty(), "names: no such key");
+        Bytes both;
+        Check(merge::MergeStringTable(nullptr, second, first, both, error), "names: merged");
+        Check(merge::StringText(both, "whl_am_a") == u"First" &&
+                  merge::StringText(both, "whl_am_b") == u"B" &&
+                  merge::StringText(both, "whl_am_c") == u"C", "names: every mod's text is in it");
     }
 
     Check(merge::KindOf("UI/mc4stringtable.strtbl") == merge::Kind::kStringTable, "kind strtbl");
