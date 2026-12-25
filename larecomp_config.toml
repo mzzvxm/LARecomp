@@ -29127,33 +29127,13 @@ registers = ["r3"]
 jump_address_on_true = 0x82298CA8
 
 
-# Online races keep at most 16 racers when the session holds more players
-# (src/mc_engine/online/net_race.cpp). Always on; nothing changes in a session of 16 or fewer.
+# Online races of up to 31 racers: the locked racer list past the 16th
+# (src/mc_engine/online/net_race.cpp). Always on; nothing changes in a race of 16 or fewer.
 [[midasm_hook]]
-address = 0x82282904
-name = "NetRace_82282904"
-registers = ["r3"]
-
-[[midasm_hook]]
-address = 0x82291AB0
-name = "NetRace_82291AB0"
-registers = ["r3", "r10"]
-
-[[midasm_hook]]
-address = 0x82291B1C
-name = "NetRace_82291B1C"
-registers = ["r3"]
-
-[[midasm_hook]]
-address = 0x82293904
-name = "NetRace_82293904"
-registers = ["r28", "r31"]
-jump_address_on_true = 0x82293930
-
-[[midasm_hook]]
-address = 0x82291D7C
-name = "NetRace_82291D7C"
-registers = ["r28"]
+address = 0x82293928
+name = "NetRace_82293928"
+registers = ["r30", "r10"]
+jump_address_on_true = 0x8229392C
 
 # Racers 17..31 of a race (src/mc_engine/online/race_data_extra.cpp). The game's race data has 16
 # entries of 192 bytes; the rest live in a block of their own. Each RaceEntry_ hook follows the
