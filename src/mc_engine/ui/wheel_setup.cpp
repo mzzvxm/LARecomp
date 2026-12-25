@@ -59,7 +59,7 @@ protected:
         ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
                                 ImVec2(0.5f, 0.5f));
         // A short window (a small one, or a high display scale) gets smaller text, tighter rows and less margin.
-        small_ = io.DisplaySize.y < 520.0f;
+        small_ = io.DisplaySize.y < 460.0f;
         const float margin = small_ ? 16.0f : 40.0f;
         ImGui::SetNextWindowSize(
             ImVec2(std::min(io.DisplaySize.x - margin, 860.0f), std::min(io.DisplaySize.y - margin, 640.0f)),
