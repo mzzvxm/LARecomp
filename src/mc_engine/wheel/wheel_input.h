@@ -46,6 +46,10 @@ bool ApplyToState(PadIn& pad, bool manual_transmission);
 // speed_ms is the car's speed. The H-shifter emulation steers by it.
 void NoteHudGear(int gear, float speed_ms);
 
+// The player's control style shifts by hand (Manual) or not. Every input poll, once the game has built the
+// control map; the setup says so when a shifter is moved and the style is Automatic.
+void NoteTransmission(bool manual);
+
 // One call per guest input frame (rex_sub_8260C4D0, the game's per-frame input update; the pad is
 // polled once inside it). Counts frames so a button press can be made exactly one frame long, and
 // doubles as the guest's heartbeat.

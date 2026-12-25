@@ -35,6 +35,7 @@ struct SetupView {
     float steer = 0.0f, throttle = 0.0f, brake = 0.0f;
     std::string test_buttons;
     std::string ffb;  // one line about force feedback
+    std::string shifter;  // that the shifter needs Manual transmission, or empty
 };
 
 // Asks for the window. ask: start on "A wheel was found. Set it up now?".

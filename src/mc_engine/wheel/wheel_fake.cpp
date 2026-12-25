@@ -327,6 +327,8 @@ extern "C" REX_FUNC(rex_sub_8275CB78) {
     // Constructed after the free camera's scope, so it runs first when this function ends: it sees the state the game is about to read (the active-device rules, input_state.h).
     larecomp::input::InputActivityScope input_activity(base, user, state, ctx.r3.u64);
     __imp__rex_sub_8275CB78(ctx, base);
+    // For the wheel setup's line about the shifter: it opens with the wheel closed, so this cannot wait for a wheel.
+    if (RdU32(base, 0x8287438C) >= 0x10000) larecomp::wheel::NoteTransmission(SelectedMapIsManual(base));
     const FakeMode mode = CurrentMode();
     if (!IsWheelUser(user) || state == 0 ||
         (mode == FakeMode::kOff && !larecomp::wheel::WheelPresent())) {

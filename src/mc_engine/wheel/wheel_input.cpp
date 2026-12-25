@@ -241,6 +241,8 @@ struct Shared {
     int sh_pulses_sent = 0;
     bool sh_warned = false;
 
+    std::atomic<int> transmission{-1};  // 1 Manual, 0 Automatic, -1 the game has not said
+    bool lever_moved = false;           // a shifter position was read during this setup
     std::atomic<bool> driving{true};    // the wheel (not the pad) is driving; read by the FFB engine
     std::atomic<uint64_t> frame{0};     // guest input frames, from NoteInputFrame()
     uint64_t sh_press_frame = 0;        // the frame a shift press began on
@@ -1255,6 +1257,7 @@ void BeginSetup(Shared& sh) {
         sh.steer_sample_ns.store(0, std::memory_order_release);
     }
     sh.setup_running = true;
+    sh.lever_moved = false;
     sh.stick_scan = {};
     sh.stick_start.clear();
     ScanSticks(sh, Clock::now());
@@ -1359,6 +1362,7 @@ void FillTest(Shared& sh, Clock::time_point now, SetupView& v) {
         if (f.buttons & bit) v.test_buttons += (v.test_buttons.empty() ? "" : ", ") + std::string(name);
     }
     if (f.shifter != kNoGear) {
+        sh.lever_moved = true;
         v.test_buttons += (v.test_buttons.empty() ? "" : ", ") + std::string("gear ") +
                           (f.shifter < 0 ? std::string("R") : std::to_string(f.shifter));
     }
@@ -1393,8 +1397,8 @@ void SetupTick(Shared& sh, Clock::time_point now) {
     }
     const std::string page = larecomp::settings::wheel_setup_page.Get();
     setup::Step preview{};
-    const bool previewing = PreviewStep(page, preview);
-    if (previewing && sh.machine.step() != preview && !sh.machine.closed()) sh.machine.Preview(preview);
+    const bool previewing = PreviewStep(page == "spare" ? std::string("button") : page, preview);
+    if (previewing && sh.machine.step() != preview && !sh.machine.closed()) sh.machine.Preview(preview, page == "spare");
     if (!previewing) sh.machine.Update(SetupDevices(sh), std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
     for (const auto& [command, value] : commands) {
         switch (command) {
@@ -1436,6 +1440,14 @@ void SetupTick(Shared& sh, Clock::time_point now) {
         FillTest(sh, now, v);
     } else {
         FillBars(sh, previewing, v);
+    }
+    for (const setup::Press& gear : sh.machine.draft().gear) sh.lever_moved = sh.lever_moved || gear.Set();
+    if (setup::TellManual(v.step, sh.lever_moved, sh.transmission.load(std::memory_order_relaxed))) {
+        v.shifter = setup::kShifterNeedsManual;
+    }
+    if (previewing) {  // the longest of each line, to see that it fits
+        if (v.step == setup::Step::kGear || v.step == setup::Step::kTest) v.shifter = setup::kShifterNeedsManual;
+        if (v.step == setup::Step::kTest) v.ffb = ffb::ReportText(ffb::Report::kCentringOnly, true);
     }
     bool over = sh.machine.closed();
     if (over && !EndSetup(sh)) {
@@ -1777,6 +1789,8 @@ bool SteeringWheelPresent() {
 bool SteeringFakeWheelOn() {
     return g_steer_fake_wheel.load(std::memory_order_acquire);
 }
+
+void NoteTransmission(bool manual) { S().transmission.store(manual ? 1 : 0, std::memory_order_relaxed); }
 
 void NoteInputFrame() {
     S().frame.fetch_add(1, std::memory_order_relaxed);

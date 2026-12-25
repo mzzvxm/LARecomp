@@ -68,6 +68,16 @@ inline constexpr int64_t kRestMs = 700;    // a pedal let go
 inline constexpr int kStartRows = 5;           // the start page's choices, in Mode's order, then the test
 inline constexpr int kLockToLock = 20000;  // left and right have to be at least this far apart
 inline constexpr const char* kShifterInGear = "Take the shifter out of gear first.";
+// The game shifts by hand only in a Manual control style; these are the names its own menus use.
+inline constexpr const char* kShifterNeedsManual =
+    "The shifter needs Manual transmission. In the game's OPTIONS, CONTROLLER, CONTROL STYLE, choose RACING WHEEL - "
+    "MANUAL.";
+
+// Whether to say it: the lever has been seen to work, and the player's control style is known to be Automatic.
+// transmission: 1 Manual, 0 Automatic, -1 not known yet.
+inline bool TellManual(Step step, bool lever_moved, int transmission) {
+    return lever_moved && transmission == 0 && (step == Step::kGear || step == Step::kDone || step == Step::kTest);
+}
 
 struct Device {
     const multi::Input* in = nullptr;
@@ -269,10 +279,10 @@ public:
     void Drawn() { drawn_ = true; }
 
     // Debug: shows a page without going through the ones before it, for pictures. Do not Update() it.
-    void Preview(Step step) {
+    void Preview(Step step, bool spare = false) {
         Open(true);
         step_ = step;
-        index_ = step == Step::kGear ? 0 : 2;
+        index_ = step == Step::kGear ? 0 : spare ? 8 : 2;  // 8: the first spare button's page
     }
 
     void Choose(Mode mode) {
