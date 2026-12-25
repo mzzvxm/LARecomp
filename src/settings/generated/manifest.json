@@ -6546,7 +6546,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Input",
-  "help": "\"Allow photo, garage and road camera capture tests to use game-window mouse input while the window is unfocused.\"",
+  "help": "\"Allow menu, photo, garage and road camera capture tests to use game-window mouse input while the window is unfocused.\"",
   "traits": [
    "rex::kDebugOnly"
   ],

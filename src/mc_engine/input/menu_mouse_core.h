@@ -385,31 +385,23 @@ bool AskRowWindow(Ask&& ask, int count, RowWindow* out) {
     return ask(kVfFirstRow, &first) && ask(kVfEndRow, &end) && WindowFromAnswers(count, first, end, out);
 }
 
-// A list the renderer hands over whole can still show only some of its rows: the movie scrolls its own slots, so slot j shows row top + j. The list keeps no top row, so it is followed
-// from the highlight, the way the movie moves: the top stays until the highlight leaves the rows shown.
+// A list the renderer hands over whole can still show only some of its rows: the movie scrolls its own slots, so slot j shows row ScrollOffset + j. The list keeps no top row; the movie's
+// script does, in its _global, beside the slot its highlight is on (List_Selection = highlight - ScrollOffset) and the number of its slots (tempListMax).
+inline constexpr int kPauseListSlots = 6;
 struct MovieScroll {
-    uint32_t list = 0;
-    int count = 0;  // the list's rows
-    int shown = 0;  // the most the movie has had on screen
-    int top = 0;
-    // Every frame a menu is up, pointed at or not: the keys and the pad scroll it too.
-    void Note(int highlight) {
-        if (!list || shown < 1 || highlight < 0 || highlight >= count) return;
-        top = std::clamp(top, highlight - shown + 1, highlight);
-        top = std::clamp(top, 0, std::max(count - shown, 0));
-    }
-    // The row the first slot shows, for a list just read.
-    int Follow(uint32_t obj, int rows, int on_screen, int highlight) {
-        if (obj != list || rows != count) {
-            *this = MovieScroll{};
-            list = obj;
-            count = rows;
-        }
-        shown = std::max(shown, on_screen);
-        Note(highlight);
-        return top;
-    }
+    bool read = false;  // all of them could be read
+    int offset = 0;
+    int highlight_slot = 0;
+    int slots = 0;
 };
+// The row the first slot shows; -1 when it cannot be told, and then the menu is not pointed at (a click accepts the highlighted row). A list with a slot on screen for every row starts at
+// 0. Otherwise the movie's answer is taken only when it agrees with the list: a highlight the movie has not drawn yet, or numbers left by another page, do not.
+inline int MovieTopRow(int rows, int on_screen, int highlight, const MovieScroll& m) {
+    if (on_screen >= rows) return 0;
+    if (!m.read || m.slots < 1 || m.offset < 0 || m.offset + on_screen > rows) return -1;
+    if (m.highlight_slot < 0 || m.highlight_slot >= m.slots || m.offset + m.highlight_slot != highlight) return -1;
+    return m.offset;
+}
 
 // The clip tree and the list agree: at least one row is shown and every shown row is one the list draws. A list the movie is not showing (an older one) shows rows outside its window or
 // none at all.
