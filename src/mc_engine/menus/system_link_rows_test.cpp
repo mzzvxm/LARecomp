@@ -1,5 +1,6 @@
 // The rows online play adds to the SYSTEM LINK and XBOX LIVE menus (system_link_rows.h).
 #include "system_link_rows.h"
+#include "../online/name_resolver_game.h"
 #include "../online/online_switch_check.h"
 #include "../online/server_alias.h"
 #include "../online/server_alias_game.h"
@@ -36,7 +37,9 @@ void ConfiguredServer(std::string& host, uint16_t& port) {
     host = configured_host;
     port = configured_port;
 }
-online_version::Range CachedQueryRange(const std::string&, uint16_t, int) {
+std::string queried_host;
+online_version::Range CachedQueryRange(const std::string& host, uint16_t, int) {
+    queried_host = host;
     ++cached_queries;
     return range;
 }
@@ -46,6 +49,15 @@ bool LookupCachedRange(const std::string&, uint16_t, online_version::Range* out)
     return true;
 }
 }  // namespace larecomp::relay_info
+namespace larecomp::online {
+std::string name_address;  // what a server name answers; empty: it never does
+std::vector<std::string> awaited;
+bool AwaitServerAddress(const std::string& host, std::string* number) {
+    awaited.push_back(host);
+    *number = ServerNames::IsNumber(host) ? host : name_address;
+    return !number->empty();
+}
+}  // namespace larecomp::online
 namespace larecomp::server_auto {
 void StartForGame() {}
 void BeforeOnline() {}
