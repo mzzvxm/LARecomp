@@ -231,9 +231,8 @@ inline constexpr uint32_t kDepthSign = 14;
 inline constexpr uint32_t kFlags = 15;
 inline constexpr uint32_t kFlagHaveMotion = 1;
 inline constexpr uint32_t kFlagKeepNegative = 2;  // no road stock for a texel: its trace's negative part goes to the stock image
-// Four of the reflections' own words that this pass does not read otherwise (the Hi-Z's upper levels and the colour's) carry what the road's stock needs. In the SsrPush's words, not the extra ones.
+// Three of the reflections' own words that this pass does not read otherwise (the Hi-Z's upper levels and the colour's) carry what the road's stock needs. In the SsrPush's words, not the extra ones.
 inline constexpr uint32_t kRoadViewWord = ssr::push::kHiz23;  // ssr_rules.h PackRoadView, or no view
-inline constexpr uint32_t kOcclusionWord = ssr::push::kHiz45;  // the trace's specular occlusion: slot | half size << 16; 0xFFFF none
 inline constexpr uint32_t kShareWord = ssr::push::kCol01;      // float: the share of the road view the trace took out; 0: no stock
 inline constexpr uint32_t kCapWord = ssr::push::kCol23;        // float: the trace's brightest colour
 }  // namespace push

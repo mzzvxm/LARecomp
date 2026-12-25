@@ -220,8 +220,8 @@ class ScreenReflections {
   // accumulation's two images are not needed and the picture's size hit distance image is (`render_*`); the fallback's images are made for a raw frame all the same when `rt` (its compute passes run in it).
   bool EnsureImages(uint32_t width, uint32_t height, bool rt, bool raw = false, uint32_t render_width = 0, uint32_t render_height = 0);
   // The guide and signal pass and the runtime's dispatch of a regen frame, after the trace. False: nothing the resolve can read was made (the frame is the effect's own).
-  // `road_view`, `share`, `occlusion`: what the trace took out of a road's reflection (the pass puts it back for the denoiser).
-  bool RecordRegen(plume::RenderCommandList* list, const ssr::Push& base, uint32_t road_view, float share, uint32_t occlusion, const screen::ScreenFrame& sf, const RegenCameraRows* cam, bool motion_usable, const RegenAsk& ask, uint32_t width,
+  // `road_view`, `share`: what the trace took out of a road's reflection (the pass puts it back for the denoiser). `keep_negative`: specular occlusion is on.
+  bool RecordRegen(plume::RenderCommandList* list, const ssr::Push& base, uint32_t road_view, float share, bool keep_negative, const screen::ScreenFrame& sf, const RegenCameraRows* cam, bool motion_usable, const RegenAsk& ask, uint32_t width,
                    uint32_t height, const ssr::HistoryKey& now);
   void ReleaseImages();
   // The trace/confidence and temporal/guide passes each write two targets.

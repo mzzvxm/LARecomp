@@ -1189,7 +1189,7 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
       }
     }
     const bool road_stock = handoff_enabled_ && road_why == ssr::RoadViewWhy::kUsed && larecomp::settings::mcla_gpu_ray_regen_road.Get();
-    regen_ok = RecordRegen(list, trace_push, road_word, road_stock ? road.share : 0.0f, handoff_frame.specular_ao, sf, have_rows ? &rows : nullptr, motion_known, ask, width, height, now);
+    regen_ok = RecordRegen(list, trace_push, road_word, road_stock ? road.share : 0.0f, specular_ao, sf, have_rows ? &rows : nullptr, motion_known, ask, width, height, now);
     if (!regen_ok) {
       ++regen_fallbacks_;
     }
@@ -1360,7 +1360,8 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
     DrawPass(list, hit_, hit_pipeline, hit_push);
     hit_ready_ = true;
   }
-  if (capture_road_wanted_ && capture_hit_ready_ && capture_signal_ && capture_signal_->texture &&
+  // Not on a Ray Regeneration frame: its denoised image holds the whole reflection, so adding the road view again would count it twice.
+  if (capture_road_wanted_ && !regen_ok && capture_hit_ready_ && capture_signal_ && capture_signal_->texture &&
       capture_signal_->width == width && capture_signal_->height == height && passes_ && layout_ &&
       capture_road_why != ssr::RoadViewWhy::kNoSlot && capture_road_why != ssr::RoadViewWhy::kBadSize) {
     if (!capture_road_pipeline_ && !capture_road_failed_) {
@@ -1487,7 +1488,7 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
 // AMD FSR Ray Regeneration's part of a regen frame, after the trace: the guide and signal pass, then the runtime's dispatch at the trace's size. The camera is the occlusion's own of THIS frame (its axes and its
 // motion into the last frame: the game's real camera exists only at the anchor, after the trigger) with the lens of the screen frame (ray_regen_guides_rules.h BuildCamera); the history of the runtime is kept
 // only while the last frame was a regen frame of the same size and the camera motion is known (else the dispatch resets it). False: no image the resolve can read exists, and the frame is the effect's own.
-bool ScreenReflections::RecordRegen(plume::RenderCommandList* list, const ssr::Push& base, uint32_t road_view, float share, uint32_t occlusion, const screen::ScreenFrame& sf, const RegenCameraRows* cam, bool motion_usable, const RegenAsk& ask, uint32_t width,
+bool ScreenReflections::RecordRegen(plume::RenderCommandList* list, const ssr::Push& base, uint32_t road_view, float share, bool keep_negative, const screen::ScreenFrame& sf, const RegenCameraRows* cam, bool motion_usable, const RegenAsk& ask, uint32_t width,
                                     uint32_t height, const ssr::HistoryKey& now) {
   namespace pk = ssr::push;
   if (!cam || !trace_.texture) {
@@ -1501,7 +1502,6 @@ bool ScreenReflections::RecordRegen(plume::RenderCommandList* list, const ssr::P
   gp.base.SetFloat(pk::kPrevTanX, last_tan_[0] > 0.0f ? last_tan_[0] : sf.camera.tan_half_fov[0]);
   gp.base.SetFloat(pk::kPrevTanY, last_tan_[1] > 0.0f ? last_tan_[1] : sf.camera.tan_half_fov[1]);
   gp.base.Set(rgd::push::kRoadViewWord, road_view);
-  gp.base.Set(rgd::push::kOcclusionWord, occlusion);
   gp.base.SetFloat(rgd::push::kShareWord, share);
   gp.base.SetFloat(rgd::push::kCapWord, ssr::CapFor(sf.camera.exposure_bias));
   for (uint32_t i = 0; i < 12; ++i) {
@@ -1510,7 +1510,6 @@ bool ScreenReflections::RecordRegen(plume::RenderCommandList* list, const ssr::P
   gp.SetFloat(rgd::push::kJitterX, ask.jitter[0]);
   gp.SetFloat(rgd::push::kJitterY, ask.jitter[1]);
   gp.SetFloat(rgd::push::kDepthSign, rgd::DepthSign());
-  const bool keep_negative = (occlusion & 0xFFFFu) != ssr::push::kNoSlot16;
   gp.x[rgd::push::kFlags] = (use_motion ? rgd::push::kFlagHaveMotion : 0u) | (keep_negative ? rgd::push::kFlagKeepNegative : 0u);
   if (!regen_pass_.Record(list, gp, trace_, width, height)) {
     return false;

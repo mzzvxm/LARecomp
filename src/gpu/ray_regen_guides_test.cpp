@@ -236,6 +236,17 @@ void CheckFormats() {
     }
     Check(Near(lo, mean_trace, 1e-6) && Near(hi, mean_trace, 1e-6), "a wet road: the resolve's term is the mean difference on every pixel, however the rays' hits and misses alternate");
   }
+  // THE SAME ROAD BESIDE A CAR (specular occlusion 0.5). The ray hits something dark (nothing to add), the fallback's share is occluded, and the trace takes out the whole road view.
+  {
+    const float view = 0.5f, visibility = 0.5f;
+    for (const float mix : {0.0f, view * visibility, 0.8f}) {
+      const float trace = mix - view;
+      const hs::float3 t(trace, trace, trace), s(view, view, view);
+      const float signal = hs::RgSignalRadiance(t, s, true).x;
+      const float term = signal - hs::RgStockTexel(t, s, true, true).x;
+      Check(signal >= 0.0f && Near(term, trace, 1e-6), "an occluded road: trace and stock never go below 0, and the resolve gets the trace back");
+    }
+  }
   bool stock_twin = true;
   for (int i = 0; i < 400; ++i) {
     const float t = rng.Range(-2, 2), s = rng.Range(0, 2);
@@ -597,13 +608,23 @@ void CheckSources(const std::string& dir) {
         "the extra words tile the 16: 12 motion floats, the jitter, the sign, the flags");
   Check(Has(cs, "(SsrXW(RG_X_FLAGS) & 1u) != 0u"), "the shader reads the have-motion bit the host sets");
   // the road's stock: the words the pass borrows, and the resolve that takes it out
-  Check(Has(cs, "#define RG_W_ROAD_VIEW SSR_W_HIZ23") && Has(cs, "#define RG_W_OCCLUSION SSR_W_HIZ45") && Has(cs, "#define RG_W_SHARE SSR_W_COL01") && Has(cs, "#define RG_W_CAP SSR_W_COL23") &&
-            gd::push::kRoadViewWord == ssr::push::kHiz23 && gd::push::kOcclusionWord == ssr::push::kHiz45 && gd::push::kShareWord == ssr::push::kCol01 && gd::push::kCapWord == ssr::push::kCol23 &&
+  Check(Has(cs, "#define RG_W_ROAD_VIEW SSR_W_HIZ23") && Has(cs, "#define RG_W_SHARE SSR_W_COL01") && Has(cs, "#define RG_W_CAP SSR_W_COL23") &&
+            gd::push::kRoadViewWord == ssr::push::kHiz23 && gd::push::kShareWord == ssr::push::kCol01 && gd::push::kCapWord == ssr::push::kCol23 &&
             gd::push::kFlagKeepNegative == 2 && Has(cs, "(SsrXW(RG_X_FLAGS) & 2u) != 0u"),
         "the shader reads the road's stock from the words the host writes");
   Check(Has(cs, "RgStockTexel(trace.xyz, road_stock, has_stock, keep_negative)") && Has(cs, "g_stock : register(u5, space5)") && FormatOfUav(cs, "g_stock") == "rgba16f" &&
             Has(Read(dir, "hlsl/ssr_apply_ps.hlsl"), "radiance -= g_textures[BindlessTexture2DIndex(trace_slot)].Load(int3(q, 0)).xyz;"),
         "the pass writes the stock and the resolve takes it out of the denoised radiance");
+  // The stock is exactly what the trace took out: the road view BEFORE the specular occlusion. An occluded one leaves the signal below 0 beside a car, where it clips and nothing adds it back.
+  {
+    const std::string handoff = Read(dir, "hlsl/ssr_handoff.hlsli");
+    const size_t took = handoff.find("result.stock = result.planar;");
+    const size_t occluded = handoff.find("result.planar *= result.visibility;");
+    Check(Has(handoff, "result.planar = clamp(NgFinite3(SsrRoadViewAt(road_view, uv)), 0.0f, cap) * share;") && took != std::string::npos && occluded != std::string::npos && took < occluded,
+          "the trace takes out the unoccluded road view");
+    Check(Has(cs, "road_stock = clamp(NgFinite3(SsrRoadViewAt(road_view, uv)), 0.0f, SsrF(RG_W_CAP)) * share;") && !Has(cs, "road_stock *=") && !Has(cs, "SpecularOcclusion("),
+          "the guide pass's stock is that same number, with no occlusion on it");
+  }
   // the five UAVs
   const char* vars[5] = {"g_signal", "g_depth", "g_motion", "g_normals", "g_specular"};
   const char* want_formats[5] = {"rgba16f", "r32f", "rgba16f", "rgba16f", "rgba16f"};
