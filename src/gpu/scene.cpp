@@ -837,6 +837,9 @@ void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
   cutout_passes_ = {};
   main_colour_clears_ = 0;
   cutout_depth_owed_ = false;
+  cutout_clear_due_ = false;
+  cutout_depth_clear_ = {};
+  cutout_depth_clears_ = 0;
   const auto context = view_context::Current();
   if (view_context_tracker_.Observe(scene_noise::Get().presents.load(std::memory_order_relaxed),
                                     view_context::HasStamp(), context)) {
@@ -2129,7 +2132,8 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
                                                          blended, c.stencil, cutout_depth_owed_);
     cutout_passes_.Add(c, act);
     if (pass == compat::CutoutPass::kPrePass || pass == compat::CutoutPass::kPrePassColour) {
-      cutout_depth_owed_ |= act.depth_off || act.leave_out;
+      cutout_depth_owed_ |= act.depth_off || act.leave_out || act.clear_after;
+      cutout_clear_due_ |= act.clear_after;
     }
     if (act.leave_out) {
       *no_effect = true;
@@ -5098,6 +5102,9 @@ void Scene::OnClear(const ClearRecord& record, plume::RenderCommandList* list) {
                   x1, y1, static_cast<const void*>(target),
                   static_cast<const void*>(target->texture.get()), target->height);
     }
+    if ((flags & 0x10u) != 0 && temporal::MainDepthSamples(key) != 0) {
+      cutout_depth_clear_ = {key, plume::RenderRect(x0, y0, x1, y1), record.z, true};
+    }
     plume::RenderFramebuffer* framebuffer = edram_->ClearDepthStencil(
         list, *target, plume::RenderRect(x0, y0, x1, y1), (flags & 0x10u) != 0,
         (flags & 0x20u) != 0, record.z, record.stencil);
@@ -5168,6 +5175,9 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
   const ResolveCache::Summary summary = resolve_->Execute(record, list, float_scene,
                                                           visual_mask_ & vis::Bit(vis::kHdr),
                                                           sample || picture_copy_target_ || mirror_copy ? &capture : nullptr);
+  if (compat::ClearsPrePassDepth(cutout_clear_due_, summary.clears_main_colour)) {
+    ClearPrePassDepth(list);
+  }
   if (mirror_copy && capture.product) {
     mirror_view_->NoteSceneCopy(capture.product, {capture.gain, capture.swap_rb, capture.ceiling_7e3 ? 31.875f : 65504.0f});
   }
@@ -5436,6 +5446,21 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
   // everything again.
   ResetListState();
   marked_framebuffer_ = nullptr;
+}
+
+void Scene::ClearPrePassDepth(plume::RenderCommandList* list) {
+  cutout_clear_due_ = false;
+  if (!list || !cutout_depth_clear_.seen) return;
+  const EdramTargets::Target* found = edram_->Find(cutout_depth_clear_.key);
+  if (!found || !found->texture) return;
+  bool unset = false;
+  EdramTargets::Target* depth = edram_->Get(cutout_depth_clear_.key, found->height, found->scale, 0, list, &unset);
+  if (!depth) return;
+  pass_timing_->Mark(list, "clear");
+  if (edram_->ClearDepthStencil(list, *depth, cutout_depth_clear_.rect, true, false, cutout_depth_clear_.z, 0)) {
+    ++cutout_depth_clears_;
+  }
+  list->setFramebuffer(nullptr);
 }
 
 void Scene::BeforeHudMapReplay(plume::RenderCommandList* list) {
@@ -5876,7 +5901,8 @@ void Scene::ReportCutouts() {
               "from an upload buffer in copy-destination state, then moved to shader-read",
               setup, n.variant, n.no_variant, n.colour, n.depth_only, n.by_test, n.by_coverage, made.bc1,
               made.bc2, made.bc3, made.other_block, made.decompressed, made.uncompressed, made.unwritten_levels);
-  REXLOG_INFO("[gpu] cut-out passes this frame, {} main colour clears: {}", main_colour_clears_, cutout_passes_.Describe());
+  REXLOG_INFO("[gpu] cut-out passes this frame, {} main colour clears, main depth cleared {} time(s) after the day pre-pass: {}",
+              main_colour_clears_, cutout_depth_clears_, cutout_passes_.Describe());
 }
 
 void Scene::Finish() {

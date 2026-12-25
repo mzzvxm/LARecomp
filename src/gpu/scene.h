@@ -755,6 +755,17 @@ class Scene {
   bool cutout_late_depth_ = false, cutout_magenta_ = false;
   uint32_t main_colour_clears_ = 0;  // this frame's
   bool cutout_depth_owed_ = false;   // a pre-pass draw of this frame left no depth
+  // A day pre-pass whose depth is to be cleared (compat::ClearsPrePassDepth), and the frame's last
+  // clear of the main depth, which says what to clear and with which value.
+  bool cutout_clear_due_ = false;
+  struct DepthClear {
+    EdramKey key;
+    plume::RenderRect rect;
+    float z = 0.0f;
+    bool seen = false;
+  } cutout_depth_clear_;
+  uint32_t cutout_depth_clears_ = 0;  // this frame's, after the day pre-pass
+  void ClearPrePassDepth(plume::RenderCommandList* list);
   compat::CutoutPasses cutout_passes_;
   double cutout_looked_at_ = 0.0;
   compat::CutoutCounts cutout_counts_;

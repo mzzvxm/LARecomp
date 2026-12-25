@@ -200,6 +200,8 @@ class ResolveCache {
     int32_t y1 = 0;
     // The same call also clears the depth and stencil of the source, after the copy.
     bool clears_depth = false;
+    // The same call cleared the main view's colour, after the copy.
+    bool clears_main_colour = false;
   };
 
   // Executes a resolve record into `list` (null: the device is lost; counted).

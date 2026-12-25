@@ -428,8 +428,8 @@ bool Device::Open(const Options& options) {
                               IsIntelArc(uint32_t(device_->getDescription().vendor), device_->getDescription().name);
   if (const std::string mode = larecomp::settings::mcla_gpu_cutout_late_depth.Get();
       compat::FixesCutouts(compat::ParseCutoutFix(mode), compat::g_d3d12_intel_arc, compat::g_d3d12_intel_arc)) {
-    REXLOG_INFO("[gpu] cut-outs: the pre-pass of leaves and fences leaves no depth (mcla_gpu_cutout_late_depth = {}{}), "
-                "against white and black specks around them",
+    REXLOG_INFO("[gpu] cut-outs: the colour pass of leaves and fences writes its own depth, not the pre-pass's "
+                "(mcla_gpu_cutout_late_depth = {}{}), against white and black specks around them",
                 mode, compat::g_d3d12_intel_arc ? ", Intel Arc on Direct3D 12" : "");
   }
   // What a compatibility report asks of a player's log: one line.
