@@ -34,6 +34,7 @@ struct SetupView {
     bool test_ready = false;
     float steer = 0.0f, throttle = 0.0f, brake = 0.0f;
     std::string test_buttons;
+    std::string ffb;  // one line about force feedback
 };
 
 // Asks for the window. ask: start on "A wheel was found. Set it up now?".

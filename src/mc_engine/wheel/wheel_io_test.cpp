@@ -52,6 +52,8 @@ namespace larecomp::wheel::ffb {
 void DeviceOpened(bool, uint16_t, uint16_t) {}
 void DeviceClosing() {}
 void Tick(const TickIn&) {}
+Report LastReport() { return Report::kCentringOnly; }
+void NoteReleased() {}
 }  // namespace larecomp::wheel::ffb
 
 namespace larecomp::wheel::dinput {
@@ -364,6 +366,14 @@ void CombinedByTheWheelsButtons(int gas) {
     CHECK(SetupIsOpen() && ReadSetup().step == Step::kDone && !ReadSetup().note.empty() && Ini().empty());
     std::filesystem::remove("wheel_profiles.ini.tmp");
     w.Press(0);
+    CHECK(Until([] { return !SetupIsOpen(); }));
+    // The test page says what force feedback did.
+    OpenSetup();
+    CHECK(OnStep(Step::kStart));
+    SendSetup(SetupCommand::kTest);
+    CHECK(OnStep(Step::kTest));
+    CHECK(ReadSetup().ffb == ffb::ReportText(ffb::Report::kCentringOnly, true));
+    SendSetup(SetupCommand::kCancel);
     CHECK(Until([] { return !SetupIsOpen(); }));
     larecomp::settings::wheel_mode.Set("wheel");
     Wait(1500);

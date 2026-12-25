@@ -1431,8 +1431,12 @@ void SetupTick(Shared& sh, Clock::time_point now) {
     for (const Extra& x : sh.sticks) {
         if (x.ids == sh.machine.draft().wheel) v.wheel = x.name;
     }
-    if (v.step == setup::Step::kTest) FillTest(sh, now, v);
-    else FillBars(sh, previewing, v);
+    if (v.step == setup::Step::kTest) {
+        v.ffb = ffb::ReportText(ffb::LastReport(), larecomp::settings::wheel_ffb.Get());
+        FillTest(sh, now, v);
+    } else {
+        FillBars(sh, previewing, v);
+    }
     bool over = sh.machine.closed();
     if (over && !EndSetup(sh)) {
         over = false;
@@ -1586,6 +1590,7 @@ void WheelThread() {
                         LARECOMP_APP_WARN("[wheel] ffb: releasing the force-feedback handle to see if it was starving "
                                           "the input; force feedback stays off for this session");
                         ffb::DeviceClosing();
+                        ffb::NoteReleased();
                     }
                 }
             }
