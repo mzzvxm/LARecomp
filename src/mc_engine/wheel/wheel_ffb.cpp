@@ -1148,15 +1148,18 @@ void Tick(const TickIn& in) {
     const auto stale = std::chrono::duration_cast<std::chrono::milliseconds>(in.now - e.last_frame_change).count();
     const bool alive = stale < std::max(100, larecomp::settings::wheel_ffb_watchdog_ms.Get());
     // The self-test runs whatever the game is doing (its window may not be up yet), but never without the wheel
-    // being the driver's.
-    const bool allowed = Selftesting(e) ? in.driving : (alive && in.focused && in.driving);
+    // being the driver's. With force feedback switched off nothing is played, our own centring included.
+    const bool on = larecomp::settings::wheel_ffb.Get();
+    const bool allowed = on && (Selftesting(e) ? in.driving : (alive && in.focused && in.driving));
     if (!allowed) {
         if (!e.paused) {
             e.paused = true;
             NormalStop(e);
             LARECOMP_APP_INFO("[wheel] ffb paused ({})",
-                              !alive ? "the game stopped running input frames" : (!in.focused ? "window not focused"
-                                                                                               : "the gamepad drives"));
+                              !on           ? "force feedback is switched off"
+                              : !alive      ? "the game stopped running input frames"
+                              : !in.focused ? "window not focused"
+                                            : "the gamepad drives");
         }
         return;
     }
