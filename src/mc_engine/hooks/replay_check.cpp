@@ -67,10 +67,12 @@ void NotePlaces(PPCContext& ctx, uint8_t* base, uint32_t list, Places& places) {
     const PPCContext saved = ctx;
     for (uint32_t i = 0; i < count && i < 100; ++i) {
         const uint32_t car = ReadGuestU32(base, list + 4 * i);
-        if (!car) continue;
+        // Only a car that is out in the world (state 1): this runs at every start, and one still being set up has no matrix to ask for.
+        if (!car || ReadGuestU32(base, car + 660) != 1) continue;
         ctx.r3.u64 = car;
         __imp__rex_sub_822A8108(ctx, base);
         const uint32_t matrix = ctx.r3.u32;
+        if (!matrix) continue;
         places.Set(i, {ReadGuestU32(base, matrix + 48), ReadGuestU32(base, matrix + 52), ReadGuestU32(base, matrix + 56)});
     }
     ctx = saved;
