@@ -29592,6 +29592,11 @@ registers = ["r29", "r30"]
 after_instruction = true
 
 [[midasm_hook]]
+address = 0x82743110
+name = "RaceCheckpoint_82743110"
+registers = ["r27"]
+
+[[midasm_hook]]
 address = 0x8229C794
 name = "RaceEntry_EliminatedRank"
 registers = ["r28", "r29"]
