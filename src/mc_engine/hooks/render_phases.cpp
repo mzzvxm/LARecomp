@@ -205,7 +205,9 @@ void ApplyEnvViewHold(PPCRegister& effective, const PPCRegister& renderer) {
     const bool sharp = env::Resolution(larecomp::settings::mcla_gpu_env_resolution.Get()) == "on";
     // A rig swap can be a cut even when both cameras point along the road.
     const uint32_t rig = uint32_t(CurrentRenderedCameraRig()) & 0xFFu;
-    now.world = ViewWorld(base) | (uint32_t(sharp) << 4) | (rig << 8);
+    const uint32_t world = ViewWorld(base);
+    now.frozen = (world & 7u) != 0;  // paused, photo mode or the garage
+    now.world = world | (uint32_t(sharp) << 4) | (rig << 8);
     now.clock_jumps = world_clock::HourJumps();
     now.weather = world_clock::Weather();
     now.brightness = env::g_brightness.load(std::memory_order_relaxed);
