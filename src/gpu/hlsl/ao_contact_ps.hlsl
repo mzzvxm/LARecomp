@@ -635,6 +635,9 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // A surface that faces away from the sun gets none of its light: there is nothing to shadow, and
   // the apply pass's sun share is 0 there as well.
   const float facing = dot(normal, to_sun);
+  // A character's light wraps past the edge (ao_common.hlsli). Its mark is in the normal image; a frame without the image has none.
+  const uint normal_slot = g_push.slots.y >> 16;
+  const bool skin = normal_slot != 0u && GbNormalSkin(g_textures[BindlessTexture2DIndex(normal_slot)].Load(int3(pixel, 0)).xy);
 #if defined(AO_CONTACT_DIAGNOSTICS)
   // Raw values for comparing the car map with the car-only sun ray. The contact capture is R16_FLOAT;
   // each view carries one value, and -1 means that its source is unavailable.
@@ -675,7 +678,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     return float4(result, 0.0f, 0.0f, 0.0f);
   }
 #endif
-  if (facing <= 0.0f || dot(to_sun, to_sun) < 0.5f) {
+  if (facing <= (skin ? -kSkinSunWrap : 0.0f) || dot(to_sun, to_sun) < 0.5f) {
     return float4(1.0f, 0.0f, 0.0f, 0.0f);
   }
 
@@ -721,8 +724,15 @@ float4 main(float4 position : SV_Position) : SV_Target {
   float car_shadow = 0.0f;
   if (car_map) {
     bool covered = false;
-    if (facing > kSunFacingLow) {
+    if (skin) {
+      // Characters are not in the map, so there is no surface of their own to keep clear of: the receiver is taken flat to the sun,
+      // whichever way the skin is turned.
+      car_shadow = CarMapShadow(pc, to_sun, footprint_unit * tc, noise, covered);
+    } else if (facing > kSunFacingLow) {
       car_shadow = CarMapShadow(pc, normal, footprint_unit * tc, noise, covered);
+    }
+    if (map_view && skin) {
+      return float4(1.0f - car_shadow * GbSkinSunWeight(facing), 0.0f, 0.0f, 0.0f);
     }
     if (map_view) {
       // The debug view: the map's term alone.
@@ -758,6 +768,9 @@ float4 main(float4 position : SV_Position) : SV_Target {
         steps = max(uint(want), min(uint(kAdaptMinSteps), steps));
       }
     }
+  }
+  if (skin && facing <= kSunFacingLow) {
+    steps = 0u;  // the march has nothing to add to a surface turned from the sun: its own weight below is 0 there
   }
   const float inv_steps = 1.0f / float(max(steps, 1u));
   // A vehicle pixel that marches (the map did not take its steps) stores the marked value: THE VEHICLE MARCH'S STIPPLE above. Not one the traced sun ray holds in a
@@ -811,6 +824,13 @@ float4 main(float4 position : SV_Position) : SV_Target {
       break;
     }
   }
+  if (skin) {
+    // The march keeps the ordinary fade; the map and the traced sun hold as far as the character's own light goes.
+    shadow *= smoothstep(kSunFacingLow, kSunFacingHigh, facing);
+    const float weight = GbSkinSunWeight(facing);
+    traced_shadow *= weight;
+    car_shadow *= weight;
+  }
   if (traced) {
     shadow = max(shadow, traced_shadow);
   }
@@ -821,7 +841,9 @@ float4 main(float4 position : SV_Position) : SV_Target {
   } else if (car_map) {
     shadow = max(shadow, car_shadow);
   }
-  shadow *= smoothstep(kSunFacingLow, kSunFacingHigh, facing);
+  if (!skin) {
+    shadow *= smoothstep(kSunFacingLow, kSunFacingHigh, facing);
+  }
   const float visibility = 1.0f - shadow;
   return float4(marked ? visibility - kVehicleMarkOffset : visibility, 0.0f, 0.0f, 0.0f);
 }
