@@ -14,7 +14,7 @@
 //                               frame; the saved size when it is none of them (a larecomp.toml number)
 //                               is an entry of its own while it is the setting. Live on Windows and,
 //                               through SDL, on Linux. Grey with the window's size in the label
-//                               ("RESOLUTION (1280X800)") where the compositor sets it (gamescope).
+//                               ("RESOLUTION (1280X800)") once gamescope has refused a size.
 //                               "(RESTART)" only where the SDK's SDL window was not found: the size
 //                               is then read at the next start.
 //                  BORDERLESS   grey: the display's own size, in the label ("RESOLUTION (3840X2160)").
