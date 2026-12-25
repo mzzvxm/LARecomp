@@ -14,6 +14,14 @@
 //       *(*(dword_8286D800+4304)): +680 MaxPlayers = 2*(idx+1) @0x8265DEA8 and
 //       +756 NumPrivateSlots = 2*private_idx @0x8265DFB0.
 //
+//   sub_82289F20 (net.DefaultAnyUnsetOptions) fills what is still at -1 before
+//       the game opens a room by itself, after a quick match search that found
+//       nothing: MaxPlayers = min(netMaxPlayers, DefaultMaxPlayers), 8 players.
+//
+// A room the game opens by itself holds as many as the host menu may offer. The
+// host menu still starts at the default for the host to change, but a ranked
+// match has no such row, so the room it confirms gets the same size.
+//
 // With net_max_players = N the spinner offers 2,4,...,2*floor(N/2) and N itself
 // when N is odd: index i means min(2*(i+1), N). Every place that turns an index
 // into a value or a value into an index is adjusted to that rule; the string
@@ -75,6 +83,10 @@ uint32_t g_private_buf = 0;    // guest: kPrivateSlots pointers, replaces 0x8290
 std::once_flag g_once;
 
 // The value row (class of sub_82631A20) and its string list.
+// The session settings, **(net manager + 4304): records of 76 bytes, value at +72.
+constexpr uint32_t kNetMgrPtr = 0x8286D800, kSettingsAt = 4304;
+constexpr uint32_t kGameTypeValue = 31 * 76 + 72;  // {Ranked, Standard}
+constexpr uint32_t kRanked = 0;
 constexpr uint32_t kRowValues = 200;           // string list, 0 = the row's children
 constexpr uint32_t kRowChildCount = 192;       // u16, used when +200 is 0
 constexpr uint32_t kStrListVtable = 0x82091D04;  // {vtbl, char** keys, count, stride}
@@ -324,10 +336,21 @@ void MaxPlayers_82656AC0(PPCRegister& r10) {
 }
 
 // 0x8265DEA4 (after rlwinm r8,r9,1,0,30) in sub_8265DBF8: r8 = 2*(idx+1), the
-// MaxPlayers stored at settings+680.
+// MaxPlayers stored at settings+680. The row is not in the menu of a ranked match.
 void MaxPlayers_8265DEA4(PPCRegister& r8) {
     if (!net_limits::MaxPlayersChanged()) return;
-    r8.u64 = uint64_t(std::min<int>(r8.s32, net_limits::MaxPlayers()));
+    const uint8_t* b = Base();
+    const uint32_t settings = Rd32(b, Rd32(b, Rd32(b, kNetMgrPtr) + kSettingsAt));
+    const bool ranked = Rd32(b, settings + kGameTypeValue) == kRanked;
+    r8.u64 = uint64_t(ranked ? net_limits::MaxPlayers()
+                             : std::min<int>(r8.s32, net_limits::MaxPlayers()));
+}
+
+// 0x82289F58 (after lwz r21,28(r9)) in sub_82289F20: r21 = DefaultMaxPlayers, the
+// size of a room the game opens by itself.
+void MaxPlayers_82289F58(PPCRegister& r21) {
+    if (!net_limits::MaxPlayersChanged()) return;
+    r21.u64 = uint64_t(net_limits::MaxPlayers());
 }
 
 // 0x8265DFB0 (before stw r7,756(r9)) in sub_8265DBF8: r7 = 2*private_idx, the
@@ -392,6 +415,7 @@ void MaxPlayers_826586F4(PPCRegister&) {}
 void MaxPlayers_82656AA8(PPCRegister&) {}
 void MaxPlayers_82656AC0(PPCRegister&) {}
 void MaxPlayers_8265DEA4(PPCRegister&) {}
+void MaxPlayers_82289F58(PPCRegister&) {}
 void MaxPlayers_8265DFB0(PPCRegister&, PPCRegister&) {}
 void MaxPlayers_822859BC(PPCRegister&) {}
 void MaxPlayers_82631B1C(PPCRegister&, PPCRegister&, PPCRegister&) {}
