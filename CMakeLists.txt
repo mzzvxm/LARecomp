@@ -462,6 +462,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/race_results.cpp
     src/mc_engine/online/place_suffix.cpp
     src/mc_engine/online/position_counter.cpp
+    src/mc_engine/online/effect_pools.cpp
     src/mc_engine/online/net_race.cpp
     src/mc_engine/online/race_data_extra.cpp
     src/mc_engine/online/race_checkpoints_extra.cpp
