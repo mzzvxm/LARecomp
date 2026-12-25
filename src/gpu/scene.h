@@ -65,6 +65,7 @@
 
 #include <plume_render_interface.h>
 
+#include "compat_switches.h"
 #include "constants.h"
 #include "draw_census.h"
 #include "draw_target_memo.h"
@@ -747,6 +748,20 @@ class Scene {
   // the set search; the entry is checked as the search checks a way.
   std::array<FetchMemo*, guest::kFetchGroupCount> last_fetch_{};
   uint64_t frame_serial_ = 0;
+  // The cut-out comparison switches (compat_switches.h), read at each frame's start, and what the
+  // frame's cut-out draws were, for their line in the log.
+  void ReportCutouts();
+  compat::CutoutTest cutout_test_ = compat::CutoutTest::kGame;
+  compat::CutoutLeaveOut cutout_leave_out_ = compat::CutoutLeaveOut::kNone;
+  bool cutout_late_depth_ = false, cutout_magenta_ = false;
+  uint32_t main_colour_clears_ = 0;  // this frame's
+  bool cutout_depth_owed_ = false;   // a pre-pass draw of this frame left no depth
+  compat::CutoutPasses cutout_passes_;
+  double cutout_looked_at_ = 0.0;
+  compat::CutoutCounts cutout_counts_;
+  compat::CutoutReport cutout_report_;
+  uint32_t cutout_seen_width_ = 0, cutout_seen_height_ = 0;
+  uint32_t cutout_width_ = 0, cutout_height_ = 0;  // the largest viewport of a cut-out draw with colour
   view_context::Tracker view_context_tracker_;
   bool sample_env_light_ = false;
   // The scene camera's cut (NoteAnchorCut): this frame's anchor is the frame of a cut the game asked for / that anchor draw has not

@@ -5601,6 +5601,52 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_cutout_test": {
+  "type": "std::string",
+  "default": "\"game\"",
+  "category": "MCLA/GPU",
+  "help": "\"For comparing: what every alpha tested or alpha to coverage draw keeps, shadow maps included. game (the game's own rule), never (nothing is drawn) or half (pixels of at least half alpha, on every sample). Live.\"",
+  "traits": [
+   "rex::Allowed(\"game\", \"never\", \"half\")",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_cutout_leave_out": {
+  "type": "std::string",
+  "default": "\"none\"",
+  "category": "MCLA/GPU",
+  "help": "\"For comparing: leave out the cut-outs (alpha tested or alpha to coverage draws) of one pass. prepass: the main view's depth-only pre-pass, which the game draws at night; the colour pass then writes the depth. colour: the colour pass. shadows: the shadow maps and other depth-only views. Live.\"",
+  "traits": [
+   "rex::Allowed(\"none\", \"prepass\", \"colour\", \"shadows\")",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_cutout_late_depth": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"For comparing: the main view's cut-out pre-pass writes no depth, at night and by day, and the colour pass writes it. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_cutout_magenta": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"For comparing: clear the main picture to bright magenta, so that pixels nothing is drawn on show. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_d3d12_own_textures": {
   "type": "std::string",
   "default": "\"auto\"",
