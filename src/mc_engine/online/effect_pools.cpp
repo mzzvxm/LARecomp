@@ -13,6 +13,8 @@
 //
 // Damaged cars also smoke, for long, so a race can still fill any size. The last part of
 // both is therefore left for the checkpoints: other effects see them as already empty.
+// With no more racers than the game was made for, single player included, the other
+// effects get the 2500 and 250 of the game and look as they always did.
 
 #include "race_data_extra.h"
 
@@ -61,6 +63,14 @@ constexpr uint32_t Sized(uint32_t count) {
 }
 
 constexpr uint32_t kReserved = 8;  // one in this many is for the checkpoints
+constexpr uint32_t kRace = 0x8286EBF8, kRaceRacers = 8 + 3080;  // the race that runs, 0 for none
+
+// How many of the `Sized(stock)` are out of reach for the effects that are not of a checkpoint.
+uint32_t Kept(uint32_t stock) {
+    const uint32_t race = Rd32(kRace);
+    const bool crowd = race && int32_t(Rd32(race + kRaceRacers)) > race_data_extra::kGameRacers;
+    return crowd ? Sized(stock) / kReserved : Sized(stock) - stock;
+}
 
 constexpr uint32_t kManagerEffectsUsed = 524, kManagerEffectCount = 528;
 constexpr uint32_t kEffectRule = 136, kRuleName = 248;
@@ -128,7 +138,8 @@ extern "C" REX_FUNC(rex_sub_824800C0) {
 // A new effect: (manager, rule, ...) -> effect, 0 with none left.
 extern "C" REX_FUNC(rex_sub_8247FCF0) {
     const uint32_t manager = ctx.r3.u32, count = Rd32(manager + kManagerEffectCount);
-    if (Rd32(manager + kManagerEffectsUsed) + count / kReserved >= count && !OfCheckpoint(ctx.r4.u32)) {
+    const uint32_t kept = count == Sized(kEffects) ? Kept(kEffects) : 0;
+    if (Rd32(manager + kManagerEffectsUsed) + kept >= count && !OfCheckpoint(ctx.r4.u32)) {
         ctx.r3.u64 = 0;
         return;
     }
@@ -139,7 +150,7 @@ extern "C" REX_FUNC(rex_sub_8247FCF0) {
 // how many it emits; r21 = the emitter's rule, r22 = the effect.
 void EffectPools_824B3F04(PPCRegister& r3, PPCRegister& r21, PPCRegister& r22) {
     if (Rd32(Rd32(r21.u32) + kEmitterFreeSlot) != kSpriteFree || OfCheckpoint(Rd32(r22.u32 + kEffectRule))) return;
-    const int32_t left = r3.s32 - int32_t(Sized(kParticles) / kReserved);
+    const int32_t left = r3.s32 - int32_t(Kept(kParticles));
     r3.s64 = left > 0 ? left : 0;
 }
 
