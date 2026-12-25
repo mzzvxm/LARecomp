@@ -405,6 +405,7 @@ class FrameGeneration {
   struct Copy {
     uint32_t back = 0;
     bool no_second_image = false;  // CopyImage gave up: no second back buffer came free
+    int64_t acquire_wait_us = 0;   // as the second image of a pair: how long its buffer took
 #if defined(LARECOMP_GPU_HAS_METAL)
     metal_frame_log::CopyToken metal_copy{};
 #endif

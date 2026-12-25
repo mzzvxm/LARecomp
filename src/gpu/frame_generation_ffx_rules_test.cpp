@@ -66,6 +66,10 @@ int main() {
     std::fputs("the frame fence threshold is wrong\n", stderr);
     return 1;
   }
+  if (PacingGap(40'000, 10'000, 100, 20'000) != 40'000 || PacingGap(40'000, 10'000, 100, 100) != 30'000) {
+    std::fputs("the wait for the second image is not counted with the fence's\n", stderr);
+    return 1;
+  }
   SecondImage second;
   for (uint32_t pair = 1; pair < SecondImage::kMissedLimit; ++pair) second.Note(7, true);
   second.Note(7, false);  // one that came: the run starts again
