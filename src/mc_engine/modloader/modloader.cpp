@@ -4780,21 +4780,19 @@ size_t BuildVehicleMods(const std::vector<VehicleMod>& vehicles, const Rpf3Reade
     return built;
 }
 
+constexpr uint32_t kRimMaxPageShift = 8;  // 1 MB blocks, as a car body's
+
 // Makes a wheel's physical blocks big enough for the mesh's largest buffer,
 // which has to sit inside one (see MeshOffset::block_align), with every buffer
-// the donor shipped left inside the first.
+// the donor shipped left inside the first. A mesh with more vertices than the
+// biggest block holds is shared among the submeshes (MeshOffset::share_blocks).
 bool GrowRimBlocks(Rsc5Resource& resource, const Mesh& mesh, std::string& error) {
     constexpr size_t kRimStride = 28;
     constexpr size_t kDrawIndices = 65535;  // one submesh; the rest goes to the next
-    constexpr uint32_t kMaxShift = 8;       // 1 MB blocks, as a car body's
     const size_t biggest = std::max(mesh.vertices.size() * kRimStride,
                                     std::min(mesh.indices.size(), kDrawIndices) * 2);
     uint32_t shift = (resource.flag >> 26) & 0xFu;
-    while (shift < kMaxShift && (size_t(4096) << shift) < biggest + 8192) ++shift;
-    if ((size_t(4096) << shift) < biggest || mesh.vertices.size() > 0xFFFFu) {
-        error = std::to_string(mesh.vertices.size()) + " vertices do not fit one block";
-        return false;
-    }
+    while (shift < kRimMaxPageShift && (size_t(4096) << shift) < biggest + 8192) ++shift;
     return SetPhysicalPageShift(resource, shift, error) && RoundPhysicalToBlock(resource, error);
 }
 
@@ -5093,6 +5091,7 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
                 offset.grow_probe = 0;
                 offset.grow_slack = 4096;  // the tail's own slack comes from PadResourceTail
                 offset.block_align = PhysicalBlockSize(resource);
+                offset.share_blocks = offset.block_align == (4096u << kRimMaxPageShift);
                 stats = RewriteStats{};
                 rewritten = RewriteDrawableGeometry(resource, mesh, 0, offset, error, &stats);
             }
