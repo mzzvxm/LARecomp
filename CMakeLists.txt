@@ -686,6 +686,15 @@ add_executable(larecomp_decal_library_test EXCLUDE_FROM_ALL
     src/mc_engine/modloader/objmesh.cpp)
 target_include_directories(larecomp_decal_library_test PRIVATE src src/mc_engine/modloader)
 target_compile_features(larecomp_decal_library_test PRIVATE cxx_std_20)
+# The same decals between two players and a server, in one process.
+add_executable(larecomp_decal_online_test EXCLUDE_FROM_ALL
+    src/mc_engine/decals/decal_online_test.cpp src/mc_engine/decals/decal_online.cpp
+    src/mc_engine/decals/decal_server.cpp src/mc_engine/decals/decal_library.cpp
+    src/mc_engine/decals/decal_image.cpp src/mc_engine/modloader/texture.cpp
+    src/mc_engine/modloader/objmesh.cpp)
+target_include_directories(larecomp_decal_online_test PRIVATE src src/mc_engine/modloader)
+target_compile_features(larecomp_decal_online_test PRIVATE cxx_std_20)
+larecomp_enable_sqlite_store(larecomp_decal_online_test)
 if(APPLE)
     add_executable(larecomp_mac_crash_report_test EXCLUDE_FROM_ALL src/crash_report_macos_test.cpp)
     target_include_directories(larecomp_mac_crash_report_test PRIVATE src)
