@@ -2433,7 +2433,7 @@ void TestRawSources(const std::string& dir, const std::string& rules, const std:
         "The raw apply uses Hi-Z and the plain apply preserves depth weighting with optional V2 confidence");
   Check(!Has(PlainOf(apply_ps), "SsrHizAt(") && Has(PlainOf(apply_ps), "if (t.w > 0.0f) {"), "RR-4a: with the raw block out the apply is the old text (no Hi-Z read, the accumulation's alpha test)");
   // the hit pass: the apply's gates and weights, the trace's alpha through SsrHitDistance, nothing for a vehicle
-  Check(Has(hit_ps, "SsrClassGain(surface.cls, surface.flags)") && Has(hit_ps, "SsrWetSmooth(surface.cls, surface.smoothness, SsrF(SSR_W_WET))") && Has(hit_ps, "SsrSmoothRamp(smoothness, SsrF(SSR_W_MIN_SMOOTH))") &&
+  Check(Has(hit_ps, "SsrClassGain(surface.cls, surface.flags)") && Has(hit_ps, "SsrWetSmooth(surface.cls, surface.flags, surface.smoothness, SsrF(SSR_W_WET))") && Has(hit_ps, "SsrSmoothRamp(smoothness, SsrF(SSR_W_MIN_SMOOTH))") &&
             Has(hit_ps, "SsrViewNormalAt(p, pc).w < 0.5f") && Has(hit_ps, "const float sigma = 0.03f * z + 0.03f;") && Has(hit_ps, "w = wx * wy / (1.0f + dz * dz);") && Has(hit_ps, "(SsrHizAt(SsrHz(), q.x, q.y) - z) / sigma") &&
             Has(hit_ps, "return float4(SsrHitDistance(best_hit), 0.0f, 0.0f, 0.0f);") && Has(hit_ps, "const SsrSurface surface = SsrSurfaceAt(p, false);"),
         "RR-4a: the hit pass has the apply's gates (class, smoothness, ramp, normal) and the apply's weights, and writes the heaviest trace texel's distance in x");
