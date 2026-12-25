@@ -282,8 +282,9 @@ void AThirdServerChosenMeanwhile() {
     Run(100);
     SystemLinkOnlineRequest(false);
     Settle();
-    Check(!Online() && g_settings["mcla_online_server"] == kOld && g_choice_failed == 1 && g_saved.empty(),
-          "third: switching off ends the move");
+    Check(!Online() && g_settings["mcla_online_server"] == kOld && g_choice_failed == 1 && g_saved.empty() &&
+              SystemLinkMoveFailed(),
+          "third: switching off ends the move, and the move counts as failed");
     SystemLinkRelayRequest("192.0.2.6:31000");
     Settle();
     Check(Online() && g_client.address == "192.0.2.6" && g_settings["mcla_online_server"] == "192.0.2.6:31000",
