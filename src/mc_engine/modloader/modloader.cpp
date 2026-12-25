@@ -5841,6 +5841,81 @@ bool WriteIfDifferent(const std::filesystem::path& file, const merge::Bytes& dat
     return static_cast<bool>(output.flush());
 }
 
+// Two mods can ship the same string table or sample list, and the game has room
+// for eight of the one and five of the other. What can be merged becomes one
+// file: the first mod's text stays where both have a key.
+void CombineTables(const Rpf3Reader& stock, const std::filesystem::path& cache_dir,
+                   std::vector<RawFile>& raw_files) {
+    const auto read = [](const std::filesystem::path& path) {
+        std::ifstream input(path, std::ios::binary);
+        return merge::Bytes(std::istreambuf_iterator<char>(input),
+                            std::istreambuf_iterator<char>());
+    };
+    std::vector<bool> dropped(raw_files.size(), false);
+    for (size_t first = 0; first < raw_files.size(); ++first) {
+        const std::string path = raw_files[first].archive_path;
+        const merge::Kind kind = merge::KindOf(path);
+        if (dropped[first] || kind == merge::Kind::kNone) continue;
+
+        merge::Bytes shipped, result;
+        Rpf3Entry entry;
+        const bool have_stock = stock.Find(path, entry) && stock.ReadPlainFile(entry, shipped);
+        // A table only mods ship may leave the Portuguese block empty, which is
+        // seen only while it is on its own; see FillModTablePortuguese.
+        const auto table = [&](const std::filesystem::path& source) {
+            merge::Bytes text = read(source), filled;
+            std::string ignored;
+            if (kind == merge::Kind::kStringTable && !have_stock &&
+                merge::FillEmptyPortuguese(text, filled, ignored))
+                return filled;
+            return text;
+        };
+        auto origins = RawOrigins(raw_files[first]);
+        size_t merged = 0;
+        for (size_t other = first + 1; other < raw_files.size(); ++other) {
+            const RawFile& file = raw_files[other];
+            if (dropped[other] || !EqualsNoCase(file.archive_path, path)) continue;
+            dropped[other] = true;
+            if (merged == 0) result = table(raw_files[first].source);
+            merge::Bytes next;
+            std::string error;
+            const merge::Bytes under = table(file.source);
+            const bool done =
+                kind == merge::Kind::kStringTable
+                    ? merge::MergeStringTable(have_stock ? &shipped : nullptr, under, result, next,
+                                              error)
+                    : merge::MergeSampleList(under, result, next, error);
+            if (!done) {
+                LARECOMP_APP_ERROR("[mods] {}/files/{}: cannot be merged with the one of {}: {}, "
+                                   "left out", file.mod_name, path, raw_files[first].mod_name,
+                                   error);
+                continue;
+            }
+            result = std::move(next);
+            ++merged;
+            const auto more = RawOrigins(file);
+            origins.insert(origins.end(), more.begin(), more.end());
+            LARECOMP_APP_INFO("[mods] {}/files/{}: merged with the one of {}", file.mod_name, path,
+                              raw_files[first].mod_name);
+        }
+        if (merged == 0) continue;
+
+        const std::filesystem::path copy =
+            cache_dir / "tables" / std::filesystem::path(path).filename();
+        std::error_code ec;
+        std::filesystem::create_directories(copy.parent_path(), ec);
+        if (!WriteIfDifferent(copy, result)) {
+            LARECOMP_APP_ERROR("[mods] cannot write {}, the copy of {} is used alone",
+                               copy.string(), raw_files[first].mod_name);
+            continue;
+        }
+        raw_files[first].source = copy;
+        raw_files[first].origins = std::move(origins);
+    }
+    size_t index = 0;
+    std::erase_if(raw_files, [&](const RawFile&) { return dropped[index++]; });
+}
+
 // Runs after CombineWheelLists, on the lists that will ship. Returns the
 // catalog the game will build; empty when the lists cannot be read.
 RimPlan PlanRimCatalog(const std::filesystem::path& source_archive,
@@ -6292,6 +6367,9 @@ void BuildModArchivesEnabled() {
     // Read before the two passes below send the wheel lists elsewhere.
     NativeRimCatalogs native_rims(source_archive, raw_files);
     CombineWheelLists(source_archive, models_dir / ".cache", raw_files);
+    Rpf3Reader merge_archive;
+    if (merge_archive.Open(source_archive))
+        CombineTables(merge_archive, models_dir / ".cache", raw_files);
     const RimPlan rim_plan = PlanRimCatalog(source_archive, models_dir, models_dir / ".cache",
                                             raw_files);
 
