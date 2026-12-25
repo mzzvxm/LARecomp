@@ -46,6 +46,7 @@
 #include "mc_engine/menus/swf_dom.h"
 #include "mc_engine/menus/swf_import.h"
 #include "part_menu.h"
+#include "../modloader/mod_rules.h"
 
 REX_EXTERN(__imp__rex_sub_8238F838);  // purchase bits of a part category
 REX_EXTERN(__imp__rex_sub_823901C0);  // is a part bought: (record, category, variant)
@@ -142,7 +143,7 @@ extern "C" REX_FUNC(rex_sub_8238F838) {
 
 extern "C" REX_FUNC(rex_sub_823901C0) {
     const int32_t bits = larecomp::guest::Call<int32_t>(rex_sub_8238F838, ctx.r3.u32, ctx.r4.u32);
-    if (ctx.r5.s32 >= bits) {
+    if (!mc::modloader::rules::HasPurchaseBit(ctx.r5.s32, bits)) {
         ctx.r3.u64 = 0;
         return;
     }
