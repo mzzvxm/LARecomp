@@ -1908,6 +1908,7 @@ void WarmArt(const uint8_t* b) {
     warm(Family::Keyboard, Context::Drive);
     warm(Family::Keyboard, Context::Map);
     warm(Family::Keyboard, Context::VinylEdit);
+    warm(Family::Keyboard, Context::Album);
     warm(Family::PlayStation, Context::Menu);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     MC_INFO("[prompts] art ready: {} surfaces built in {:.1f} ms (key caps for the menu, map, vinyl editor and road, the PlayStation set)", g_cap_cache.size() - before, ms);

@@ -106,6 +106,9 @@ void TestContext() {
     CHECK(ContextFor(false, true) == Context::Menu);
     CHECK(ContextFor(true, true) == Context::Menu);    // a pause menu, a garage, a message box
     CHECK(ContextFor(true, false) == Context::Drive);  // the road
+    CHECK(ContextForScreen(true, UiSignals{.movie = true}, "PHOTOALBUMMOVIE") == Context::Album);
+    CHECK(ContextForScreen(true, UiSignals{.movie = true, .layer = true}, "PHOTOALBUMMOVIE") == Context::Album);  // the slot picker
+    CHECK(ContextForScreen(true, UiSignals{.movie = true}, "GARAGEMOVIE") == Context::Menu);
 }
 
 void TestSteeringStopped() {
@@ -196,7 +199,17 @@ void TestKeyboardContexts() {
       CHECK((Decide(Family::Keyboard, Context::VinylEdit, pad, {}, [](const std::string&) { return true; },
                     [](const std::string&) { return true; }, [](std::string_view) { return std::string(); }) == Art{ArtKind::File, "mouse_wheel"}));
     CHECK((For(Family::PlayStation, Context::VinylEdit, Slot::StickCap) == Art{}));
-    CHECK((For(Family::Keyboard, Context::Menu, Slot::Dpad) == Art{}));   // only the map's CHANGE TARGET gets arrow caps
+    CHECK((For(Family::Keyboard, Context::Menu, Slot::Dpad) == Art{}));   // the map and the photo album alone get arrow caps
+    // the photo album: SELECT PHOTO and NEXT/PREV PHOTO draw the round pad (shared_50, the Stick slot), not the cross-shaped d-pad
+    // bitmaps, so both show the menu's arrow keys; everything else is the menu's
+    CHECK((For(Family::Keyboard, Context::Album, Slot::Stick) == Art{ArtKind::File, "arrow_keys:Up,Down,Left,Right"}));
+    CHECK((For(Family::Keyboard, Context::Album, Slot::Dpad) == Art{ArtKind::File, "arrow_keys:Up,Down,Left,Right"}));
+    for (int i = 0; i < kSlotCount; ++i)
+      if (Slot(i) != Slot::Dpad && Slot(i) != Slot::Stick) CHECK(For(Family::Keyboard, Context::Album, Slot(i)) == For(Family::Keyboard, Context::Menu, Slot(i)));
+    CHECK((For(Family::PlayStation, Context::Album, Slot::Stick) == Art{}));
+    CHECK((For(Family::Xbox, Context::Album, Slot::Stick) == Art{}));
+    CHECK((For(Family::PlayStation, Context::Album, Slot::Dpad) == Art{}));
+    CHECK((For(Family::Xbox, Context::Album, Slot::Dpad) == Art{}));
     CHECK((For(Family::Keyboard, Context::Menu, Slot::Stick) == Art{}));
     CHECK((For(Family::Keyboard, Context::Drive, Slot::Dpad) == Art{}));
     CHECK((For(Family::Keyboard, Context::Drive, Slot::Stick) == Art{}));

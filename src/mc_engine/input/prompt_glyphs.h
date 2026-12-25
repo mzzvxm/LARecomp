@@ -83,7 +83,8 @@ inline bool SlotFromName(std::string_view name, Slot* out) {
 
 // ---- context: menu keys or driving keys --------------------------------------------------------------------------------------------
 
-enum class Context : uint8_t { Menu, Drive, Map, VinylEdit };  // VinylEdit: a menu where the direction keys are the left stick
+// VinylEdit: a menu where the direction keys are the left stick. Album: the menu's keys, with arrow caps on the direction pad pictures.
+enum class Context : uint8_t { Menu, Drive, Map, VinylEdit, Album };
 
 // The keyboard's prompts show the key of the menu while a menu (a pause menu, a garage, a message box) is open, and before the game is entered (the title and the sign-in:
 // the mapper that answers there is the menu's); on the road they show the driving key. The pad is the same in both.
@@ -123,6 +124,8 @@ inline Context ContextFor(bool game_entered, const UiSignals& ui) { return Conte
 // before the game is entered the menu's mapper answers.
 inline Context ContextForScreen(bool game_entered, const UiSignals& ui, std::string_view movie_name) {
   if (!game_entered) return Context::Menu;
+  // Photo mode, the album and its pages share this movie. Its slot picker is a modal layer, so the movie wins over the layer.
+  if (ui.movie && movie_name == "PHOTOALBUMMOVIE") return Context::Album;
   if (ui.layer) return Context::Menu;
   if (ui.movie && movie_name == "NAVSYSMOVIE") return Context::Map;
   return ui.any() ? Context::Menu : Context::Drive;
@@ -322,7 +325,9 @@ Art Decide(Family family, Context ctx, Slot slot, const std::vector<std::pair<Sl
         // four keys (VinylStickCapArt).
         if (slot == Slot::StickCap)
           return ctx == Context::VinylEdit || ctx == Context::Map ? Art{ArtKind::File, "stick_keys"} : Art{};
-        if (ctx != Context::Map) return {};
+        // The photo album's SELECT PHOTO and NEXT/PREV PHOTO draw the round pad (shared_50, the Stick slot), as the map's CHANGE
+        // TARGET does. Photo mode shares the movie; its own stick pictures are the ones with letters (StickCap) and stay.
+        if (ctx != Context::Map && ctx != Context::Album) return {};
         const std::string_view cvars[] = {"kb_ui_up", "kb_ui_down", "kb_ui_left", "kb_ui_right"};
         std::string id = "arrow_keys";
         for (size_t i = 0; i < 4; ++i) {
