@@ -1,6 +1,7 @@
 #include "modloader.h"
 #include "mod_session_setting.h"
 #include "mod_session_active.h"
+#include "mod_rules.h"
 #include "archive_build.h"
 #include "features/mod_data_scan.h"
 #include "archive_mount_internal.h"
@@ -3529,10 +3530,40 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
                 shipped_size * larecomp::settings::model_mods_part_growth.Get(), kPartRoom);
             size_t filled = 0;
             std::vector<bool> claimed(effects.size(), false);
-            // What a pass had more of than one submesh holds, with the shader it is for.
-            std::vector<std::pair<uint32_t, Mesh>> spill;
+            // The passes with more than one submesh holds, written after the others.
+            struct HeavyPass {
+                uint32_t shader;
+                Mesh mesh;
+                MeshOffset offset;
+            };
+            std::vector<HeavyPass> heavy;
             std::vector<uint32_t> spill_semantics;
             ShaderVertexSemantics(resource, spill_semantics);
+
+            // One pass into its own submesh.
+            const auto write_pass = [&](Rsc5Resource& into, std::vector<bool>& taken,
+                                        const Mesh& part, const MeshOffset& offset,
+                                        uint32_t shader) {
+                RewriteStats stats;
+                std::string shader_error;
+                if (!RewriteDrawableGeometry(into, part, 0, offset, shader_error, &stats)) {
+                    LARECOMP_APP_ERROR("[mods] {}/vehicles/{} {} {}: {}", vehicle.mod_name, car,
+                                       name, CarEffectName(effects[shader]), shader_error);
+                    return false;
+                }
+                taken[shader] = true;
+                if (lod == 0) {
+                    LARECOMP_APP_INFO("[mods]   {} {} <- {} of {} tris in {} submesh(es){}{}",
+                                      name, CarEffectName(effects[shader]), stats.triangles,
+                                      part.indices.size() / 3, stats.submeshes,
+                                      stats.decimated ? ", decimated" : "",
+                                      stats.local_silenced
+                                          ? std::format(", {} bone-local submesh(es) silenced",
+                                                        stats.local_silenced)
+                                          : std::string());
+                }
+                return true;
+            };
 
             for (uint32_t shader = 0; shader < effects.size(); ++shader) {
                 Mesh part = ExtractShader(placed, part_shader_of, part_fallback, shader);
@@ -3618,65 +3649,72 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
                 offset.grow_ceiling = ceiling;
                 offset.grow_slack = 4096;
 
-                // More than one submesh can hold goes to the spare ones.
-                const size_t whole_triangles = part.indices.size() / 3;
-                if (lod <= 1 && whole_triangles > kSubmeshTriangles) {
-                    std::vector<Mesh> pieces = SplitByTriangles(part, kSubmeshTriangles);
-                    part = std::move(pieces.front());
-                    for (size_t i = 1; i < pieces.size(); ++i) {
-                        spill.emplace_back(shader, std::move(pieces[i]));
-                    }
-                }
-
-                RewriteStats stats;
-                std::string shader_error;
-                if (!RewriteDrawableGeometry(resource, part, 0, offset, shader_error, &stats)) {
-                    LARECOMP_APP_ERROR("[mods] {}/vehicles/{} {} {}: {}", vehicle.mod_name, car,
-                                       name, CarEffectName(effects[shader]), shader_error);
+                // More than one submesh can hold goes to the spare ones, once
+                // every pass has taken its own: only then is it known how many are
+                // left. The submesh is this pass's meanwhile.
+                if (lod <= 1 && part.indices.size() / 3 > kSubmeshTriangles) {
+                    claimed[shader] = true;
+                    heavy.push_back({shader, std::move(part), offset});
                     continue;
                 }
-                claimed[shader] = true;
-                ++filled;
-                if (lod == 0) {
-                    LARECOMP_APP_INFO("[mods]   {} {} <- {} of {} tris in {} submesh(es){}{}",
-                                      name, CarEffectName(effects[shader]), stats.triangles,
-                                      part.indices.size() / 3, stats.submeshes,
-                                      stats.decimated ? ", decimated" : "",
-                                      stats.local_silenced
-                                          ? std::format(", {} bone-local submesh(es) silenced",
-                                                        stats.local_silenced)
-                                          : std::string());
-                }
+
+                if (write_pass(resource, claimed, part, offset, shader)) ++filled;
             }
 
-            // The overflow of the passes above, each piece into a spare submesh of
-            // this drawable repointed at the shader it is for (the same borrowing
-            // the plate and a slot's foreign shaders use). Hosts are picked by
-            // vertex layout, so a paint piece lands in a submesh that can carry
-            // its normals and UVs. Run before the silencing below, which is what
-            // would otherwise empty every host.
-            for (auto& [wanted, piece] : spill) {
+            // A pass over the limit goes into its own submesh and spare ones
+            // repointed at its shader (the same borrowing the plate and a slot's
+            // foreign shaders use). Hosts are picked by vertex layout, so a paint
+            // piece lands in a submesh that can carry its normals and UVs. Without
+            // a host for every piece the pass stays whole and is decimated to fit:
+            // none of the car is left out. Run before the silencing below, which
+            // is what would otherwise empty every host.
+            for (HeavyPass& pass : heavy) {
+                const uint32_t wanted = pass.shader;
                 const uint32_t wanted_semantics =
                     wanted < spill_semantics.size() && spill_semantics[wanted]
                         ? spill_semantics[wanted]
                         : CarVertexSemantics();
-                std::string spill_error;
-                const int32_t host = WriteIntoHost(
-                    resource, piece, wanted, "", effects, part_drawn, claimed, spill_error,
-                    PaintShade(plan, effects[wanted]), -1, nullptr, &spill_semantics,
-                    wanted_semantics);
-                if (host < 0) {
-                    LARECOMP_APP_ERROR("[mods] {}/vehicles/{}: {} {}: {} triangles had no spare "
-                                       "submesh: {}", vehicle.mod_name, car, name,
-                                       CarEffectName(effects[wanted]), piece.indices.size() / 3,
-                                       spill_error);
-                    continue;
-                }
-                if (lod == 0) {
-                    LARECOMP_APP_INFO("[mods]   {} {} <- {} more tris, in the spare {} submesh",
-                                      name, CarEffectName(effects[wanted]),
-                                      piece.indices.size() / 3,
-                                      CarEffectName(effects[static_cast<size_t>(host)]));
+                const std::vector<Mesh> pieces = SplitByTriangles(pass.mesh, kSubmeshTriangles);
+                pass.offset.block_align = VirtualBlockSize(resource);
+                struct Written {
+                    Rsc5Resource resource;
+                    std::vector<bool> claimed;
+                } written{resource, claimed};
+                std::vector<int32_t> hosts;
+                const bool split = rules::AllOrNothing(
+                    written, pieces.size(), [&](Written& into, size_t i) {
+                        if (i == 0) {
+                            return write_pass(into.resource, into.claimed, pieces[0], pass.offset,
+                                              wanted);
+                        }
+                        std::string spill_error;
+                        const int32_t host = WriteIntoHost(
+                            into.resource, pieces[i], wanted, "", effects, part_drawn,
+                            into.claimed, spill_error, PaintShade(plan, effects[wanted]), -1,
+                            nullptr, &spill_semantics, wanted_semantics);
+                        if (host < 0) {
+                            LARECOMP_APP_INFO("[mods] {}/vehicles/{}: {} {}: not split: {}",
+                                              vehicle.mod_name, car, name,
+                                              CarEffectName(effects[wanted]), spill_error);
+                            return false;
+                        }
+                        hosts.push_back(host);
+                        return true;
+                    });
+                if (split) {
+                    resource = std::move(written.resource);
+                    claimed = std::move(written.claimed);
+                    ++filled;
+                    for (size_t i = 0; lod == 0 && i < hosts.size(); ++i) {
+                        LARECOMP_APP_INFO("[mods]   {} {} <- {} more tris, in the spare {} submesh",
+                                          name, CarEffectName(effects[wanted]),
+                                          pieces[i + 1].indices.size() / 3,
+                                          CarEffectName(effects[static_cast<size_t>(hosts[i])]));
+                    }
+                } else if (write_pass(resource, claimed, pass.mesh, pass.offset, wanted)) {
+                    ++filled;
+                } else {
+                    claimed[wanted] = false;
                 }
             }
 
