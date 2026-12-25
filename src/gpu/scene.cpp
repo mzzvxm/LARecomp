@@ -831,7 +831,8 @@ void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
   view_context::BeginFrame(larecomp::settings::mcla_gpu_online_view_legacy.Get());
   cutout_test_ = compat::ParseCutoutTest(larecomp::settings::mcla_gpu_cutout_test.Get());
   cutout_leave_out_ = compat::ParseCutoutLeaveOut(larecomp::settings::mcla_gpu_cutout_leave_out.Get());
-  cutout_late_depth_ = larecomp::settings::mcla_gpu_cutout_late_depth.Get();
+  cutout_late_depth_ = compat::FixesCutouts(compat::ParseCutoutFix(larecomp::settings::mcla_gpu_cutout_late_depth.Get()),
+                                            compat::g_d3d12_intel_arc, compat::g_d3d12_intel_arc);
   cutout_magenta_ = larecomp::settings::mcla_gpu_cutout_magenta.Get();
   cutout_counts_ = {};
   cutout_passes_ = {};
@@ -5862,7 +5863,10 @@ void Scene::ReportCutouts() {
   if (cutout_leave_out_ == compat::CutoutLeaveOut::kPrePass) add("mcla_gpu_cutout_leave_out = prepass");
   if (cutout_leave_out_ == compat::CutoutLeaveOut::kColour) add("mcla_gpu_cutout_leave_out = colour");
   if (cutout_leave_out_ == compat::CutoutLeaveOut::kShadows) add("mcla_gpu_cutout_leave_out = shadows");
-  if (cutout_late_depth_) add("mcla_gpu_cutout_late_depth = true");
+  const std::string late_depth = larecomp::settings::mcla_gpu_cutout_late_depth.Get();
+  if (late_depth != "auto" || cutout_late_depth_) {
+    add("mcla_gpu_cutout_late_depth = " + late_depth + (cutout_late_depth_ ? " (in force)" : ""));
+  }
   if (cutout_magenta_) add("mcla_gpu_cutout_magenta = true");
   const std::string setup = std::format(
       "{}, MSAA {} sample(s), upscaler {}, cut-outs drawn at {}x{}, switches: {}",
