@@ -127,7 +127,8 @@ void Packets() {
 // ---------------------------------------------------------------------------------------------------------
 
 uint16_t FreePort(const std::vector<uint16_t>& used) {
-  const uint32_t seed = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+  // Random, not from the clock: copies of the test started together would pick the same ports.
+  const uint32_t seed = std::random_device{}();
   for (int i = 0; i < 500; ++i) {
     const uint16_t p = static_cast<uint16_t>(20000 + ((seed + static_cast<uint32_t>(i) * 131) % 40000));
     bool clash = false;
@@ -689,50 +690,6 @@ void TwoRelays(const fs::path& exe) {
 
   Check(!linked(odd_port, "spoke-up"), "the relay with another key never links");
 
-  // One player with many connections, each sending all it may: the others are served as before.
-  {
-    std::vector<std::unique_ptr<Player>> many;
-    for (int i = 0; i < 60; ++i) many.push_back(std::make_unique<Player>("Max", 7, 0x3000 + i));
-    Player& first = *many.front();
-    Check(Arrive(first, spoke_port, false, master_secret, {&first, &ben, &cara}), "a player with many connections");
-    std::vector<Player*> everyone = all;
-    for (auto& m : many) {
-      if (m.get() != &first) m->Join(spoke_port, false);
-      everyone.push_back(m.get());
-    }
-    Check(Play(everyone, 8000, [&] {
-            return std::all_of(many.begin(), many.end(), [](const auto& m) { return m->vip != 0; });
-          }),
-          "all of them connect");
-    const uint8_t junk[8] = {};
-    int sent = 0, answered = 0;
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(8);
-    auto next = std::chrono::steady_clock::now();
-    auto ask_at = next + std::chrono::seconds(1);
-    bool waiting = false;
-    while (std::chrono::steady_clock::now() < until) {
-      const auto now = std::chrono::steady_clock::now();
-      if (now >= next) {
-        next += std::chrono::milliseconds(50);
-        for (auto& m : many) m->Message(nf::kSync, junk, sizeof(junk));
-      }
-      if (now >= ask_at) {
-        // Each question is asked once, so that the count is what the hub served.
-        if (waiting && ben.reply_ok != -1) ++answered;
-        ask_at = now + std::chrono::milliseconds(300);
-        ben.Act(nf::Op::kInvite, cara);
-        ben.unanswered = nullptr;
-        waiting = true;
-        ++sent;
-      }
-      Play(everyone, 5, [] { return false; });
-    }
-    --sent;  // the last one had no time to be answered
-    Check(sent >= 15 && answered >= sent - 2, "another player of the spoke is still answered");
-    if (answered < sent - 2) std::printf("answered %d of %d\n", answered, sent);
-    Check((anna.Flags(ben) & here) == here, "and still online at the hub");
-  }
-
   // A player of the spoke who stops playing goes offline.
   Check((cara.Flags(dan) & here) == here, "Dan is online for Cara");
   all.erase(std::find(all.begin(), all.end(), &dan));
@@ -777,6 +734,135 @@ void TwoRelays(const fs::path& exe) {
 }
 
 // A hub alone, spoken to by the test.
+// The test in the place of the hub: it answers the spoke and counts the messages the spoke passes on.
+struct FakeHub {
+  rl::End end;
+  socket_t sock = INVALID_SOCKET;
+  std::map<nf::Id, int> actions;  // passed on, by player
+  std::map<nf::Id, int> passed;   // every message passed on, by player
+
+  FakeHub(const rl::Key& key, uint16_t port) : end(key, rl::Role::kHub) {
+    sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    const int buffer = 4 * 1024 * 1024;
+    setsockopt(sock, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&buffer), sizeof(buffer));
+    sockaddr_in at{};
+    at.sin_family = AF_INET;
+    at.sin_addr.s_addr = htonl(0x7f000001);
+    at.sin_port = htons(port);
+    if (bind(sock, reinterpret_cast<sockaddr*>(&at), sizeof(at)) != 0) std::printf("the fake hub has no port\n");
+  }
+  ~FakeHub() { LARECOMP_CLOSESOCK(sock); }
+
+  void Receive() {
+    while (Waiting(sock)) {
+      uint8_t buf[2048];
+      sockaddr_in from_addr{};
+      socklen_t from_len = sizeof(from_addr);
+      const int n = static_cast<int>(recvfrom(sock, reinterpret_cast<char*>(buf), sizeof(buf), 0,
+                                              reinterpret_cast<sockaddr*>(&from_addr), &from_len));
+      if (n <= 0) return;
+      rl::Kind kind{};
+      rl::From from;
+      std::vector<uint8_t> body;
+      if (!end.Open(buf, static_cast<size_t>(n), FakeSpoke::Now(), kind, body, from)) continue;
+      if (kind == rl::Kind::kAlive) {
+        const auto out = end.Seal(kMagic, kProtocolVersion, kind, nullptr, 0, FakeSpoke::Now(), from.boot);
+        sendto(sock, reinterpret_cast<const char*>(out.data()), static_cast<int>(out.size()), 0,
+               reinterpret_cast<sockaddr*>(&from_addr), from_len);
+        continue;
+      }
+      nf::Id id{};
+      uint8_t type = 0;
+      const uint8_t* data = nullptr;
+      size_t len = 0;
+      if (kind == rl::Kind::kFromPlayer && from.current && rl::UnpackPlayer(body, true, id, type, data, len)) {
+        ++passed[id];
+        if (type == nf::kAction) ++actions[id];
+      }
+    }
+  }
+};
+
+// One player with many connections, each sending all it may: the spoke passes on one player's share of
+// messages, and the others' still get through. Counted at the hub's end of the link, against the time the
+// flood took here, so a slow PC changes neither bound.
+void SpokeAlone(const fs::path& exe) {
+  uint8_t master_secret[64], master_public[32], seed[32];
+  std::memset(seed, 42, sizeof(seed));
+  crypto_eddsa_key_pair(master_secret, master_public, seed);
+  const auto root = fs::temp_directory_path() /
+                    ("larecomp_relay_share_" +
+                     std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  const uint16_t hub_port = FreePort({});
+  const uint16_t spoke_port = FreePort({hub_port});
+  fs::create_directories(root / "spoke");
+  Write(root / "spoke" / "server.toml",
+        "identity_master_key = \"" + ident::ToHex(master_public, 32) +
+            "\"\nidentity_master = \"127.0.0.1:1\"\nlink_key_file = \"link.key\"\nlink_hub = \"127.0.0.1:" +
+            std::to_string(hub_port) + "\"\n");
+  Write(root / "spoke" / "link.key", std::string(64, 'a') + "\n");
+  rl::Key key{};
+  key.fill(0xaa);
+  FakeHub hub(key, hub_port);
+  RelayChild spoke;
+  Check(spoke.Start(exe, spoke_port, root / "spoke", "spoke alone"), "a spoke starts");
+
+  Player ben("Ben", 2, 0x1002);
+  std::vector<std::unique_ptr<Player>> many;
+  for (int i = 0; i < 60; ++i) many.push_back(std::make_unique<Player>("Max", 7, 0x3000 + i));
+  std::vector<Player*> everyone = {&ben};
+  auto play = [&](int ms, const std::function<bool()>& done) {
+    return Play(everyone, ms, [&] {
+      hub.Receive();
+      return done();
+    });
+  };
+  Check(play(12000,
+             [&] { return Status(spoke_port).find("\"link\":\"spoke-up\"") != std::string::npos; }),
+        "its link comes up");
+  Check(Arrive(ben, spoke_port, false, master_secret, everyone), "Ben on it");
+  for (auto& m : many) {
+    everyone.push_back(m.get());
+    Check(Arrive(*m, spoke_port, false, master_secret, everyone), "a connection of the player with many");
+  }
+  play(500, [] { return false; });
+
+  const nf::Id max_id = many.front()->id;
+  const uint8_t junk[8] = {};
+  hub.passed.clear();
+  hub.actions.clear();
+  const auto from = std::chrono::steady_clock::now();
+  auto next = from, ask_at = from;
+  int asked = 0;
+  while (std::chrono::steady_clock::now() - from < std::chrono::seconds(4) || asked < 10) {
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= next) {
+      next = now + std::chrono::milliseconds(50);
+      for (auto& m : many) m->Message(nf::kSync, junk, sizeof(junk));
+    }
+    if (now >= ask_at && asked < 10) {
+      ask_at = now + std::chrono::milliseconds(300);
+      ben.Act(nf::Op::kInvite, *many.front());
+      ben.unanswered = nullptr;  // asked once, so that each question counts once
+      ++asked;
+    }
+    play(5, [] { return false; });
+  }
+  play(1000, [&] { return hub.actions[ben.id] == asked; });
+  const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count();
+  const int flood = hub.passed[max_id];
+  const int share = rl::kMessagesPerPlayer * static_cast<int>(seconds + 2);
+  Check(flood >= rl::kMessagesPerPlayer && flood <= share, "one player's connections pass on one player's share");
+  Check(hub.actions[ben.id] >= asked - 2, "another player of the spoke is still passed on");
+  if (flood > share || hub.actions[ben.id] < asked - 2)
+    std::printf("passed %d in %.1f s (share %d), %d of %d questions\n", flood, seconds, share,
+                hub.actions[ben.id], asked);
+
+  spoke.Kill();
+  std::error_code ec;
+  fs::remove_all(root, ec);
+}
+
 void HubAlone(const fs::path& exe) {
   uint8_t master_secret[64], master_public[32], seed[32], other_secret[64], other_public[32];
   std::memset(seed, 42, sizeof(seed));
@@ -927,6 +1013,7 @@ int main(int argc, char** argv) {
   }
   Packets();
   TwoRelays(exe);
+  SpokeAlone(exe);
   HubAlone(exe);
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
