@@ -49,8 +49,10 @@
 #include "owned_cars.h"
 #include "part_menu.h"
 #include "larecomp_guest.h"
+#include "../modloader/rim_shop.h"
 
 REX_EXTERN(__imp__rex_sub_826A9D58);  // mcGarage::ListShowroomVehicles
+REX_EXTERN(__imp__rex_sub_825ED4A0);  // kSetElementFn
 REX_EXTERN(__imp__rex_sub_8268DB80);  // next free row of a garage list
 
 namespace {
@@ -82,11 +84,12 @@ constexpr uint32_t kValueSize = 12;
 constexpr uint32_t kTypeString = 1, kTypeNumber = 3, kTypeObject = 5, kTypeUndefined = 7;
 
 // Scratch for the calls above.
-constexpr uint32_t kScratchSize = 0x100;
+constexpr uint32_t kScratchSize = 0x120;
 constexpr uint32_t kKey = 0x00, kValue = 0x10, kOut = 0x20;
 constexpr uint32_t kStrLength = 0x40, kStrVehicleId = 0x50, kStrPictures = 0x68, kStrMovie = 0x80;
 constexpr uint32_t kStrMenu = 0x90, kStrElements = 0x98, kStrProperty1 = 0xA8, kStrType = 0xB8;
 constexpr uint32_t kStrAnyMovie = 0xC0;  // ShowroomGrowMenuElements' movie name, 64 bytes
+constexpr uint32_t kStrTabs = 0x100;
 
 bool Enabled() { return larecomp::settings::showroom_unlimited.Get(); }
 
@@ -179,6 +182,7 @@ bool EnsureScratch(uint8_t* b) {
     PutString(b, g_scratch + kStrElements, "elements");
     PutString(b, g_scratch + kStrProperty1, "property1");
     PutString(b, g_scratch + kStrType, "type");
+    PutString(b, g_scratch + kStrTabs, "tabs");
     return true;
 }
 
@@ -365,6 +369,33 @@ int32_t ShowroomGrowMenuElements(PPCContext& ctx, uint8_t* b, const char* movie_
         Call(kSetElementFn, ctx, b, {movie, slot, static_cast<uint32_t>(-1), s + kValue});
     }
     return elements;
+}
+
+// The rim shop's logos, one number per brand, go into the garage movie's `tabs`
+// with this bounded store: 25 of them, 15 the game's own. A brand past the end
+// would be refused and drawn with the last logo that fitted, so the array gets
+// room for every brand of the shop the first time one is.
+extern "C" REX_FUNC(rex_sub_825ED4A0) {
+    const uint32_t movie = ctx.r3.u32, slot = ctx.r4.u32, index = ctx.r5.u32;
+    const uint32_t tabs = larecomp::rim_shop::Tabs();
+    if (index < tabs && slot && ReadGuestU32(base, slot + 8) == kTypeObject) {
+        const uint32_t array = ReadGuestU32(base, slot);
+        const uint32_t count = array ? (uint32_t(base[array + 28]) << 8) | base[array + 29] : 0;
+        if (array && index >= count && EnsureScratch(base)) {
+            const uint32_t s = g_scratch;
+            const uint32_t entry = Call(kFindMovieFn, ctx, base,
+                                        {ReadGuestU32(base, kMovieTable), s + kStrMovie});
+            if (entry && ReadGuestU32(base, entry + 0x38) == movie &&
+                GlobalObject(ctx, base, movie, s + kStrTabs) == array) {
+                Call(kSelectFn, ctx, base, {movie, 1});
+                const int32_t grown = GrowArray(ctx, base, array, tabs, Fill::kMinusOne,
+                                                Call(kHashFn, ctx, base, {s + kStrLength, 0}));
+                LARECOMP_APP_INFO("[mods] rim shop: the garage movie had room for {} brand(s), "
+                                  "now {}", count, grown);
+            }
+        }
+    }
+    __imp__rex_sub_825ED4A0(ctx, base);
 }
 
 // Right after the loader parsed an <include>'s count (sub_82692440, both paths
