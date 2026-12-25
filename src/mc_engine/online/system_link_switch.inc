@@ -44,6 +44,7 @@ std::string g_relay_previous;
 bool g_relay_was_online = false;
 bool g_relay_for_now = false;  // not written down, whether the server answers or not
 bool g_relay_was_auto = false;
+bool g_relay_saved_choice = false;  // the online choice held for the file before the move asked for it
 std::atomic<uint32_t> g_relay_settle{0};
 // The last change of server did not happen.
 std::atomic<bool> g_move_failed{false};
@@ -91,7 +92,7 @@ void SetServer(const std::string& address, bool for_now) {
 // The new relay has had its time: keep it, or go back to the one before.
 void JudgeRelay() {
     std::string next, previous;
-    bool was_online = false, for_now = false, was_auto = false;
+    bool was_online = false, for_now = false, was_auto = false, saved_choice = false;
     {
         std::lock_guard<std::mutex> lock(g_relay_mutex);
         next = g_relay_next;
@@ -99,6 +100,7 @@ void JudgeRelay() {
         was_online = g_relay_was_online;
         for_now = g_relay_for_now;
         was_auto = g_relay_was_auto;
+        saved_choice = g_relay_saved_choice;
     }
     // Still online is not enough: a client that never got the new address is still on the old server.
     const bool moved = OnlineLive() && larecomp::online::ClientIsOn(next);
@@ -124,6 +126,8 @@ void JudgeRelay() {
     if (!was_online) {
         // The SDK has usually switched it off already.
         if (OnlineLive()) SwitchOffForTheFile();
+        // The move's own switch on was held for the file: what was saved before comes back.
+        SystemLinkKeepChoice(saved_choice);
         return;
     }
     // Not flagged as this file's own write: pause_menu.cpp holds it again.
@@ -148,17 +152,20 @@ void DropMove() {
 // The new server's name gave no address in time, or a session came up while it was waited for.
 void GiveUpMove() {
     std::string next;
-    bool was_online = false;
+    bool was_online = false, saved_choice = false;
     {
         std::lock_guard<std::mutex> lock(g_relay_mutex);
         next = g_relay_next;
         was_online = g_relay_was_online;
+        saved_choice = g_relay_saved_choice;
     }
     LARECOMP_APP_WARN("[online] not moving to {}: {}", next,
                       SystemLinkSessionUp() ? "a session came up" : "its name did not answer");
     DropMove();
-    // Not flagged as this file's own write: pause_menu.cpp takes it back for the file too.
-    if (!was_online) SwitchOffForTheFile();
+    if (!was_online) {
+        SwitchOffForTheFile();
+        SystemLinkKeepChoice(saved_choice);
+    }
     larecomp::OnlineToastNotice(was_online ? kNotMoved : kNoAnswer);
 }
 
@@ -176,6 +183,7 @@ bool SystemLinkRelayRequest(const std::string& address, bool for_now) {
         g_relay_was_online = was_online;
         g_relay_for_now = for_now;
         g_relay_was_auto = was_auto;
+        g_relay_saved_choice = SystemLinkSavedChoice();
     }
     g_move_failed.store(false);
     larecomp::online::EndServerNameWait();
@@ -191,12 +199,14 @@ void SystemLinkOnlineRequest(bool on) {
     const int queued = g_link_request.load();
     // A change of server on its way ends online by itself: a switch on must not take its place.
     if (on && (queued == kLinkRelay || queued == kLinkRelayFlip)) return;
+    // A switch off whose sockets are closing is not replaced, or the cvar never goes off. One the player asked for
+    // stays theirs when the client gives up on a new server while the sockets close: nothing to tell them.
+    if (!on && queued == kLinkOfflineFlip) return;
     // Already off on a guest thread and not by this file: the SDK, inside the game's ask for its address.
     // The menu asks while online is still on, and F4 writes from a host thread.
     g_client_gave_up.store(!on && !t_own_off && !OnlineLive() && SystemLinkOnGuestThread());
-    // A switch off whose sockets are closing is not replaced, or the cvar never goes off. Nor a change of server
-    // by the client giving up on the server being left.
-    if (!on && (queued == kLinkOfflineFlip || (queued == kLinkRelayFlip && g_client_gave_up.load()))) return;
+    // Nor is a change of server replaced by the client giving up on the server being left.
+    if (!on && queued == kLinkRelayFlip && g_client_gave_up.load()) return;
     if (queued == kLinkRelay) DropMove();
     larecomp::online::EndServerNameWait();
     // A request is always a flip of what is set up now; the first one is
