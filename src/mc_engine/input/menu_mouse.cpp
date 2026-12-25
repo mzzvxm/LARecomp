@@ -491,6 +491,7 @@ struct State {
     uint64_t input_context = 0;
     uint64_t menu_hint = 0;
     mm::WalkWatch walk{8};
+    mm::MovieScroll movie_scroll;      // the top row of a list the movie scrolls itself
     mm::GarageTracker garage;          // which UIMenu is the garage's first menu (mm::GarageTracker)
     int walk_target = -1;
     uint32_t walk_obj = 0;
@@ -1139,6 +1140,11 @@ void ReadMenuRaw(const uint8_t* b, MenuView& view) {
                     view.selected = lr.selected;
                     view.count = lr.count;
                     view.layout = lay;
+                    // Slots 0.. of a list drawn whole are the rows on screen, from wherever the movie has scrolled to.
+                    if (pause_movie && !lr.scrolls && IsSlotsAClip(sl) && lay.rows[0].row == 0) {
+                        const int top = g_state.movie_scroll.Follow(c.obj, lr.count, lay.n, lr.selected);
+                        for (int r = 0; r < view.layout.n; ++r) view.layout.rows[r].row += top;
+                    }
                     view.rows_known = true;
                     view.card = card;
                     view.card_wide = wide;
@@ -1747,6 +1753,12 @@ void Tick(uint8_t* b) {
     }
 
     g_wants_pointer.store(mm::WantsPointer(setting, menu_up || g_garage_camera.load(std::memory_order_acquire), kbm_active, ui->IsFocused()), std::memory_order_relaxed);
+
+    // Before anything returns: the highlight the keys move while the pointer rests scrolls the movie just the same.
+    if (!menu_up)
+        s.movie_scroll = mm::MovieScroll{};
+    else if (s.movie_scroll.list && ReadableWord(s.movie_scroll.list + kListSelect))
+        s.movie_scroll.Note(int(int32_t(R32(b, s.movie_scroll.list + kListSelect))));
 
     if (!setting || !menu_up || over_overlay || !focused) {
         // Nothing of this is the menu's: what the mouse did meanwhile is not saved up for the next menu.
