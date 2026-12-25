@@ -11224,6 +11224,28 @@
   "comments": [],
   "pp_depth": 0
  },
+ "wheel_set_center": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/Wheel",
+  "help": "\"Sets the steering center again: hold the wheel straight and turn this on. It writes \"\n    \"where the wheel is now as steer_center in its section of wheel_profiles.ini, leaves everything else there \"\n    \"as it is, and switches itself off.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "wheel_setup_page": {
+  "type": "std::string",
+  "default": "\"\"",
+  "category": "MCLA/Wheel",
+  "help": "\"Development: open the wheel setup window on this page, without the steps \"\n    \"before it, for pictures: ask, nowheel, start, centre, left, right, rotation, throttle, brake, clutch, \"\n    \"button, gear, done, test.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "wheel_virtual": {
   "type": "std::string",
   "default": "\"off\"",
@@ -11240,7 +11262,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Wheel",
-  "help": "\"Run the wheel setup: a console window walks through the steering, the pedals, the paddles and \"\n    \"the H-shifter, watches which axes and buttons move, and writes the wheel's section of \"\n    \"wheel_profiles.ini. Switches itself off when it is done. Start the game with --wheel_learn=true \"\n    \"before playing.\"",
+  "help": "\"Open the steering wheel setup window. Switches itself off once the window is open. The pause \"\n    \"menu's CONTROLLER page has the same as STEERING WHEEL SETUP.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -11251,7 +11273,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/Wheel",
-  "help": "\"The first time a wheel is found that has no section in wheel_profiles.ini, ask whether to run the setup \"\n    \"now (a yes/no box, shown once the game window is up). Answering no writes a marker so it is not asked \"\n    \"again; the setup can always be started with wheel_learn. Off: never ask.\"",
+  "help": "\"The first time a wheel is found that has no section in wheel_profiles.ini, ask whether to run the setup \"\n    \"now (in the setup window). 'Don't ask again' writes a marker so it is not asked \"\n    \"again; the setup can always be started with wheel_learn. Off: never ask.\"",
   "traits": [
    "rex::kDebugOnly"
   ],

@@ -1210,6 +1210,8 @@
 {"wheel_learn", "MCLA/Wheel"},
 {"wheel_mode", "MCLA/Wheel"},
 {"wheel_pedal_autorange", "MCLA/Wheel"},
+{"wheel_set_center", "MCLA/Wheel"},
+{"wheel_setup_page", "MCLA/Wheel"},
 {"wheel_steer_deadzone", "MCLA/Wheel"},
 {"wheel_steer_gamma", "MCLA/Wheel"},
 {"wheel_trace", "MCLA/Wheel"},

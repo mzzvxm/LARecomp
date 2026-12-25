@@ -1,3 +1,4 @@
+#include "mc_engine/wheel/wheel_setup_view.h"
 #include "browser_ui.h"
 
 #include "../friends/friends.h"
@@ -1109,7 +1110,8 @@ void ServerBrowserOpen() { g_open_asked.store(true); }
 
 bool ServerBrowserCapturesInput() {
     return g_open.load(std::memory_order_relaxed) || ModBrowserCapturesInput() || IdentityCapturesInput() ||
-           FriendsCapturesInput() || VehicleRenameCapturesInput() || ChatCapturesInput();
+           FriendsCapturesInput() || VehicleRenameCapturesInput() || ChatCapturesInput() ||
+           larecomp::wheel::SetupIsOpen();
 }
 
 bool ServerBrowserWindowOpen() { return g_open.load(std::memory_order_relaxed); }

@@ -16,7 +16,7 @@ class WheelSettings final : public rex::SettingOwner {
   WheelSettings() : SettingOwner("larecomp") {}
 
   REX_SETTING(bool, wheel_auto_setup, true, "The first time a wheel is found that has no section in wheel_profiles.ini, ask whether to run the setup "
-    "now (a yes/no box, shown once the game window is up). Answering no writes a marker so it is not asked "
+    "now (in the setup window). 'Don't ask again' writes a marker so it is not asked "
     "again; the setup can always be started with wheel_learn. Off: never ask.", rex::kDebugOnly);
 
   REX_SETTING(f64, wheel_cancel_game_deadzone, 0.05, "The game puts a dead zone of about 5% on its stick and pedal axes (measured: steering comes out as "
@@ -88,10 +88,8 @@ class WheelSettings final : public rex::SettingOwner {
     "step, 540 = 2.1, 900 = 3.5. Full lock is reached before the wheel's own end stop when this is "
     "smaller than wheel_device_range.");
 
-  REX_SETTING(bool, wheel_learn, false, "Run the wheel setup: a console window walks through the steering, the pedals, the paddles and "
-    "the H-shifter, watches which axes and buttons move, and writes the wheel's section of "
-    "wheel_profiles.ini. Switches itself off when it is done. Start the game with --wheel_learn=true "
-    "before playing.", rex::kDebugOnly);
+  REX_SETTING(bool, wheel_learn, false, "Open the steering wheel setup window. Switches itself off once the window is open. The pause "
+    "menu's CONTROLLER page has the same as STEERING WHEEL SETUP.", rex::kDebugOnly);
 
   REX_SETTING(std::string, wheel_mode, "auto", "Who drives when a wheel is connected. auto: the wheel until the gamepad is moved, the gamepad "
     "until the wheel is. wheel: always the wheel. gamepad: the wheel is ignored and the game sees "
@@ -109,6 +107,14 @@ class WheelSettings final : public rex::SettingOwner {
   REX_SETTING(bool, wheel_trace, false, "Log, once a second, every axis and pressed button SDL reads from the wheel and what the game is given "
     "(who drives, steering, pedals, buttons). For finding out why a wheel behaves oddly: start the game with it, "
     "reproduce the problem, send the log.", rex::kDebugOnly);
+
+  REX_SETTING(bool, wheel_set_center, false, "Sets the steering center again: hold the wheel straight and turn this on. It writes "
+    "where the wheel is now as steer_center in its section of wheel_profiles.ini, leaves everything else there "
+    "as it is, and switches itself off.", rex::kDebugOnly);
+
+  REX_SETTING(std::string, wheel_setup_page, "", "Development: open the wheel setup window on this page, without the steps "
+    "before it, for pictures: ask, nowheel, start, centre, left, right, rotation, throttle, brake, clutch, "
+    "button, gear, done, test.", rex::kDebugOnly);
 
   REX_SETTING(std::string, wheel_virtual, "off", "Test aid: create a virtual SDL wheel (type wheel, 4 axes, 20 buttons, a hat) driven from the "
     "keyboard (A/D steer, W throttle, S brake, Q/E paddles) so the whole SDL path can be run without "
@@ -143,6 +149,8 @@ constinit inline auto& wheel_pedal_autorange = g_wheel.wheel_pedal_autorange;
 constinit inline auto& wheel_steer_deadzone = g_wheel.wheel_steer_deadzone;
 constinit inline auto& wheel_steer_gamma = g_wheel.wheel_steer_gamma;
 constinit inline auto& wheel_trace = g_wheel.wheel_trace;
+constinit inline auto& wheel_set_center = g_wheel.wheel_set_center;
+constinit inline auto& wheel_setup_page = g_wheel.wheel_setup_page;
 constinit inline auto& wheel_virtual = g_wheel.wheel_virtual;
 
 }  // namespace larecomp::settings

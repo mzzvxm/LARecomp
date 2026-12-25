@@ -1,3 +1,4 @@
+#include "mc_engine/wheel/wheel_setup_view.h"
 #include "mc_engine/online/server_alias.h"
 #include "mc_engine/online/server_alias_game.h"
 #include "mc_engine/online/server_auto_game.h"
@@ -1798,6 +1799,8 @@ const ItemDef kRecompItems[] = {
 // and steps as usual.
 const ItemDef kControllerItems[] = {
     Action("PM_RxKeyboardPage", mcla_menu::kActionKeyboardPage),
+    // Listed with or without a wheel: the window says when none is found.
+    Action("PM_RxWheelSetup", mcla_menu::kActionWheelSetup),
     // Live: the game's rumble stops reaching the controller, and one that runs stops.
     Bool("PM_RxVibration",   "controller_vibration",     "VIBRATION: "),
     // Live. A DualSense only: a spring on R2 and a brake on L2 while a car is driven.
@@ -3338,6 +3341,7 @@ std::string ItemRowLabel(const ItemDef& it) {
         case kActionDebugTelemetry:
             return mcla_menu::DebugActionLabel(ActionId(it.nvals));
         case mcla_menu::kActionKeyboardPage: return "KEYBOARD AND MOUSE";
+        case mcla_menu::kActionWheelSetup: return "STEERING WHEEL SETUP";
         case mcla_menu::kActionResetChaseCamera:
         case mcla_menu::kActionResetCockpitCamera: return "RESET";
         }
@@ -3467,6 +3471,9 @@ void ApplyItem(const ItemDef& it, int dir) {
             break;
         case mcla_menu::kActionKeyboardPage:
             break; // Opened with the form in MenuFormAccept.
+        case mcla_menu::kActionWheelSetup:
+            larecomp::wheel::OpenSetup();
+            break;
         case mcla_menu::kActionResetChaseCamera:
             ResetPageSettings(kCamChaseItems, int(std::size(kCamChaseItems)));
             break;
