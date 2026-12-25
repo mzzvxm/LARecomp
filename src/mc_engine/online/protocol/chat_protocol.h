@@ -106,6 +106,21 @@ inline bool ValidName(std::string_view s) {
     return !s.empty() && s.size() <= kNameMax && ValidUtf8(s);
 }
 
+// The name on the lines the server's own admins send. No player may appear under it.
+constexpr std::string_view kServerName = "SERVER";
+
+// True for a name that reads as kServerName: any case, with spaces or full stops around or inside it.
+inline bool ReadsAsServer(std::string_view name) {
+    size_t at = 0;
+    for (char c : name) {
+        if (c == ' ' || c == '.') continue;
+        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+        if (at >= kServerName.size() || c != kServerName[at]) return false;
+        ++at;
+    }
+    return at == kServerName.size();
+}
+
 // One direction of a stop-and-wait line: what is queued, and when the head was
 // last sent. T is the payload.
 template <class T>

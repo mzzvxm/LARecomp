@@ -1,6 +1,6 @@
 // Admin page of the relay: sidebar, overview ring, tables, traffic charts and a details
 // column. Served as-is to the loopback panel; it reads /api/state and calls the kick,
-// ban, unban and name routes. Text from players is only ever set with textContent or
+// ban, unban, name and say routes. Text from players is only ever set with textContent or
 // DOM attributes, never as markup.
 #pragma once
 
@@ -58,6 +58,10 @@ ul.bans{list-style:none;margin:0;padding:0}
 ul.bans li{display:flex;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--ln)}
 ul.bans li:last-child{border-bottom:0}
 @media(max-width:1180px){.ovg{grid-template-columns:minmax(0,1fr)}}
+.say{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.say input{flex:1 1 100%}
+.say select{flex:1;min-width:0;background:var(--s1);border:1px solid var(--ln2);border-radius:6px;padding:3px 6px}
+#sayCount.over{color:var(--bad)}
 @media(max-width:760px){.trg{grid-template-columns:minmax(0,1fr)}.strip{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 .talk{display:flex;align-items:flex-end;gap:3px;height:120px}
@@ -112,6 +116,9 @@ inline const std::string& Body() {
      <div class="card dark"><div class="hd"><h2>Sessions on the ring</h2><span class="sub" id="ringHint"></span><div class="r leg" id="ringLeg"></div></div>
       <div class="bd" id="topoBox"><svg id="topo" role="group" aria-label="Players grouped by session, with the links between them"></svg></div></div>
      <div class="col">
+      <form class="card flat" id="sayForm"><div class="hd"><h2>Message players</h2><span class="sub">Shown in chat as SERVER</span><span class="r mono dim" id="sayCount">0 / 240</span></div>
+       <div class="bd say"><input type="text" id="sayIn" aria-label="Message" autocomplete="off"><select id="sayTo" aria-label="Send to"><option value="">Everyone</option></select><button type="submit" class="btn pri sm" id="sayGo" disabled>Send</button></div>
+       <div class="mut" id="sayOut" role="status" aria-live="polite"></div></form>
       <div class="card flat"><div class="hd"><h2>Players</h2><div class="r leg" id="lgPlayers"></div></div><div class="bd" id="cPlayers"></div></div>
       <div class="card flat"><div class="hd"><h2>Recent events</h2><span class="sub" id="evHint"></span></div>
        <div class="bd"><div class="sqs" id="events" role="img" aria-label="Recent joins, leaves and drop bursts, oldest first"></div>
@@ -485,6 +492,25 @@ function confirmAct(kind,ip,label){
   ok:function(){doAct(kind,ip,kind==='ban'?'Address banned':'Kicked')}})}
 function doAct(kind,ip,msg){fetch(api('/api/'+kind,{ip:ip}),{method:'POST',cache:'no-store'}).then(function(r){if(!r.ok)throw r.status;UI.toast(msg);P.soon()}).catch(function(e){UI.toast('The relay refused: '+e,true)})}
 
+/* ---------- message to players ---------- */
+var saySig='',sayBusy=false;
+function renderSay(){
+ var list=Array.from(S.roomInfo.values()).filter(function(r){return r.n>1||r.live.length}).sort(function(a,b){return b.n-a.n||(a.id<b.id?-1:1)});
+ var sel=$('#sayTo'),cur=sel.value,items=list.map(function(r){return[r.id,r.name+' ('+r.n+')']});
+ // a chosen session that ended stays chosen: falling back to Everyone would widen the message
+ if(cur&&!items.some(function(i){return i[0]===cur}))items.push([cur,'Ended session']);
+ var sig=JSON.stringify(items);if(sig===saySig)return;saySig=sig;
+ sel.replaceChildren();[['','Everyone']].concat(items).forEach(function(i){var o=E('option','',i[1]);o.value=i[0];sel.appendChild(o)});sel.value=cur}
+function sayState(){
+ var v=$('#sayIn').value.trim(),n=new TextEncoder().encode(v).length,c=$('#sayCount');
+ T(c,n+' / 240');c.classList.toggle('over',n>240);$('#sayGo').disabled=sayBusy||!n||n>240}
+function sendSay(e){
+ e.preventDefault();var v=$('#sayIn').value.trim(),out=$('#sayOut');if($('#sayGo').disabled)return;
+ sayBusy=true;sayState();T(out,'Sending...');
+ fetch(api('/api/say',{text:v,room:$('#sayTo').value}),{method:'POST',cache:'no-store'}).then(function(r){if(!r.ok)return r.text().then(function(t){throw t});return r.json()}).then(function(j){
+  T(out,'Sent to '+j.players+(j.players===1?' player, ':' players, ')+j.in_sessions+' in a session.'+(j.players>j.in_sessions?' Players in the menus miss it.':''));
+  $('#sayIn').value=''}).catch(function(x){T(out,'Not sent: '+x)}).then(function(){sayBusy=false;sayState()})}
+
 /* ---------- table dialog ---------- */
 function openTable(){
  var h=$('#tdh'),b=$('#tdb');h.replaceChildren();b.replaceChildren();
@@ -504,7 +530,7 @@ function renderTalk(){
 
 /* ---------- orchestration ---------- */
 function renderAll(){
- renderHeader();renderKpis();drawCharts();drawTopo();renderEvents();renderTalk();renderRooms();renderPlayers();renderInsp();renderBans();
+ renderHeader();renderKpis();drawCharts();drawTopo();renderEvents();renderTalk();renderRooms();renderPlayers();renderInsp();renderBans();renderSay();
  [].forEach.call(document.querySelectorAll('.ipt'),function(ib){A(ib,'aria-pressed',S.showIp);T(ib,S.showIp?'Addresses visible':'Addresses hidden')})}
 function setConn(c){
  S.conn=c;var gate=$('#gate'),bn=$('#banner');
@@ -533,6 +559,7 @@ function wire(){
  $('#banAdd').addEventListener('click',function(){var v=$('#banIn').value.trim();if(!/^\d{1,3}(\.\d{1,3}){3}$/.test(v)){UI.toast('Enter an IPv4 address like 203.0.113.7.',true);$('#banIn').focus();return}confirmAct('ban',v,'this address');$('#banIn').value=''});
  $('#banIn').addEventListener('keydown',function(e){if(e.key==='Enter')$('#banAdd').click()});
  document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!document.querySelector('dialog[open]')&&S.sel&&!/INPUT/.test(document.activeElement.tagName)){S.sel=null;renderAll()}});
+ $('#sayIn').addEventListener('input',sayState);$('#sayForm').addEventListener('submit',sendSay);
  $('#renameBtn').addEventListener('click',function(){$('#nameForm').hidden=false;var i=$('#nameIn');i.value=S.d&&S.d.name||'';i.focus();i.select()});
  function endEdit(){$('#nameForm').hidden=true;$('#renameBtn').focus()}
  $('#nameCancel').addEventListener('click',endEdit);
