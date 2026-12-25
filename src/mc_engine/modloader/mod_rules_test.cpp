@@ -130,6 +130,17 @@ void WheelPastCatalog() {
           "past: the game's two other names");
 }
 
+void BrandPastCatalog() {
+    Check(rules::BrandInCatalog(0, 16, 3) == 0 && rules::BrandInCatalog(15, 16, 3) == 15,
+          "brand: one in the catalog stays");
+    Check(rules::BrandInCatalog(16, 16, 3) == 3 && rules::BrandInCatalog(255, 16, 15) == 15,
+          "brand: the car keeps the one it shows");
+    Check(rules::BrandInCatalog(16, 16, 0xFFFFFFFFu) == 0 &&
+              rules::BrandInCatalog(12, 4, 9) == 0,
+          "brand: the first when it shows none");
+    Check(rules::BrandInCatalog(5, 0, 1) == 5, "brand: nothing to choose from");
+}
+
 void RepeatedNames() {
     using Names = std::vector<std::string>;
     Check(rules::NameLess("ab", "a_mod"), "order: '_' after letters, as Windows lists them");
@@ -280,6 +291,7 @@ int main() {
     UnlistedReport();
     UnbuiltWheel();
     WheelPastCatalog();
+    BrandPastCatalog();
     SplitPasses();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
