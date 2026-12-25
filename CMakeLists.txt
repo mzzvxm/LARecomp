@@ -800,6 +800,12 @@ target_compile_features(larecomp_state_watch_test PRIVATE cxx_std_23)
 add_executable(larecomp_bound_node_guard_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/bound_node_guard_test.cpp)
 target_include_directories(larecomp_bound_node_guard_test PRIVATE src/mc_engine/hooks)
+# The guard of the sound a pursuit plays from its lead police car (src/mc_engine/hooks/police_sound_guard.h) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_police_sound_guard_test, then run <build dir>/larecomp_police_sound_guard_test (exit 0 = passed).
+add_executable(larecomp_police_sound_guard_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/police_sound_guard_test.cpp)
+target_include_directories(larecomp_police_sound_guard_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_police_sound_guard_test PRIVATE cxx_std_20)
 # Which swaps of an animation node the game makes are logged (src/mc_engine/hooks/anim_node_check.h), without the game:
 #   cmake --build <build dir> --target larecomp_anim_node_check_test, then run <build dir>/larecomp_anim_node_check_test (exit 0 = passed).
 add_executable(larecomp_anim_node_check_test EXCLUDE_FROM_ALL src/mc_engine/hooks/anim_node_check_test.cpp)
