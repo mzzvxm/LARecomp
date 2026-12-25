@@ -4771,7 +4771,7 @@ void ShaderConstantsMatch(const std::string& dir) {
   // the mask, and the march's skip (and the statistics' twin of it) is not allowed on a vehicle's pixel or beside one.
   Check(apply.find("float CarAwareSunVisibility(float mask_vis, bool vehicle, float3 pc) {") != std::string::npos &&
             apply.find("    return mask_vis;") != std::string::npos && apply.find("return CarSunOn() ? CarSunVisibility(pc) : 1.0f;") != std::string::npos &&
-            apply.find("const float sun_lit = sun * sun_vis_used;") != std::string::npos &&
+            apply.find("const float sun_lit = g_push.extra.x * contact_cosine * sun_vis_used;") != std::string::npos &&
             apply.find("return AoIsVehicle(AoLoadLinear(ContactDepthSlot(), pixel));") != std::string::npos,
         "the apply's sun visibility is the twin's (CarAwareSunVisibility: the world takes the mask, a vehicle's pixel the car sun image or 1, for the contact share and for the bounce light's T)");
   Check(contact.find("if ((flags & kSkipFlag) != 0u && MaskCannotLight(position.xy) && !VehicleInReach(depth_slot, pixel, isize, tc)) {") != std::string::npos &&
