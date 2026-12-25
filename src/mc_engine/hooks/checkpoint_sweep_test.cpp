@@ -327,7 +327,7 @@ void TestRules() {
     // the cars of one place fill their bucket: the next car (cars 50 m apart) takes the oldest car's way
     Table full;
     for (int i = 0; i < LookTable::kWays; ++i)
-        full.Update(1, 2, 3, 0, {50.0f * float(i), 0, 0}, {50.0f * float(i) + 1, 0, 0}, kT0 + i / 4, prev, gap);  // within 4 ms
+        full.Update(1, 2, 3, 0, {50.0f * float(i), 0, 0}, {50.0f * float(i) + 1, 0, 0}, kT0 + i / 16, prev, gap);  // within 4 ms
     const float nx = 50.0f * float(LookTable::kWays);
     full.Update(1, 2, 3, 0, {nx, 0, 0}, {nx + 1, 0, 0}, kT0 + 10, prev, gap);
     Check(!full.Update(1, 2, 3, 0, {6, 0, 0}, {7, 0, 0}, kT0 + 50, prev, gap), "the oldest car's entry was given up");
