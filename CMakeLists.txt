@@ -460,6 +460,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/net_race.cpp
     src/mc_engine/online/race_data_extra.cpp
     src/mc_engine/online/race_checkpoints_extra.cpp
+    src/mc_engine/online/race_grid_extra.cpp
     src/mc_engine/online/net_sync_rate.cpp
     # online_tables.json: the stats views + session property names the game holds in memory, for the launcher.
     src/mc_engine/online/online_tables.cpp
@@ -779,6 +780,11 @@ target_compile_features(larecomp_physics_poll_test PRIVATE cxx_std_20)
 add_executable(larecomp_lzx_stream_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/lzx_stream_test.cpp)
 target_include_directories(larecomp_lzx_stream_test PRIVATE src/mc_engine/hooks)
+# The start grid's places past the ones a race sets (src/mc_engine/online/race_grid_rule.h) have a check that needs no game:
+#   cmake --build <build dir> --target larecomp_race_grid_rule_test, then run <build dir>/larecomp_race_grid_rule_test (exit 0 = passed).
+add_executable(larecomp_race_grid_rule_test EXCLUDE_FROM_ALL
+    src/mc_engine/online/race_grid_rule_test.cpp)
+target_include_directories(larecomp_race_grid_rule_test PRIVATE src/mc_engine/online)
 # The names of our threads on Linux, which keeps 15 bytes of one (src/os/thread_name.h) have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_thread_name_test, then run <build dir>/larecomp_thread_name_test (exit 0 = passed).
 add_executable(larecomp_thread_name_test EXCLUDE_FROM_ALL

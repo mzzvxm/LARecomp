@@ -29603,6 +29603,12 @@ registers = ["r28", "r29"]
 after_instruction = true
 
 [[midasm_hook]]
+address = 0x822935BC
+name = "RaceGrid_EditorCount"
+registers = ["r29"]
+after_instruction = true
+
+[[midasm_hook]]
 address = 0x82743E98
 name = "RaceEntry_HumanList"
 registers = ["r8"]
