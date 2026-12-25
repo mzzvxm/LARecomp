@@ -248,6 +248,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/stick_deadzone.cpp
     src/mc_engine/hooks/warper.cpp
     src/mc_engine/hooks/race_camera.cpp
+    src/mc_engine/hooks/anim_node_check.cpp
     src/mc_engine/hooks/ui_state_trace.cpp
     src/mc_engine/hooks/ui_transitions.cpp
     src/mc_engine/hooks/photo_album.cpp
@@ -791,6 +792,11 @@ target_compile_features(larecomp_state_watch_test PRIVATE cxx_std_23)
 add_executable(larecomp_bound_node_guard_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/bound_node_guard_test.cpp)
 target_include_directories(larecomp_bound_node_guard_test PRIVATE src/mc_engine/hooks)
+# Which swaps of an animation node the game makes are logged (src/mc_engine/hooks/anim_node_check.h), without the game:
+#   cmake --build <build dir> --target larecomp_anim_node_check_test, then run <build dir>/larecomp_anim_node_check_test (exit 0 = passed).
+add_executable(larecomp_anim_node_check_test EXCLUDE_FROM_ALL src/mc_engine/hooks/anim_node_check_test.cpp)
+target_include_directories(larecomp_anim_node_check_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_anim_node_check_test PRIVATE cxx_std_23)
 # The native versions of the game's helper functions (hooks/host_helpers.h) against reference models, on random inputs (exit 0 = passed):
 #   cmake --build <build dir> --target larecomp_host_helpers_test, then run <build dir>/larecomp_host_helpers_test.
 # With the game's recompiled functions as the oracle (tools/host_helpers_extract.py writes hh_originals.inc from a generated folder; that file is the
