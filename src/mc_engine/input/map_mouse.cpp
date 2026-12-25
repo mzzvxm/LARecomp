@@ -275,6 +275,7 @@ std::atomic<bool> g_mouse_owns{false};
 // place.
 std::atomic<bool> g_map_wants_pointer{false};
 std::atomic<bool> g_map_takes_input{false};  // what MapScreenTakesInput answers
+larecomp::mapmouse::MapGate g_map_gate;
 
 // Where the wheel wants the camera. Held separately from the camera's own
 // height because a detent is a discrete event and the camera has to travel to
@@ -689,6 +690,7 @@ void TickMapMouse() {
     g_map_wants_pointer.store(false, std::memory_order_relaxed);
     g_map_takes_input.store(false, std::memory_order_relaxed);
     g_hover_tick.Reset();
+    g_map_gate.Closed();
     g_picked_icon = 0;
     g_in_pick = false;
     g_seen.Closed(g_mouse_seq.load(std::memory_order_relaxed), g_motion_count.load(std::memory_order_relaxed),
@@ -725,9 +727,10 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
     // in flight. screen+16 & 0x100 is the screen's own active bit, which every
     // one of the game's movers tests first and which the boundary sweep's data
     // hangs off.
-    const bool listening = ReadGuestU8(screen + kInputEnabled) != 0 &&
-                           ReadGuestU8(screen + kCursorActive) != 0 &&
-                           ScreenIsActive(screen);
+    // The map opened during a race never raises the cursor's enable: it keeps the view's controls (MapGate).
+    const larecomp::mapmouse::MapTakes takes = g_map_gate.Step(
+        ReadGuestU8(screen + kInputEnabled) != 0, ReadGuestU8(screen + kCursorActive) != 0, ScreenIsActive(screen));
+    const bool listening = takes.view;
     g_map_takes_input.store(listening, std::memory_order_relaxed);
     const bool gated_in = larecomp::settings::map_mouse.Get() && listening;
 
@@ -741,8 +744,8 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
             last_in = in;
             last_cur = cur;
             MC_INFO("[map-mouse] gate changed: input_enabled(+1427)={} "
-                    "cursor_active(+496)={} active(vfunc92)={}",
-                    in, cur, ScreenIsActive(screen));
+                    "cursor_active(+496)={} active(vfunc92)={} screen=0x{:08X}",
+                    in, cur, ScreenIsActive(screen), screen);
         }
     }
 
@@ -833,7 +836,8 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
         return;
     }
 
-    SetOsCursorHidden(larecomp::settings::map_mouse_hide_cursor.Get());
+    // Without a cursor of its own the map leaves the pointer in sight: the edge pans from it.
+    SetOsCursorHidden(takes.cursor && larecomp::settings::map_mouse_hide_cursor.Get());
 
     float dt = float(f1.f64);
     if (!(dt > 0.0f) || dt > 1.0f) dt = 1.0f / 60.0f;
@@ -856,6 +860,12 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
     if (!UnprojectToMapPlane(screen, mx, my, width, height, aim)) return;
 
     bool zoomed = ApplyWheelZoom(screen, aim, mx, my, width, height);
+
+    // Nothing to place, pick or click: the view is all this map has.
+    if (!takes.cursor) {
+        g_cursor_behind = false;
+        return;
+    }
 
     // A pointer that has not moved must not keep re-placing the cursor. A zoom
     // in flight and an edge pan move the world out from under a parked

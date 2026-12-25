@@ -293,8 +293,8 @@ Art PlayStationArt(Slot slot, const std::vector<std::pair<Slot, std::string>>& o
   return {};
 }
 
-// The vinyl editor's stick picture: the keys a player tries first, W A over S D. Each direction takes the last key of its binding
-// ("Up,W" gives W), so a rebound key shows. The movie writes the stick's name across the picture, so the painter draws the caps dark.
+// The side view of a stick, with keys in its place: the ones a player tries first, W A over S D. Each direction takes the last key of its binding
+// ("Up,W" gives W), so a rebound key shows. A movie writes the stick's name across the picture, so the painter draws the caps dark.
 inline Art VinylStickCapArt(const std::string& up, const std::string& left, const std::string& down, const std::string& right) {
   std::string id = "stick_keys:";
   const std::string* lists[] = {&up, &left, &down, &right};
@@ -318,8 +318,10 @@ Art Decide(Family family, Context ctx, Slot slot, const std::vector<std::pair<Sl
         // stick is the direction keys. Elsewhere only the map's d-pad pictures carry keys.
         if (ctx == Context::VinylEdit && slot != Slot::StickCap)
           return has_file(std::string("mouse_wheel")) ? Art{ArtKind::File, "mouse_wheel"} : Art{};
-        // Its four keys are filled in by the painter (VinylStickCapArt).
-        if (slot == Slot::StickCap) return ctx == Context::VinylEdit ? Art{ArtKind::File, "stick_keys"} : Art{};
+        // The side view of a stick: the vinyl editor's, and the one beside PAN on the map. The painter fills in its
+        // four keys (VinylStickCapArt).
+        if (slot == Slot::StickCap)
+          return ctx == Context::VinylEdit || ctx == Context::Map ? Art{ArtKind::File, "stick_keys"} : Art{};
         if (ctx != Context::Map) return {};
         const std::string_view cvars[] = {"kb_ui_up", "kb_ui_down", "kb_ui_left", "kb_ui_right"};
         std::string id = "arrow_keys";

@@ -190,7 +190,7 @@ void TestKeyboardContexts() {
     CHECK((VinylStickCapArt("I", "J", "K", "L") == Art{ArtKind::File, "stick_keys:I,J,K,L"}));
     CHECK((VinylStickCapArt("Up", "", "Down", "Right") == Art{}));
     CHECK((For(Family::Keyboard, Context::Menu, Slot::StickCap) == Art{}));
-    CHECK((For(Family::Keyboard, Context::Map, Slot::StickCap) == Art{}));
+    CHECK((For(Family::Keyboard, Context::Map, Slot::StickCap) == Art{ArtKind::File, "stick_keys"}));
     for (Slot pad : {Slot::Dpad, Slot::Stick})
       CHECK((Decide(Family::Keyboard, Context::VinylEdit, pad, {}, [](const std::string&) { return true; },
                     [](const std::string&) { return true; }, [](std::string_view) { return std::string(); }) == Art{ArtKind::File, "mouse_wheel"}));
@@ -1074,6 +1074,28 @@ void TestMapMouseEdgesAndTargets() {
     CHECK(!MapClickAccepts(true, true, true, false) && !MapClickAccepts(true, true, false, true));
 }
 
+// The GPS map in a race draws no cursor and keeps the view's controls; a cursor taken from the full map keeps the map shut.
+void TestMapGate() {
+    using namespace larecomp::mapmouse;
+    MapGate race;
+    for (uint32_t i = 0; i < kMapCursorlessTicks; ++i) CHECK(!race.Step(true, false, true).view);
+    CHECK(race.Step(true, false, true).view && !race.Step(true, false, true).cursor);
+    CHECK(!race.Step(false, false, true).view);  // closed, or a screen in front of it
+    CHECK(!race.Step(true, false, true).view);   // and it waits again
+    race.Closed();
+    CHECK(!race.Step(true, false, false).view);
+
+    MapGate full;
+    CHECK(!full.Step(true, false, true).view);  // the cursor comes up after the input does
+    CHECK(full.Step(true, true, true).view && full.Step(true, true, true).cursor);
+    for (uint32_t i = 0; i < 2 * kMapCursorlessTicks; ++i) CHECK(!full.Step(true, false, true).view);
+    CHECK(full.Step(true, true, true).cursor);
+    CHECK(!full.Step(true, true, false).view);
+    full.Closed();
+    for (uint32_t i = 0; i < kMapCursorlessTicks; ++i) full.Step(true, false, true);
+    CHECK(full.Step(true, false, true).view);  // the next map it shows has no cursor
+}
+
 void TestMapMouseSinceOpen() {
     using namespace larecomp::mapmouse;
     // Moved and clicked while driving and in the pause menu, then the map opens: none of it is the map's.
@@ -1156,6 +1178,7 @@ int main() {
     TestCameraHeightHold();
     TestMapMouseOwnership();
     TestMapMouseEdgesAndTargets();
+    TestMapGate();
     TestMapMouseSinceOpen();
     TestMapKeyPan();
     TestPhotoMousePrompt();
