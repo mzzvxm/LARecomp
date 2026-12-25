@@ -12,7 +12,7 @@
 
 namespace larecomp::wheel {
 
-enum class SetupCommand { kNext, kSkip, kBack, kCancel, kEverything, kCentre, kPedals, kButtons, kTest, kRotation };
+enum class SetupCommand { kNext, kSkip, kBack, kCancel, kEverything, kCentre, kPedals, kButtons, kTest, kRotation, kDrawn };
 
 struct SetupBar {
     std::string label;

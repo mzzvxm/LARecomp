@@ -374,102 +374,153 @@ void SaveFails() {
     CHECK(r.m.step() == Step::kDone && !r.m.saved() && !r.m.Note().empty() && r.m.Can().next && r.m.Can().back);
 }
 
-// A wheel and nothing else: its buttons and D-pad work every page.
-void WheelAlone() {
-    Fake wheel(4, 8);
-    wheel.hats = 1;
-    wheel.axis = {0, 32767, 32767, 32767};
+// A wheel and nothing else, one device with a D-pad (pedals resting at the top of their range).
+struct Alone {
+    static constexpr int kUp = 1, kDown = 4, kLeftward = 8;
+    Fake wheel{4, 8};
     Rig r;
-    r.devices = {{&wheel, kBase, "wheel"}};
-    auto hat = [&](int bits) {
+    Alone() {
+        wheel.hats = 1;
+        wheel.axis = {0, 32767, 32767, 32767};
+        r.devices = {{&wheel, kBase, "wheel"}};
+    }
+    Step At() const { return r.m.step(); }
+    void Press(int button = 0) { r.Press(wheel, button); }
+    void Dpad(int bits) {
         r.Run(50);
         wheel.hat = bits;
         r.Run(100);
         wheel.hat = 0;
         r.Run(100);
-    };
-    auto hold = [&](int button) {
+    }
+    void Turn() {
         r.Run(50);
-        wheel.button[size_t(button)] = true;
-        r.Run(2300);
-        wheel.button[size_t(button)] = false;
-        r.Run(100);
-    };
-    const int up = 1, down = 4, left = 8;
+        wheel.axis[0] = -30000;
+        r.Run(1200);
+        wheel.axis[0] = 30000;
+        r.Run(1200);
+        wheel.axis[0] = 0;
+    }
+    void Pedal(int axis) { r.Pedal(wheel, axis, 32767, -32768); }
+    bool Line(const char* text) const { return r.m.Hint() == text; }
+};
 
-    // The question ignores buttons pressed to get past the intro, and holding one is "Not now".
-    r.m.Ask();
-    r.Press(wheel, 0);
-    CHECK(r.m.step() == Step::kAsk);
-    r.Run(3000);
-    hold(0);
-    CHECK(r.m.closed() && !r.m.declined());
-    r.m.Ask();
-    r.Run(3200);
-    r.Press(wheel, 0);
-    CHECK(r.m.step() == Step::kCentre && !r.m.Hint().empty());
+// The question a new wheel gets listens to the D-pad alone, and only once it is on screen.
+void WheelAnswersTheQuestion() {
+    Alone a;
+    a.r.m.Ask();
+    a.r.Run(100);
+    a.Dpad(Alone::kUp);  // the window is not on screen yet
+    a.Dpad(Alone::kDown);
+    CHECK(a.At() == Step::kAsk && !a.r.m.closed());
+    a.wheel.hat = Alone::kDown;  // down already when the window is first drawn
+    a.r.Run(100);
+    a.r.m.Drawn();
+    a.r.Run(5000);
+    CHECK(a.At() == Step::kAsk);
+    a.wheel.hat = 0;
+    a.r.Run(100);
+    CHECK(a.Line("Wheel: D-pad up to set it up, D-pad down for Not now."));
+    for (int button = 0; button < 8; ++button) a.Press(button);
+    a.Dpad(Alone::kLeftward);
+    a.Dpad(2);  // right
+    CHECK(a.At() == Step::kAsk);
+    a.Dpad(Alone::kDown);
+    CHECK(a.r.m.closed() && !a.r.m.declined() && !a.r.m.saved());
+    a.r.m.Ask();
+    a.r.m.Drawn();
+    a.r.Run(100);
+    a.Dpad(Alone::kUp);
+    CHECK(a.At() == Step::kCentre);
+}
 
-    r.Press(wheel, 0);
-    CHECK(r.m.step() == Step::kLeft);
-    hat(left);
-    CHECK(r.m.step() == Step::kCentre);
-    r.Press(wheel, 0);
-    wheel.axis[0] = -30000;
-    r.Run(1200);
-    wheel.axis[0] = 30000;
-    r.Run(1200);
-    wheel.axis[0] = 0;
-    CHECK(r.m.step() == Step::kRotation);
-    hat(up);
-    CHECK(r.m.draft().rotation == 540);
-    hat(down);
-    hat(down);
-    CHECK(r.m.draft().rotation == 1080);
-    r.Press(wheel, 0);
-    CHECK(r.m.step() == Step::kThrottle);
-    r.Pedal(wheel, 2, 32767, -32768);
-    r.Pedal(wheel, 3, 32767, -32768);
-    CHECK(r.m.step() == Step::kClutch);
-    r.Run(50);
-    wheel.button[0] = true;
-    r.Run(1000);
-    CHECK(r.m.step() == Step::kClutch);  // not yet two seconds
-    r.Run(1300);
-    CHECK(r.m.step() == Step::kButton);  // skipped
-    r.Run(3000);
-    CHECK(r.m.step() == Step::kButton && !r.m.draft().button[0].Set());  // still held: nothing more
-    wheel.button[0] = false;
-    r.Run(100);
-    CHECK(!r.m.draft().button[0].Set());  // and its release is no answer
-    r.Press(wheel, 4);                    // RB
-    hold(4);                              // LB skipped
-    CHECK(r.m.draft().button[0].button == 4 && !r.m.draft().button[1].Set());
-    for (int i = 2; i < setup::kButtonCount; ++i) hold(5);
-    CHECK(r.m.step() == Step::kGear);
-    hat(down);  // no shifter
-    CHECK(r.m.step() == Step::kDone);
-    r.Press(wheel, 0);
-    CHECK(r.m.closed() && r.m.saved());
+// Its buttons and D-pad work every page, and the line under each says how.
+void WheelAlone() {
+    Alone a;
+    a.r.m.Open(false);
+    a.r.Run(100);
+    // No Back on the first page: D-pad left closes, and the line says so.
+    CHECK(a.Line("Wheel: a button is Next, D-pad left is Cancel."));
+    a.Dpad(Alone::kDown);  // nothing to skip
+    CHECK(a.At() == Step::kCentre);
+    a.Dpad(Alone::kLeftward);
+    CHECK(a.r.m.closed() && !a.r.m.saved());
 
-    r.m.Open(true, kBase, 0);
-    r.Run(100);
-    hat(up);
-    CHECK(r.m.Cursor() == setup::kStartRows - 1);
-    r.Press(wheel, 0);
-    CHECK(r.m.step() == Step::kTest);
-    r.Press(wheel, 0);  // being tried out
-    hat(left);
-    CHECK(r.m.step() == Step::kTest);
-    hold(0);
-    CHECK(r.m.step() == Step::kStart);
-    hat(down);  // round from the last row to the first
-    hat(down);
-    CHECK(r.m.Cursor() == 1);
-    r.Press(wheel, 0);
-    CHECK(r.m.step() == Step::kCentre && r.m.mode() == Mode::kCentre);
-    hat(left);
-    hat(left);
-    CHECK(r.m.closed() || r.m.step() == Step::kStart);
+    a.r.m.Open(false);
+    a.r.Run(100);
+    // A button does nothing while it is down, however long, and is Next when it comes up.
+    a.wheel.button[0] = true;
+    a.r.Run(10000);
+    CHECK(a.At() == Step::kCentre);
+    a.wheel.button[0] = false;
+    a.r.Run(100);
+    CHECK(a.At() == Step::kLeft && a.Line("Wheel: D-pad left is Back."));
+    a.Press();  // a button is no answer to a steering page
+    CHECK(a.At() == Step::kLeft);
+    a.Dpad(Alone::kLeftward);
+    CHECK(a.At() == Step::kCentre);
+    a.Press();
+    a.r.Run(50);
+    a.wheel.axis[0] = -30000;
+    a.r.Run(1200);
+    CHECK(a.At() == Step::kRight && a.Line("Wheel: D-pad left is Back."));
+    a.wheel.axis[0] = 30000;
+    a.r.Run(1200);
+    a.wheel.axis[0] = 0;
+    CHECK(a.At() == Step::kRotation);
+    CHECK(a.Line("Wheel: D-pad up and down to choose, a button is Next, D-pad left is Back."));
+    a.Dpad(Alone::kUp);
+    CHECK(a.r.m.draft().rotation == 540);
+    a.Dpad(Alone::kDown);
+    a.Dpad(Alone::kDown);
+    CHECK(a.At() == Step::kRotation && a.r.m.draft().rotation == 1080);  // down chooses here, it does not skip
+    a.Press();
+    CHECK(a.At() == Step::kThrottle && a.Line("Wheel: a button is Next, D-pad left is Back."));
+    a.Dpad(Alone::kDown);  // no Skip on this page
+    CHECK(a.At() == Step::kThrottle);
+    a.Pedal(2);
+    CHECK(a.At() == Step::kBrake && a.Line("Wheel: a button is Next, D-pad left is Back."));
+    a.Pedal(3);
+    CHECK(a.At() == Step::kClutch && a.Line("Wheel: a button is Next, D-pad down is Skip, D-pad left is Back."));
+    a.Dpad(Alone::kDown);
+    CHECK(a.At() == Step::kButton && a.Line("Wheel: D-pad down is Skip, D-pad left is Back."));
+    a.Press(4);  // RB
+    a.Dpad(Alone::kDown);  // LB skipped
+    CHECK(a.r.m.draft().button[0].button == 4 && !a.r.m.draft().button[1].Set());
+    for (int i = 2; i < setup::kButtonCount; ++i) a.Dpad(Alone::kDown);
+    CHECK(a.At() == Step::kGear && a.Line("Wheel: D-pad down is Skip, D-pad left is Back.") && a.r.m.Note().empty());
+    a.Dpad(Alone::kDown);  // no shifter
+    CHECK(a.At() == Step::kDone && a.Line("Wheel: a button saves, D-pad left is Back."));
+    a.Press();
+    CHECK(a.r.m.closed() && a.r.m.saved());
+
+    a.r.m.Open(true, kBase, 0);
+    a.r.Run(100);
+    CHECK(a.Line("Wheel: D-pad up and down to choose, a button to start, D-pad left to close."));
+    a.Dpad(Alone::kUp);
+    CHECK(a.r.m.Cursor() == setup::kStartRows - 1);
+    a.Press();
+    CHECK(a.At() == Step::kTest && a.r.m.Hint().empty());
+    // Being tried out: nothing on the wheel leaves the test page.
+    a.Press();
+    a.wheel.button[1] = true;
+    a.r.Run(10000);
+    a.wheel.button[1] = false;
+    a.r.Run(100);
+    for (const int way : {Alone::kUp, Alone::kDown, Alone::kLeftward}) a.Dpad(way);
+    CHECK(a.At() == Step::kTest);
+    a.r.m.Back();  // the mouse
+    a.r.Run(100);
+    CHECK(a.At() == Step::kStart);
+    a.Dpad(Alone::kDown);  // round from the last row to the first
+    a.Dpad(Alone::kDown);
+    CHECK(a.r.m.Cursor() == 1);
+    a.Press();
+    CHECK(a.At() == Step::kCentre && a.r.m.mode() == Mode::kCentre);
+    a.Dpad(Alone::kLeftward);
+    CHECK(a.At() == Step::kStart);
+    a.Dpad(Alone::kLeftward);
+    CHECK(a.r.m.closed() && !a.r.m.saved());
 }
 
 }  // namespace
@@ -484,6 +535,7 @@ int main() {
     CombinedDropping();
     SkippedStays();
     SaveFails();
+    WheelAnswersTheQuestion();
     WheelAlone();
     std::printf(g_failed ? "%d check(s) failed\n" : "wheel_setup_test: passed\n", g_failed);
     return g_failed ? 1 : 0;

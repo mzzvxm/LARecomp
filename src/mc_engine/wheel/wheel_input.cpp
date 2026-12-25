@@ -1408,6 +1408,10 @@ void SetupTick(Shared& sh, Clock::time_point now) {
             case SetupCommand::kButtons: sh.machine.Choose(setup::Mode::kButtons); break;
             case SetupCommand::kTest: sh.machine.Test(); break;
             case SetupCommand::kRotation: sh.machine.SetRotation(value); break;
+            case SetupCommand::kDrawn:
+                sh.machine.Drawn();
+                LARECOMP_APP_INFO("[wheel-setup] the window is on screen");
+                break;
         }
     }
     if (sh.machine.step() != setup::Step::kTest && sh.have_dev) {

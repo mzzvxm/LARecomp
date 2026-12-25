@@ -46,6 +46,7 @@ protected:
             pad_block_.Set(true);
             opened_ = now;
             step_ = Step::kClosed;
+            wheel::SendSetup(SetupCommand::kDrawn);  // a D-pad already down is no answer to the question
         }
         bool b_pressed = false;
         if (FeedBrowserGamepad(io, &b_pressed)) io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
