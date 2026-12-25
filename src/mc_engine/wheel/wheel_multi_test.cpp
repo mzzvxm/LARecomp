@@ -190,6 +190,11 @@ void Files() {
     CHECK(file::Read(ini, text) && text == "two\n");
     CHECK(file::Read(dir / "p.ini.bak", text) && text == "two\n");  // the copy is of the file as it was read
     CHECK(!file::Read(dir, text));  // there, and not readable as a file
+    // Only a part of the new text reached the disk, and no write failed: the old file stays.
+    const auto half = [](const fs::path& next) { std::ofstream(next, std::ios::binary | std::ios::trunc) << "thr"; };
+    fs::remove_all(dir / "p.ini.tmp");
+    CHECK(!file::Put(ini, "three\n", half));
+    CHECK(file::Read(ini, text) && text == "two\n" && !fs::exists(dir / "p.ini.tmp"));
     fs::remove_all(dir);
 }
 
