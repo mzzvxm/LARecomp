@@ -285,6 +285,7 @@ void MappedDevice() {
     }
     Wait(200);
     mapped.Axis(2, 0);
+    CHECK(OnStep(Step::kButton));
     for (int i = 0; i < setup::kButtonCount; ++i) SendSetup(SetupCommand::kSkip);
     CHECK(OnStep(Step::kGear));
     SendSetup(SetupCommand::kSkip);
@@ -429,6 +430,56 @@ void ThroughDirectInput() {
     base.Unplug();
 }
 
+// A shifter with its own USB plug that SDL calls nothing in particular and that has buttons only, beside a wheel.
+// The file also holds a section someone wrote by hand for the shifter alone, gears and no steering.
+void ShifterOfItsOwn() {
+    const std::string by_hand = "[044f:b660]\ngear.1 = 0\ngear.2 = 1\ngear.r = 7\n";
+    std::ofstream("wheel_profiles.ini") << by_hand + "\n[044f:b66e]\nsteer_axis = 0\n";
+    Virtual wheel, shifter;
+    shifter.Plug(0x044f, 0xb660, "test shifter", SDL_JOYSTICK_TYPE_UNKNOWN, 0, 8);
+    Wait(1200);
+    CHECK(!WheelPresent());  // its section does not make it the wheel
+    wheel.Plug(0x044f, 0xb66e, "test base", SDL_JOYSTICK_TYPE_WHEEL, 4, 13, 1);
+    Wait(1500);
+    NoteTransmission(false);
+
+    OpenSetup();
+    CHECK(OnStep(Step::kStart));
+    SendSetup(SetupCommand::kButtons);
+    CHECK(OnStep(Step::kButton));
+    CHECK(ReadSetup().wheel == "test base");
+    for (int i = 0; i < setup::kButtonsWithDpad; ++i) wheel.Dpad(SDL_HAT_DOWN);
+    CHECK(OnStep(Step::kGear));
+    CHECK(ReadSetup().shifter.empty());  // the lever has not moved yet
+    shifter.Press(0);                    // 1st
+    CHECK(Until([] { return !ReadSetup().shifter.empty(); }));
+    wheel.Dpad(SDL_HAT_DOWN);  // no more forward gears
+    shifter.Press(7);          // reverse
+    CHECK(OnStep(Step::kDone));
+    wheel.Press(0);
+    CHECK(Until([] { return !SetupIsOpen(); }));
+    const std::string ini = Ini();
+    CHECK(Has(ini, "gear_other.1 = 044f:b660 0") && Has(ini, "gear_other.r = 044f:b660 7"));
+    CHECK(Has(ini, "gear.2 = 1"));  // the hand-written section is left as it is
+
+    Wait(1500);
+    OpenSetup();
+    CHECK(OnStep(Step::kStart));
+    SendSetup(SetupCommand::kTest);
+    CHECK(OnStep(Step::kTest));
+    CHECK(ReadSetup().shifter.empty());
+    shifter.Button(0, true);
+    CHECK(Until([] { return ReadSetup().test_buttons == "gear 1" && !ReadSetup().shifter.empty(); }));
+    NoteTransmission(true);
+    CHECK(Until([] { return ReadSetup().shifter.empty(); }));
+    shifter.Button(0, false);
+    SendSetup(SetupCommand::kCancel);
+    CHECK(Until([] { return !SetupIsOpen(); }));
+    shifter.Unplug();
+    wheel.Unplug();
+    CHECK(Until([] { return !WheelPresent(); }));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -450,6 +501,7 @@ int main(int argc, char** argv) {
     MappedDevice();
     CombinedByTheWheelsButtons(32767);
     CombinedByTheWheelsButtons(-32767);
+    ShifterOfItsOwn();
     Question();
     std::printf(g_failed ? "%d check(s) failed\n" : "wheel_io_test: passed\n", g_failed);
     std::fflush(stdout);

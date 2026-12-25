@@ -103,6 +103,11 @@ private:
             ImGui::TextWrapped("%s", v.note.c_str());
             ImGui::PopStyleColor();
         }
+        if (!v.shifter.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, mcla::ui::kColorWarn);
+            ImGui::TextWrapped("%s", v.shifter.c_str());
+            ImGui::PopStyleColor();
+        }
         if (!v.hint.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
             ImGui::TextWrapped("%s", v.hint.c_str());

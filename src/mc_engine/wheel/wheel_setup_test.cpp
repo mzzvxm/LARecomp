@@ -637,6 +637,15 @@ void SpareButtons() {
           Has(four, "button.15 = RIGHT"));
 }
 
+// The shifter needs Manual: said only when the lever has worked and the style is known to be Automatic.
+void ManualNeeded() {
+    for (const Step step : {Step::kGear, Step::kDone, Step::kTest}) CHECK(setup::TellManual(step, true, 0));
+    CHECK(!setup::TellManual(Step::kGear, false, 0));
+    CHECK(!setup::TellManual(Step::kGear, true, 1));
+    CHECK(!setup::TellManual(Step::kTest, true, -1));
+    CHECK(!setup::TellManual(Step::kButton, true, 0));
+}
+
 }  // namespace
 
 int main() {
@@ -655,6 +664,7 @@ int main() {
     SwitchLeftOn();
     CombinedOnTheWheelAgain();
     SpareButtons();
+    ManualNeeded();
     std::printf(g_failed ? "%d check(s) failed\n" : "wheel_setup_test: passed\n", g_failed);
     return g_failed ? 1 : 0;
 }
