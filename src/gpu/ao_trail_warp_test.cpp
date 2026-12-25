@@ -1,14 +1,17 @@
 // The accumulation over frames (hlsl/ao_temporal_ps.hlsl) behind a car that drives, on the D3D12 software adapter: the pass's own text, compiled by dxc and wrapped in a compute shader that
-// calls its pixel function once for every pixel, frame after frame, with each frame's result given back as the next frame's history, as the game does.
+// calls its pixel function once for every pixel, frame after frame, with each frame's result given back as the next frame's history, as the game does. The stencil (the car is vehicle 1) and the
+// vehicle table are given too.
 //
 // The scene is a flat road, a box the size of a car at 40 m/s and the camera that follows it. In the camera's view the car does not move and the road comes towards the camera, so this
 // frame's occlusion is the same picture every frame (the known right answer: what the car blocks of the road NOW), and the history of a road point is found where the camera's motion puts it,
-// v * dt farther away, where the point was nearer the car or under it and darker. What the history keeps of that is the trail. It is measured at 30, 60, 120 and 240 frames a second, for the
-// three forms of the pass: the occlusion's (fused with its blur), the contact shadows' (the plain form, mcla_gpu_noise_resolve_contact) and the bounce light's colour (AO_GI at a quarter of the
-// size, mcla_gpu_ssgi_quarter's default), where a pale car lights the road round it and the trail is a light one.
+// v * dt farther away, where the point was nearer the car or under it and darker. What the history keeps of that is the trail.
 //
-// The occlusion's two forms (the fused blur, and the plain one that runs while the bounce light does) must not leave a trail on the road the car has left (compared with the pass as it was, flag
-// bit 31, which does), and must be no noisier on a still scene than they were. The contact shadows and the bounce light's colour are printed only. The half-size grid's rotation and the stencil plane are not modelled.
+// What is checked:
+//   - the trail is gone, at 30 to 240 frames a second, for the occlusion's two forms (the fused blur, and the plain one that runs while the bounce light does);
+//   - nothing else changes: with a car that stands, with a car that stands seen by a moving camera, on the car itself, on the road far from a moving car and on the contact shadows' image, every
+//     output is the pass's as it was (flag bit 31) bit for bit, on shaded places (thin dark lines, a wall's foot, leaves, a mark the sample grid sees two frames in four) and with noise as
+//     large as the game's.
+// The bounce light's colour is printed only. The half size grid's rotation is not modelled.
 //
 //   cmake --build <build dir> --target larecomp_ao_trail_warp_test
 //   <build dir>/src/gpu/larecomp_ao_trail_warp_test [<src/gpu dir> [part]]     (Windows; it needs WARP and the dxc of the build)
@@ -44,7 +47,8 @@ constexpr float kSky = 60000.0f;
 constexpr float kBounceReach = 3.0f;                  // how far the car's bounced light reaches on the road; 1 is its strength at the paint
 constexpr int kVehicleShift = 4;                      // ssgi_quarter.hlsli kSsgiQuarterVehicleShift
 constexpr uint32_t kNoSlot = 0xFFFFFFFFu;
-constexpr int kImages = 4;                            // this frame's visibility (slot 1), linear depth (slot 2), history (slot 3), the depth history (slot 4)
+constexpr int kImages = 6;                            // this frame's visibility (slot 1), linear depth (slot 2), history (slot 3), the depth history (slot 4), the stencil (5), the vehicle table (6)
+constexpr uint32_t kStencilSlot = 5, kTableSlot = 6;
 
 enum class Form { kOcclusion, kPlain, kContact, kBounce };  // kOcclusion: the fused blur; kPlain: the occlusion's form while the bounce light runs
 class Pass {
@@ -102,21 +106,21 @@ class Pass {
     for (int i = 0; i < kImages; ++i) {
       D3D12_RESOURCE_DESC td{};
       td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-      td.Width = kWidth;
-      td.Height = kHeight;
+      td.Width = i == 5 ? 4 : kWidth;
+      td.Height = i == 5 ? 24 : kHeight;
       td.DepthOrArraySize = td.MipLevels = 1;
-      td.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+      td.Format = i == 4 ? DXGI_FORMAT_R8G8B8A8_UINT : DXGI_FORMAT_R32G32B32A32_FLOAT;
       td.SampleDesc.Count = 1;
       w::Require(SUCCEEDED(device_->CreateCommittedResource(&def, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr, IID_PPV_ARGS(&textures_[i]))), "texture");
       const auto bd = w::Buffer(uint64_t(pitch_) * uint64_t(kHeight), D3D12_RESOURCE_FLAG_NONE);
       w::Require(SUCCEEDED(device_->CreateCommittedResource(&upload, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&uploads_[i]))), "upload");
       D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
-      srv.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+      srv.Format = td.Format;
       srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
       srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
       srv.Texture2D.MipLevels = 1;
       D3D12_CPU_DESCRIPTOR_HANDLE handle = heap_->GetCPUDescriptorHandleForHeapStart();
-      handle.ptr += size_t(increment) * size_t(i + 1);  // slots 1 to 4
+      handle.ptr += size_t(increment) * size_t(i + 1);  // slots 1 to 6
       device_->CreateShaderResourceView(textures_[i].Get(), &srv, handle);
     }
     const auto output_desc = w::Buffer(kCount * 4, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS), read_desc = w::Buffer(kCount * 4, D3D12_RESOURCE_FLAG_NONE);
@@ -132,8 +136,10 @@ class Pass {
       void* mapped = nullptr;
       D3D12_RANGE no_read{0, 0};
       w::Require(SUCCEEDED(uploads_[i]->Map(0, &no_read, &mapped)), "map");
-      for (int y = 0; y < kHeight; ++y) {
-        std::memcpy(static_cast<char*>(mapped) + size_t(y) * pitch_, images[size_t(i)]->data() + size_t(y) * size_t(kWidth) * 4u, size_t(kWidth) * 16u);
+      const int width = i == 5 ? 4 : kWidth, height = i == 5 ? 24 : kHeight;
+      const size_t texel = i == 4 ? 4u : 16u;  // the stencil's four bytes are one float's worth of the vector
+      for (int y = 0; y < height; ++y) {
+        std::memcpy(static_cast<char*>(mapped) + size_t(y) * pitch_, reinterpret_cast<const char*>(images[size_t(i)]->data()) + size_t(y) * size_t(width) * texel, size_t(width) * texel);
       }
       uploads_[i]->Unmap(0, nullptr);
     }
@@ -143,7 +149,7 @@ class Pass {
       D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
       src.pResource = uploads_[i].Get();
       src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-      src.PlacedFootprint.Footprint = {DXGI_FORMAT_R32G32B32A32_FLOAT, kWidth, kHeight, 1, pitch_};
+      src.PlacedFootprint.Footprint = {i == 4 ? DXGI_FORMAT_R8G8B8A8_UINT : DXGI_FORMAT_R32G32B32A32_FLOAT, i == 5 ? 4u : UINT(kWidth), i == 5 ? 24u : UINT(kHeight), 1, pitch_};
       dst.pResource = textures_[i].Get();
       dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
       list_->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
@@ -210,7 +216,34 @@ struct Pixel {
   float x = 0.0f, z = 0.0f;  // the road point
   float truth = 1.0f;        // the visibility this frame: what the car blocks now
   float bounce = 0.0f;       // the light the car's paint throws on the road this frame
+  bool blinks = false;       // a mark the sample grid sees two frames in four
 };
+
+float Hash(int x, int y) {  // 0 to 1, fixed for a pixel
+  uint32_t h = uint32_t(x) * 0x9E3779B1u ^ (uint32_t(y) + 0x7F4A7C15u) * 0x85EBCA6Bu;
+  h ^= h >> 16;
+  h *= 0x7FEB352Du;
+  h ^= h >> 15;
+  return float(h >> 8) / 16777216.0f;
+}
+
+// Shaded places that have nothing to do with the car: thin dark lines, the foot of a wall, leaves and a blinking mark, on the road `aside` metres and more from the middle.
+void Mark(std::vector<Pixel>& pixels, float aside) {
+  for (int py = 0; py < kHeight; ++py) {
+    for (int px = 0; px < kWidth; ++px) {
+      Pixel& p = pixels[size_t(py) * kWidth + size_t(px)];
+      if (p.car || p.depth >= kSky || std::abs(p.x) < aside || p.z > 40.0f) continue;
+      const float x = std::abs(p.x) - aside;
+      if (p.x < 0.0f) {
+        if (x < 1.5f && (px % 9) < 1 + (py / 40) % 3) p.truth = std::min(p.truth, 0.55f);     // lines, 1 to 3 pixels wide
+        if (x >= 1.5f && x < 3.0f && Hash(px, py) < 0.4f) p.truth = std::min(p.truth, 0.4f);  // leaves
+      } else {
+        if (x < 1.5f) p.truth = std::min(p.truth, 0.45f + 0.55f * x / 1.5f);                  // a wall's foot
+        if (x >= 1.5f && x < 3.0f && (px / 3 + py / 3) % 5 == 0) p.blinks = true;
+      }
+    }
+  }
+}
 
 std::vector<Pixel> Scene() {
   std::vector<Pixel> pixels(size_t(kWidth) * size_t(kHeight));
@@ -267,7 +300,8 @@ constexpr uint32_t kAsItWas = 1u << 31;  // ao.cpp kOldUncoveredRoadFlag
 
 struct Settings {
   float fps = 60.0f;
-  float speed = kSpeed;
+  float speed = kSpeed;  // the camera's, and the car's with it unless it stands
+  bool car_stands = false;  // the car is parked in the world: it moves as the camera's motion says
   int cap = 12;          // mcla_gpu_ao_history
   float noise = 0.0f;    // the half width of this frame's sampling noise
   uint32_t extra_flags = 0;
@@ -277,6 +311,7 @@ struct Settings {
 template <class OnFrame>
 void Execute(Pass& pass, Form form, const std::vector<Pixel>& scene, const Settings& s, int keep, OnFrame on_frame) {
   std::vector<float> current(Pass::kCount, 0.0f), depth(Pass::kCount, 0.0f), history(Pass::kCount, 0.0f), depth_history(Pass::kCount, 0.0f);
+  std::vector<float> stencil(size_t(kWidth) * size_t(kHeight), 0.0f), table(4u * 24u * 4u, 0.0f);
   for (size_t i = 0; i < scene.size(); ++i) {
     // The depth pass marks a vehicle's pixel in the lowest bit of its depth (ao_common.hlsli AoSetVehicleBit).
     const uint32_t bits = std::bit_cast<uint32_t>(scene[i].depth);
@@ -284,16 +319,26 @@ void Execute(Pass& pass, Form form, const std::vector<Pixel>& scene, const Setti
     // The quarter size trace keeps the vehicle's ID in its depth (ssgi_quarter.hlsli).
     if (form == Form::kBounce) depth[i * 4] = std::bit_cast<float>((bits & ~(31u << kVehicleShift)) | ((scene[i].car ? 1u : 0u) << kVehicleShift));
     depth_history[i * 4] = depth[i * 4];
+    if (scene[i].car) stencil[i] = std::bit_cast<float>(0x00000404u);  // the stencil byte of vehicle 1 (ID << 2), in the plane both APIs' readers take
+  }
+  // Vehicle 1's row: this frame's view space into the last frame's. The car that drives with the camera has not moved in the view; a standing one has moved as the world has.
+  {
+    float* row = table.data() + 4u * 4u;
+    row[0] = 1.0f;
+    row[5] = 1.0f;
+    row[10] = 1.0f;
+    row[11] = s.car_stands ? s.speed / s.fps : 0.0f;
+    row[12] = 1.0f;  // usable
   }
   std::array<uint32_t, 32> push{};
   const auto set = [&](int at, float value) { push[size_t(at)] = std::bit_cast<uint32_t>(value); };
-  push[0] = kNoSlot;  // slots.x the vehicle table
-  push[1] = 0;        // slots.y the normal image: none, the depth's normal
-  push[2] = 1;        // slots.z this frame's visibility
-  push[3] = 2;        // slots.w the linear depth
-  push[4] = 3;        // slots2.x the history
-  push[5] = 4;        // slots2.y the depth history (the bounce light's form)
-  push[7] = kNoSlot;  // slots2.w the stencil plane: none
+  push[0] = kTableSlot;  // slots.x the vehicle table
+  push[1] = 0;           // slots.y the normal image: none, the depth's normal
+  push[2] = 1;           // slots.z this frame's visibility
+  push[3] = 2;           // slots.w the linear depth
+  push[4] = 3;           // slots2.x the history
+  push[5] = 4;           // slots2.y the depth history (the bounce light's form)
+  push[7] = kStencilSlot;  // slots2.w the stencil plane
   for (int i = 8; i < 12; i += 2) {
     set(i, float(kWidth));
     set(i + 1, float(kHeight));
@@ -313,7 +358,8 @@ void Execute(Pass& pass, Form form, const std::vector<Pixel>& scene, const Setti
     for (int y = 0; y < kHeight; ++y) {
       for (int x = 0; x < kWidth; ++x) {
         const size_t i = (size_t(y) * kWidth + size_t(x));
-        const float v = std::clamp(scene[i].truth + s.noise * Noise(x, y, frame), 0.0f, 1.0f);
+        const float truth = scene[i].blinks && (frame % 4) < 2 ? 0.45f : scene[i].truth;
+        const float v = std::clamp(truth + s.noise * Noise(x, y, frame), 0.0f, 1.0f);
         current[i * 4] = v;
         if (form == Form::kBounce) {  // the sample count, then the light, with noise that is a share of its own strength
           current[i * 4] = 1.0f;
@@ -333,14 +379,8 @@ void Execute(Pass& pass, Form form, const std::vector<Pixel>& scene, const Setti
       set(14, float(std::min(s.cap, 16)));           // lens.z mcla_gpu_ssgi_test_history
       set(15, 2.0f);                                 // lens.w its clip's width
     }
-    std::vector<float> out = pass.Frame({&current, &depth, &history, &depth_history}, push);
+    std::vector<float> out = pass.Frame({&current, &depth, &history, &depth_history, &stencil, &table}, push);
     history = out;
-    if (form == Form::kOcclusion) {
-      // The car's pixels keep its own ID (1) in the history's state, so that no road pixel takes a car's history (the stencil plane is not modelled).
-      for (size_t i = 0; i < scene.size(); ++i) {
-        if (scene[i].car) history[i * 4 + 2] = float(std::min(age + 1, s.cap) + 64);
-      }
-    }
     if (frame >= frames - keep) on_frame(frames - 1 - frame, out);
   }
 }
@@ -397,31 +437,50 @@ Trail Measure(Pass& pass, Form form, const std::vector<Pixel>& scene, const Sett
   return t;
 }
 
-// A still car and camera: how much a road pixel near the car changes from frame to frame (rms, after the look's power), and how far its average is from the answer.
-struct Still {
-  double noise = 0.0, bias = 0.0;
+// Runs the pass as it is and as it was beside each other: every output of every kept frame, all four channels, of the pixels `where` picks must be the same bits.
+template <class Where>
+size_t Differing(Pass& pass, Form form, const std::vector<Pixel>& scene, Settings s, Where where) {
+  constexpr int kKeep = 6;
+  std::vector<std::vector<float>> now;
+  Execute(pass, form, scene, s, kKeep, [&](int, const std::vector<float>& out) { now.push_back(out); });
+  s.extra_flags |= kAsItWas;
+  size_t frame = 0, differing = 0, asked = 0;
+  Execute(pass, form, scene, s, kKeep, [&](int, const std::vector<float>& out) {
+    for (size_t i = 0; i < scene.size(); ++i) {
+      if (!where(scene[i])) continue;
+      ++asked;
+      if (std::memcmp(&out[i * 4], &now[frame][i * 4], 16) != 0) ++differing;
+    }
+    ++frame;
+  });
+  w::Require(asked > 1000, "too few pixels to compare");
+  return differing;
+}
+
+// The shaded road near a car that drives: how far its mean over frames is from the answer, and how much a pixel changes from frame to frame, after the look's power.
+struct Near {
+  double bias = 0.0, spread = 0.0;
 };
-Still MeasureStill(Pass& pass, Form form, const std::vector<Pixel>& scene, Settings s) {
-  s.speed = 0.0f;
+Near Beside(Pass& pass, Form form, const std::vector<Pixel>& scene, const Settings& s) {
   constexpr int kKeep = 24;
   std::vector<std::vector<float>> frames;
   Execute(pass, form, scene, s, kKeep, [&](int, const std::vector<float>& out) { frames.push_back(out); });
-  Still result;
+  Near result;
   size_t n = 0;
   for (size_t i = 0; i < scene.size(); ++i) {
     const Pixel& p = scene[i];
-    if (p.car || p.depth >= kSky || p.z > kRear + kLength || std::abs(p.x) > 3.0f) continue;
+    if (p.car || p.depth >= kSky || p.truth >= 0.98f || p.z > kRear + kLength || std::abs(p.x) > kHalfWide + kReach) continue;
     double m = 0.0, q = 0.0;
     for (const auto& f : frames) {
-      const double v = Seen(form, f, i);
+      const double v = Looked(f[i * 4]);
       m += v / kKeep;
       q += v * v / kKeep;
     }
-    result.noise += std::max(q - m * m, 0.0);
-    result.bias += m - (form == Form::kBounce ? -double(p.bounce) : double(Looked(p.truth)));
+    result.spread += std::sqrt(std::max(q - m * m, 0.0));
+    result.bias += m - double(Looked(p.truth));
     ++n;
   }
-  result.noise = std::sqrt(result.noise / double(std::max<size_t>(n, 1)));
+  result.spread /= double(std::max<size_t>(n, 1));
   result.bias /= double(std::max<size_t>(n, 1));
   return result;
 }
@@ -431,13 +490,17 @@ Still MeasureStill(Pass& pass, Form form, const std::vector<Pixel>& scene, Setti
 int main(int argc, char** argv) {
   w::fs::path gpu = w::fs::path(__FILE__).parent_path();
   if (argc > 1) gpu = argv[1];
-  const std::string part = argc > 2 ? argv[2] : "";  // one part only: bounce, fused, plain, contact (each runs in under a minute)
+  const std::string part = argc > 2 ? argv[2] : "";  // one part only: same-fused, same-plain, fused, plain, near, bounce (each runs in under a minute)
   const auto wanted = [&](const std::string& name) { return part.empty() || part == name; };
   try {
     std::ifstream file(gpu / "hlsl" / "ao_temporal_ps.hlsl", std::ios::binary);
     const std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     w::Require(!source.empty(), "cannot read ao_temporal_ps.hlsl");
     const std::vector<Pixel> scene = Scene();
+    std::vector<Pixel> marked = Scene();
+    Mark(marked, 0.0f);
+    std::vector<Pixel> marked_aside = Scene();
+    Mark(marked_aside, 4.0f);
     Pass plain(gpu, source, false);
     const auto row = [&](Pass& pass, Form form, uint32_t flags, float fps, float noise) {
       Settings s;
@@ -461,21 +524,37 @@ int main(int argc, char** argv) {
       std::printf("\n");
     };
     const float rates[] = {30.0f, 60.0f, 120.0f, 240.0f};
-    if (wanted("bounce")) {
-      // Measured, not checked: the bounce's colour is as it was. A pale car's paint lights the road round it.
-      Pass gi(gpu, source, true);
-      head("bounce light: BRIGHTER than without a history, as a share of the light at the paint");
-      for (const float noise : {0.0f, 0.5f, 1.0f}) {
-        for (const float fps : rates) row(gi, Form::kBounce, 0u, fps, noise);
-      }
-    }
-    // The occlusion's two forms, as they were and now.
     struct Case {
       const char* name;
       Form form;
       double most;  // the darkest a slice may stay. The plain form restarts nothing, so a history can stay the whole margin below the answer
     };
     for (const Case c : {Case{"fused", Form::kOcclusion, 0.07}, Case{"plain", Form::kPlain, 0.1}}) {
+      // Nothing changes but the road a moving car has been on.
+      if (wanted(std::string("same-") + c.name)) {
+        const auto everywhere = [](const Pixel& p) { return p.depth < kSky; };
+        for (const float noise : {0.0f, 0.2f, 0.35f}) {
+          Settings s;
+          s.noise = noise;
+          s.speed = 0.0f;
+          const size_t parked = Differing(plain, c.form, marked, s, everywhere);
+          s.speed = kSpeed;
+          s.car_stands = true;
+          const size_t passing = Differing(plain, c.form, marked, s, everywhere);
+          s.car_stands = false;
+          const size_t far_road = Differing(plain, c.form, marked_aside, s, [](const Pixel& p) { return !p.car && p.depth < kSky && std::abs(p.x) > 4.0f; });
+          const size_t on_car = Differing(plain, c.form, marked, s, [](const Pixel& p) { return p.car; });
+          const size_t contact = Differing(plain, Form::kContact, marked, s, everywhere);
+          std::printf("%s, noise %.2f: pixel frames that differ from the pass as it was: standing car %zu, standing car and moving camera %zu, road far from a driving car %zu, the driving car %zu, contact image %zu\n",
+                      c.name, noise, parked, passing, far_road, on_car, contact);
+          std::fflush(stdout);
+          w::Require(parked == 0, "a still scene is not as it was");
+          w::Require(passing == 0, "a standing car seen by a moving camera changes the picture");
+          w::Require(far_road == 0, "the road far from a driving car is not as it was");
+          w::Require(on_car == 0, "a vehicle's own pixels are not as they were");
+          w::Require(contact == 0, "the contact shadows' image is not as it was");
+        }
+      }
       if (!wanted(c.name)) continue;
       double worst_was = 0.0, worst_now = 0.0;
       for (const uint32_t flags : {kAsItWas, 0u}) {
@@ -489,24 +568,39 @@ int main(int argc, char** argv) {
           }
         }
       }
-      std::printf("still car, after the look's power: as it was / now\n");
-      for (const float noise : {0.02f, 0.05f, 0.1f}) {
-        Settings s;
-        s.noise = noise;
-        const Still now = MeasureStill(plain, c.form, scene, s);
-        s.extra_flags = kAsItWas;
-        const Still was = MeasureStill(plain, c.form, scene, s);
-        std::printf("  noise %.2f: rms frame to frame %.4f / %.4f, bias %+.4f / %+.4f\n", noise, was.noise, now.noise, was.bias, now.bias);
-        w::Require(now.noise <= was.noise * 1.05 + 0.0001, "a still scene is noisier than it was");
-        w::Require(std::abs(now.bias) <= std::abs(was.bias) + 0.002, "a still scene is farther from its answer than it was");
-      }
       std::printf("worst slice after the look's power: as it was %.3f, now %.3f\n", worst_was, worst_now);
       w::Require(worst_was > 0.2, "the pass as it was shows no trail here: this scene no longer tests one");
       w::Require(worst_now < c.most, "the road the car has left keeps a trail");
     }
-    if (wanted("contact")) {
-      head("contact shadows (not changed)");
-      for (const float fps : rates) row(plain, Form::kContact, 0u, fps, 0.0f);
+    if (wanted("near")) {
+      // Where the rule does act: the shaded road round a driving car, with the game's noise.
+      std::printf("shaded road round a driving car, after the look's power (mean from the answer / change from frame to frame): without a history, as it was, now\n");
+      for (const Form form : {Form::kOcclusion, Form::kPlain}) {
+        for (const float noise : {0.05f, 0.2f}) {
+          for (const float fps : {60.0f, 120.0f}) {
+            Settings s;
+            s.noise = noise;
+            s.fps = fps;
+            const Near now = Beside(plain, form, scene, s);
+            s.extra_flags = kAsItWas;
+            const Near was = Beside(plain, form, scene, s);
+            s.cap = 1;
+            const Near none = Beside(plain, form, scene, s);
+            std::printf("  %s %3.0f fps noise %.2f: %+.4f / %.4f, %+.4f / %.4f, %+.4f / %.4f\n", form == Form::kOcclusion ? "fused" : "plain", fps, noise, none.bias, none.spread, was.bias, was.spread,
+                        now.bias, now.spread);
+            std::fflush(stdout);
+            w::Require(now.spread <= none.spread * 0.8, "the road round a driving car is nearly as restless as with no history");
+          }
+        }
+      }
+    }
+    if (wanted("bounce")) {
+      // Measured, not checked: the bounce's colour is as it was. A pale car's paint lights the road round it.
+      Pass gi(gpu, source, true);
+      head("bounce light: BRIGHTER than without a history, as a share of the light at the paint");
+      for (const float noise : {0.0f, 0.5f, 1.0f}) {
+        for (const float fps : rates) row(gi, Form::kBounce, 0u, fps, noise);
+      }
     }
     std::printf("PASS\n");
   } catch (const std::exception& e) {

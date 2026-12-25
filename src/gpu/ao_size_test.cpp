@@ -339,7 +339,8 @@ void CheckMemory() {
           "Bend accounts for its stored-depth and visibility textures");
   }
   const double mib = 1024.0 * 1024.0;
-  // AO at ultra uses 131.5 MiB at 3840x2160 in this fixture, or 32.9 MiB at half size.
+  // AO at ultra used 131.5 MiB at 3840x2160 in this fixture, or 32.9 MiB at half size, when its history had two channels. It has four now (the fourth carries a moving car's stamp): 4 bytes a
+  // pixel more in each of its two images.
   {
     const as::Frame f = FrameOf(kConfigs[0], 3840, 2160);
     as::Frame legacy = f;
@@ -347,9 +348,10 @@ void CheckMemory() {
     legacy.choice.by_height = false;
     const double before = as::BytesBefore(f).Total() / mib;
     const double after = as::Bytes(f).Total() / mib;
-    Check(Near(before, 131.5, 0.1), "AO ultra at 4K before: 131.5 MiB (the measured 131.5)");
-    Check(Near(after, 32.9, 0.1), "AO ultra at 4K now: 32.9 MiB (the measured half size's 32.9)");
-    Check(Near(as::Bytes(legacy).Total() / mib, 131.5, 0.1), "the model with the old size gives the measured 131.5 MiB too");
+    const double full = 2 * as::ImageBytes(3840, 2160, as::kBytesRG16) / mib, half = 2 * as::ImageBytes(1920, 1080, as::kBytesRG16) / mib;
+    Check(Near(before, 131.5 + full, 0.1), "AO ultra at 4K before: the measured 131.5 MiB and the history's two more channels");
+    Check(Near(after, 32.9 + half, 0.1), "AO ultra at 4K now: the measured half size's 32.9 MiB and the history's two more channels");
+    Check(Near(as::Bytes(legacy).Total() / mib, 131.5 + full, 0.1), "the model with the old size gives the measured 131.5 MiB too, with the same channels");
   }
   // 1440p
   {

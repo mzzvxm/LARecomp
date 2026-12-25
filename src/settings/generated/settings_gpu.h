@@ -152,8 +152,8 @@ class GPUSettings final : public rex::SettingOwner {
     "the bounce light on, mcla_gpu_ssgi_half decides instead (the bounce light's images give the visibility too). "
     "Live; the first frame after the change makes the images again.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_ao_uncovered_road, true, "Diagnostic: the road a moving car has just left takes this frame's ambient occlusion instead of "
-    "keeping the darkness the car cast on it, which showed as a trail behind the car. false: as it was. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_ao_uncovered_road, true, "Diagnostic: where a moving car has just been, the ambient occlusion does not keep the darkness "
+    "the car cast on the road, which showed as a trail behind it. false: as it was. Live.", rex::kDebugOnly);
   REX_SETTING(i32, mcla_gpu_ao_history, 12, "Diagnostic: how many frames ambient occlusion averages to take its sampling noise out, 1 to "
     "64. Each frame's occlusion is found again in the next by the camera's motion and kept only "
     "where it is the same surface; more frames is smoother and slower to follow a moving shadow "
