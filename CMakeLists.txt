@@ -589,6 +589,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/ui/debug_overlay.cpp
     src/gpu/performance_card.cpp
     src/mc_engine/ui/controller_toast.cpp
+    src/mc_engine/ui/wheel_setup.cpp
     src/mc_engine/ui/mod_file_toast.cpp
     src/mc_engine/ui/pad_vendor.cpp
     src/mc_engine/core/restart.cpp
@@ -895,6 +896,8 @@ add_executable(larecomp_sdl_instance_test EXCLUDE_FROM_ALL
 target_include_directories(larecomp_sdl_instance_test PRIVATE src src/mc_engine)
 target_compile_definitions(larecomp_sdl_instance_test PRIVATE LARECOMP_SHARED_SDL=1 "LARECOMP_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")  # as the exe: one SDL here (see larecomp_sdl3 below)
 add_executable(larecomp_wheel_use_test EXCLUDE_FROM_ALL src/mc_engine/wheel/wheel_use_test.cpp)  # when a plugged-in wheel counts
+add_executable(larecomp_wheel_multi_test EXCLUDE_FROM_ALL src/mc_engine/wheel/wheel_multi_test.cpp)  # pedals and buttons on their own devices
+add_executable(larecomp_wheel_setup_test EXCLUDE_FROM_ALL src/mc_engine/wheel/wheel_setup_test.cpp)  # the steps of the wheel setup
 add_executable(larecomp_pad_diagnostics_test EXCLUDE_FROM_ALL src/mc_engine/input/pad_diagnostics_test.cpp)
 add_executable(larecomp_steering_trace_test EXCLUDE_FROM_ALL src/mc_engine/input/steering_trace_test.cpp)
 add_executable(larecomp_steering_feedback_test EXCLUDE_FROM_ALL src/mc_engine/input/steering_feedback_test.cpp)
@@ -2013,6 +2016,16 @@ else()
         target_link_libraries(larecomp_sdl3 INTERFACE "${LARECOMP_SDL3_LIBRARY}")
     endif()
     target_link_libraries(larecomp PRIVATE larecomp_sdl3)
+    # The wheel thread with a fake wheel of two and three devices (SDL's virtual joysticks, a made-up DirectInput reader):
+    # the setup, driving with the saved profile, pulling the pedals out. No wheel, window or game. io_test/ stands in for
+    # the settings and the log, and the virtual joysticks are made to count as real ones.
+    #   cmake --build <build dir> --target larecomp_wheel_io_test, then run <build dir>/larecomp_wheel_io_test (exit 0 = passed).
+    add_executable(larecomp_wheel_io_test EXCLUDE_FROM_ALL
+        src/mc_engine/wheel/wheel_input.cpp
+        src/mc_engine/wheel/wheel_io_test.cpp)
+    target_include_directories(larecomp_wheel_io_test BEFORE PRIVATE src/mc_engine/wheel/io_test src/mc_engine/wheel src)
+    target_compile_definitions(larecomp_wheel_io_test PRIVATE SDL_IsJoystickVirtual=TestIsVirtual)
+    target_link_libraries(larecomp_wheel_io_test PRIVATE larecomp_sdl3)
 
     if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
     # libmspack (LGPL-2.1, https://github.com/kyz/libmspack, v1.12): lzxd.c only, the LZX decoder of the modloader's

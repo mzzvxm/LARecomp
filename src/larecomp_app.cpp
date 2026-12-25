@@ -101,6 +101,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "mc_engine/online/friends/friends_ui.h"
 #include "mc_engine/online/name_resolver_game.h"
 #include "mc_engine/online/online_toast.h"
+#include "mc_engine/ui/wheel_setup.h"
 #include "mc_engine/online/relay_info.h"
 #include "mc_engine/online/server_alias.h"
 #include "mc_engine/online/chat/chat.h"
@@ -1296,6 +1297,7 @@ bool LarecompApp::RunBootBuild(rex::kernel::TitleRuntime& title) {
   larecomp::StartIdentity(GetUI());
   larecomp::StartFriendsWindow(GetUI());
   larecomp::StartVehicleRename(GetUI());
+  larecomp::StartWheelSetupWindow(GetUI());
   InitMapMouse();
   InitStringTableTools();
   InitHooks();  // its own modloader::Init call is a no-op after the build

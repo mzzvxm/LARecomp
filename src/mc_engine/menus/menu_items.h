@@ -35,7 +35,9 @@ enum ActionId {
     kActionDebugOpenSettings, kActionDebugTelemetry,
     kActionKeyboardPage,
     // RESET on the camera pages: the page's settings go back to their defaults.
-    kActionResetChaseCamera, kActionResetCockpitCamera
+    kActionResetChaseCamera, kActionResetCockpitCamera,
+    // CONTROLLER: the steering wheel setup window (mc_engine/ui/wheel_setup.cpp).
+    kActionWheelSetup
 };
 
 // Which renderer a row belongs to. The renderer is a restart-only choice, so
