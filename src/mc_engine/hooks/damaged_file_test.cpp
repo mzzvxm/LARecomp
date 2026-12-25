@@ -123,7 +123,13 @@ void TestStall() {
 
 void TestFiles(const std::filesystem::path& dir) {
     std::vector<uint8_t> bytes((4u << 20) + 5000);
-    for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<uint8_t>((i * 2654435761u) >> 11);
+    uint32_t x = 2463534242u;  // xorshift, so that no stretch of the file repeats
+    for (auto& byte : bytes) {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        byte = static_cast<uint8_t>(x >> 24);
+    }
     const size_t across = (4u << 20) - 20;  // over the edge of the block the search reads
     std::ofstream(dir / "plain.bin", std::ios::binary)
         .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
