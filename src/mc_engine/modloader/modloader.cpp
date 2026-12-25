@@ -621,6 +621,15 @@ void ScanMods(const std::filesystem::path& models_dir, std::vector<ModEntry>& ch
             vehicles.push_back(VehicleMod{car.path().filename().string(), car.path(), mod_name});
         }
     }
+
+    // Folders are listed in no order on Linux, and which mod keeps a repeated
+    // name depends on who comes first.
+    const auto file = [](const ModEntry& entry) { return entry.obj.filename().string(); };
+    rules::SortByName(characters, file);
+    rules::SortByName(rims, file);
+    rules::SortByName(tires, file);
+    rules::SortByName(vehicles, [](const VehicleMod& entry) { return entry.car; });
+    rules::SortByName(raw_files, [](const RawFile& entry) { return entry.archive_path; });
 }
 
 // Whether an image is meant to cover a surface rather than sit on one.
@@ -4524,9 +4533,11 @@ size_t BuildVehicleMods(const std::vector<VehicleMod>& vehicles, const Rpf3Reade
         std::filesystem::path source;
         for (const auto& file : std::filesystem::directory_iterator(vehicle.folder, ec)) {
             if (ec) break;
-            if (file.is_regular_file() && IsMeshFile(file.path())) {
+            // The first by name, whatever order the folder is listed in.
+            if (file.is_regular_file() && IsMeshFile(file.path()) &&
+                (source.empty() || rules::NameLess(file.path().filename().string(),
+                                                   source.filename().string()))) {
                 source = file.path();
-                break;
             }
         }
 
@@ -5446,7 +5457,10 @@ std::vector<rim_shop::Brand> ReadRimShops(const std::filesystem::path& models_di
         if (std::filesystem::is_regular_file(shop, file_ec)) shops.push_back(shop);
     }
     // The directory order is the file system's; the tabs keep the mods' names'.
-    std::sort(shops.begin(), shops.end());
+    std::sort(shops.begin(), shops.end(), [](const auto& a, const auto& b) {
+        return rules::NameLess(a.parent_path().filename().string(),
+                               b.parent_path().filename().string());
+    });
 
     std::vector<rim_shop::Brand> brands;
     for (const std::filesystem::path& shop : shops) {
@@ -5935,13 +5949,21 @@ std::vector<std::string> ReadRimOrder(const std::filesystem::path& file) {
     return names;
 }
 
-void WriteRimOrder(const std::filesystem::path& file, const std::vector<std::string>& names) {
-    if (ReadRimOrder(file) == names && std::filesystem::exists(file)) return;
-    std::string text =
-        "# The rim catalog's order, which saved cars depend on. New rims are added at the\n"
-        "# end; a removed one keeps its place. Deleting this file renumbers the rims and\n"
-        "# saved cars may change wheels.\n";
-    for (const std::string& name : names) text.append(name).append("\n");
+rules::RimOwners ReadRimOwners(const std::filesystem::path& file) {
+    std::ifstream input(file, std::ios::binary);
+    return rules::ParseRimOwners(std::string(std::istreambuf_iterator<char>(input),
+                                             std::istreambuf_iterator<char>()));
+}
+
+// `added` are the owners found this run; a name the file already gives to a mod
+// stays that mod's, installed or not.
+void WriteRimOrder(const std::filesystem::path& file, const std::vector<std::string>& names,
+                   const rules::RimOwners& added) {
+    const rules::RimOwners held = ReadRimOwners(file);
+    rules::RimOwners owners = held;
+    owners.insert(added.begin(), added.end());
+    if (ReadRimOrder(file) == names && owners == held && std::filesystem::exists(file)) return;
+    const std::string text = rules::FormatRimOrder(names, owners);
     std::ofstream output(file, std::ios::binary | std::ios::trunc);
     output.write(text.data(), static_cast<std::streamsize>(text.size()));
     if (!output.flush()) LARECOMP_APP_ERROR("[mods] rim order: cannot write {}", file.string());
@@ -5978,74 +6000,42 @@ bool ListableRim(const Rpf3Reader& stock, const ModEntry& rim) {
            stock.Find(RimResourcePath(rim.donor.empty() ? rim.asset : rim.donor), entry);
 }
 
-// Two mods can add a wheel of the same name, and one of them would then never be
-// seen: the archive holds one file per path and the catalog one place per name.
-// The later one goes in under a name of its own, made from its mod's so that it
-// is the same on every run -- models/rim_order.txt remembers it, and a name it
-// remembers is used again even when the other mod is gone, since saved cars
-// store the place. A wheel the game ships is being replaced, not added, and a
-// car's own wheel is asked for by name: both keep theirs, as does a copy of the
-// same mesh, which is dropped.
+// Gives the wheels of mods that picked the same name one name each; see
+// rules::SeparateRepeated. A wheel the game ships is being replaced, not added,
+// and a car's own wheel is asked for by name: both keep theirs.
 RimRenames SeparateRepeatedRims(const Rpf3Reader& stock,
                                 const std::filesystem::path& order_file,
-                                std::vector<ModEntry>& rims) {
-    const auto lower = [](std::string text) {
-        std::transform(text.begin(), text.end(), text.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        return text;
-    };
+                                std::vector<ModEntry>& rims, rules::RimOwners& owners) {
     const auto read = [](const std::filesystem::path& path) {
         std::ifstream input(path, std::ios::binary);
         return merge::Bytes(std::istreambuf_iterator<char>(input),
                             std::istreambuf_iterator<char>());
     };
-    const std::vector<std::string> remembered = ReadRimOrder(order_file);
-
-    RimRenames renames;
-    std::map<std::string, size_t> taken;  // name, and which entry of `kept` has it
-    std::vector<ModEntry> kept;
-    for (ModEntry& rim : rims) {
-        const std::string name = lower(rim.asset);
-        if (!ListableRim(stock, rim)) {
-            kept.push_back(std::move(rim));
-            continue;
-        }
+    owners = ReadRimOwners(order_file);
+    return rules::SeparateRepeated(
+        rims, ReadRimOrder(order_file), owners,
+        [&](const ModEntry& rim) { return ListableRim(stock, rim); },
         // A catalog name is at most 31 characters.
-        const std::string own = std::format("{}_{:04x}", rim.asset.substr(0, 26),
-                                            RageHash(rim.mod_name) & 0xFFFF);
-        const bool known = std::find(remembered.begin(), remembered.end(), own) != remembered.end();
-        const auto other = taken.find(name);
-        if (other == taken.end() && !known) {
-            taken.emplace(name, kept.size());
-            kept.push_back(std::move(rim));
-            continue;
-        }
-        if (other != taken.end() && !known) {
-            const ModEntry& first = kept[other->second];
-            if (first.mod_name == rim.mod_name) {
-                kept.push_back(std::move(rim));
-                continue;
-            }
-            if (first.donor == rim.donor && read(first.obj) == read(rim.obj)) {
+        [](const ModEntry& rim) {
+            return std::format("{}_{:04x}", rim.asset.substr(0, 26),
+                               RageHash(rim.mod_name) & 0xFFFF);
+        },
+        [&](const ModEntry& a, const ModEntry& b) {
+            return a.donor == b.donor && read(a.obj) == read(b.obj);
+        },
+        [](rules::Repeated what, const ModEntry& rim, const std::string& first,
+           const std::string& own) {
+            if (what == rules::Repeated::kSameWheel) {
                 LARECOMP_APP_INFO("[mods] {}: {} is the same wheel as in {}, used once",
-                                  rim.mod_name, rim.asset, first.mod_name);
-                continue;
+                                  rim.mod_name, rim.asset, first);
+            } else if (what == rules::Repeated::kNoFreeName) {
+                LARECOMP_APP_ERROR("[mods] {}: {} has no free name, left out", rim.mod_name,
+                                   rim.asset);
+            } else {
+                LARECOMP_APP_INFO("[mods] {}: {} goes in as {}, the name is another mod's",
+                                  rim.mod_name, rim.asset, own);
             }
-        }
-        if (taken.contains(lower(own))) {
-            LARECOMP_APP_ERROR("[mods] {}: {} has no free name, left out", rim.mod_name, rim.asset);
-            continue;
-        }
-        LARECOMP_APP_INFO("[mods] {}: {} goes in as {}, the name is another mod's", rim.mod_name,
-                          rim.asset, own);
-        renames[rim.mod_name][rim.asset] = own;
-        rim.file_name = rim.asset;
-        rim.asset = own;
-        taken.emplace(lower(own), kept.size());
-        kept.push_back(std::move(rim));
-    }
-    rims = std::move(kept);
-    return renames;
+        });
 }
 
 // Two mods can ship the same string table or sample list, and the game has room
@@ -6243,7 +6233,8 @@ void NameShopRims(const std::vector<rim_shop::Brand>& brands, const RimRenames& 
 // catalog the game will build; empty when the lists cannot be read.
 RimPlan PlanRimCatalog(const std::filesystem::path& source_archive,
                        const std::filesystem::path& models_dir,
-                       const std::filesystem::path& cache_dir, std::vector<RawFile>& raw_files) {
+                       const std::filesystem::path& cache_dir, const rules::RimOwners& owners,
+                       std::vector<RawFile>& raw_files) {
     constexpr size_t kLists = 8;
     const auto path_of = [](size_t list) {
         return list == 0 ? std::string("tune/vehicle/wheel_models.list")
@@ -6296,7 +6287,7 @@ RimPlan PlanRimCatalog(const std::filesystem::path& source_archive,
 
     const std::filesystem::path order_file = models_dir / kRimOrderFile;
     const merge::RimOrder order = merge::KeepRimOrder(ReadRimOrder(order_file), installed);
-    WriteRimOrder(order_file, order.remembered);
+    WriteRimOrder(order_file, order.remembered, owners);
     if (order.catalog == installed) return RimPlan{installed, {}};
 
     // Past 0xFFFE the index cannot be stored (hooks/rim_index.cpp).
@@ -6689,13 +6680,15 @@ void BuildModArchivesEnabled() {
 
     // Read before the two passes below send the wheel lists elsewhere.
     RimRenames rim_renames;
+    rules::RimOwners rim_owners;
     std::vector<std::string> added_rims;
     std::vector<rim_shop::Brand> rim_brands;
     std::vector<std::string> rim_shop_errors;
     Rpf3Reader merge_archive;
     const bool merge_open = merge_archive.Open(source_archive);
     if (merge_open) {
-        rim_renames = SeparateRepeatedRims(merge_archive, models_dir / kRimOrderFile, rim_mods);
+        rim_renames = SeparateRepeatedRims(merge_archive, models_dir / kRimOrderFile, rim_mods,
+                                           rim_owners);
         for (const ModEntry& rim : rim_mods) {
             if (ListableRim(merge_archive, rim)) {
                 added_rims.push_back(rim.asset);
@@ -6726,7 +6719,7 @@ void BuildModArchivesEnabled() {
                      own_tables);
     }
     const RimPlan rim_plan = PlanRimCatalog(source_archive, models_dir, models_dir / ".cache",
-                                            raw_files);
+                                            rim_owners, raw_files);
 
     // What a car config's rim byte indexes, from the same lists this archive
     // is about to ship. See ResolveConfigRim.

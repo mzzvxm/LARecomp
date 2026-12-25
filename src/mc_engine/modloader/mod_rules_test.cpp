@@ -1,7 +1,9 @@
 // Check of mod_rules.h and the other modloader pieces that need no game.
 #include "mod_rules.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 namespace {
@@ -54,9 +56,63 @@ void CatalogNames() {
     Check(!rules::CatalogName(""), "names: empty");
 }
 
+struct Rim {
+    std::string mod_name, asset, file_name;
+};
+
+// One start: the rims as scanned (any order), sorted, then told apart.
+std::vector<std::string> Start(std::vector<Rim> rims, std::vector<std::string>& remembered,
+                               rules::RimOwners& owners) {
+    rules::SortByName(rims, [](const Rim& rim) { return rim.asset; });
+    rules::SeparateRepeated(
+        rims, remembered, owners, [](const Rim& rim) { return rim.asset != "shipped"; },
+        [](const Rim& rim) { return rim.asset + "_" + rim.mod_name; },
+        [](const Rim&, const Rim&) { return false; },
+        [](rules::Repeated, const Rim&, const std::string&, const std::string&) {});
+    std::vector<std::string> got;
+    for (const Rim& rim : rims) {
+        got.push_back(rim.mod_name + "=" + rim.asset);
+        if (std::find(remembered.begin(), remembered.end(), rim.asset) == remembered.end())
+            remembered.push_back(rim.asset);
+    }
+    return got;
+}
+
+void RepeatedNames() {
+    using Names = std::vector<std::string>;
+    Check(rules::NameLess("ab", "a_mod"), "order: '_' after letters, as Windows lists them");
+    Check(rules::NameLess("A2", "a10") == rules::NameLess("a2", "A10"), "order: case ignored");
+    Check(rules::NameLess("a/z", "a b/a"), "order: folder by folder");
+    Check(rules::NameLess("Mod", "mod") != rules::NameLess("mod", "Mod"), "order: never equal");
+    {
+        Names one, two;
+        rules::RimOwners first, second;
+        const Names got = Start({{"Beta", "x", ""}, {"alpha", "x", ""}}, one, first);
+        Check(got == Start({{"alpha", "x", ""}, {"Beta", "x", ""}}, two, second) &&
+                  got == Names{"alpha=x", "Beta=x_Beta"},
+              "repeated: the same on every system, whatever order the folders list");
+    }
+    Names remembered;
+    rules::RimOwners owners;
+    Check(Start({{"zed", "x", ""}}, remembered, owners) == Names{"zed=x"} && owners["x"] == "zed",
+          "owner: recorded");
+    Check(Start({{"abe", "x", ""}, {"zed", "x", ""}}, remembered, owners) ==
+              Names{"zed=x", "abe=x_abe"},
+          "owner: keeps its name when an earlier mod brings the same one");
+    Check(Start({{"abe", "x", ""}}, remembered, owners) == Names{"abe=x_abe"},
+          "owner: the other keeps its own name alone");
+    rules::RimOwners read = rules::ParseRimOwners(rules::FormatRimOrder({"x"}, owners));
+    Check(read == owners, "rim_order.txt: owners read back");
+    Check(rules::ParseRimOwners("# The rim catalog's order\r\n# end;\r\nx\r\n").empty(),
+          "rim_order.txt: an older file has no owners");
+    rules::RimOwners crlf = rules::ParseRimOwners("# owner X\tMy Mod\r\nx\r\n");
+    Check(crlf["x"] == "My Mod", "rim_order.txt: edited on Windows");
+}
+
 }  // namespace
 
 int main() {
+    RepeatedNames();
     CatalogNames();
     SplitPasses();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
