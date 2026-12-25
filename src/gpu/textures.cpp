@@ -1152,6 +1152,19 @@ TextureCache::Entry* TextureCache::Create(const TextureKey& key, const TextureFe
                        key.width, key.height, key.levels());
     return nullptr;
   }
+  if (e.decompressed) {
+    ++made_.decompressed;
+  } else if (e.host.decompress == format::TextureDecompress::kDXT1) {
+    ++made_.bc1;
+  } else if (e.host.decompress == format::TextureDecompress::kDXT2_3) {
+    ++made_.bc2;
+  } else if (e.host.decompress == format::TextureDecompress::kDXT4_5) {
+    ++made_.bc3;
+  } else if (plume::RenderFormatBlockWidth(e.host_format) > 1) {
+    ++made_.other_block;
+  } else {
+    ++made_.uncompressed;
+  }
   e.bytes = 0;
   for (uint32_t level = 0; level < key.levels(); ++level) {
     const uint32_t w = std::max(uint32_t(key.width) >> level, 1u);
@@ -1367,6 +1380,7 @@ bool TextureCache::Upload(Entry& e, plume::RenderCommandList* list, std::string*
     e.layout = plume::RenderTextureLayout::COPY_DEST;
   }
   bool ok = true;
+  uint32_t written = 0;
   // Records the copy of one level: its decoded rows (`pitch` apart, `size` bytes) go to the upload
   // ring and from there into the texture. False: no upload memory (`why` says).
   const auto copy_level = [&](uint32_t level, uint32_t width, uint32_t height, uint64_t pitch,
@@ -1383,6 +1397,7 @@ bool TextureCache::Upload(Entry& e, plume::RenderCommandList* list, std::string*
         plume::RenderTextureCopyLocation::PlacedFootprint(span.buffer, e.host_format, width,
                                                           height, 1, row_width, span.offset));
     stats_.upload_bytes += size;
+    ++written;
     return true;
   };
   if (ahead) {
@@ -1453,6 +1468,7 @@ bool TextureCache::Upload(Entry& e, plume::RenderCommandList* list, std::string*
                  plume::RenderTextureBarrier(e.texture.get(), plume::RenderTextureLayout::SHADER_READ));
   e.layout = plume::RenderTextureLayout::SHADER_READ;
   ++stats_.uploads;
+  if (ok && written < key.levels()) made_.unwritten_levels += key.levels() - written;
   const uint64_t decode_ns = NsSince(t0);
   stats_.decode_ns += decode_ns;
   hitch::Note(hitch::Event::kTexture, double(decode_ns) / 1e6, stats_.upload_bytes - prior_bytes);
