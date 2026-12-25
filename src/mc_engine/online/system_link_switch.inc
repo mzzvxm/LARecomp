@@ -130,6 +130,7 @@ void DropMove() {
         for_now = g_relay_for_now;
         was_auto = g_relay_was_auto;
     }
+    g_move_failed.store(true);
     if (!for_now) larecomp::server_auto::ChoiceFailed(was_auto);
 }
 
@@ -144,7 +145,6 @@ void GiveUpMove() {
     }
     LARECOMP_APP_WARN("[online] not moving to {}: {}", next,
                       SystemLinkSessionUp() ? "a session came up" : "its name did not answer");
-    g_move_failed.store(true);
     DropMove();
     // Not flagged as this file's own write: pause_menu.cpp takes it back for the file too.
     if (!was_online) larecomp::cvar::SetFlagByName(kOnlineCvar, "false");
