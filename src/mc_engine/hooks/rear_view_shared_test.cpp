@@ -717,6 +717,28 @@ void TestEffectiveEvery() {
   Check(rs::EffectiveEvery(1, big, true) == int(vlink::kMaxEvery), "a host cadence over the range is held at the top");
 }
 
+// The phase mask while the game has the world off: applied as sub_822E5B60 does, then looked at as the city update does.
+void TestWorldOff() {
+  constexpr uint32_t kMirror = 0x1000000u, kWorldOffMask = 0x28000000u, kShadows = 0x75E0u, kWorld = 0xFEFFF7EFu;
+  const auto apply = [](uint32_t mask, rs::PhaseChange c) { return (mask & ~c.clear) | c.set; };
+  // The city update leaves a mask of 0 or exactly the world off mask alone, and adds the shadow phases to any other.
+  const auto city = [](uint32_t mask) { return mask == 0 || mask == kWorldOffMask ? mask : mask | kShadows; };
+  // DisableCity clears the whole mask it reads and sets its own; the mirror's update queued the mirror's bit earlier in the same frame.
+  const rs::PhaseChange queued{kWorld | kMirror, kWorldOffMask | kMirror};
+  Check(city(apply(kWorld | kMirror, queued)) != kWorldOffMask, "left as queued, the mirror's bit brings the shadow phases back");
+  Check(city(apply(kWorld | kMirror, rs::ApplyWithWorld(queued, true, kMirror))) == kWorldOffMask, "world off: a queued mirror bit is dropped");
+  // A bit already in the mask (a held frame put it back before this apply) goes too, although DisableCity read the mask without it.
+  const rs::PhaseChange held{kWorld, kWorldOffMask};
+  Check(city(apply(kWorld | kMirror, rs::ApplyWithWorld(held, true, kMirror))) == kWorldOffMask, "world off: a mirror bit already in the mask is cleared");
+  // The held frame ends after the apply: the bit stays out.
+  Check(!rs::PutHeldBitBack(true), "world off: a held frame does not put the bit back");
+  Check(rs::PutHeldBitBack(false), "world on: it does");
+  const rs::PhaseChange untouched = rs::ApplyWithWorld(queued, false, kMirror);
+  Check(untouched.clear == queued.clear && untouched.set == queued.set, "world on: the queued change is the game's own");
+  // Every other queued bit stays the game's: EnableCity's restore and DisableCity's own.
+  Check(rs::ApplyWithWorld({0, 0xFEFFFFFFu}, true, kMirror).set == 0xFEFFFFFFu, "other queued phases are not touched");
+}
+
 // The middle places put the mirror's picture in the middle of the screen (the picture, which the frame ring is not centred on).
 void TestPlaces() {
   int middle = 0;
@@ -750,6 +772,7 @@ int main() {
   TestLampUpdateFlow();
   TestEffectiveEvery();
   TestPlaces();
+  TestWorldOff();
   std::printf("rear_view_shared_test: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
 }
