@@ -89,6 +89,16 @@ uint32_t RimInCatalog(uint32_t index, uint32_t count, std::string_view car, Name
     return 0;
 }
 
+// The tire brand a car model is given when the one asked for is past the end of
+// the catalog, as happens when the wheel lists name fewer brands than the
+// garage's menus or a saved car do. The game looks the brand up without
+// checking the number. `worn` is the brand the model already shows; without one
+// it gets the catalog's first. A brand inside the catalog stays as it is.
+inline uint32_t BrandInCatalog(uint32_t brand, uint32_t count, uint32_t worn) {
+    if (brand < count || count == 0) return brand;
+    return worn < count ? worn : 0;
+}
+
 // The order of names that mods and their files are read in, the same on every
 // system: the one Windows lists a folder in, which ignores the case of ASCII
 // letters, with a path's folders compared one at a time. Names that differ only
