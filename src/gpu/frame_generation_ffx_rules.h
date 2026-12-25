@@ -45,8 +45,12 @@ inline constexpr int64_t kFenceReadyUs = 1000;
 // already signalled, so the GPU was ahead of it, and keeping the wait in would feed the pacer's own
 // slowness back into its pace. When the pacer had to wait for the fence, the GPU is behind, the slot
 // wait is part of what a frame takes, and leaving it out puts the two presents too close together.
-constexpr int64_t PacingGap(int64_t handed_apart_us, int64_t slot_wait_us, int64_t fence_wait_us) {
-  return fence_wait_us < kFenceReadyUs ? handed_apart_us - slot_wait_us : handed_apart_us;
+// With both pictures copied early the pacer asks for a second back buffer before it looks at the
+// fence, and that wait can already cover the GPU's frame: it counts with the fence's.
+constexpr int64_t PacingGap(int64_t handed_apart_us, int64_t slot_wait_us, int64_t fence_wait_us,
+                            int64_t second_image_wait_us = 0) {
+  return fence_wait_us + second_image_wait_us < kFenceReadyUs ? handed_apart_us - slot_wait_us
+                                                              : handed_apart_us;
 }
 
 // A second back buffer that does not come free costs its wait on every frame for as long as the

@@ -1406,7 +1406,14 @@ void FrameGeneration::Process(const Item& item) {
   if (item.guest_frame) {
     if (last_handed_us_ != 0) {
       const int64_t raw = item.handed_us - last_handed_us_;
-      const int64_t gap = ffx_fg::PacingGap(raw, item.slot_wait_us, fence_wait_us);
+      // On Windows a wait for a back buffer is a wait for the screen, not for the GPU.
+#if defined(_WIN32)
+      const int64_t second_image_wait_us = 0;
+#else
+      const int64_t second_image_wait_us = copies[1].acquire_wait_us;
+#endif
+      const int64_t gap =
+          ffx_fg::PacingGap(raw, item.slot_wait_us, fence_wait_us, second_image_wait_us);
       if (raw > 0 && raw < 500'000) {
         // A frame that took under a millisecond of its own says nothing about the pace.
         if (gap >= 1000) {
@@ -1523,6 +1530,7 @@ bool FrameGeneration::CopyImage(HostImage& image, uint32_t lane_index,
       if (device_->CheckLost("frame generation acquire retry")) return fail();
       if (second && Clock::now() - acquire_start >= std::chrono::milliseconds(50)) {
         out->no_second_image = true;
+        out->acquire_wait_us = NowUs() - acquire_begin_us;
         return false;
       }
       if (ffx_fg::WaitExpired(ffx_fg::PacerWait::kAcquire, acquire_start, Clock::now())) {
@@ -1579,6 +1587,7 @@ bool FrameGeneration::CopyImage(HostImage& image, uint32_t lane_index,
   const plume::RenderCommandList* lists[] = {list};
   present_queue_->executeCommandLists(lists, 1, waits, 1, signals, 1, lane.fence.get());
   out->back = back;
+  if (second) out->acquire_wait_us = record_begin_us - acquire_begin_us;
   {
     std::lock_guard lock(mu_);
     pacer_stats_.acquire_ms += double(record_begin_us - acquire_begin_us) / 1000.0;
