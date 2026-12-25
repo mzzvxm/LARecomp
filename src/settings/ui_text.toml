@@ -112,6 +112,12 @@ help = "Dead zone of the left stick, in percent of its range: a stick that rests
 [rows.PM_RxDeadzoneR]
 help = "Dead zone of the right stick, in percent of its range: a stick that rests off centre (drift) reads as centred inside it."
 
+[rows.PM_RxSteerResponse]
+help = "How soon the car answers the left stick. ORIGINAL is the game's own feel: you push the stick about a fifth of the way before much happens. SMOOTH answers right away and stays gentle near the middle. LINEAR follows the stick. If your car pulls to one side, raise LEFT STICK DEAD ZONE."
+
+[rows.PM_RxTrigResponse]
+help = "How soon the throttle and the brake answer the triggers. On ORIGINAL, about the first quarter of the trigger does nothing. On LINEAR they start as soon as you press."
+
 [rows.PM_RxButtonLayout]
 help = "On-screen button glyphs."
 
