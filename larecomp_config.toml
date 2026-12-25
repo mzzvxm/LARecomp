@@ -29135,6 +29135,68 @@ registers = ["r24", "r16", "r5", "r25", "r20"]
 jump_address_on_true = 0x8228684C
 
 
+# The 16 name clips over the cars go to the closest players in a room of more than 16
+# (src/mc_engine/online/name_tags.cpp).
+[[midasm_hook]]
+address = 0x8228C0A0
+name = "NameTags_8228C0A0"
+registers = ["r11", "r29"]
+
+[[midasm_hook]]
+address = 0x8228C0AC
+name = "NameTags_Player"
+registers = ["r4"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8228DDE0
+name = "NameTags_Player"
+registers = ["r4"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8228DE14
+name = "NameTags_Player"
+registers = ["r4"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x822897C4
+name = "NameTags_Clip"
+registers = ["r4"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82289834
+name = "NameTags_Clip"
+registers = ["r4"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x822898A0
+name = "NameTags_Clip"
+registers = ["r4"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x822898E0
+name = "NameTags_Clip"
+registers = ["r4"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82289924
+name = "NameTags_Clip"
+registers = ["r4"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82289974
+name = "NameTags_Clip"
+registers = ["r4"]
+after_instruction = true
+
+
 # Online races of up to 31 racers: the locked racer list past the 16th
 # (src/mc_engine/online/net_race.cpp). Always on; nothing changes in a race of 16 or fewer.
 [[midasm_hook]]
