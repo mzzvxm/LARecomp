@@ -55,6 +55,7 @@ inline float WarpTimerAtStart(uint32_t warper_state, float timer) {
 struct Differences {
     std::optional<std::string> cars;
     std::optional<std::string> time;
+    std::optional<uint32_t> car_slot;  // the car that was elsewhere, when that is the car difference
 };
 
 class Record {
@@ -133,7 +134,7 @@ private:
         uint8_t bit = 0;
     };
 
-    std::optional<std::string> CarDifference(size_t i, const Kept& then, const Update& now) const {
+    std::optional<std::string> CarDifference(size_t i, const Kept& then, const Update& now) {
         const std::string at = "update " + std::to_string(i) + ": ";
         if (then.cars != now.cars.size())
             return at + "there were " + std::to_string(then.cars) + " cars, now " + std::to_string(now.cars.size());
@@ -141,6 +142,7 @@ private:
             const uint32_t a = cars_[then.first_car + c];
             const Car& b = now.cars[c];
             if (a == Packed(b)) continue;
+            found_.car_slot = b.slot;
             if ((a >> 24) != b.slot) return at + "car " + std::to_string(a >> 24) + " is now car " + std::to_string(b.slot);
             return at + "car " + std::to_string(b.slot) + " was elsewhere, now at " + std::to_string(Float(b.pos[0])) + " " +
                    std::to_string(Float(b.pos[1])) + " " + std::to_string(Float(b.pos[2]));

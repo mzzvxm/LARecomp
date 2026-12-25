@@ -72,6 +72,7 @@ int main() {
     }
     Check(Has(race.found().time, "update 40: the race clock"), "the first time difference, after the two updates that may differ");
     Check(Has(race.found().cars, "update 60: car 4 was elsewhere, now at 0.000000"), "the first car difference, with the car and where it is now");
+    Check(race.found().car_slot == 4u, "and its slot, for the lines that name the car");
 
     race.Restart();
     Check(!race.found().cars && race.compared() == 0, "a restarted replay starts over");
