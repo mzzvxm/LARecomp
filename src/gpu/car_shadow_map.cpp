@@ -602,7 +602,7 @@ bool CarShadowMap::OnResolve(const ResolveRecord& record, const ResolveCache::Su
                 estimate.from_bounds ? "from the frame's bounds" : "the fallback sphere: no usable bounds", 2.0 * fit.half_extent,
                 fit.texel_m * 1000.0, size, size);
   }
-  // The draws: the rigid parts, each with the pipeline of its position variant. The skinned driver is left out.
+  // The draws: the rigid parts, each with the pipeline of its position variant. The skinned driver and the clear glass are left out.
   items_.clear();
   bool pending = false;
   Pipeline(kMatrixVariant, &pending);
@@ -611,6 +611,9 @@ bool CarShadowMap::OnResolve(const ResolveRecord& record, const ResolveCache::Su
   for (const car_frame::Draw& d : frame.draws) {
     if (d.part != car_frame::Part::kBody) {
       ++skinned;
+      continue;
+    }
+    if (!rules::CastsSunShadow(d.ps)) {
       continue;
     }
     const DrawGeometry& g = d.geometry;
