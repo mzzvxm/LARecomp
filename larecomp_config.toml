@@ -29764,6 +29764,21 @@ name = "RimSet_8269E384"
 registers = ["r4", "r29"]
 after_instruction = true
 
+# Particles for a race of 31 (src/mc_engine/online/effect_pools.cpp): how many sub_822ED428
+# asks for, after `li r4,2500`.
+[[midasm_hook]]
+address = 0x822ED458
+name = "EffectPools_822ED458"
+registers = ["r4"]
+after_instruction = true
+
+# Particles kept for the checkpoints (src/mc_engine/online/effect_pools.cpp): before the
+# particles an effect wants (r31) are limited to the ones left (r3).
+[[midasm_hook]]
+address = 0x824B3F04
+name = "EffectPools_824B3F04"
+registers = ["r3", "r21", "r22"]
+
 # Ranked match arbitration (src/mc_engine/online/ranked_arbitration.cpp): before the
 # register task of sub_8252C0E8 drops the match members without bit 0x20.
 [[midasm_hook]]
