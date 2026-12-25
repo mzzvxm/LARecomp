@@ -260,7 +260,7 @@ Stamp MakeHitStamp(const HitStampInputs& in) {
   stamp.Set("builder_revision", uint64_t(kHitBuilderRevision));
   stamp.Set("corner_stream_version", uint64_t(kIndexedCornersVersion));
   stamp.Set("rules", in.rules);
-  stamp.Set("material_rules_version", uint64_t(gb::kMaterialRulesVersion));
+  stamp.Set("material_rules_version", uint64_t(gb::kMaterialGroupRulesVersion));
   stamp.SetHex("compiled_rows", gb::kCompiledRowsStamp);  // Material table: the compiled-in texture rows (gpu/gbuffer_texture_rows.inc) change the words the hit data holds
   stamp.SetHex("base_pack_hash", in.base_pack_hash);
   stamp.Set("base_pack_size", in.base_pack_size);
@@ -311,7 +311,7 @@ StampCheck CheckCityHitPack(const HitBuildRequest& request) {
   if (!number("hit_format_version", kHitFormatVersion)) return no("the hit data is another format version");
   if (!number("builder_revision", kHitBuilderRevision) || !number("corner_stream_version", kIndexedCornersVersion)) return no("the hit data was built by another revision of the hit builder");
   if (!number("rules", request.rules.Pack())) return no("the hit data was built with other precision rules (texture coordinate step, colour bits)");
-  if (!number("material_rules_version", gb::kMaterialRulesVersion)) return no("the hit data was built from other G-buffer material rules");
+  if (!number("material_rules_version", gb::kMaterialGroupRulesVersion)) return no("the hit data was built from other G-buffer material rules");
   uint64_t compiled_rows = 0;
   if (!stamp.GetHex("compiled_rows", &compiled_rows) || compiled_rows != gb::kCompiledRowsStamp) return no("the compiled-in per-texture material rows are not the ones the hit data was built with");
 
