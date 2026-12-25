@@ -24,8 +24,10 @@ inline bool Read(const std::filesystem::path& path, std::string& text) {
     return !in.bad();
 }
 
-// Puts `text` at `path`. False, with the file as it was, when that cannot be done.
-inline bool Put(const std::filesystem::path& path, const std::string& text) {
+// Puts `text` at `path`. False, with the file as it was, when that cannot be done. `written` is for the test: it
+// runs between the write and the read back, to stand in for a disk that kept something else.
+inline bool Put(const std::filesystem::path& path, const std::string& text,
+                void (*written)(const std::filesystem::path&) = nullptr) {
     std::filesystem::path next = path;
     next += ".tmp";
     {
@@ -34,6 +36,7 @@ inline bool Put(const std::filesystem::path& path, const std::string& text) {
         out.close();
         if (!out) return false;
     }
+    if (written) written(next);
     std::string back;
     std::error_code ec;
     if (Read(next, back) && back == text) {
