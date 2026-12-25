@@ -72,7 +72,9 @@ float DepthOf(const Region& r, int x, int y) {
 }
 
 // The character rows of the material plane: class 12 (GB_CLASS_SKIN) on every other band of eight lines, so that each region has both kinds.
-bool CharacterAt(int y) { return (y / 8) % 2 == 0; }
+// The runs that check the chosen normal have no character: a character's pixel takes the plane's normal under another rule.
+bool g_characters = false;
+bool CharacterAt(int y) { return g_characters && (y / 8) % 2 == 0; }
 
 // The x code each pixel of the last run wrote, as the R16G16_UNORM target would store it: its lowest bit is the character mark.
 std::vector<uint32_t> g_x_codes;
@@ -356,6 +358,7 @@ int main(int argc, char** argv) {
       }
       return wrong;
     };
+    g_characters = true;
     RunPass(source, gpu, scene, 0.7f);
     const int marks_wrong = wrong_marks();
     failures += marks_wrong != 0;
@@ -369,6 +372,7 @@ int main(int argc, char** argv) {
     const bool mark_caught = wrong_marks() > 100;
     failures += !mark_caught;
     std::printf("%s the planted defect (no character mark) is %s\n", mark_caught ? "PASS" : "FAIL", mark_caught ? "caught" : "NOT caught");
+    g_characters = false;
     // The agreement planted out of the shader: the pane must show the floor's normal, which the test must see.
     std::string planted = source;
     const std::string from = "depth_normal, g_push.lens.z, skin);", to = "depth_normal, -1.0f, skin);";
