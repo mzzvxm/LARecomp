@@ -547,7 +547,9 @@ float4 main(float4 position : SV_Position) : SV_Target {
     const float keep = 1.0f - rcp(max(float(age), 1.0f));
     const float delta = fresh - clipped;
     const float variance = lerp(delta * delta, old_variance, keep);
-    return float4(saturate(NgNumberOr(lerp(fresh, clipped, keep), 1.0f)), depth_out,
+    // A stamped pixel that starts its history again takes the average round it, not its one sample: the road behind a car starts again often, and one sample each time sparkles.
+    const float shown = stamp > 0.0f && stable_age == 0.0f && near_count > 0.0f ? near_sum / near_count : fresh;
+    return float4(saturate(NgNumberOr(lerp(shown, clipped, keep), 1.0f)), depth_out,
                   float(AoHistoryState(age, vehicle)), stamp > 0.0f ? 1.0f + stamp : variance);
   }
 

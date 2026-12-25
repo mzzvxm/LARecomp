@@ -590,6 +590,7 @@ int main(int argc, char** argv) {
                         now.bias, now.spread);
             std::fflush(stdout);
             w::Require(now.spread <= none.spread * 0.8, "the road round a driving car is nearly as restless as with no history");
+            if (form == Form::kOcclusion) w::Require(now.spread <= was.spread, "the road round a driving car is more restless than the pass as it was left it");
           }
         }
       }
