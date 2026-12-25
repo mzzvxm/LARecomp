@@ -123,6 +123,7 @@ constexpr uint32_t kVehiclesAsWorldFlag = 1u << 21;
 static_assert(kHistoryFlag == rtao::kFilterHistory && kVehiclesAsWorldFlag == rtao::kFilterVehiclesAsWorld);  // the shared filter's helper (rtao_rules.h) sets the same bits
 // per-frame noise filtering: the temporal pass over the contact shadows' image (hlsl/ao_temporal_ps.hlsl AoContactHistory): no wide blur where the history does not hold.
 constexpr uint32_t kContactHistoryFlag = 1u << 22;
+constexpr uint32_t kOldUncoveredRoadFlag = 1u << 31;  // the accumulation leaves a darker history on uncovered road, as it was
 constexpr uint32_t kNoSlot = 0xFFFFFFFFu;
 // The vehicle table (hlsl/ao_temporal_ps.hlsl): a row an ID, four texels a row (the three columns of
 // the matrix and the usable flag, hlsl/temporal_vehicle_table_ps.hlsl).
@@ -3625,6 +3626,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
                         ssgi_stable::kClipHistoryMask;
     }
     push.slots2[2] |= use.on ? kHistoryFlag : 0u;
+    push.slots2[2] |= larecomp::settings::mcla_gpu_ao_uncovered_road.Get() ? 0u : kOldUncoveredRoadFlag;
     if (plan.cheap) {
       push.slots2[2] |= ao_rate::kFilter | grid | ((history_grid_ >> ao_rate::kPhaseShift) << ao_rate::kPreviousPhaseShift);
       push.lens[2] = float(std::min(use.cap, ao_rate::kMaxAge));
