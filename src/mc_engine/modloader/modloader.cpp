@@ -5677,9 +5677,12 @@ bool MoveConfigRim(std::vector<uint8_t>& config, const std::vector<std::string>&
 
 // The game reads eight wheel lists, and two mods can pick the same file name.
 // Only one copy of a path can ship, so what the later ones add is moved to the
-// end of the last list, where it renumbers nothing.
+// end of the last list, where it renumbers nothing. So is what a list past the
+// eighth names, and every wheel of `rims` that no list does: the game only finds
+// a wheel by its place in the catalog.
 void CombineWheelLists(const std::filesystem::path& source_archive,
-                       const std::filesystem::path& cache_dir, std::vector<RawFile>& raw_files) {
+                       const std::filesystem::path& cache_dir,
+                       const std::vector<std::string>& rims, std::vector<RawFile>& raw_files) {
     constexpr size_t kLists = 8;
     const auto path_of = [](size_t list) {
         return list == 0 ? std::string("tune/vehicle/wheel_models.list")
@@ -5707,7 +5710,22 @@ void CombineWheelLists(const std::filesystem::path& source_archive,
             clash = clash || shipped[list].size() > 1;
         }
     }
-    if (!clash) return;
+    std::vector<size_t> unread;
+    for (size_t i = 0; i < raw_files.size(); ++i) {
+        std::string path = raw_files[i].archive_path;
+        std::transform(path.begin(), path.end(), path.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        constexpr std::string_view kPrefix = "tune/vehicle/wheel_models", kSuffix = ".list";
+        if (path.size() != kPrefix.size() + 4 + kSuffix.size() || !path.starts_with(kPrefix) ||
+            !path.ends_with(kSuffix))
+            continue;
+        const std::string number = path.substr(kPrefix.size(), 4);
+        if (std::all_of(number.begin(), number.end(),
+                        [](unsigned char c) { return std::isdigit(c) != 0; }) &&
+            std::stoul(number) >= kLists)
+            unread.push_back(i);
+    }
+    if (!clash && unread.empty() && rims.empty()) return;
 
     // Each list as the game would get it: the first mod's copy, else the
     // content's, else the shipped one.
@@ -5754,6 +5772,41 @@ void CombineWheelLists(const std::filesystem::path& source_archive,
             dropped.push_back(shipped[list][n]);
         }
     }
+    for (const size_t index : unread) {
+        const RawFile& file = raw_files[index];
+        size_t added = 0;
+        std::string error;
+        if (!merge::AppendWheelEntries(catalog, read(file.source), tail, added, error)) {
+            LARECOMP_APP_ERROR("[mods] {}/files/{}: {}, left out", file.mod_name,
+                               file.archive_path, error);
+        } else {
+            LARECOMP_APP_INFO("[mods] {}/files/{}: the game reads no list of that number; {} new "
+                              "name(s) added at the end of the catalog",
+                              file.mod_name, file.archive_path, added);
+            total += added;
+            if (added) {
+                auto origins = RawOrigins(file);
+                merged_origins.insert(merged_origins.end(), origins.begin(), origins.end());
+            }
+        }
+        dropped.push_back(index);
+    }
+    if (!rims.empty()) {
+        std::string text = "tires\n{\n}\nrims\n{\n";
+        for (const std::string& rim : rims) text.append(rim).append("\n");
+        text += "}\nbrakes\n{\n}\n";
+        size_t added = 0;
+        std::string error;
+        if (!merge::AppendWheelEntries(catalog, merge::Bytes(text.begin(), text.end()), tail,
+                                       added, error)) {
+            LARECOMP_APP_ERROR("[mods] wheels no list names: {}", error);
+        } else if (added != 0) {
+            LARECOMP_APP_INFO("[mods] {} wheel(s) no wheel list names added at the end of the "
+                              "catalog", added);
+            total += added;
+        }
+    }
+    if (total == 0 && dropped.empty()) return;
 
     std::filesystem::path combined;
     if (total != 0) {
@@ -5854,6 +5907,15 @@ bool WriteIfDifferent(const std::filesystem::path& file, const merge::Bytes& dat
     output.write(reinterpret_cast<const char*>(data.data()),
                  static_cast<std::streamsize>(data.size()));
     return static_cast<bool>(output.flush());
+}
+
+// Whether a wheel of the rims/ folder is a new one for the catalog, rather than
+// a stand-in for every wheel, one the game ships, or a car's own, which the game
+// asks for by name.
+bool AddsRim(const Rpf3Reader& stock, const std::string& rim) {
+    Rpf3Entry entry;
+    return !EqualsNoCase(rim, kEveryAsset) && !EqualsNoCase(rim.substr(0, 8), "whl_stk_") &&
+           !stock.Find(RimResourcePath(rim), entry);
 }
 
 // Two mods can ship the same string table or sample list, and the game has room
@@ -6380,10 +6442,16 @@ void BuildModArchivesEnabled() {
     }
 
     // Read before the two passes below send the wheel lists elsewhere.
-    NativeRimCatalogs native_rims(source_archive, raw_files);
-    CombineWheelLists(source_archive, models_dir / ".cache", raw_files);
+    std::vector<std::string> added_rims;
     Rpf3Reader merge_archive;
-    if (merge_archive.Open(source_archive))
+    const bool merge_open = merge_archive.Open(source_archive);
+    if (merge_open) {
+        for (const ModEntry& rim : rim_mods)
+            if (AddsRim(merge_archive, rim.asset)) added_rims.push_back(rim.asset);
+    }
+    NativeRimCatalogs native_rims(source_archive, raw_files);
+    CombineWheelLists(source_archive, models_dir / ".cache", added_rims, raw_files);
+    if (merge_open)
         CombineTables(merge_archive, models_dir / ".cache", raw_files);
     const RimPlan rim_plan = PlanRimCatalog(source_archive, models_dir, models_dir / ".cache",
                                             raw_files);
