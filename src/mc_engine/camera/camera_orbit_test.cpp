@@ -232,7 +232,7 @@ GarageRaw GameCam(const V3& target, float dist, float yaw, float elevation) {
 }
 
 void TestGarageStep() {
-  GarageOrbit g; const V3 pivot{0.0f, 0.8f, 0.0f}, cam{0.0f, 1.7f, -9.8f};
+  GarageOrbit g; const V3 pivot{0.0f, 0.8f, 0.0f}, cam{0.0f, 1.7f, -6.4f};  // an arm short enough for the full angle
   const GarageRaw seat{cam, {0.0f, 0.0f, -1.0f}};
   CHECK(LatchGarageOrbit(g, pivot, 0.0f, seat));
   const V3 arm = Sub(cam, pivot);
@@ -284,13 +284,10 @@ void TestGarageStep() {
   CHECK(Near(GaragePose(low).pos.y, 0.15f, 1e-3f));
 }
 
-// Doc's Garage has a low roof: zoomed out and raised the camera stays under it, at any zoom and without a jump. Elsewhere nothing changes.
-void TestGarageRoof() {
+// Zoomed out and raised, the camera stops at the height the game's own garage camera stops at, at any zoom and without a jump.
+void TestGarageHeight() {
   const V3 docs{-62.87f, -18.79f, 1338.45f}, hollywood{861.77f, 17.64f, -809.71f};
   const float floor_below = 0.81f;  // the car's middle above its floor, as measured
-  CHECK(GarageHeightLimit(docs) == kDocsGarageCameraHeight);
-  CHECK(std::isinf(GarageHeightLimit(hollywood)));
-  CHECK(std::isinf(GarageHeightLimit({-3049.5f, -25.0f, 160.0f})));
   for (const V3& pivot : {docs, hollywood}) {
     GarageOrbit g;
     const float floor = pivot.y - floor_below;
@@ -307,8 +304,10 @@ void TestGarageRoof() {
       g.radius = radius;
       StepGarageOrbit(g, 127, 0, 1.0f / 60.0f);
       const float height = GaragePose(g).pos.y - floor;
-      CHECK(height <= GarageHeightLimit(pivot) + 1.0e-3f);
-      if (std::isinf(GarageHeightLimit(pivot))) CHECK(Near(g.elevation, 0.773f, 1e-5f));
+      CHECK(height <= kGarageCameraHeight + 1.0e-3f);
+      // Zoomed in, the angle stops the camera first; zoomed out, the height does.
+      if (radius * std::sin(0.773f) + floor_below < kGarageCameraHeight) CHECK(Near(g.elevation, 0.773f, 1e-5f));
+      else CHECK(std::fabs(height - kGarageCameraHeight) < 1.0e-3f);
     }
     last = GaragePose(g).pos.y;
     for (float radius = 8.6f; radius >= 3.0f; radius -= 0.05f) {
@@ -440,10 +439,11 @@ void TestGarageZoom() {
       run.Hold(127, 0, 2.0f);
       run.Hold(127, 127, 0.5f);
       const float top = run.orbit.elevation, turned = run.orbit.yaw, per_frame = fast ? 0.2f : 2.0f / fps;
-      CHECK(Near(top, 0.773f, 1e-5f));
+      // Raised all the way, the angle stops the camera or, with an arm this long, the height does.
+      CHECK(Near(top, std::min(0.773f, std::asin((kGarageCameraHeight - run.pivot.y) / far_radius)), 1e-4f));
       for (int round = 0; round < 3; ++round) {
         run.Zoom(3.2f, per_frame);
-        CHECK(run.orbit.yaw == turned && run.orbit.elevation == top && run.orbit.base_elevation == low);
+        CHECK(run.orbit.yaw == turned && Near(run.orbit.elevation, top, 1e-4f) && run.orbit.base_elevation == low);
         CHECK(Near(run.orbit.radius, far_radius - 3.2f, 1e-3f));
         // Close in, the range is the same as far out.
         run.Hold(127, 255, 2.0f);
@@ -772,7 +772,7 @@ int main(int argc, char** argv) {
   TestGarageZoomWhileTurning();
   TestGaragePivotBounds();
   TestGarageFloorClamp();
-  TestGarageRoof();
+  TestGarageHeight();
   TestLegacyGate();
   TestPlayerAdjust();
   TestShortBoomRig();
