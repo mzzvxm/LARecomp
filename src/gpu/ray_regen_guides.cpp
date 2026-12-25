@@ -229,7 +229,7 @@ bool RayRegenRadiancePass::RecordGuides(plume::RenderCommandList* list, const vo
   ++passes_run_;
   if (!first_logged_) {
     first_logged_ = true;
-    REXLOG_INFO("{} the first guide and signal pass: {}x{} ({}), six images {:.1f} MiB", kPrefix, width, height, PipelineName(), Mib(HeldBytes()));
+    REXLOG_INFO("{} the first guide and signal pass: {}x{} ({}), images {:.1f} MiB", kPrefix, width, height, PipelineName(), Mib(HeldBytes()));
   }
   return true;
 }

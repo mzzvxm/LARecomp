@@ -24,7 +24,6 @@
 #include "ssr_pass.hlsli"
 #include "ray_regen_common.hlsli"
 #include "nan_guard.hlsli"
-#include "spec_occlusion.hlsli"
 
 #ifdef __spirv__
 [[vk::image_format("rgba16f")]]
@@ -59,7 +58,6 @@ RWTexture2D<float4> g_stock : register(u5, space5);
 #define RG_X_FLAGS 15      // bit 0: the motion rows are usable (a previous frame exists); bit 1: keep the negative part where there is no stock
 // The reflections' words this pass borrows (ray_regen_guides_rules.h push::).
 #define RG_W_ROAD_VIEW SSR_W_HIZ23
-#define RG_W_OCCLUSION SSR_W_HIZ45
 #define RG_W_SHARE SSR_W_COL01
 #define RG_W_CAP SSR_W_COL23
 
@@ -135,7 +133,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
   }
 
-  // the road's stock, as the trace took it out (ssr_handoff.hlsli SsrSurfaceFallback: the same view, place, share and occlusion)
+  // the road's stock, as the trace took it out (ssr_handoff.hlsli SsrSurfaceFallback: the same view, place and share, before any occlusion)
   const uint road_view = SsrW(RG_W_ROAD_VIEW);
   const float share = SsrF(RG_W_SHARE);
   const bool road = surface.cls == uint(GB_CLASS_ROAD) || surface.cls == uint(GB_CLASS_WET_ROAD);
@@ -144,13 +142,6 @@ void main(uint3 id : SV_DispatchThreadID) {
   if (has_stock) {
     const float2 uv = (float2(texel) + 0.5f) / float2(render);
     road_stock = clamp(NgFinite3(SsrRoadViewAt(road_view, uv)), 0.0f, SsrF(RG_W_CAP)) * share;
-    const uint ao_word = SsrW(RG_W_OCCLUSION);
-    if (SsrHasSlot(SsrLo(ao_word))) {
-      const float3 to_camera = pc * (-1.0f / length(pc));
-      const float3 n_trace = SsrReceiverNormal(pix, texel, surface.cls, pc, to_camera);
-      const float ao = g_textures[BindlessTexture2DIndex(SsrLo(ao_word))].Load(int3(texel >> int(SsrHi(ao_word)), 0)).x;
-      road_stock *= SpecularOcclusion(dot(n_trace, to_camera), ao, SsrAlpha(smoothness, pbr));
-    }
   }
   const bool keep_negative = (SsrXW(RG_X_FLAGS) & 2u) != 0u;
   g_stock[pix] = float4(RgStockTexel(trace.xyz, road_stock, has_stock, keep_negative), 0.0f);
