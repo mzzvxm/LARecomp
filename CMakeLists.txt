@@ -3017,6 +3017,8 @@ else()
     endif()
     # Server names looked up away from the game's thread (name_cache.h): pure logic, about eight seconds.
     add_executable(larecomp_name_cache_test EXCLUDE_FROM_ALL src/mc_engine/online/name_cache_test.cpp)
+    # A switch on and a change of server while a name is slow or wrong (system_link_switch.inc): no network.
+    add_executable(larecomp_system_link_switch_test EXCLUDE_FROM_ALL src/mc_engine/online/system_link_switch_test.cpp)
     # Which of the two official servers AUTO and Quick Match pick (server_auto.h): pure logic.
     add_executable(larecomp_server_auto_test EXCLUDE_FROM_ALL src/mc_engine/online/server_auto_test.cpp)
     # AUTO against two made-up servers on this machine (server_auto_control.h).
