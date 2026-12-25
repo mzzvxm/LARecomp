@@ -76,14 +76,14 @@ inline bool Shaped(const Settings& s, Input input) {
     return false;
 }
 
-// The game holds a stick as a byte, and a centred one as 128, half a step off centre: a zone of one step keeps it at rest.
-// A released trigger is 0.
-constexpr double kStickRestZone = 1.0 / 254.0;
+// What a stick or a trigger that nobody touches may read: a used one often comes to rest a little off its end. The rest of the
+// travel is stretched, so the car still answers from nothing up to full. LEFT STICK DEAD ZONE covers a stick that needs more.
+constexpr double kStickRestZone = 0.04, kTriggerRestZone = 0.03;
 
 // The dead zone inside the read, and the one after it.
 inline double ReadZone(const Settings& s, Input input, double game) {
     if (!Shaped(s, input)) return game;
-    return input == Input::kSteering ? kStickRestZone : 0.0;
+    return input == Input::kSteering ? kStickRestZone : kTriggerRestZone;
 }
 inline double LaterZone(const Settings& s, Input input, double game) { return Shaped(s, input) ? 0.0 : game; }
 

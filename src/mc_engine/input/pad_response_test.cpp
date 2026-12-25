@@ -85,7 +85,8 @@ void Sticks() {
     const Settings linear{Steering::kLinear, Trigger::kOriginal}, smooth{Steering::kSmooth, Trigger::kOriginal};
     for (const Settings& s : {linear, smooth}) {
         Check(Steer(s, 0) == 0.0f, "a centred stick steers nothing");
-        Check(Steer(s, 255) == 0.0f && Steer(s, -1) == 0.0f, "nor do the two bytes beside the centre");
+        Check(Steer(s, 1000) == 0.0f && Steer(s, -1000) == 0.0f, "nor does one that rests 3% off centre");
+        Check(Steer(s, 2048) > 0.0f && Steer(s, -2048) < 0.0f, "one pushed a sixteenth of the way does");
         Check(Near(Steer(s, 32767), 1.0f, 1e-6f) && Near(Steer(s, -32768), -1.0f, 1e-6f), "full lock both ways");
         float last = Steer(s, -32768);
         for (int lx = -32768 + 256; lx <= 32767; lx += 256) {
@@ -98,8 +99,8 @@ void Sticks() {
             Check(Near(Steer(s, lx), -Steer(s, -lx), 0.017f), "both signs, within one step");
     }
     for (const int lx : {3277, 8192, 16384, 24576, 30000, -3277, -8192, -16384, -24576, -30000}) {
-        const float stick = float(lx) / 32767.0f;
-        Check(Near(Steer(linear, lx), stick, 0.009f), "linear: the target is the stick");
+        const float stick = Zone(float(lx) / 32767.0f, float(kStickRestZone));
+        Check(Near(Steer(linear, lx), stick, 0.009f), "linear: the target is the stick past its rest");
         Check(Near(Steer(smooth, lx), std::copysign(stick * stick, stick), 0.012f), "smooth: the stick squared");
     }
     // A vehicle whose own power is gentler than SMOOTH's keeps it.
@@ -112,10 +113,11 @@ void Triggers() {
         float last = 0.0f;
         for (int raw = 0; raw <= 255; ++raw) {
             const float now = Pedal(linear, input, raw);
-            Check(Near(now, float(raw) / 255.0f, 1e-6f), "linear: the pedal is the trigger");
+            Check(Near(now, Zone(float(raw) / 255.0f, float(kTriggerRestZone)), 1e-6f), "linear: the pedal is the trigger past its rest");
             Check(now >= last && now - last < 0.005f, "monotone, no jump");
             last = now;
         }
+        Check(Pedal(linear, input, 7) == 0.0f && Pedal(linear, input, 13) > 0.0f && last == 1.0f, "a trigger at rest, a touch, all the way");
         Check(Pedal(Settings{}, input, 48) == 0.0f, "original: a fifth of the trigger does nothing");
     }
 }

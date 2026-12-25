@@ -1753,7 +1753,7 @@ const ItemDef kRecompItems[] = {
 // value "PLAYSTATION" (11, BUTTON LAYOUT): 38 together, under the 41 a page can take; no row has a suffix.
 // CHECK: on the SETTINGS tab, CONTROLLER is a new button between GAMEPLAY and INTERFACE (7 buttons
 // with QUIT now, one more than before): the cursor reaches every button including QUIT, nothing is cut
-// off the bottom of the tab's panel, and A opens a page of 12 rows in the order above with the line
+// off the bottom of the tab's panel, and A opens a page of 13 rows in the order above with the line
 // "Vibration, triggers, sticks and buttons." under it (not cut at the right edge). RECOMP SETTINGS has
 // three rows (HIDE MOUSE POINTER, MOUSE IN MENUS, ORIGINAL INTRO SPEED); INTERFACE > UI has the three colour rows and
 // SPEED UNITS, the colour swatches still lined up with their rows.

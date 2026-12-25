@@ -63,7 +63,7 @@ class InputSettings final : public rex::SettingOwner {
 
   REX_SETTING(std::string, steering_response, "original", "How a controller's left stick steers. original: the game's own feel, where "
     "the car hardly turns until the stick is well over. smooth: the car answers as soon as the stick moves and stays gentle round the "
-    "middle. linear: the car follows the stick. A stick that pulls to one side needs LEFT STICK DEAD ZONE. Wheels and the keyboard "
+    "middle. linear: the car follows the stick. If the car pulls to one side, raise LEFT STICK DEAD ZONE. Wheels and the keyboard "
     "are not changed.", rex::Allowed("original", "smooth", "linear"));
 
   REX_SETTING(std::string, trigger_response, "original", "How a controller's triggers work the throttle and the brake. original: the "
