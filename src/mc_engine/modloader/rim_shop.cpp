@@ -155,7 +155,11 @@ void Parse(const std::filesystem::path& file, const std::string& mod_name,
             brands.push_back(Brand{name, value, {}, mod_name, {}});
             have_brand = true;
         } else if (read && keyword == "rim" && have_brand) {
-            brands.back().wheels.push_back(Wheel{name, value});
+            std::string label;
+            std::getline(words >> std::ws, label);
+            while (!label.empty() && std::isspace(static_cast<unsigned char>(label.back())))
+                label.pop_back();
+            brands.back().wheels.push_back(Wheel{name, value, label});
         } else {
             errors.push_back(std::format("{}/{} line {}: cannot read", mod_name, kShopFile,
                                          number));
