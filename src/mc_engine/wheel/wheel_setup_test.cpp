@@ -487,7 +487,7 @@ void WheelAlone() {
     a.Press(4);  // RB
     a.Dpad(Alone::kDown);  // LB skipped
     CHECK(a.r.m.draft().button[0].button == 4 && !a.r.m.draft().button[1].Set());
-    for (int i = 2; i < setup::kButtonCount; ++i) a.Dpad(Alone::kDown);
+    for (int i = 2; i < setup::kButtonsWithDpad; ++i) a.Dpad(Alone::kDown);
     CHECK(a.At() == Step::kGear && a.Line("Wheel: D-pad down is Skip, D-pad left is Back.") && a.r.m.Note().empty());
     a.Dpad(Alone::kDown);  // no shifter
     CHECK(a.At() == Step::kDone && a.Line("Wheel: a button saves, D-pad left is Back."));
@@ -538,7 +538,7 @@ void ShifterAlreadyInGear() {
     a.r.Run(100);
     CHECK(a.r.m.draft().button[1].button == 6);  // (that one was taken as LB)
     a.wheel.button[2] = true;  // a button with a job is no lever
-    for (int i = 2; i < setup::kButtonCount; ++i) a.Dpad(Alone::kDown);
+    for (int i = 2; i < setup::kButtonsWithDpad; ++i) a.Dpad(Alone::kDown);
     CHECK(a.At() == Step::kGear && a.r.m.Note().empty());
     a.wheel.button[2] = false;
     a.r.m.Back();
@@ -579,7 +579,7 @@ void SwitchLeftOn() {
     a.r.m.Choose(Mode::kButtons);
     a.wheel.button[3] = true;
     a.r.Run(100);
-    for (int i = 0; i < setup::kButtonCount; ++i) a.Dpad(Alone::kDown);
+    for (int i = 0; i < setup::kButtonsWithDpad; ++i) a.Dpad(Alone::kDown);
     CHECK(a.At() == Step::kGear && !a.r.m.Note().empty());
     a.wheel.button[5] = true;  // 1st
     a.r.Run(200);
@@ -603,6 +603,46 @@ void CombinedOnTheWheelAgain() {
     CHECK(out.find("brake") == std::string::npos && out.find("throttle_other") == std::string::npos);
 }
 
+// After the eight, the spare buttons: L3 and R3 on every wheel, the four directions only where there is no D-pad.
+void SpareButtons() {
+    Alone a;
+    a.wheel.button.assign(24, false);
+    a.r.m.Open(true, kBase, 0);
+    a.r.m.Choose(Mode::kButtons);
+    a.r.Run(100);
+    for (int b = 0; b < 8; ++b) a.Press(b);
+    CHECK(a.At() == Step::kButton && a.r.m.Text() == "Spare button? Press it to use it as L3, or choose Skip.");
+    a.Press(3);  // taken
+    CHECK(a.At() == Step::kButton && !a.r.m.Note().empty());
+    a.Press(19);
+    CHECK(a.r.m.Text() == "Spare button? Press it to use it as R3, or choose Skip.");
+    a.Press(20);
+    CHECK(a.At() == Step::kGear);  // the D-pad is the wheel's own
+    const std::string out = setup::Apply("", "0483:a355", a.r.m.draft(), Mode::kButtons, "wheel");
+    CHECK(Has(out, "button.19 = L3") && Has(out, "button.20 = R3") && Has(out, "button.0 = RB"));
+
+    Alone bare;
+    bare.wheel.hats = 0;
+    bare.wheel.button.assign(24, false);
+    bare.r.m.Open(true, kBase, 0);
+    bare.r.m.Choose(Mode::kButtons);
+    bare.r.Run(100);
+    for (int b = 0; b < 8; ++b) bare.Press(b);
+    bare.r.m.Skip();  // L3
+    bare.r.m.Skip();  // R3
+    bare.r.Run(100);
+    static const char* names[4] = {"up", "down", "left", "right"};
+    for (int i = 0; i < 4; ++i) {
+        CHECK(bare.At() == Step::kButton &&
+              bare.r.m.Text() == "Press the button you want as D-pad " + std::string(names[i]) + ", or choose Skip.");
+        bare.Press(12 + i);
+    }
+    CHECK(bare.At() == Step::kGear);
+    const std::string four = setup::Apply("", "0483:a355", bare.r.m.draft(), Mode::kButtons, "wheel");
+    CHECK(Has(four, "button.12 = UP") && Has(four, "button.13 = DOWN") && Has(four, "button.14 = LEFT") &&
+          Has(four, "button.15 = RIGHT"));
+}
+
 }  // namespace
 
 int main() {
@@ -620,6 +660,7 @@ int main() {
     ShifterAlreadyInGear();
     SwitchLeftOn();
     CombinedOnTheWheelAgain();
+    SpareButtons();
     std::printf(g_failed ? "%d check(s) failed\n" : "wheel_setup_test: passed\n", g_failed);
     return g_failed ? 1 : 0;
 }

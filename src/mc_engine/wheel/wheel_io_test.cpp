@@ -348,10 +348,13 @@ void CombinedByTheWheelsButtons(int gas) {
     auto skip = [&w] { w.Dpad(SDL_HAT_DOWN); };
     skip();  // no clutch
     CHECK(OnStep(Step::kButton));
-    for (int i = 0; i < setup::kButtonCount; ++i) {
+    for (int i = 0; i < setup::kButtonsWithDpad; ++i) {
         if (i == 2) {
             Wait(150);
             w.Press(2);  // A
+        } else if (i == 8) {
+            Wait(150);
+            w.Press(6);  // L3, on a spare button
         } else {
             skip();
         }
@@ -367,12 +370,15 @@ void CombinedByTheWheelsButtons(int gas) {
     std::filesystem::remove("wheel_profiles.ini.tmp");
     w.Press(0);
     CHECK(Until([] { return !SetupIsOpen(); }));
-    // The test page says what force feedback did.
+    // The test page says what force feedback did, and the spare button reads as what it was set to.
     OpenSetup();
     CHECK(OnStep(Step::kStart));
     SendSetup(SetupCommand::kTest);
     CHECK(OnStep(Step::kTest));
+    w.Button(6, true);
+    CHECK(Until([] { return ReadSetup().test_buttons == "L3"; }));
     CHECK(ReadSetup().ffb == ffb::ReportText(ffb::Report::kCentringOnly, true));
+    w.Button(6, false);
     SendSetup(SetupCommand::kCancel);
     CHECK(Until([] { return !SetupIsOpen(); }));
     larecomp::settings::wheel_mode.Set("wheel");

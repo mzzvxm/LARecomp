@@ -1354,7 +1354,7 @@ void FillTest(Shared& sh, Clock::time_point now, SetupView& v) {
     v.brake = f.brake;
     static const std::pair<uint16_t, const char*> names[] = {
         {kBtnA, "A"}, {kBtnB, "B"}, {kBtnX, "X"}, {kBtnY, "Y"}, {kLb, "Shift down"}, {kRb, "Shift up"},
-        {kStart, "Start"}, {kBack, "Back"}, {kDpadUp, "Up"}, {kDpadDown, "Down"}, {kDpadLeft, "Left"}, {kDpadRight, "Right"}};
+        {kL3, "L3"}, {kR3, "R3"}, {kStart, "Start"}, {kBack, "Back"}, {kDpadUp, "Up"}, {kDpadDown, "Down"}, {kDpadLeft, "Left"}, {kDpadRight, "Right"}};
     for (const auto& [bit, name] : names) {
         if (f.buttons & bit) v.test_buttons += (v.test_buttons.empty() ? "" : ", ") + std::string(name);
     }
