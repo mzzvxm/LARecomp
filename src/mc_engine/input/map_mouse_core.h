@@ -218,6 +218,11 @@ struct MapTakes {
   bool cursor = false;
 };
 
+// A map without a cursor never writes its view stick and leaves its cursor at the camera: the stick reads as let go,
+// and the pointer is taken to the ground instead of the cursor's height.
+inline float MapViewAxis(bool cursor, float value) { return cursor ? value : 0.0f; }
+inline float MapPlaneHeight(bool cursor, float cursor_y) { return cursor ? cursor_y : 0.0f; }
+
 // Map ticks without a cursor before the map counts as one that has none; an opening map raises its cursor later than
 // its input.
 inline constexpr uint32_t kMapCursorlessTicks = 30;

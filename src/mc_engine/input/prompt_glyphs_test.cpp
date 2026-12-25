@@ -1085,6 +1085,10 @@ void TestMapGate() {
     race.Closed();
     CHECK(!race.Step(true, false, false).view);
 
+    // What such a map leaves unwritten does not claim the map or lift its ground to the camera.
+    CHECK(MapViewAxis(false, -431602080.0f) == 0.0f && MapViewAxis(true, 0.5f) == 0.5f);
+    CHECK(MapPlaneHeight(false, 9000.0f) == 0.0f && MapPlaneHeight(true, 12.0f) == 12.0f);
+
     MapGate full;
     CHECK(!full.Step(true, false, true).view);  // the cursor comes up after the input does
     CHECK(full.Step(true, true, true).view && full.Step(true, true, true).cursor);
