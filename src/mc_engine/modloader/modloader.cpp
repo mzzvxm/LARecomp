@@ -5976,13 +5976,11 @@ rules::RimOwners ReadRimOwners(const std::filesystem::path& file) {
                                              std::istreambuf_iterator<char>()));
 }
 
-// `added` are the owners found this run; a name the file already gives to a mod
-// stays that mod's, installed or not.
+// `now` are the owners after this run; see rules::KeptRimOwners.
 void WriteRimOrder(const std::filesystem::path& file, const std::vector<std::string>& names,
-                   const rules::RimOwners& added) {
+                   const rules::RimOwners& now) {
     const rules::RimOwners held = ReadRimOwners(file);
-    rules::RimOwners owners = held;
-    owners.insert(added.begin(), added.end());
+    const rules::RimOwners owners = rules::KeptRimOwners(now, held);
     if (ReadRimOrder(file) == names && owners == held && std::filesystem::exists(file)) return;
     const std::string text = rules::FormatRimOrder(names, owners);
     std::ofstream output(file, std::ios::binary | std::ios::trunc);
