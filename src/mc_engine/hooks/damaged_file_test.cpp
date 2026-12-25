@@ -146,7 +146,7 @@ void TestFiles(const std::filesystem::path& dir) {
     Rpf3Writer writer;
     writer.SetOrigin("mod:Fast Wheels");
     CHECK(writer.Add("resources/a/one.xrsc", ours, 0x80000000u, 1));
-    writer.SetOrigin({});
+    writer.SetOrigin("base:xarchive_cache.rpf");  // not a mod's: nothing to name
     CHECK(writer.Add("resources/a/two.xrsc", theirs, 0x80000000u, 1));
     CHECK(writer.Write(dir / "mods.rpf"));
     Rpf3Reader reader;
