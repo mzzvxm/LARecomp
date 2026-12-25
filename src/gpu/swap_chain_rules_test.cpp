@@ -40,6 +40,8 @@ int main(int argc, char** argv) {
   };
 
   using mcla::gpu::PresentTopology;
+  check(mcla::gpu::SwapChainBuffers(2, false) == 3, "a chain has one buffer more than the frames in flight");
+  check(mcla::gpu::SwapChainBuffers(2, true) == 4, "holding two back buffers at once takes one more");
   check(mcla::gpu::XessDisplayAllowed(PresentTopology::kSameAdapter), "XeSS allows same-adapter display");
   check(!mcla::gpu::XessDisplayAllowed(PresentTopology::kCrossAdapter), "XeSS refuses cross-adapter display");
   check(mcla::gpu::XessDisplayAllowed(PresentTopology::kUnknown), "XeSS allows unknown display topology");
