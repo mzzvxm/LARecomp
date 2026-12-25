@@ -17,6 +17,11 @@
 // included, so an index under 255 is stored the vanilla way. The config keeps
 // its size, and the save holds it byte for byte.
 //
+// An index past the catalog is left by a wheel mod that is gone. The game gives
+// every owned car in that state its own rim again as the save is loaded
+// (sub_82390768), and that is logged. Any other reader of such an index is given
+// a wheel the game has (rules::RimInCatalog).
+//
 // Every access to +0x844 goes through here: the five reads and the four calls
 // of the setter (each truncates to a byte first) are midasm hooks; the setter,
 // the config copy (which copies member by member and skips the two bytes) and
@@ -30,11 +35,18 @@
 #include <rex/ppc/recompiled_code.h>
 #include <rex/ppc/context.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <mutex>
+#include <set>
+#include <string>
+#include <utility>
 
 #include "hooks_internal.h"
+#include "../../larecomp_log.h"
 #include "larecomp_guest.h"
 #include "owned_cars.h"
+#include "../modloader/mod_rules.h"
 #include "../modloader/rim_shop.h"
 
 REX_EXTERN(__imp__rex_sub_8269E340);  // mcGarage::InstallRimOnVehicle
@@ -70,34 +82,92 @@ void WriteIndex(uint8_t* base, uint32_t block, uint32_t index) {
 
 constexpr uint32_t kBlockInConfig = 0x40;
 
+// The vehicle catalog: its wheel names are an array of string pointers at +40
+// with a u16 count at +44. A car's name is at CarConfig+8109.
+constexpr uint32_t kCatalogPtr = 0x828CD0F8u;
+constexpr uint32_t kCatalogRimNames = 40;
+constexpr uint32_t kCatalogRimCount = 44;
+constexpr uint32_t kConfigName = 8109;
+constexpr size_t kCarNameLength = 32;
+constexpr size_t kWheelNameLength = 100;
+
+bool GuestPointer(uint32_t address) { return address >= 0x10000u && address < 0xF0000000u; }
+
+std::string_view GuestText(const uint8_t* base, uint32_t address, size_t longest) {
+    if (!GuestPointer(address)) return {};
+    const char* text = reinterpret_cast<const char*>(base + address);
+    return std::string_view(text, std::find(text, text + longest, '\0') - text);
+}
+
+std::string CarName(const uint8_t* base, uint32_t config) {
+    return std::string(GuestText(base, config + kConfigName, kCarNameLength));
+}
+
+// The index a reader of the config at `block` is given. One past the catalog
+// becomes a wheel the game has; the config is left as it is.
+uint32_t ShownIndex(uint8_t* base, uint32_t block) {
+    const uint32_t index = ReadIndex(base, block);
+    const uint32_t catalog = ReadGuestU32(base, kCatalogPtr);
+    if (!GuestPointer(catalog)) return index;
+    const uint32_t names = ReadGuestU32(base, catalog + kCatalogRimNames);
+    const uint32_t count = (uint32_t(base[catalog + kCatalogRimCount]) << 8) |
+                           base[catalog + kCatalogRimCount + 1];
+    if (index < count || !GuestPointer(names)) return index;
+    const auto name_at = [&](uint32_t i) {
+        return GuestText(base, ReadGuestU32(base, names + i * 4), kWheelNameLength);
+    };
+    const std::string car = CarName(base, block - kBlockInConfig);
+    const uint32_t shown = mc::modloader::rules::RimInCatalog(index, count, car, name_at);
+    // A car asking for its own wheel by name is the game's doing, not a loss.
+    if (index != kByNameIndex && shown != index) {
+        static std::mutex mutex;
+        static std::set<std::pair<std::string, uint32_t>> said;
+        const std::lock_guard lock(mutex);
+        if (said.emplace(car, index).second) {
+            LARECOMP_APP_WARN("[mods] wheel {} of {} is not installed (the catalog has {}), "
+                              "showing {}", index, car, count, name_at(shown));
+        }
+    }
+    return shown;
+}
+
 }  // namespace
 
 // ── Reads. Each runs after (or in place of) the game's lbz. ──
 
 // sub_82353568, rim streaming request: `lbz r11,0x844(r29)`, r29 = config.
 void RimIndex_823535AC(PPCRegister& r11, PPCRegister& r29) {
-    r11.u64 = ReadIndex(larecomp::guest::Membase(), r29.u32 + kBlockInConfig);
+    r11.u64 = ShownIndex(larecomp::guest::Membase(), r29.u32 + kBlockInConfig);
 }
 
 // sub_82390768, the range check: `lbz r10,0x844(r31)`, r31 = config.
 void RimIndex_82390784(PPCRegister& r10, PPCRegister& r31) {
-    r10.u64 = ReadIndex(larecomp::guest::Membase(), r31.u32 + kBlockInConfig);
+    uint8_t* base = larecomp::guest::Membase();
+    r10.u64 = ReadIndex(base, r31.u32 + kBlockInConfig);
+    const uint32_t catalog = ReadGuestU32(base, kCatalogPtr);
+    if (r10.u32 == kByNameIndex || !GuestPointer(catalog)) return;
+    const uint32_t count = (uint32_t(base[catalog + kCatalogRimCount]) << 8) |
+                           base[catalog + kCatalogRimCount + 1];
+    if (r10.u32 >= count) {
+        LARECOMP_APP_WARN("[mods] wheel {} of {} is not installed (the catalog has {}), the car "
+                          "gets its own wheel back", r10.u32, CarName(base, r31.u32), count);
+    }
 }
 
 // sub_8269A5F0, "is it already on the car": `lbz r10,0x844(r10)` overwrites its
 // own base; r3 already holds config+0x40.
 void RimIndex_8269A630(PPCRegister& r10, PPCRegister& r3) {
-    r10.u64 = ReadIndex(larecomp::guest::Membase(), r3.u32);
+    r10.u64 = ShownIndex(larecomp::guest::Membase(), r3.u32);
 }
 
 // sub_826A49F8, the menu's current value: `lbz r9,0x804(r31)`, r31 = block.
 void RimIndex_826A4A98(PPCRegister& r9, PPCRegister& r31) {
-    r9.u64 = ReadIndex(larecomp::guest::Membase(), r31.u32);
+    r9.u64 = ShownIndex(larecomp::guest::Membase(), r31.u32);
 }
 
 // sub_826A77D8, the rim list's cursor: `lbz r31,0x844(r31)` replaced whole.
 bool RimIndex_826A7840(PPCRegister& r31) {
-    r31.u64 = ReadIndex(larecomp::guest::Membase(), r31.u32 + kBlockInConfig);
+    r31.u64 = ShownIndex(larecomp::guest::Membase(), r31.u32 + kBlockInConfig);
     return true;
 }
 

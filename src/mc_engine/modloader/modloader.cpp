@@ -5646,15 +5646,6 @@ bool MergeWithContent(const Rpf3Reader* stock_archive, const std::string& mod_na
     return true;
 }
 
-// sub_8238F9D0's name for a car's own rim.
-std::string StockRimName(const std::string& car) {
-    if (car.find("DUB") != std::string::npos) return "whl_am_tis_tis07";
-    if (car.find("vpd_") != std::string::npos) {
-        return "whld_stk_" + car.substr(std::min<size_t>(4, car.size()));
-    }
-    return "whl_stk_" + car.substr(std::min<size_t>(3, car.size()));
-}
-
 // Stores a catalog index under 0xFFFF in a config: one byte under 255, the
 // marked spare bytes past it (hooks/rim_index.cpp).
 void WriteConfigRim(std::vector<uint8_t>& config, size_t index) {
@@ -5679,7 +5670,7 @@ int ResolveConfigRim(std::vector<uint8_t>& config, const std::vector<std::string
     const std::string car(name, strnlen(name, 32));
     if (car.empty()) return -1;
 
-    const auto it = std::find(catalog.begin(), catalog.end(), StockRimName(car));
+    const auto it = std::find(catalog.begin(), catalog.end(), rules::StockRimName(car));
     if (it == catalog.end()) return -1;
     const size_t index = static_cast<size_t>(it - catalog.begin());
     if (index >= 0xFFFF) return -1;

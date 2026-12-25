@@ -110,6 +110,26 @@ void UnbuiltWheel() {
           "unbuilt: a content donor cannot be copied");
 }
 
+void WheelPastCatalog() {
+    const std::vector<std::string> names = {"whl_am_first", "whl_stk_nsn_350z", "my_wheel"};
+    const auto shown = [&](uint32_t index, const char* car) {
+        return rules::RimInCatalog(index, static_cast<uint32_t>(names.size()), car,
+                                   [&](uint32_t i) { return std::string_view(names[i]); });
+    };
+    Check(shown(2, "vp_nsn_350z") == 2 && shown(0, "vp_nsn_350z") == 0,
+          "past: a wheel in the catalog stays");
+    Check(shown(3, "vp_nsn_350z") == 1 && shown(700, "VP_NSN_350Z") == 1 &&
+              shown(0xFFFF, "vp_nsn_350z") == 1,
+          "past: the car's own wheel");
+    Check(shown(3, "vp_new_car") == 0 && shown(3, "") == 0,
+          "past: the first wheel for a car without its own");
+    Check(rules::RimInCatalog(7, 0, "vp_x", [](uint32_t) { return std::string_view(); }) == 7,
+          "past: nothing to choose from");
+    Check(rules::StockRimName("vpd_aud_rs4") == "whld_stk_aud_rs4" &&
+              rules::StockRimName("vp_DUB_x") == "whl_am_tis_tis07",
+          "past: the game's two other names");
+}
+
 void RepeatedNames() {
     using Names = std::vector<std::string>;
     Check(rules::NameLess("ab", "a_mod"), "order: '_' after letters, as Windows lists them");
@@ -259,6 +279,7 @@ int main() {
     CatalogNames();
     UnlistedReport();
     UnbuiltWheel();
+    WheelPastCatalog();
     SplitPasses();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
