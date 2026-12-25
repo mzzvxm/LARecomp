@@ -897,7 +897,7 @@ private:
             const float frac = p.total ? float(double(p.done) / double(p.total)) : 1.0f;
             const std::string label = br::FormatBytes(p.done) + " / " + br::FormatBytes(p.total);
             ImGui::ProgressBar(frac, ImVec2(480, 0), label.c_str());
-            ImGui::TextDisabled("%s", p.current.c_str());
+            ImGui::TextDisabled("%s", p.waiting && !p.finished ? "The server is busy, waiting for it..." : p.current.c_str());
             if (p.finished && p.failed) {
                 ImGui::TextColored(mcla::ui::kColorBad, "Download failed: %s", p.error.c_str());
                 if (ImGui::Button("Close")) {
