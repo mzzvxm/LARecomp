@@ -679,6 +679,13 @@ add_executable(larecomp_vinyl_finalize_guard_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/vinyl_finalize_guard_test.cpp)
 target_include_directories(larecomp_vinyl_finalize_guard_test PRIVATE src/mc_engine/hooks)
 target_compile_features(larecomp_vinyl_finalize_guard_test PRIVATE cxx_std_20)
+# Player-made decals (src/mc_engine/decals): format, pictures and library, no game, no SDK.
+add_executable(larecomp_decal_library_test EXCLUDE_FROM_ALL
+    src/mc_engine/decals/decal_library_test.cpp src/mc_engine/decals/decal_library.cpp
+    src/mc_engine/decals/decal_image.cpp src/mc_engine/modloader/texture.cpp
+    src/mc_engine/modloader/objmesh.cpp)
+target_include_directories(larecomp_decal_library_test PRIVATE src src/mc_engine/modloader)
+target_compile_features(larecomp_decal_library_test PRIVATE cxx_std_20)
 if(APPLE)
     add_executable(larecomp_mac_crash_report_test EXCLUDE_FROM_ALL src/crash_report_macos_test.cpp)
     target_include_directories(larecomp_mac_crash_report_test PRIVATE src)
