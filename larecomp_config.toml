@@ -27333,6 +27333,18 @@ address = 0x822C2648
 registers = ["r3"]
 jump_address_on_true = 0x822C2658
 
+# The pursuit's police update (0x82709AD0) has sub_826FDA48 play a sound from the
+# lead car of a group. It reads the car's vehicle instance (+0x30) into r9 and then
+# the instance's word at +0x10 with no test, and a car without an instance crashed
+# the game at guest 0x10. The game's other police car sounds (0x8270C5C0,
+# 0x8270C768) test both and skip the sound. This hook does the same: past the call
+# at 0x826FDAE0, with the rest of the function unchanged. See hooks/vehicle.cpp.
+[[midasm_hook]]
+name = "MCLA_SkipPoliceSoundWithoutCar"
+address = 0x826FDAC4
+registers = ["r9", "r30"]
+jump_address_on_true = 0x826FDAE4
+
 # Traffic (va_) vehicles used as player cars. A vp_ vehicle's bound is a
 # phBoundComposite (type 12) holding the chassis geometry plus four wheel bounds; a
 # va_ vehicle's is a bare phBoundGeometry (type 4). The car code reads
