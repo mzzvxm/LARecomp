@@ -28,6 +28,7 @@ REX_EXTERN(__imp__rex_sub_822621D8);  // the bit from the cars' positions
 REX_EXTERN(__imp__rex_sub_822623E8);  // the replay manager's update: records the bit, or compares it
 REX_EXTERN(__imp__rex_sub_82261E10);  // starts a recording (r4 = 0) or a replay
 REX_EXTERN(__imp__rex_sub_822A8108);  // a car's matrix
+REX_EXTERN(__imp__rex_sub_822B60B0);  // puts the listed cars back, before a recording and before a replay
 
 namespace {
 
@@ -47,6 +48,49 @@ bool g_new_race = false;
 // For TakeStart().
 bool g_started = false;
 enum class Now { kNeither, kRecording, kPlaying } g_now = Now::kNeither;
+// For the lines that name the car a replay first differs in: where each car was in the race's first
+// update, and where the last reset found it and left it.
+struct Places {
+    bool known[100] = {};
+    float at[100][3] = {};
+    void Set(uint32_t slot, const uint32_t (&bits)[3]) {
+        if (slot >= 100) return;
+        known[slot] = true;
+        for (int i = 0; i < 3; ++i) at[slot][i] = mc::replay_check::Float(bits[i]);
+    }
+};
+Places g_race_start, g_reset_from, g_reset_to;
+
+void NotePlaces(PPCContext& ctx, uint8_t* base, uint32_t list, Places& places) {
+    places = {};
+    const uint32_t count = ReadGuestU32(base, list + 400);
+    const PPCContext saved = ctx;
+    for (uint32_t i = 0; i < count && i < 100; ++i) {
+        const uint32_t car = ReadGuestU32(base, list + 4 * i);
+        if (!car) continue;
+        ctx.r3.u64 = car;
+        __imp__rex_sub_822A8108(ctx, base);
+        const uint32_t matrix = ctx.r3.u32;
+        places.Set(i, {ReadGuestU32(base, matrix + 48), ReadGuestU32(base, matrix + 52), ReadGuestU32(base, matrix + 56)});
+    }
+    ctx = saved;
+}
+
+// Who the car is and what moved it, so that a player's log can answer it.
+void NameCar(uint8_t* base, uint32_t slot) {
+    const uint32_t list = ReadGuestU32(base, kCarListPtr);
+    const uint32_t car = list && slot < 100 ? ReadGuestU32(base, list + 4 * slot) : 0;
+    if (!car) return;
+    // 50 is the player, 400 and up the city's free-roam racers, 5001 and up a race's opponents.
+    MC_INFO("[replay] car {} has id {} and state {}", slot, ReadGuestU32(base, car + 140), ReadGuestU32(base, car + 660));
+    if (g_race_start.known[slot])
+        MC_INFO("[replay] in the race's first update car {} was at {:.1f} {:.1f} {:.1f}", slot, g_race_start.at[slot][0],
+                g_race_start.at[slot][1], g_race_start.at[slot][2]);
+    if (g_reset_from.known[slot] && g_reset_to.known[slot])
+        MC_INFO("[replay] the reset before this replay moved car {} from {:.1f} {:.1f} {:.1f} to {:.1f} {:.1f} {:.1f}", slot,
+                g_reset_from.at[slot][0], g_reset_from.at[slot][1], g_reset_from.at[slot][2], g_reset_to.at[slot][0],
+                g_reset_to.at[slot][1], g_reset_to.at[slot][2]);
+}
 
 // The cars sub_822621D8 takes its bit from, with their positions.
 mc::replay_check::Update Read(PPCContext& ctx, uint8_t* base) {
@@ -97,7 +141,12 @@ extern "C" REX_FUNC(rex_sub_822621D8) {
             g_race.Clear();
             g_new_race = false;
         }
-        g_race.Add(Read(ctx, base));
+        const auto update = Read(ctx, base);
+        if (g_race.empty()) {
+            g_race_start = {};
+            for (const auto& car : update.cars) g_race_start.Set(car.slot, car.pos);
+        }
+        g_race.Add(update);
         g_now = Now::kRecording;
     } else if (mode & kPlaying) {
         g_race.Compare(Read(ctx, base), (base[recorder + kRecorderFrame] >> 2) & 1);
@@ -129,6 +178,15 @@ extern "C" REX_FUNC(rex_sub_822623E8) {
     if (!found.cars && g_race.compared() + 2 >= g_race.size()) return;  // the end of the recording
     MC_WARN("[replay] stopped after {} of {} updates: it differs from its race. Cars first differed at {}. Time first differed at {}.",
             g_race.compared(), g_race.size(), found.cars.value_or("no update"), found.time.value_or("no update"));
+    if (found.car_slot) NameCar(base, *found.car_slot);
+}
+
+extern "C" REX_FUNC(rex_sub_822B60B0) {
+    const uint32_t list = ctx.r3.u32;
+    const bool cars = list && list == ReadGuestU32(base, kCarListPtr);
+    if (cars) NotePlaces(ctx, base, list, g_reset_from);
+    __imp__rex_sub_822B60B0(ctx, base);
+    if (cars) NotePlaces(ctx, base, list, g_reset_to);
 }
 
 extern "C" REX_FUNC(rex_sub_82261E10) {
