@@ -78,7 +78,8 @@ identity_grace_sec = 20
 # one can see friends on the other. One relay keeps the friends and the other
 # passes its players' messages to it. It works between those two only, and both
 # need the same version. Both also need identity_master_key set, to the same
-# key. For now, friends on the other relay can't be joined or invited.
+# key. On the official servers you can also join and invite friends who are on
+# the other one. Between two relays of your own you can't do that yet.
 #
 # Put the same 64 hex digits in a file next to this one on both machines. On
 # Linux, "openssl rand -hex 32 > link.key" makes one. Don't share that file, and
