@@ -3,7 +3,7 @@ name: Prebuilt host code
 on:
   push:
     # A release branch's tip is not main's, so it gets its own packages, under the same checks.
-    branches: [main, 'release/**', 'ci-test/**']
+    branches: [main, 'release/**', 'ci-test/**', '!ci-test/servers/**']
   workflow_dispatch:
 
 permissions:
