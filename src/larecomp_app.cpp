@@ -1280,7 +1280,7 @@ bool LarecompApp::RunBootBuild(rex::kernel::TitleRuntime& title) {
     if (!retry) return false;
   }
 
-  larecomp::damaged::Install(GetUI(), GetPaths().game_root.Get());
+  larecomp::damaged::Install(GetUI(), GetTitleRuntime().GetTitlePaths().game_root.Get());
 
   if (ls::mcla_renderer_notice_preview.Get()) {
     larecomp::ShowRendererNotice(GetUI(), true, [](bool) {});  // over the running game, so that a take can picture it
