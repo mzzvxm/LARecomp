@@ -73,6 +73,10 @@ class DiagnosticsSettings final : public rex::SettingOwner {
     "and reports it while the warper is not looking. With warp_transition_fix off "
     "this reproduces the stuck garage facade on demand.", rex::kDebugOnly);
 
+  REX_SETTING(int32_t, warp_wait_test, 0, "Testing aid: hold the loading wait before a warp's flight. 0 = off, 1 = the camera's "
+    "first move never ends, 2 = the time scale stays at 0.5, 3 = the race script's scene is never ready.",
+    rex::kDebugOnly);
+
   REX_SETTING(bool, warp_transition_trace, false, "Log every frame the warper spends waiting on a cinematic warp transition: the "
     "transition's time, duration, active flag and the frame delta.", rex::kDebugOnly);
 
@@ -101,6 +105,7 @@ constinit inline auto& tune_field_probe = g_diagnostics.tune_field_probe;
 constinit inline auto& ui_color_log = g_diagnostics.ui_color_log;
 constinit inline auto& warp_transition_test_miss = g_diagnostics.warp_transition_test_miss;
 constinit inline auto& warp_transition_trace = g_diagnostics.warp_transition_trace;
+constinit inline auto& warp_wait_test = g_diagnostics.warp_wait_test;
 constinit inline auto& mouse_drag_diag = g_diagnostics.mouse_drag_diag;
 
 }  // namespace larecomp::settings
