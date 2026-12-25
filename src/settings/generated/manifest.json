@@ -2741,6 +2741,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_ray_regen_road": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/GPU",
+  "help": "\"Diagnostic (AMD FSR Ray Regeneration, reflections): give the denoiser the whole reflection of a wet road and take the game's own road view out of its answer. False: the denoiser gets only what is brighter than that view and the darker part is added back without denoising, which shows as a pattern of small tiles in rain. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_ssr_rt_cars": {
   "type": "bool",
   "default": "true",

@@ -513,6 +513,7 @@
 {"mcla_gpu_ssr_rt_screen_proxy", "MCLA/GPU"},
 {"mcla_gpu_ssr_rt_probe_misses", "MCLA/GPU"},
 {"mcla_gpu_ssr_rt_cars", "MCLA/GPU"},
+{"mcla_gpu_ray_regen_road", "MCLA/GPU"},
 {"mcla_gpu_rt_denoise", "MCLA/GPU"},
 {"mcla_gpu_rt_denoise_v2", "MCLA/GPU"},
 {"mcla_gpu_ssr_blue_noise", "MCLA/GPU"},

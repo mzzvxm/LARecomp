@@ -67,6 +67,9 @@ bool RayRegenRadiancePass::MakeLayoutAndShader(Device& device, BindlessHeap& hea
   for (size_t i = 0; i < rgd::kPassImageCount; ++i) {
     outputs_builder_.addReadWriteTexture(uint32_t(i));  // u0 .. u4 (space 5)
   }
+  if (site_ == rayregen::Site::kReflections) {
+    outputs_builder_.addReadWriteTexture(uint32_t(rgd::kPassImageCount));  // u5: the stock
+  }
   outputs_builder_.end();
   // The reflections' host pass layout (four texture sets at spaces 0 to 3, the sampler set at 4, the push block at (b0, space 4): ssr.cpp) with the five output images as one more set (space 5), for the
   // compute stage. 192 bytes of push constants: 48 of the 64 root dwords of Direct3D 12 (this pass is never made on Vulkan, whose guaranteed range is 128).
@@ -105,6 +108,7 @@ void RayRegenRadiancePass::Shutdown() {
   for (HostImage& image : images_) {
     image = HostImage{};
   }
+  stock_ = HostImage{};
   set_.reset();
   set_textures_ = {};
   pipeline_.reset();
@@ -194,6 +198,10 @@ bool RayRegenRadiancePass::RecordGuides(plume::RenderCommandList* list, const vo
     images_[i].layout = Layout::GENERAL;
   }
   const bool bounce = site_ == rayregen::Site::kBounce;
+  if (!bounce) {
+    list->barriers(Stage::COMPUTE, plume::RenderTextureBarrier(stock_.texture.get(), Layout::GENERAL));
+    stock_.layout = Layout::GENERAL;
+  }
   pass_timing_->Mark(list, bounce ? "ray regen bounce guides" : "ray regen guides");
   list->barriers(Stage::COMPUTE, writes, uint32_t(rgd::kPassImageCount));
   list->setComputePipelineLayout(layout_.get());
@@ -212,6 +220,11 @@ bool RayRegenRadiancePass::RecordGuides(plume::RenderCommandList* list, const vo
     images_[i].layout = Layout::SHADER_READ;
   }
   list->barriers(Stage::COMPUTE, to_read, uint32_t(rgd::kPassImageCount));
+  if (!bounce) {
+    // the resolve reads it, a graphics pass
+    list->barriers(Stage::GRAPHICS_AND_COMPUTE, plume::RenderTextureBarrier(stock_.texture.get(), Layout::SHADER_READ));
+    stock_.layout = Layout::SHADER_READ;
+  }
   pass_timing_->Mark(list, bounce ? "after ray regen bounce guides" : "after ray regen guides");
   ++passes_run_;
   if (!first_logged_) {
@@ -263,6 +276,12 @@ bool RayRegenRadiancePass::EnsureImages(uint32_t width, uint32_t height) {
   for (size_t i = 0; i < rgd::kPassImageCount; ++i) {
     before[i] = images_[i].texture.get();
   }
+  const plume::RenderTexture* stock_before = stock_.texture.get();
+  if (site_ == rayregen::Site::kReflections &&
+      !passes_->EnsureImage(stock_, width, height, FormatOf(rgd::Image::kSignal), "ray regen stock", kImageFlags)) {
+    ReleaseImages();
+    return false;
+  }
   for (size_t i = 0; i < rgd::kImageCount; ++i) {
     const rgd::Image which = rgd::Image(i);
     if (!passes_->EnsureImage(images_[i], width, height, FormatOf(which), rgd::SpecOf(which).name, kImageFlags)) {
@@ -270,7 +289,7 @@ bool RayRegenRadiancePass::EnsureImages(uint32_t width, uint32_t height) {
       return false;
     }
   }
-  bool changed = false;
+  bool changed = stock_.texture.get() != stock_before;
   for (size_t i = 0; i < rgd::kPassImageCount; ++i) {
     changed = changed || images_[i].texture.get() != before[i];
   }
@@ -287,20 +306,25 @@ bool RayRegenRadiancePass::EnsureImages(uint32_t width, uint32_t height) {
 
 bool RayRegenRadiancePass::EnsureSet() {
   if (!device_) return false;
-  std::array<const plume::RenderTexture*, rgd::kPassImageCount> textures{};
+  std::array<const plume::RenderTexture*, rgd::kPassImageCount + 1> textures{};
   for (size_t i = 0; i < rgd::kPassImageCount; ++i) {
     textures[i] = images_[i].texture.get();
   }
+  textures[rgd::kPassImageCount] = stock_.texture.get();  // null for the bounce pass, whose set has no u5
   if (set_ && set_textures_ == textures) {
     return true;
   }
   RetireSet();
-  set_ = device_->CreateDescriptorSet(outputs_builder_, uint32_t(rgd::kPassImageCount), 0, "ray regen ssr output set");
+  const uint32_t outputs = uint32_t(rgd::kPassImageCount) + (site_ == rayregen::Site::kReflections ? 1u : 0u);
+  set_ = device_->CreateDescriptorSet(outputs_builder_, outputs, 0, "ray regen ssr output set");
   if (!set_) {
     return false;
   }
   for (size_t i = 0; i < rgd::kPassImageCount; ++i) {
     set_->setTexture(uint32_t(i), textures[i], plume::RenderTextureLayout::GENERAL, images_[i].view.get());
+  }
+  if (site_ == rayregen::Site::kReflections) {
+    set_->setTexture(uint32_t(rgd::kPassImageCount), textures[rgd::kPassImageCount], plume::RenderTextureLayout::GENERAL, stock_.view.get());
   }
   set_textures_ = textures;
   return true;
@@ -321,6 +345,7 @@ void RayRegenRadiancePass::ReleaseImages() {
   for (HostImage& image : images_) {
     passes_->ReleaseImage(image);
   }
+  passes_->ReleaseImage(stock_);
   RetireSet();
   image_for_[0] = image_for_[1] = 0;
 }
@@ -330,6 +355,7 @@ uint64_t RayRegenRadiancePass::HeldBytes() const {
   for (const HostImage& held : images_) {
     bytes += held.texture ? TextureBytes(held.width, held.height, 1, held.format) : 0;
   }
+  bytes += stock_.texture ? TextureBytes(stock_.width, stock_.height, 1, stock_.format) : 0;
   return bytes;
 }
 

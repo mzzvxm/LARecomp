@@ -75,8 +75,24 @@ float3 RgSpecularAlbedo(float3 f0, float2 ab) {
   return saturate(f0 * ab.x + float3(ab.y, ab.y, ab.y));
 }
 
-// The signal texel. The radiance is the trace's own (never below 0: a road's trace is a DIFFERENCE from the game's own reflection and can be negative, which a denoiser of radiance must not be
-// given; the negative part is left to the game's reflection that is in the colour already), alpha the hit distance, at least kRgMinHit for a traced texel, 0 for one that is not.
+// A road's trace is a DIFFERENCE: what its rays found less the share of the game's own road view that is already in the colour (`stock`, a smooth image with no noise in it). It is negative where a ray
+// found something darker than that view, and a denoiser of radiance must not be given a negative number. So Ray Regeneration is given the whole reflection (the difference with the stock put back)
+// and the resolve takes the stock out of what comes back. Both parts of a noisy difference are then denoised. Where no stock is known the image holds what the resolve must still take out:
+// `keep_negative` takes the trace's negative part, which is then NOT denoised.
+float3 RgStockTexel(float3 trace, float3 road_stock, bool has_stock, bool keep_negative) {
+  if (has_stock) {
+    return road_stock;
+  }
+  if (keep_negative) {
+    return float3(max(-trace.x, 0.0f), max(-trace.y, 0.0f), max(-trace.z, 0.0f));
+  }
+  return float3(0.0f, 0.0f, 0.0f);
+}
+float3 RgSignalRadiance(float3 trace, float3 road_stock, bool has_stock) {
+  return has_stock ? float3(trace.x + road_stock.x, trace.y + road_stock.y, trace.z + road_stock.z) : trace;
+}
+
+// The signal texel. The radiance is RgSignalRadiance's, never below 0, alpha the hit distance, at least kRgMinHit for a traced texel, 0 for one that is not.
 float4 RgSignalTexel(float3 radiance, float hit_distance, bool traced) {
   if (!traced) {
     return float4(0.0f, 0.0f, 0.0f, 0.0f);

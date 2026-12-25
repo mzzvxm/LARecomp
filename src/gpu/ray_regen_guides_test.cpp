@@ -213,6 +213,39 @@ void CheckFormats() {
   Check(none.x == 0 && none.y == 0 && none.z == 0 && none.w == 0, "a texel nothing was traced for is all 0 (alpha 0 is how the resolve knows)");
   Check(hs::RgSignalTexel(hs::float3(1, 1, 1), 0.0f, true).w == hs::kRgMinHit, "a traced texel never has hit distance 0");
   Check(hs::RgSignalTexel(hs::float3(1, 1, 1), 4096.0f, true).w == 4096.0f, "a miss keeps the effect's own 'far away' distance (4096)");
+  // A WET ROAD IN RAIN. The trace is what each pixel's ray found less the road view already in the colour; rippled normals make neighbours hit something dark or miss in turns. Whatever the
+  // denoiser averages, the resolve's term must be the average difference, the same for every pixel of the patch: no pattern of hits and misses may get past the denoiser.
+  {
+    constexpr int kPatch = 8;
+    const float stock = 0.5f;
+    float signal[kPatch], stock_image[kPatch], trace[kPatch];
+    float denoised = 0.0f, mean_trace = 0.0f;
+    for (int i = 0; i < kPatch; ++i) {
+      trace[i] = (i % 3) == 0 ? -0.4f : 0.0f;   // a dark hit every third pixel, a miss elsewhere
+      const hs::float3 t(trace[i], trace[i], trace[i]), s(stock, stock, stock);
+      signal[i] = hs::RgSignalTexel(hs::RgSignalRadiance(t, s, true), 10.0f, true).x;
+      stock_image[i] = hs::RgStockTexel(t, s, true, true).x;
+      denoised += signal[i] / kPatch;
+      mean_trace += trace[i] / kPatch;
+    }
+    float lo = 1e9f, hi = -1e9f;
+    for (int i = 0; i < kPatch; ++i) {
+      const float term = denoised - stock_image[i];
+      lo = std::min(lo, term);
+      hi = std::max(hi, term);
+    }
+    Check(Near(lo, mean_trace, 1e-6) && Near(hi, mean_trace, 1e-6), "a wet road: the resolve's term is the mean difference on every pixel, however the rays' hits and misses alternate");
+  }
+  bool stock_twin = true;
+  for (int i = 0; i < 400; ++i) {
+    const float t = rng.Range(-2, 2), s = rng.Range(0, 2);
+    for (int mode = 0; mode < 4; ++mode) {
+      const bool has = (mode & 1) != 0, keep = (mode & 2) != 0;
+      stock_twin = stock_twin && Near(hs::RgStockTexel(hs::float3(t, t, t), hs::float3(s, s, s), has, keep).y, gd::StockChannel(t, s, has, keep), 1e-6) &&
+                   Near(hs::RgSignalRadiance(hs::float3(t, t, t), hs::float3(s, s, s), has).z, gd::SignalRadianceChannel(t, s, has), 1e-6);
+    }
+  }
+  Check(stock_twin, "the stock and the signal's radiance: the shader's text and the twin agree");
   // the depth
   Check(hs::RgDepthTexel(true, 10.0f, -1.0f) == -10.0f && hs::RgDepthTexel(true, 10.0f, 1.0f) == 10.0f, "the signed depth: negative ahead for the game's view space, positive for the mirrored one");
   const rg::Bounds b = rg::LinearDepthBounds(5.0, 10000.0);
@@ -563,6 +596,14 @@ void CheckSources(const std::string& dir) {
   Check(gd::push::kMotion + 12 == gd::push::kJitterX && gd::push::kJitterX + 1 == gd::push::kJitterY && gd::push::kJitterY + 1 <= gd::push::kDepthSign && gd::push::kFlags + 1 == gd::push::kExtraWords && gd::push::kFlagHaveMotion == 1,
         "the extra words tile the 16: 12 motion floats, the jitter, the sign, the flags");
   Check(Has(cs, "(SsrXW(RG_X_FLAGS) & 1u) != 0u"), "the shader reads the have-motion bit the host sets");
+  // the road's stock: the words the pass borrows, and the resolve that takes it out
+  Check(Has(cs, "#define RG_W_ROAD_VIEW SSR_W_HIZ23") && Has(cs, "#define RG_W_OCCLUSION SSR_W_HIZ45") && Has(cs, "#define RG_W_SHARE SSR_W_COL01") && Has(cs, "#define RG_W_CAP SSR_W_COL23") &&
+            gd::push::kRoadViewWord == ssr::push::kHiz23 && gd::push::kOcclusionWord == ssr::push::kHiz45 && gd::push::kShareWord == ssr::push::kCol01 && gd::push::kCapWord == ssr::push::kCol23 &&
+            gd::push::kFlagKeepNegative == 2 && Has(cs, "(SsrXW(RG_X_FLAGS) & 2u) != 0u"),
+        "the shader reads the road's stock from the words the host writes");
+  Check(Has(cs, "RgStockTexel(trace.xyz, road_stock, has_stock, keep_negative)") && Has(cs, "g_stock : register(u5, space5)") && FormatOfUav(cs, "g_stock") == "rgba16f" &&
+            Has(Read(dir, "hlsl/ssr_apply_ps.hlsl"), "radiance -= g_textures[BindlessTexture2DIndex(trace_slot)].Load(int3(q, 0)).xyz;"),
+        "the pass writes the stock and the resolve takes it out of the denoised radiance");
   // the five UAVs
   const char* vars[5] = {"g_signal", "g_depth", "g_motion", "g_normals", "g_specular"};
   const char* want_formats[5] = {"rgba16f", "r32f", "rgba16f", "rgba16f", "rgba16f"};
@@ -583,7 +624,7 @@ void CheckSources(const std::string& dir) {
   Check(regen_common != std::string::npos && extra_words < ssr_pass && ssr_pass < regen_common &&
             Has(cs, "[numthreads(8, 8, 1)]") && gd::Groups(960) == 120 && gd::Groups(961) == 121,
         "the shader takes the extra words, runs 8 x 8 threads, and the host's groups round up");
-  Check(Has(cs, "RgSignalTexel(trace.xyz, SsrHitDistance(trace.w), true)") && Has(cs, "RgDepthTexel(true, z_block, depth_sign)") && Has(cs, "RgNormalsTexel(n_world, roughness, 0u)") &&
+  Check(Has(cs, "RgSignalTexel(RgSignalRadiance(trace.xyz, road_stock, has_stock), SsrHitDistance(trace.w), true)") && Has(cs, "RgDepthTexel(true, z_block, depth_sign)") && Has(cs, "RgNormalsTexel(n_world, roughness, 0u)") &&
             Has(cs, "SsrFresnel(surface.cls, surface.metal, albedo, have_albedo, smoothness, nov, pbr)") && Has(cs, "RgMotionTexel(cur, previous.u, previous.v, previous.z, t_texel, previous.z > 1.0e-3f, depth_sign)"),
         "the shader writes each image through its function of the common file");
   Check(Has(cs, "const bool traced = trace.w != 0.0f && z_block < kSsrSky * 0.5f;"), "a texel is traced where the trace's alpha is not 0 (the trace's own class gate is the answer)");
@@ -681,7 +722,7 @@ void CheckBounce(const std::string& dir) {
             Has(runtime, "!stop && next->generation == generation"), "contexts, clocks and worker completions are site-local");
   Check(Has(ssr, "regen && rayregen::ReflectionSignalWanted(ask.asked, ask.city, rt_recorded)") &&
             Has(ssr, "if (regen_city_ != rt_recorded) regen_key_.valid = false;") &&
-            ssr.find("rt_recorded = rt_.Record(rt_frame)") < ssr.find("regen_ok = RecordRegen(list, push, sf,"),
+            ssr.find("rt_recorded = rt_.Record(rt_frame)") < ssr.find("regen_ok = RecordRegen(list, trace_push, road_word,"),
         "the reflection dispatch reads the shared trace after the city had a chance to write it");
 }
 
@@ -704,7 +745,7 @@ void CheckWiring(const std::string& dir) {
   // the reflections' frame: the decision, the dispatch, the fallback, the resolve
   const size_t trace_at = ssr_cpp.find("DrawPass(list, trace_, trace_pipeline, trace_push, classify);");
   const size_t rt_at = ssr_cpp.find("rt_recorded = rt_.Record(rt_frame);");
-  const size_t regen_at = ssr_cpp.find("regen_ok = RecordRegen(list, push, sf,");
+  const size_t regen_at = ssr_cpp.find("regen_ok = RecordRegen(list, trace_push, road_word,");
   const size_t denoise_at = ssr_cpp.find("filtered_v2 = denoise_.RecordV2(stage);");
   const size_t temporal_at = ssr_cpp.find("pass_timing_->Mark(list, \"ssr temporal\");");
   Check(temporal_at != std::string::npos && trace_at < rt_at && rt_at < regen_at && regen_at < denoise_at && denoise_at < temporal_at &&
@@ -720,8 +761,8 @@ void CheckWiring(const std::string& dir) {
             Has(ssr_cpp, "if (!regen_ok) {\n      ++regen_fallbacks_;") &&
             Has(ssr_cpp, "const HostImage* resolve_source = filtered_v2 ? filtered_v2 : &accum_[write_];"),
         "a refused dispatch is counted, then the internal v2 filter or the legacy accumulation supplies the resolve");
-  Check(Has(ssr_cpp, "apply.Set(pk::kSrc, ssr::PackSlots(denoised_slot, specular_ao ? trace_.slot : denoised_slot));") && Has(ssr_cpp, "regen_pass_.image(rgd::Image::kDenoised).slot") && Has(ssr_cpp, "(regen_ok ? regen_apply_pipeline : apply_pipeline)"),
-        "the resolve reads the DENOISED image only after a dispatch that was recorded (the signed trace supplies specular occlusion)");
+  Check(Has(ssr_cpp, "apply.Set(pk::kSrc, ssr::PackSlots(denoised_slot, regen_pass_.stock().slot));") && Has(ssr_cpp, "regen_pass_.image(rgd::Image::kDenoised).slot") && Has(ssr_cpp, "(regen_ok ? regen_apply_pipeline : apply_pipeline)"),
+        "the resolve reads the DENOISED image only after a dispatch that was recorded (the stock image holds what it takes out)");
   Check(Has(ssr_cpp, "regen_key_ = now;") && Has(ssr_cpp, "regen_key_.valid = false;   // the next regen frame starts the runtime's history again") && Has(ssr_cpp, "ssr::HistoryUsable(regen_key_, now, motion_usable)"),
         "the runtime's history is kept only across consecutive regen frames of one size with a known camera motion; anything else resets it");
   Check(Has(ssr_cpp, "const bool dispatched = rayregen::Instance().Dispatch(list, frame);") && Has(ssr_cpp, "if (!dispatched) {\n    return false;") && Has(ssr_cpp, "regen_pass_.ReadDenoised(list);") && Has(ssr_cpp, "regen_pass_.PrepareDenoised(list);"),
