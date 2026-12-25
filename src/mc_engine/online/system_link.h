@@ -40,6 +40,10 @@ bool SystemLinkOnlineConnected();
 // change callback must not take for the player's own switch.
 bool SystemLinkOnlineSettingCvar();
 
+// The switch off asked for last came from the SDK's client giving up on a silent server, not from the player:
+// their choice stays saved.
+bool SystemLinkClientGaveUp();
+
 // The game is in an online session (hosting one or joined to one): its own "session up at all" answer (sub_8226BE68), as the net
 // tick last saw it. False before the first net tick. Any thread. The server browser's join does not start from inside a session.
 bool SystemLinkSessionUp();

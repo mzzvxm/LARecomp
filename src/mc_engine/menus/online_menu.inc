@@ -64,8 +64,9 @@ void InitOnlineSettings() {
                 return;
             }
             case larecomp::online_version::OnlineCvarAction::kOff:
-                SetDeferred(kOnlineEnableCvar, "false");
                 SystemLinkOnlineRequest(false);
+                // A client that gave up is not the player's choice: the next start tries online again.
+                if (!SystemLinkClientGaveUp()) SetDeferred(kOnlineEnableCvar, "false");
                 return;
             case larecomp::online_version::OnlineCvarAction::kOn:
                 break;

@@ -34,6 +34,7 @@
 #include "mc_engine/core/config_save.h"
 #include <rex/platform/file.h>
 #include <rex/kernel/guest_memory.h>
+#include <rex/kernel/object/kernel_thread.h>
 
 // Online session content (DLC) compatibility gate. sub_8238B7E0 runs a symmetric
 // "mine is a superset of theirs" mask test twice on join; any mask difference
@@ -601,6 +602,11 @@ void Hook_NetPresenceUpdated(PPCRegister& r30) {
 }
 
 bool SystemLinkSessionUp() { return g_session_up.load(std::memory_order_relaxed); }
+
+bool SystemLinkOnGuestThread() {
+    return rex::kernel::KernelThread::IsInThread() &&
+           rex::kernel::KernelThread::GetCallingThread()->IsGuestThread();
+}
 
 #include "system_link_switch.inc"
 
