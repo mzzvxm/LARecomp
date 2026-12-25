@@ -96,14 +96,18 @@ void UnlistedReport() {
 
 void UnbuiltWheel() {
     const auto game = [](const std::string& name) { return name == "stock" || name == "donor"; };
+    const auto content = [](const std::string& name) { return name == "bought"; };
     const auto model = [&](const char* asset, const char* donor, bool built) {
-        return rules::StandInModel(asset, donor, "placeholder", built, game);
+        return rules::StandInModel(asset, donor, "placeholder", built, game, content);
     };
     Check(model("mine", "donor", false) == "donor", "unbuilt: a new wheel looks like its donor");
     Check(model("mine", "", false) == "placeholder" && model("mine", "gone", false) == "placeholder",
           "unbuilt: the placeholder without a donor the game has");
     Check(model("mine", "donor", true).empty(), "unbuilt: a built wheel keeps its model");
     Check(model("stock", "donor", false).empty(), "unbuilt: a shipped wheel keeps the game's");
+    Check(model("bought", "donor", false).empty(), "unbuilt: a content wheel keeps its own");
+    Check(model("mine", "bought", false) == "placeholder",
+          "unbuilt: a content donor cannot be copied");
 }
 
 void RepeatedNames() {
