@@ -857,6 +857,30 @@ void TestRowWindow() {
     CHECK(!AskRowWindow([](uint32_t, int*) { return false; }, 8, &w));
 }
 
+// The after-race page has seven rows and the movie shows six of them: down past the sixth scrolls it by one, and it stays there until the highlight leaves what is shown. Slot 0 then shows row 1.
+void TestMovieScroll() {
+    MovieScroll m;
+    CHECK(m.Follow(0x40001000, 7, 6, 0) == 0);
+    m.Note(5);
+    CHECK(m.top == 0);
+    m.Note(6);
+    CHECK(m.top == 1);
+    m.Note(3);  // pointed at, or walked up to: the view stays
+    CHECK(m.top == 1);
+    CHECK(m.Follow(0x40001000, 7, 6, 3) == 1);
+    m.Note(0);  // wrapped to the first row
+    CHECK(m.top == 0);
+    m.Note(6);  // and back up to the last
+    CHECK(m.top == 1);
+    m.Note(-1);
+    m.Note(99);  // not a highlight of this list
+    CHECK(m.top == 1);
+    // Fewer slots for a moment (the page filling) does not move it; a list that fits does not scroll.
+    CHECK(m.Follow(0x40001000, 7, 1, 3) == 1);
+    CHECK(m.Follow(0x40002000, 4, 4, 3) == 0);
+    CHECK(m.Follow(0x40002000, 9, 6, 0) == 0);
+}
+
 void TestJudging() {
     // Where a list's rows come from.
     CHECK(RowSourceOf(0x40001000, 0) == RowSource::Adapter);
@@ -1496,6 +1520,7 @@ int main() {
     TestWorldMatrix();
     TestListWindow();
     TestRowWindow();
+    TestMovieScroll();
     TestJudging();
     TestModelLayout();
     TestCardFixtures();
