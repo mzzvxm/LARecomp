@@ -358,11 +358,11 @@ add_executable(larecomp_sync_builds_test EXCLUDE_FROM_ALL sync_builds_test.cpp)
 #   cmake --build <dir> --target larecomp_descriptor_count_test, then run src/gpu/larecomp_descriptor_count_test <src dir> [--print] [--strict] (exit 0 = passed).
 add_executable(larecomp_descriptor_count_test EXCLUDE_FROM_ALL descriptor_count_test.cpp)
 # Every compute pipeline the renderer makes states its thread group size, which Metal dispatches with:
-#   cmake --build <dir> --target larecomp_compute_group_test, then run src/gpu/larecomp_compute_group_test <src/gpu dir> (exit 0 = passed).
+#   cmake --build <dir> --target larecomp_compute_group_test, then run src/gpu/larecomp_compute_group_test [<src/gpu dir>] (exit 0 = passed).
 add_executable(larecomp_compute_group_test EXCLUDE_FROM_ALL compute_group_test.cpp)
 
 # The clouds and sky's rules that need no device and no game (clouds_rules_test.cpp):
-#   cmake --build <dir> --target larecomp_clouds_rules_test, then run src/gpu/larecomp_clouds_rules_test <src/gpu dir> (exit 0 = passed).
+#   cmake --build <dir> --target larecomp_clouds_rules_test, then run src/gpu/larecomp_clouds_rules_test [<src/gpu dir>] (exit 0 = passed).
 add_executable(larecomp_clouds_rules_test EXCLUDE_FROM_ALL clouds_rules_test.cpp)
 # Which march texels the clouds march, the shader's own text on WARP (clouds_cover_warp_test.cpp):
 #   cmake --build <dir> --target larecomp_clouds_cover_warp_test, then run src/gpu/larecomp_clouds_cover_warp_test <src/gpu dir>.
