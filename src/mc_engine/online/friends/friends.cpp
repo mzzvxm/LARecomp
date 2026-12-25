@@ -24,6 +24,7 @@
 
 #include "../protocol/identity_protocol.h"
 #include "discord_rpc/discord_rpc.h"
+#include "friend_visit.h"
 #include "friends_list.h"
 #include "friends_ui.h"
 #include "picture.h"
@@ -32,6 +33,12 @@
 #include "settings/immortal.h"
 #include "mc_engine/online/identity/identity_client.h"
 #include "mc_engine/online/identity/identity_store.h"
+#include "mc_engine/online/relay_info.h"
+#include "mc_engine/online/server_alias.h"
+#include "mc_engine/online/server_auto_control.h"
+#include "mc_engine/online/server_auto_game.h"
+#include "mc_engine/online/server_browser/browser_join.h"
+#include "mc_engine/online/system_link.h"
 
 static larecomp::friends::InviteJoin g_invite_join;
 
@@ -84,6 +91,7 @@ struct Shared {
 };
 Shared& g_shared = larecomp::Leak<Shared>();
 std::atomic<bool> g_active{false};  // a relay with friends has answered
+std::atomic<int64_t> g_box_seen{0};  // when the game last showed a message box, on NowMs's clock
 
 size_t ListFriends(void*, rex::xam::Friend* out, size_t max) {
     std::lock_guard lock(g_shared.mutex);
@@ -191,6 +199,9 @@ class Worker {
                     list_.activity = g_shared.activity;
                     list_.car = g_shared.car;
                 }
+#ifndef REXGLUE_HAS_XEO3_TARGET
+                list_.can_move = server_auto::OtherOfficial().has_value();
+#endif
                 for (auto& body : list_.BuildSync(++seq_)) sent = SendSigned(kSync, std::move(body)) || sent;
                 // With every sync: the relay forgets the card when it forgets the player.
                 send_card_ = true;
@@ -211,6 +222,7 @@ class Worker {
             Card(now);
             Pictures(now);
             Invites();
+            TickVisit();
             Resend(now);
             Publish();
             if (list_.dirty && !list_.Save(list_file_)) LARECOMP_APP_WARN("[friends] the list could not be saved");
@@ -250,8 +262,10 @@ class Worker {
                 }
                 for (const Event& e : list_.TakeState(m.body.data(), m.body.size(), UnixNow())) {
                     LARECOMP_APP_INFO("[friends] {} {}", e.nick, What(e.type));
-                    std::lock_guard lock(g_shared.mutex);
-                    if (g_shared.notices.size() < 8) g_shared.notices.push_back(e.nick + " " + What(e.type) + ".");
+                    // A change of server for a join hears of everybody again: that is not news.
+                    if (ReportedAgainAfterAMove(e.type) && std::chrono::steady_clock::now() < quiet_until_)
+                        continue;
+                    Notify(e.nick + " " + What(e.type) + ".");
                 }
             } else if (m.type == kReply) {
                 Reply(m.body);
@@ -447,6 +461,7 @@ class Worker {
         std::memcpy(friend_id.data(), action_->body.id, kIdSize);
         action_.reset();
         if (reply.op != static_cast<uint8_t>(Op::kJoin)) return;
+        if (visit_.Busy() && friend_id == visit_id_) Carry(visit_.Joined(reply.ok && reply.host_vip, NowMs()));
         if (!reply.ok || !reply.host_vip) {
             LARECOMP_APP_INFO("[friends] that session cannot be joined now");
             return;
@@ -489,8 +504,120 @@ class Worker {
         LARECOMP_APP_INFO("[friends] {}", c.reply);
         reply_ = c.reply;
         ++replies_;
-        if (c.op) Act(*c.op, c.target);
+        if (!c.op) return;
+        const auto live = list_.live.find(c.target);
+        if (*c.op == Op::kJoin && live != list_.live.end() && (live->second.flags & kElsewhere))
+            StartVisit(c.target, live->second.nick);
+        else
+            Act(*c.op, c.target);
     }
+
+    // ---- joining a friend on the other official server (friend_visit.h) ----
+
+    static int64_t NowMs() {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+    }
+
+    static void Notify(const std::string& text) {
+        std::lock_guard lock(g_shared.mutex);
+        if (g_shared.notices.size() < 8) g_shared.notices.push_back(text);
+    }
+
+#ifdef REXGLUE_HAS_XEO3_TARGET
+    void StartVisit(const Id&, const std::string&) {}
+    void TickVisit() {}
+    void Carry(const Visit::Out&) {}
+#else
+    void StartVisit(const Id& id, const std::string& nick) {
+        const std::optional<std::string> other = server_auto::OtherOfficial();
+        // Still at the game's box from the last one: the server to go back to is the first.
+        const bool again = visit_.step() == Visit::Step::kEntering;
+        if (!other || (visit_.Busy() && !again)) return;
+        if (!again) {
+            std::string host;
+            uint16_t port = 0;
+            relay_info::ConfiguredServer(host, port);
+            visit_from_ = server_alias::ShownHost(host) + ":" + std::to_string(port);
+        }
+        visit_to_ = *other;
+        visit_id_ = id;
+        Carry(visit_.Start(nick, NowMs(), VisitFacts()));
+    }
+
+    bool OnServer(const std::string& address) const {
+        std::string host;
+        uint16_t port = 0;
+        relay_info::ConfiguredServer(host, port);
+        return server_alias::ShownHost(host) + ":" + std::to_string(port) == address;
+    }
+
+    Visit::Facts VisitFacts() {
+        Visit::Facts f;
+        f.online = SystemLinkOnlineConnected() || SystemLinkOnlinePending() > 0;
+        f.session_up = SystemLinkSessionUp();
+        f.pending = SystemLinkOnlinePending() != 0;
+        f.on_target = SystemLinkOnlineConnected() && OnServer(visit_to_);
+        f.heard = server_ == Server::kOk;
+        f.box = NowMs() - g_box_seen.load() < 3000;
+        const auto live = list_.live.find(visit_id_);
+        f.flags = live == list_.live.end() ? 0 : live->second.flags;
+        if (reach_) f.reach = static_cast<Visit::Reach>(reach_->load());
+        return f;
+    }
+
+    void TickVisit() {
+        if (!visit_.Busy()) return;
+        // Quiet about who is online until a while after the last change of server.
+        quiet_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        Carry(visit_.Tick(NowMs(), VisitFacts()));
+    }
+
+    void Carry(const Visit::Out& out) {
+        if (!out.say.empty()) {
+            LARECOMP_APP_INFO("[friends] {}", out.say);
+            reply_ = out.say;
+            ++replies_;
+            Notify(out.say);
+        }
+        switch (out.act) {
+            case Visit::Do::kAsk: AskServer(visit_to_); break;
+            case Visit::Do::kMove: Move(visit_to_); break;
+            case Visit::Do::kReturn: Move(visit_from_); break;
+            case Visit::Do::kLook:
+                list_.live.clear();
+                server_ = Server::kNone;
+                list_.sync_now = true;
+                break;
+            case Visit::Do::kJoin: Act(Op::kJoin, visit_id_); break;
+            case Visit::Do::kNothing: break;
+        }
+    }
+
+    void Move(const std::string& address) {
+        const bool taken = SystemLinkRelayRequest(address, true);
+        if (taken) server_auto::Visiting();
+        visit_.Moved(taken);
+    }
+
+    // Whether the friend's server takes this player, asked off this thread.
+    void AskServer(const std::string& address) {
+        reach_ = std::make_shared<std::atomic<int>>(static_cast<int>(Visit::Reach::kUnknown));
+        const std::string host = address.substr(0, address.rfind(':'));
+        std::thread([reach = reach_, host] {
+            server_auto::Answer last;
+            server_auto::Probe(host, server_auto::kRelayPort, [&](const server_auto::Answer& a) {
+                last = a;
+                if (!a.answered) return;
+                const Visit::Reach r = !a.compatible                              ? Visit::Reach::kOtherVersion
+                                       : a.players >= server_auto::kFullPlayers ? Visit::Reach::kFull
+                                                                                : Visit::Reach::kFine;
+                reach->store(static_cast<int>(r));
+            });
+            if (!last.answered) reach->store(static_cast<int>(Visit::Reach::kDown));
+        }).detach();
+    }
+#endif
 
     // One action at a time: the next one replaces a pending one.
     void Act(Op op, const Id& target) {
@@ -660,6 +787,11 @@ class Worker {
     uint32_t replies_ = 0;
     Server server_ = Server::kNone;
     std::optional<Pending> action_;
+    Visit visit_;
+    Id visit_id_{};
+    std::string visit_from_, visit_to_;
+    std::shared_ptr<std::atomic<int>> reach_;
+    std::chrono::steady_clock::time_point quiet_until_{};
     Id card_id_{};
     bool send_card_ = false;
     bool card_known_ = false;
@@ -737,6 +869,8 @@ void Start() {
 void GuestTick() {
     static auto next = std::chrono::steady_clock::time_point{};
     const auto now = std::chrono::steady_clock::now();
+    if (browser::ModalMessageUp())
+        g_box_seen.store(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
     if (now < next) return;
     next = now + std::chrono::seconds(2);
     Activity activity = Activity::kMenu;

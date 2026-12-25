@@ -1,5 +1,6 @@
 #include "mc_engine/online/server_alias.h"
 #include "mc_engine/online/server_alias_game.h"
+#include "mc_engine/online/server_auto_game.h"
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "mc_engine/core/restart.h"
@@ -44,6 +45,7 @@
 #include "mc_engine/modloader/modloader.h"
 #include "mc_engine/online/online_toast.h"
 #include "mc_engine/online/online_preflight.h"
+#include "mc_engine/online/name_resolver_game.h"
 #include "mc_engine/online/online_switch_check.h"
 #include "mc_engine/online/relay_info.h"
 #include "mc_engine/online/server_browser/browser_ui.h"
@@ -1491,12 +1493,46 @@ void LanOnlineToggle() {
     g_lan_save_asked.store(true, std::memory_order_relaxed);
 }
 
+// The SYSTEM LINK menu's server browser row says which server is in use: "SERVER: AUTO (US)".
+void UpdateServerRow() {
+    const uint32_t lan = g_lan_state.load(std::memory_order_relaxed);
+    if (!lan || !g_lan_browser.load(std::memory_order_relaxed)) return;
+    static int64_t next_ms = 0;   // guest thread only
+    static std::string drawn;     // guest thread only
+    if (SteadyMs() < next_ms) return;
+    next_ms = SteadyMs() + 500;
+    if (g_lan_active.load(std::memory_order_relaxed)) larecomp::server_auto::MenuShown();
+    const std::string where = larecomp::server_auto::Label();
+    if (where.empty()) return;
+    const std::string label = "SERVER: " + where;
+    if (label == drawn) return;
+    drawn = label;
+    EnsureStringTableText(mcla_menu::kLanBrowserKey, label.c_str());
+    RefreshLanPopup();
+}
+
+// A on QUICK CRUISE or QUICK MATCH: with nobody else on this official server, the search runs on the other
+// one if somebody is there. The game goes on into the row while the server changes under it.
+void QuickMatchElsewhere(uint32_t child) {
+    const uint32_t name_at = child ? ReadGuestBE32(child + 20) : 0;
+    const uint8_t* base = GetMembase();
+    if (!name_at || !base) return;
+    const std::string_view name(reinterpret_cast<const char*>(base + name_at));
+    MC_INFO("[online] A on menu state '{}'", name);
+    if (name != "LAN.s0" && name != "LAN.s1") return;
+    const std::optional<std::string> to = larecomp::server_auto::QuickMatch();
+    if (to && SystemLinkRelayRequest(*to, true))
+        MC_INFO("[online] nobody to play with here: searching on {}", *to);
+}
+
 // Front-end tick (Hook_FrontEndTick). The box moves on its own -- the switch
 // takes a net update or two, and the SDK can give up on the server -- so while
 // the SYSTEM LINK menu is up the pop-up is redrawn whenever its box is stale.
 // At most twice a second, in case a refill does not come back.
 void LanOnlineTick() {
     CompleteOnlineSwitchCheck();
+    larecomp::server_auto::GameTick();
+    UpdateServerRow();
     if (g_lan_save_asked.exchange(false)) {
         g_settings_saved.store(false, std::memory_order_relaxed);
         SaveMenuSettingsIfDirty();
@@ -5389,6 +5425,7 @@ bool Hook_LanAccept(PPCRegister& r30, PPCRegister& r28) {
     const int32_t row = selected_fn ? int32_t(CallGuestFn1(selected_fn, menu)) : -1;
     const uint32_t child =
         (row >= 0 && child_fn) ? CallGuestFn2(child_fn, menu, uint32_t(row)) : 0;
+    QuickMatchElsewhere(child);
     const uint32_t browser = (menu == lan ? g_lan_browser : g_live_browser).load(std::memory_order_relaxed);
     if (browser && child == browser) {
         MC_INFO("[online] SERVER BROWSER from the {} menu", menu == lan ? "SYSTEM LINK" : "XBOX LIVE");
