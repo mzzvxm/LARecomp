@@ -58,6 +58,8 @@ struct TickIn {
     bool driving;       // the wheel (not the gamepad) is driving
     uint64_t frame;     // the guest's input frame counter (its heartbeat)
     float speed_ms;     // the car's speed (the HUD hook); 0 when unknown
+    bool reading = true;      // the wheel reads something: all exact zeros is a wheel nobody is hearing
+    bool car_moving = false;  // a car is being driven and is not standing: no nudge
 };
 void Tick(const TickIn& in);
 

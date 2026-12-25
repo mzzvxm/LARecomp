@@ -49,11 +49,16 @@ void RegisterChangeCallback(std::string_view, std::function<void(std::string_vie
 }  // namespace larecomp::cvar
 
 namespace larecomp::wheel::ffb {
-void DeviceOpened(bool, uint16_t, uint16_t) {}
+std::atomic<int> g_opened{0}, g_released{0};
+void DeviceOpened(bool, uint16_t, uint16_t) { ++g_opened; }
 void DeviceClosing() {}
-void Tick(const TickIn&) {}
+std::atomic<bool> g_heard{true}, g_moving{false};
+void Tick(const TickIn& in) {
+    g_heard = in.reading;
+    g_moving = in.car_moving;
+}
 Report LastReport() { return Report::kCentringOnly; }
-void NoteReleased() {}
+void NoteReleased() { ++g_released; }
 }  // namespace larecomp::wheel::ffb
 
 namespace larecomp::wheel::dinput {
@@ -377,6 +382,23 @@ void CombinedByTheWheelsButtons(int gas) {
     w.Button(6, false);
     SendSetup(SetupCommand::kCancel);
     CHECK(Until([] { return !SetupIsOpen(); }));
+    // What force feedback is told before it may nudge: whether the car moves, and whether the wheel is heard at all.
+    CHECK(Until([] { NoteHudGear(2, 12.0f); return ffb::g_moving.load(); }));
+    Wait(1000);
+    CHECK(ffb::g_moving.load());  // a hitch in the HUD does not make the car stand
+    CHECK(Until([] { NoteHudGear(1, 0.0f); return !ffb::g_moving.load(); }));
+    for (int a = 0; a < 4; ++a) w.Axis(a, 0);  // nothing but exact zeros: a wheel nobody hears, so no nudge
+    CHECK(Until([] { return !ffb::g_heard.load(); }));
+    // Silent for longer: the force-feedback handle is let go in case it is the cause, and closing the setup opens it again.
+    CHECK(Until([] { return ffb::g_released.load() > 0; }));
+    w.Axis(1, -gas);
+    CHECK(Until([] { return ffb::g_heard.load(); }));
+    const int opened = ffb::g_opened.load();
+    OpenSetup();
+    CHECK(OnStep(Step::kStart));
+    SendSetup(SetupCommand::kCancel);
+    CHECK(Until([] { return !SetupIsOpen(); }));
+    CHECK(Until([&] { return ffb::g_opened.load() > opened; }));
     larecomp::settings::wheel_mode.Set("wheel");
     Wait(1500);
     w.Axis(1, gas);
