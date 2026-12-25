@@ -2799,9 +2799,9 @@ void TestSources(const std::string& dir) {
             Has(trigger, "last_specular_ao_ == specular_ao") && Has(trigger, "last_specular_ao_ = specular_ao;"),
         "the fallback uses current AO and changing its availability invalidates the reflection history");
   Check(Has(apply_ps, "if (trace_slot != accum_slot && t.w != 0.0f)") &&
-            Has(apply_ps, "radiance += min(g_textures[BindlessTexture2DIndex(trace_slot)].Load(int3(q, 0)).xyz, 0.0f);") &&
+            Has(apply_ps, "radiance -= g_textures[BindlessTexture2DIndex(trace_slot)].Load(int3(q, 0)).xyz;") &&
             Has(apply_ps, "sum += radiance * w;"),
-        "Ray Regeneration preserves subtractive deltas without adding the raw positive radiance back");
+        "Ray Regeneration's resolve takes the stock image out of the denoised radiance");
   const std::string guided = FunctionText(temporal_ps, "SsrHistoryOutput SsrAccumulate(");
   Check(Has(guided, "SsrClipToBox(history,") && Has(guided, "SsrHistoryInside(image.u, image.v") &&
             Has(guided, "if (SsrGuideSource(state) != source)") && Has(guided, "w *= SsrImageDepthWeight(guide.z, image.z, source)") &&
