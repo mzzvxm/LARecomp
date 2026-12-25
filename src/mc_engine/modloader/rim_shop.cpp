@@ -15,6 +15,7 @@ namespace larecomp::rim_shop {
 namespace {
 
 std::atomic<uint32_t> g_rows{0};
+std::atomic<uint32_t> g_tabs{0};
 
 // A name goes into an XML attribute and into a script string.
 bool PlainName(const std::string& text) {
@@ -238,10 +239,14 @@ size_t Merge(const std::vector<Brand>& brands, const std::vector<std::string>& c
     new_tabs.insert(insert_at, tab_lines);
     tabs = std::move(new_tabs);
     SetRows(longest);
+    SetTabs(tab);
     return listed;
 }
 
 void SetRows(uint32_t rows) { g_rows.store(rows, std::memory_order_relaxed); }
 uint32_t Rows() { return g_rows.load(std::memory_order_relaxed); }
+
+void SetTabs(uint32_t tabs) { g_tabs.store(tabs, std::memory_order_relaxed); }
+uint32_t Tabs() { return g_tabs.load(std::memory_order_relaxed); }
 
 }  // namespace larecomp::rim_shop

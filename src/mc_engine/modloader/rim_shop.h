@@ -58,4 +58,8 @@ size_t Merge(const std::vector<Brand>& brands, const std::vector<std::string>& c
 void SetRows(uint32_t rows);
 uint32_t Rows();
 
+// Brands in the shop, the game's and the mods'. 0 while no mod adds one.
+void SetTabs(uint32_t tabs);
+uint32_t Tabs();
+
 }  // namespace larecomp::rim_shop
