@@ -1450,7 +1450,7 @@ void CheckGoldenDocument() {
     a.mods_required = 2;
     a.mods_optional = 1;
     a.mods_crc = 0x00ABCDEF;
-    a.online_range = {3, 3, true};
+    a.online_range = {4, 4, true};
     a.online_fit = larecomp::online_version::Compare(larecomp::online_version::kGame, a.online_range);
     br::RoomView room;
     room.host_vip = 0x0A000002;
@@ -1484,7 +1484,7 @@ void CheckGoldenDocument() {
         "\"summary\":{\"servers\":2,\"answered\":1,\"players\":3,\"rooms\":1,\"elapsed_ms\":42},"
         "\"servers\":["
         "{\"address\":\"relay.example:31000\",\"host\":\"relay.example\",\"port\":31000,\"listed\":true,\"favorite\":false,\"current\":true,"
-        "\"answered\":true,\"legacy\":false,\"online_version\":{\"game\":2,\"min\":3,\"max\":3,\"fit\":\"too_old\",\"compatible\":false,\"label\":\"Different version\","
+        "\"answered\":true,\"legacy\":false,\"online_version\":{\"game\":3,\"min\":4,\"max\":4,\"fit\":\"too_old\",\"compatible\":false,\"label\":\"Different version\","
         "\"too_old_message\":\"Your version of LARecomp is too old for this server. Update the game, then try again.\","
         "\"too_new_message\":\"This server hasn't been updated for your version of LARecomp yet. Try another server, or switch to Stable in the launcher.\"},"
         "\"ping_ms\":23,\"name\":\"Alpha \\\"One\\\"\",\"description\":\"Line one\\nLine two\",\"region\":\"EU\","
@@ -1494,7 +1494,7 @@ void CheckGoldenDocument() {
         "\"room_list\":[{\"host_vip\":\"10.0.0.2\",\"host_gamertag\":\"Host\",\"name\":\"Night Race\",\"players\":2,\"max_players\":8,"
         "\"host_rtt_ms\":5,\"active\":true,\"props\":[{\"id\":4660,\"value\":7},{\"id\":5,\"value\":3735928559}]}]},"
         "{\"address\":\"silent.example:31000\",\"host\":\"silent.example\",\"port\":31000,\"listed\":false,\"favorite\":true,\"current\":false,"
-        "\"answered\":false,\"legacy\":false,\"online_version\":{\"game\":2,\"min\":null,\"max\":null,\"fit\":\"unknown\",\"compatible\":true,\"label\":\"\","
+        "\"answered\":false,\"legacy\":false,\"online_version\":{\"game\":3,\"min\":null,\"max\":null,\"fit\":\"unknown\",\"compatible\":true,\"label\":\"\","
         "\"too_old_message\":\"Your version of LARecomp is too old for this server. Update the game, then try again.\","
         "\"too_new_message\":\"This server hasn't been updated for your version of LARecomp yet. Try another server, or switch to Stable in the launcher.\"},"
         "\"ping_ms\":null,\"name\":\"\",\"description\":\"\",\"region\":\"\","
@@ -1519,11 +1519,11 @@ void CheckVersionRange() {
     };
     {
         FakeRelay r;
-        r.version_min = 3;
-        r.version_max = 4;
+        r.version_min = 4;
+        r.version_max = 5;
         r.Start();
         const br::ServerView v = query(r);
-        Check(v.answered && v.online_range.known && v.online_range.min == 3 && v.online_range.max == 4 &&
+        Check(v.answered && v.online_range.known && v.online_range.min == 4 && v.online_range.max == 5 &&
                   v.online_fit == larecomp::online_version::Fit::kTooOld &&
                   !larecomp::online_version::IsCompatible(v.online_fit) &&
                   std::string(larecomp::online_version::Label(v.online_fit)) == "Different version",
@@ -1532,10 +1532,10 @@ void CheckVersionRange() {
     {
         FakeRelay r;
         r.version_min = 1;
-        r.version_max = 2;
+        r.version_max = 3;
         r.Start();
         const br::ServerView v = query(r);
-        Check(v.answered && v.online_range.known && v.online_range.min == 1 && v.online_range.max == 2 &&
+        Check(v.answered && v.online_range.known && v.online_range.min == 1 && v.online_range.max == 3 &&
                   v.online_fit == larecomp::online_version::Fit::kFits &&
                   larecomp::online_version::Label(v.online_fit)[0] == 0,
               "version query: fitting range");
