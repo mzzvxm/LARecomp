@@ -5287,36 +5287,26 @@ bool ReadArchiveText(const Rpf3Reader& archive, std::string_view path, std::stri
 
 namespace rim_shop = larecomp::rim_shop;
 
-// Writes the brands' art into the garage movie, where the shop draws it from.
-// The movie is rebuilt from the player's own copy, so a mod carries only its
-// picture. A mod that ships the whole movie under files/ keeps it as it is.
+// Gives every brand that has a picture a logo of its own in the garage movie and
+// the number the shop draws it by. The movie is rebuilt from the player's own
+// copy, so a mod carries only its picture. A mod that ships the whole movie
+// under files/ keeps it as it is, and the brands keep the numbers they asked for.
 void AddRimShopLogos(const Rpf3Reader& archive, const std::vector<RawFile>& raw_files,
-                     const std::vector<larecomp::rim_shop::Brand>& brands, Rpf3Writer& writer,
+                     const std::vector<std::string>& catalog,
+                     std::vector<larecomp::rim_shop::Brand>& brands, Rpf3Writer& writer,
                      std::vector<std::string>& taken_paths,
                      std::vector<std::filesystem::path>& taken_sources) {
     const char* path = larecomp::rim_shop::kShopMoviePath;
-    Rsc5Resource movie;
-    bool loaded = false;
-    size_t written = 0;
-    std::filesystem::path source;
+    std::vector<Image> pictures;
+    std::vector<larecomp::rim_shop::Brand*> owners;
     std::vector<std::string> origins;
-    for (const larecomp::rim_shop::Brand& brand : brands) {
-        if (brand.logo_texture.empty()) continue;
-        if (!loaded) {
-            for (const RawFile& file : raw_files) {
-                if (EqualsNoCase(file.archive_path, path)) {
-                    LARECOMP_APP_ERROR("[mods] rim shop: {} ships {}, no logo written into it",
-                                       file.mod_name, path);
-                    return;
-                }
-            }
-            std::string error;
-            if (!ExtractTemplate(archive, path, movie, error)) {
-                LARECOMP_APP_ERROR("[mods] rim shop: {}: {}", path, error);
-                return;
-            }
-            loaded = true;
-        }
+    for (larecomp::rim_shop::Brand& brand : brands) {
+        // A brand with no wheel in the catalog gets no tab.
+        if (brand.logo.empty() ||
+            std::none_of(brand.wheels.begin(), brand.wheels.end(), [&](const auto& wheel) {
+                return std::find(catalog.begin(), catalog.end(), wheel.name) != catalog.end();
+            }))
+            continue;
         std::ifstream input(brand.logo, std::ios::binary);
         const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(input),
                                          std::istreambuf_iterator<char>()};
@@ -5330,33 +5320,39 @@ void AddRimShopLogos(const Rpf3Reader& archive, const std::vector<RawFile>& raw_
                                brand.mod_name, brand.id);
             continue;
         }
-        std::string error;
-        TextureStats stats;
-        if (!ReplaceMovieTexture(movie, brand.logo_texture, picture, error, &stats)) {
-            LARECOMP_APP_ERROR("[mods] rim shop: {}: logo of {}: {}", brand.mod_name, brand.id,
-                               error);
-            continue;
-        }
-        LARECOMP_APP_INFO("[mods] rim shop: {}: logo of {} written over {} ({}x{})",
-                          brand.mod_name, brand.id, brand.logo_texture, stats.width,
-                          stats.height);
-        source = brand.logo;
+        pictures.push_back(std::move(picture));
+        owners.push_back(&brand);
         origins.push_back("mod:" + brand.mod_name);
-        ++written;
     }
-    if (written == 0) return;
+    if (pictures.empty()) return;
 
+    for (const RawFile& file : raw_files) {
+        if (EqualsNoCase(file.archive_path, path)) {
+            LARECOMP_APP_ERROR("[mods] rim shop: {} ships {}, no logo added to it", file.mod_name,
+                               path);
+            return;
+        }
+    }
+    Rsc5Resource movie;
+    std::vector<uint32_t> frames;
     std::vector<uint8_t> file;
     uint32_t flag = 0;
     std::string error;
-    if (!BuildRsc5File(movie, file, flag, error)) {
+    if (!ExtractTemplate(archive, path, movie, error) ||
+        !AddMovieLogos(movie, pictures, frames, error) ||
+        !BuildRsc5File(movie, file, flag, error)) {
         LARECOMP_APP_ERROR("[mods] rim shop: {}: {}", path, error);
         return;
+    }
+    for (size_t i = 0; i < owners.size(); ++i) {
+        owners[i]->manufacturer = frames[i];
+        LARECOMP_APP_INFO("[mods] rim shop: {}: logo of {} added as number {}",
+                          owners[i]->mod_name, owners[i]->id, frames[i]);
     }
     const ModOrigin origin(writer, std::move(origins));
     writer.Add(path, std::move(file), flag, movie.type);
     taken_paths.emplace_back(path);
-    taken_sources.push_back(source);
+    taken_sources.push_back(owners.back()->logo);
 }
 
 // The tables only mods ship, ui/mc4stringtable_0004..0008, often leave the
@@ -5451,6 +5447,9 @@ void AddRimShop(const std::filesystem::path& models_dir, const Rpf3Reader& archi
         }
     }
 
+    // Before the tabs, which name each logo by its number.
+    AddRimShopLogos(archive, raw_files, catalog, brands, writer, taken_paths, taken_sources);
+
     const size_t listed = rim_shop::Merge(brands, catalog, texts[0], texts[1], errors);
     for (const std::string& error : errors) LARECOMP_APP_ERROR("[mods] rim shop: {}", error);
     if (listed == 0) return;
@@ -5483,7 +5482,6 @@ void AddRimShop(const std::filesystem::path& models_dir, const Rpf3Reader& archi
     LARECOMP_APP_INFO("[mods] rim shop: {} brand(s), {} wheel(s) added, longest list {}; "
                       "brands over the copy of {}, tabs over the copy of {}",
                       brands.size(), listed, rim_shop::Rows(), owners[0], owners[1]);
-    AddRimShopLogos(archive, raw_files, brands, writer, taken_paths, taken_sources);
 }
 
 // The mod's file laid over every content version of it, first to last. False,

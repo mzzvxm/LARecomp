@@ -7,12 +7,15 @@
 // mod cannot write it. It ships <mod>/rim_shop.txt instead:
 //
 //   # comment
-//   brand juiced2 2           id of the state, manufacturer id of the logo
-//   logo garage_0948 art.png  optional: the garage movie's bitmap to write the
-//                             brand's art over, and the picture beside this file
+//   brand juiced2 2           id of the brand, manufacturer id of its logo
+//   logo art.png              optional: the brand's own logo, a picture beside
+//                             this file. It is added to the garage movie and
+//                             the id above is not used
 //   rim whl_am_j2_bbs_lm 4560 catalog name, price
 //
-// and the states are written here, with the indices the game will have.
+// and the states are written here, with the indices the game will have. An
+// older form of the logo line names a bitmap of the movie before the picture;
+// the bitmap is ignored, since two mods would ask for the same one.
 
 #include <cstddef>
 #include <cstdint>
@@ -32,8 +35,7 @@ struct Brand {
     uint32_t manufacturer = 0;
     std::vector<Wheel> wheels;
     std::string mod_name;
-    std::string logo_texture;     // empty: the brand keeps the movie's art
-    std::filesystem::path logo;   // the picture written over it
+    std::filesystem::path logo;  // empty: the movie's art of `manufacturer`
 };
 
 constexpr const char* kShopFile = "rim_shop.txt";
