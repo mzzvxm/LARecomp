@@ -21,6 +21,7 @@
 #include "larecomp_log.h"
 #include "larecomp_guest.h"
 #include "stall_look.h"
+#include "mc_engine/hooks/read_retry.h"
 
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/cut_request.h"
@@ -476,6 +477,8 @@ void StartFreezeWatchdog() {
                 ReadGuestU32(base, renderer + kPhaseEnableMask),
                 ReadGuestU32(base, renderer + kPhaseRequested),
                 ReadGuestU32(base, renderer + kPhaseEffective));
+            // Set by a failed file read; while it is set the render thread never reports a frame done (read_retry.h).
+            LARECOMP_APP_ERROR("[Watchdog] read-failed flag={}", base[larecomp::readretry::kReadFailedFlag]);
             LARECOMP_APP_ERROR("[Watchdog] perf_no_shadows={} bits={} no_trees={} no_impostors={}",
                                larecomp::cvar::GetFlagByName("perf_no_shadows"),
                                larecomp::cvar::GetFlagByName("perf_shadow_phase_bits"),
