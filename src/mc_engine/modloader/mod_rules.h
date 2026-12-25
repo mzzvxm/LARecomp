@@ -12,6 +12,12 @@
 
 namespace mc::modloader::rules {
 
+inline std::string Lower(std::string text) {
+    for (char& c : text)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return text;
+}
+
 // Whether a wheel's file name can stand in the wheel catalog. A wheel list is
 // split on blanks and braces, and a name in it is at most 31 characters.
 inline bool CatalogName(std::string_view name) {
@@ -45,12 +51,6 @@ void SortByName(std::vector<Entry>& entries, Key key) {
         if (a.mod_name != b.mod_name) return NameLess(a.mod_name, b.mod_name);
         return NameLess(key(a), key(b));
     });
-}
-
-inline std::string Lower(std::string text) {
-    for (char& c : text)
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-    return text;
 }
 
 // rim_order.txt: the catalog's names, one per line, and in comment lines, which
@@ -151,6 +151,16 @@ std::map<std::string, std::map<std::string, std::string>> SeparateRepeated(
     for (const Entry& rim : rims)
         if (adds(rim)) owners.emplace(Lower(rim.asset), rim.mod_name);
     return renames;
+}
+
+// Whether a new car's folder leaves out its donor's tune. The game ships the
+// GT-R's as a placeholder that must not stand where the restored car looks for
+// it, and that is only so for the GT-R itself: another car built on it gets the
+// copy under its own name, which `tune = rename` rewrites.
+inline bool SkipsGtrPlaceholder(std::string_view file, std::string_view car, std::string_view donor,
+                                bool restored) {
+    return restored && donor == "vp_nsn_gtr_08" &&
+           Lower(std::string(car)) == donor && file == std::string(donor) + ".xct";
 }
 
 // Writes `pieces` parts of one thing, all or none: `place` writes part `i` into a

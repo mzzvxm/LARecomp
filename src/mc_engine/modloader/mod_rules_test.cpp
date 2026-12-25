@@ -109,9 +109,21 @@ void RepeatedNames() {
     Check(crlf["x"] == "My Mod", "rim_order.txt: edited on Windows");
 }
 
+void GtrTune() {
+    const char* gtr = "vp_nsn_gtr_08";
+    Check(rules::SkipsGtrPlaceholder("vp_nsn_gtr_08.xct", "VP_NSN_GTR_08", gtr, true),
+          "tune: the GT-R's own mod leaves the placeholder out");
+    Check(!rules::SkipsGtrPlaceholder("vp_nsn_gtr_08.xct", "vp_new_car", gtr, true),
+          "tune: another car built on the GT-R gets its copy");
+    Check(!rules::SkipsGtrPlaceholder("vp_nsn_gtr_08.xct", gtr, gtr, false),
+          "tune: nothing left out without the restored car");
+    Check(!rules::SkipsGtrPlaceholder("vp_nsn_gtr_08.xtp", gtr, gtr, true), "tune: only the tune");
+}
+
 }  // namespace
 
 int main() {
+    GtrTune();
     RepeatedNames();
     CatalogNames();
     SplitPasses();
