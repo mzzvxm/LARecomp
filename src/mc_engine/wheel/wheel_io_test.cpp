@@ -129,6 +129,14 @@ struct Virtual {
     }
     void Axis(int a, int v) { SDL_SetJoystickVirtualAxis(js, a, Sint16(v)); }
     void Button(int b, bool down) { SDL_SetJoystickVirtualButton(js, b, down); }
+    void Hat(int bits) { SDL_SetJoystickVirtualHat(js, 0, Uint8(bits)); }
+    void Dpad(int bits) {
+        Wait(100);
+        Hat(bits);
+        Wait(150);
+        Hat(SDL_HAT_CENTERED);
+        Wait(100);
+    }
     void Press(int b) {
         Wait(100);
         Button(b, true);
@@ -306,7 +314,7 @@ void MappedDevice() {
 }
 
 // One axis for both pedals, going either way for the accelerator, set up with nothing but the wheel: its buttons
-// are Next, Skip when held, and Save. A Save that cannot write keeps the window.
+// are Next and Save and D-pad down is Skip. A Save that cannot write keeps the window.
 void CombinedByTheWheelsButtons(int gas) {
     std::filesystem::remove("wheel_profiles.ini");
     Virtual w;
@@ -335,25 +343,19 @@ void CombinedByTheWheelsButtons(int gas) {
         w.Axis(1, 0);
         CHECK(OnStep(way == gas ? Step::kBrake : Step::kClutch));
     }
-    auto hold = [&w](int button) {
-        Wait(150);
-        w.Button(button, true);
-        Wait(2300);
-        w.Button(button, false);
-        Wait(150);
-    };
-    hold(1);  // no clutch
+    auto skip = [&w] { w.Dpad(SDL_HAT_DOWN); };
+    skip();  // no clutch
     CHECK(OnStep(Step::kButton));
     for (int i = 0; i < setup::kButtonCount; ++i) {
         if (i == 2) {
             Wait(150);
             w.Press(2);  // A
         } else {
-            hold(1);
+            skip();
         }
     }
     CHECK(OnStep(Step::kGear));
-    hold(2);  // no shifter: A is taken already
+    skip();  // no shifter
     CHECK(OnStep(Step::kDone));
     std::filesystem::create_directories("wheel_profiles.ini.tmp");
     Wait(150);
@@ -369,6 +371,30 @@ void CombinedByTheWheelsButtons(int gas) {
     CHECK(Until([] { const PadIn p = Drive(); return p.rt == 255 && p.lt == 0; }));
     w.Axis(1, -gas);
     CHECK(Until([] { const PadIn p = Drive(); return p.rt == 0 && p.lt == 255; }));
+    w.Unplug();
+    CHECK(Until([] { return !WheelPresent(); }));
+}
+
+// The question at start: the D-pad answers it, once the window says it is on screen.
+void Question() {
+    std::filesystem::remove("wheel_profiles.ini");
+    Virtual w;
+    w.Plug(0x0483, 0x0400, "test asked wheel", SDL_JOYSTICK_TYPE_WHEEL, 2, 8, 1);
+    Wait(1200);
+    OpenSetup(true);
+    CHECK(OnStep(Step::kAsk));
+    Wait(200);
+    w.Dpad(SDL_HAT_UP);  // nothing has been drawn
+    CHECK(ReadSetup().step == Step::kAsk);
+    SendSetup(SetupCommand::kDrawn);
+    Wait(200);
+    w.Press(0);
+    CHECK(ReadSetup().step == Step::kAsk);
+    w.Dpad(SDL_HAT_UP);
+    CHECK(OnStep(Step::kCentre));
+    SendSetup(SetupCommand::kCancel);
+    CHECK(Until([] { return !SetupIsOpen(); }));
+    CHECK(Ini().empty());
     w.Unplug();
     CHECK(Until([] { return !WheelPresent(); }));
 }
@@ -413,6 +439,7 @@ int main(int argc, char** argv) {
     MappedDevice();
     CombinedByTheWheelsButtons(32767);
     CombinedByTheWheelsButtons(-32767);
+    Question();
     std::printf(g_failed ? "%d check(s) failed\n" : "wheel_io_test: passed\n", g_failed);
     std::fflush(stdout);
     std::_Exit(g_failed ? 1 : 0);  // the wheel thread never ends

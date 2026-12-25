@@ -57,8 +57,6 @@ inline constexpr int kGearOrder[8] = {1, 2, 3, 4, 5, 6, 7, 0};  // 0 = reverse
 inline constexpr int kHeld = 600;          // raw jitter that still counts as holding still
 inline constexpr int64_t kHoldMs = 1000;   // a wheel held at one side
 inline constexpr int64_t kRestMs = 700;    // a pedal let go
-inline constexpr int64_t kWheelHoldMs = 2000;  // a wheel button held down
-inline constexpr int64_t kAskQuietMs = 3000;   // the question ignores the wheel's buttons at first
 inline constexpr int kStartRows = 5;           // the start page's choices, in Mode's order, then the test
 inline constexpr int kLockToLock = 20000;  // left and right have to be at least this far apart
 
@@ -257,6 +255,9 @@ public:
         step_ = Step::kAsk;
     }
 
+    // The window is on screen. Until then the question counts nothing from the wheel.
+    void Drawn() { drawn_ = true; }
+
     // Debug: shows a page without going through the ones before it, for pictures. Do not Update() it.
     void Preview(Step step) {
         Open(true);
@@ -448,25 +449,25 @@ public:
 
     // How to do this page with nothing but the wheel, or empty.
     std::string Hint() const {
-        std::string hint;
+        const std::string left = Can().back ? "D-pad left is Back." : "D-pad left is Cancel.";
         switch (step_) {
-            case Step::kAsk: return "Wheel: press a button to set it up, or hold one for Not now.";
-            case Step::kStart: return "Wheel: D-pad up and down to choose, a button to start, hold one to close.";
+            case Step::kAsk: return "Wheel: D-pad up to set it up, D-pad down for Not now.";
+            case Step::kStart: return "Wheel: D-pad up and down to choose, a button to start, D-pad left to close.";
             case Step::kCentre:
             case Step::kThrottle:
-            case Step::kBrake: hint = "Wheel: a button is Next."; break;
-            case Step::kClutch: hint = "Wheel: a button is Next, hold one to Skip."; break;
-            case Step::kRotation: hint = "Wheel: D-pad up and down to choose, a button for Next."; break;
-            case Step::kButton: hint = "To skip, hold any wheel button for two seconds."; break;
-            case Step::kGear: hint = "To skip, press D-pad down, or hold a button you have already set."; break;
-            case Step::kDone: hint = "Wheel: press a button to save."; break;
-            case Step::kTest: return "To go back, hold any wheel button for two seconds.";
+            case Step::kBrake: return "Wheel: a button is Next, " + left;
+            case Step::kClutch: return "Wheel: a button is Next, D-pad down is Skip, " + left;
+            case Step::kRotation: return "Wheel: D-pad up and down to choose, a button is Next, " + left;
+            case Step::kButton:
+            case Step::kGear: return "Wheel: D-pad down is Skip, " + left;
             case Step::kLeft:
-            case Step::kRight: break;
-            default: return hint;
+            case Step::kRight: return "Wheel: " + left;
+            case Step::kDone: return "Wheel: a button saves, " + left;
+            case Step::kNoWheel:
+            case Step::kTest:  // being tried out
+            case Step::kClosed: break;
         }
-        if (Can().back) hint += hint.empty() ? "Wheel: D-pad left is Back." : " D-pad left is Back.";
-        return hint;
+        return {};
     }
 
     // A second line about what just happened, or empty.
@@ -478,10 +479,9 @@ private:
         int index;
         Draft draft;
     };
-    struct Held {
+    struct ButtonAt {
         multi::Id dev;
         int button = -1;
-        int64_t since = 0;
     };
     struct AxisTrack {
         multi::Travel travel;
@@ -765,7 +765,6 @@ private:
                     note_ = "That button is already used. Press another one, or choose Skip.";
                     continue;
                 }
-                held_ = {};  // the press is the answer
                 draft_.gear[size_t(kGearOrder[index_])] = {devices_[d].id, i};
                 if (index_ < 7) Enter(Step::kGear, index_ + 1);
                 else Enter(Step::kDone, 0);
@@ -774,24 +773,18 @@ private:
         }
     }
 
-    bool IsGear(multi::Id id, int button) const {
-        for (const Press& p : draft_.gear) {
-            if (p.Set() && p.dev == id && p.button == button) return true;
-        }
-        return false;
-    }
-
-    // The wheel's own buttons and D-pad work the window, for a player with no mouse, keyboard or gamepad. A press
-    // acts when the button comes up (so it does not reach the game when the window closes), or after kWheelHoldMs
-    // held down. Only presses that began on this page count. True when the page changed.
+    // The wheel's own buttons and D-pad work the window, for a player with no mouse, keyboard or gamepad: a button
+    // is Next (on the pages that ask for one, it is the answer), D-pad left is Back and D-pad down is Skip. A button
+    // acts when it comes up, so it does not reach the game when the window closes. Only presses that began on this
+    // page count, and none on the test page, where the player is trying the wheel out. True when the page changed.
     bool WheelButtons(bool devices_changed) {
         const Step step = step_;
         const int index = index_;
-        if (devices_changed || step != nav_step_ || index != nav_index_) {
+        // The question is taken as new until the window is on screen: what is down then is not an answer to it.
+        if (devices_changed || step != nav_step_ || index != nav_index_ || (step == Step::kAsk && !drawn_)) {
             nav_step_ = step;
             nav_index_ = index;
-            nav_since_ = now_;
-            held_ = {};
+            pressed_ = {};
             nav_was_.assign(devices_.size(), {});
             hat_was_.assign(devices_.size(), 0);
             for (size_t d = 0; d < devices_.size(); ++d) {
@@ -801,8 +794,7 @@ private:
             }
             return false;
         }
-        // The question comes up while the game starts, when buttons are pressed to get past the intro.
-        const bool listening = step != Step::kAsk || now_ - nav_since_ >= kAskQuietMs;
+        if (step == Step::kTest) return false;
         int hat = 0;
         for (size_t d = 0; d < devices_.size(); ++d) {
             const multi::Input& in = *devices_[d].in;
@@ -811,21 +803,17 @@ private:
             hat_was_[d] = h;
             for (int i = 0; i < in.Buttons() && i < multi::kButtons; ++i) {
                 const bool down = in.Button(i);
-                if (down && !nav_was_[d][size_t(i)] && listening) held_ = {devices_[d].id, i, now_};
+                if (down && !nav_was_[d][size_t(i)]) pressed_ = {devices_[d].id, i};
                 nav_was_[d][size_t(i)] = down;
             }
         }
         if (hat) Hat(hat);
-        if (held_.button >= 0) {
-            const int d = IndexOf(held_.dev);
-            const bool down = d >= 0 && devices_[size_t(d)].in->Button(held_.button);
-            const Held press = held_;
-            if (down && now_ - press.since >= kWheelHoldMs) {
-                held_ = {};
-                LongPress(press);
-            } else if (!down) {
-                held_ = {};
-                ShortPress(press);
+        if (step_ == step && index_ == index && pressed_.button >= 0) {
+            const int d = IndexOf(pressed_.dev);
+            if (d >= 0 && !devices_[size_t(d)].in->Button(pressed_.button)) {
+                const ButtonAt press = pressed_;
+                pressed_ = {};
+                Release(press);
             }
         }
         return step_ != step || index_ != index;
@@ -833,7 +821,11 @@ private:
 
     void Hat(int pressed) {
         constexpr int kUp = 1, kDown = 4, kLeftward = 8;  // as SDL numbers a hat
-        if (step_ == Step::kTest) return;                 // the D-pad is being tried out
+        if (step_ == Step::kAsk) {  // answered by up or down and nothing else
+            if (pressed & kUp) Next();
+            else if (pressed & kDown) Cancel();
+            return;
+        }
         if (pressed & kLeftward) {
             if (Can().back) Back();
             else Cancel();
@@ -841,8 +833,6 @@ private:
         }
         const int by = (pressed & kDown) ? 1 : (pressed & kUp) ? -1 : 0;
         if (by == 0) return;
-        // A new button pressed here is taken as a gear at once, so it cannot be held to skip.
-        if (step_ == Step::kGear && by > 0) Skip();
         if (step_ == Step::kStart) {
             cursor_ = (cursor_ + by + kStartRows) % kStartRows;
         } else if (step_ == Step::kRotation) {
@@ -851,10 +841,13 @@ private:
             int at = 0;
             while (at < 4 && presets[at] < now) ++at;
             draft_.rotation = presets[at + by < 0 ? 0 : at + by > 4 ? 4 : at + by];
+        } else if (by > 0) {
+            Skip();  // nothing on the pages without one
         }
     }
 
-    void ShortPress(const Held& press) {
+    // A wheel button pressed on this page has come up.
+    void Release(const ButtonAt& press) {
         switch (step_) {
             case Step::kButton:
                 if (Taken(press.dev, press.button)) {
@@ -864,25 +857,14 @@ private:
                 draft_.button[size_t(index_)] = {press.dev, press.button};
                 NextButton();
                 return;
-            case Step::kGear:
-            case Step::kTest: return;
+            case Step::kAsk:   // the D-pad's question
+            case Step::kGear:  // taken as it goes in (GearStepUpdate)
+                return;
             case Step::kStart:
                 if (cursor_ == kStartRows - 1) Test();
                 else Choose(Mode(cursor_));
                 return;
             default: Next(); return;
-        }
-    }
-
-    void LongPress(const Held& press) {
-        switch (step_) {
-            case Step::kAsk:
-            case Step::kStart: Cancel(); return;
-            case Step::kTest: Next(); return;
-            case Step::kGear:
-                if (!IsGear(press.dev, press.button)) Skip();  // a lever left in an earlier gear is no request
-                return;
-            default: Skip(); return;
         }
     }
 
@@ -903,10 +885,10 @@ private:
     std::vector<std::pair<multi::Id, std::array<int, multi::kAxes>>> centre_;
     std::vector<Snapshot> history_;
     Found moved_;
-    Held held_;
+    ButtonAt pressed_;  // the latest wheel button that went down on this page
     Step nav_step_ = Step::kClosed;
     int nav_index_ = 0, cursor_ = 0, saved_rotation_ = 0;
-    int64_t nav_since_ = 0;
+    bool drawn_ = false;
     std::vector<std::array<bool, multi::kButtons>> nav_was_;
     std::vector<int> hat_was_;
 };
