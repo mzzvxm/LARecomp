@@ -238,6 +238,71 @@ void ThreeDevices() {
     CHECK(Until([] { return !WheelPresent(); }));
 }
 
+// One device made by a mapping tool: no known type, eight axes, pedals resting at the top of their range or in the
+// middle. It is set up alone, then used although a wheel nobody set up is listed too, even when it appears last.
+void MappedDevice() {
+    std::filesystem::remove("wheel_profiles.ini");
+    Virtual mapped;
+    mapped.Plug(0x1234, 0xbead, "test mapped device", SDL_JOYSTICK_TYPE_UNKNOWN, 8, 32);
+    mapped.Axis(1, 32767);
+    Wait(1200);
+    CHECK(!WheelPresent());  // not a wheel until the setup says so
+
+    OpenSetup();
+    CHECK(OnStep(Step::kCentre));
+    SendSetup(SetupCommand::kNext);
+    CHECK(OnStep(Step::kLeft));
+    Wait(100);
+    mapped.Axis(0, -30000);
+    CHECK(OnStep(Step::kRight));
+    mapped.Axis(0, 30000);
+    CHECK(OnStep(Step::kRotation));
+    mapped.Axis(0, 0);
+    SendSetup(SetupCommand::kSkip);
+    CHECK(OnStep(Step::kThrottle));
+    Wait(100);
+    for (int v : {16000, 0, -16000, -32768}) {  // rests at the top, pressed goes down
+        mapped.Axis(1, v);
+        Wait(60);
+    }
+    Wait(200);
+    mapped.Axis(1, 32767);
+    CHECK(OnStep(Step::kBrake));
+    Wait(100);
+    for (int v : {10000, 20000, 32767}) {  // rests in the middle, has never moved
+        mapped.Axis(2, v);
+        Wait(60);
+    }
+    Wait(200);
+    mapped.Axis(2, 0);
+    CHECK(OnStep(Step::kClutch));
+    SendSetup(SetupCommand::kSkip);
+    for (int i = 0; i < setup::kButtonCount; ++i) SendSetup(SetupCommand::kSkip);
+    CHECK(OnStep(Step::kGear));
+    SendSetup(SetupCommand::kSkip);
+    CHECK(OnStep(Step::kDone));
+    SendSetup(SetupCommand::kNext);
+    CHECK(Until([] { return !SetupIsOpen(); }));
+    const std::string ini = Ini();
+    CHECK(Has(ini, "[1234:bead]") && Has(ini, "throttle_rest = 32767") && Has(ini, "throttle_full = -32768"));
+    CHECK(Has(ini, "brake_rest = 0") && Has(ini, "brake_full = 32767"));
+    mapped.Axis(1, -32768);
+    CHECK(Until([] { const PadIn p = Drive(); return p.rt == 255 && p.lt == 0; }));
+    mapped.Unplug();
+    CHECK(Until([] { return !WheelPresent(); }));
+
+    Virtual other;
+    other.Plug(0x0483, 0x0200, "test other wheel", SDL_JOYSTICK_TYPE_WHEEL, 4, 8);
+    CHECK(Until([] { return WheelPresent(); }));
+    mapped.Plug(0x1234, 0xbead, "test mapped device", SDL_JOYSTICK_TYPE_UNKNOWN, 8, 32);
+    Wait(1500);
+    mapped.Axis(1, -32768);
+    CHECK(Until([] { return Drive().rt == 255; }));
+    mapped.Unplug();
+    other.Unplug();
+    CHECK(Until([] { return !WheelPresent(); }));
+}
+
 // Two devices that SDL reads nothing from and DirectInput does.
 void ThroughDirectInput() {
     std::ofstream("wheel_profiles.ini") << "[1111:0001]\nsteer_axis = 0\n"
@@ -275,6 +340,7 @@ int main(int argc, char** argv) {
     Wait(500);
     ThreeDevices();
     ThroughDirectInput();
+    MappedDevice();
     std::printf(g_failed ? "%d check(s) failed\n" : "wheel_io_test: passed\n", g_failed);
     std::fflush(stdout);
     std::_Exit(g_failed ? 1 : 0);  // the wheel thread never ends

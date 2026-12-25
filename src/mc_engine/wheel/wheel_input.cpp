@@ -938,6 +938,13 @@ void TickExtras(Shared& sh, Clock::time_point now) {
     for (Extra& x : sh.dev.extra) ReadExtra(x, now);
 }
 
+// A device the setup saved as the wheel. With `auto` it wins over any other, whatever SDL calls it: one made by a
+// mapping tool is of no known type, and the real wheel behind it may be listed as well.
+bool SetUpAsWheel(SDL_JoystickID id) {
+    if (SDL_IsJoystickVirtual(id) || SDL_GetJoystickTypeForID(id) == SDL_JOYSTICK_TYPE_GAMEPAD) return false;
+    return LoadProfile(SDL_GetJoystickVendorForID(id), SDL_GetJoystickProductForID(id)).has_steering;
+}
+
 // Scans about once a second; opens the wanted wheel, drops a gone one.
 void Scan(Shared& sh) {
     EnsureVirtual(sh);
@@ -968,6 +975,14 @@ void Scan(Shared& sh) {
             break;
         }
     }
+    // The wheel in use was never set up and one that was has appeared (made after the game started): that one.
+    if (sh.have_dev && !sh.dev.virt && !sh.dev.prof.has_steering && Lower(want) == "auto") {
+        for (int i = 0; i < n; ++i) {
+            if (ids[i] == sh.dev.id || sh.dead_ids.count(ids[i]) || !SetUpAsWheel(ids[i])) continue;
+            CloseDevice(sh);
+            break;
+        }
+    }
     if (!sh.have_dev && Lower(want) != "off") {
         // Devices that a connected wheel's profile takes pedals or buttons from are not opened as the wheel,
         // even when SDL calls them one.
@@ -980,8 +995,11 @@ void Scan(Shared& sh) {
                 if (!(h == own)) helpers.push_back(h);
             }
         }
+        // Those the setup saved go first.
+        std::vector<SDL_JoystickID> order(ids, ids + n);
+        if (Lower(want) == "auto") std::stable_partition(order.begin(), order.end(), SetUpAsWheel);
         for (int i = 0; i < n && !sh.have_dev; ++i) {
-            const SDL_JoystickID id = ids[i];
+            const SDL_JoystickID id = order[size_t(i)];
             const char* nm = SDL_GetJoystickNameForID(id);
             const uint16_t vid = SDL_GetJoystickVendorForID(id);
             const uint16_t pid = SDL_GetJoystickProductForID(id);
