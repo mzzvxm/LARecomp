@@ -999,6 +999,14 @@ struct AdminCmd {
 // The line a drain sends. The players stay connected and are served until they leave.
 constexpr const char* kRestartLine = "This server is going to restart. You can keep playing for now.";
 
+// The same line to the same place within this long is a second press, not a second message.
+constexpr int64_t kSayRepeatMs = 5000;
+struct RecentSay {
+  std::string text;
+  uint32_t room;
+  int64_t at_ms;
+};
+
 // A server line goes to this many players at a time, then waits this long.
 constexpr int kSayBatch = 32;
 constexpr int64_t kSayEveryMs = 20;
@@ -2501,7 +2509,9 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
   LogInfo("admin dashboard: http://127.0.0.1:%u/ (key file: %srelay_admin.key)\n", port, g_dir.c_str());
   LogInfo("mods (public): http://127.0.0.1:%u%s\n", port, larecomp::browser::kModManifestPath);
 
-  http::Connections connections([port](socket_t c, uint32_t peer_ip, http::Deadline read_deadline,
+  std::mutex say_mtx;
+  std::vector<RecentSay> said_lately;  // under say_mtx
+  http::Connections connections([port, &say_mtx, &said_lately](socket_t c, uint32_t peer_ip, http::Deadline read_deadline,
                                    const http::Connections::Lease& lease) -> bool {
     // The headers were read ahead by the connection pool's own thread, so a
     // silent socket never holds one of the workers.
@@ -2678,6 +2688,19 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
         reply("400 Bad Request", "text/plain", "bad room");
       } else {
         cmd.room = ntohl(ia.s_addr);
+        {
+          std::lock_guard<std::mutex> lk(say_mtx);
+          const int64_t now = NowMs();
+          std::erase_if(said_lately, [&](const RecentSay& s) { return now - s.at_ms >= kSayRepeatMs; });
+          for (const RecentSay& s : said_lately) {
+            if (s.room == cmd.room && s.text == cmd.text) {
+              reply("409 Conflict", "text/plain",
+                    "That message was just sent there. Wait a few seconds to send it again.");
+              return false;
+            }
+          }
+          said_lately.push_back({cmd.text, cmd.room, now});
+        }
         cmd.said = std::make_shared<std::promise<SayResult>>();
         std::future<SayResult> answer = cmd.said->get_future();
         {
@@ -2690,7 +2713,8 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
                 "{\"ok\":true,\"players\":" + std::to_string(r.players) +
                     ",\"in_sessions\":" + std::to_string(r.in_sessions) + "}");
         } else {
-          reply("503 Service Unavailable", "text/plain", "the relay has not answered; check its log");
+          // Still queued for the main loop, so it may yet be sent.
+          reply("503 Service Unavailable", "text/plain", "No answer yet. The message may still go out.");
         }
       }
     } else if (path == "/api/name") {
