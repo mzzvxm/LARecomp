@@ -3,7 +3,9 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <set>
 #include <string>
@@ -57,6 +59,34 @@ std::string StandInModel(std::string_view asset, std::string_view donor,
     if (built || stock(std::string(asset)) || dlc(std::string(asset))) return {};
     if (!donor.empty() && stock(std::string(donor))) return std::string(donor);
     return std::string(placeholder);
+}
+
+// The name of a car's own wheel, as the game makes it (sub_8238F9D0).
+inline std::string StockRimName(std::string_view car) {
+    if (car.find("DUB") != std::string_view::npos) return "whl_am_tis_tis07";
+    if (car.find("vpd_") != std::string_view::npos)
+        return "whld_stk_" + std::string(car.substr(std::min<size_t>(4, car.size())));
+    return "whl_stk_" + std::string(car.substr(std::min<size_t>(3, car.size())));
+}
+
+// The wheel a car gets when the one it was saved with is past the end of the
+// catalog, which is where a removed mod's wheel is left: the car's own, or the
+// catalog's first, one of the game's. The game asks for the model without
+// checking the number. `name_at(i)` is the catalog's i-th name, and an index
+// inside the catalog stays as it is.
+template <class NameAt>
+uint32_t RimInCatalog(uint32_t index, uint32_t count, std::string_view car, NameAt name_at) {
+    if (index < count || count == 0) return index;
+    const std::string own = StockRimName(car);
+    for (uint32_t i = 0; i < count; ++i) {
+        const std::string_view name = name_at(i);
+        if (std::equal(name.begin(), name.end(), own.begin(), own.end(), [](char a, char b) {
+                return std::tolower(static_cast<unsigned char>(a)) ==
+                       std::tolower(static_cast<unsigned char>(b));
+            }))
+            return i;
+    }
+    return 0;
 }
 
 // The order of names that mods and their files are read in, the same on every
