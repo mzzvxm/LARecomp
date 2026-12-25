@@ -178,6 +178,7 @@ private:
         Bar("Accelerator", v.throttle, false);
         Bar("Brake", v.brake, false);
         ImGui::TextWrapped("Buttons: %s", v.test_buttons.empty() ? "none" : v.test_buttons.c_str());
+        ImGui::TextWrapped("%s", v.ffb.c_str());
     }
 
     // A name and a bar. A centred bar fills from the middle and the others from the left, unless `start` gives the
