@@ -7,6 +7,8 @@
 // Patch_DeltaTimePre() in hooks.cpp calling into the rest.
 //
 
+#include "../../guest_words.h"
+
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -15,8 +17,7 @@
 
 // Guest memory is big-endian; these read and write it straight off the membase.
 inline uint32_t ReadGuestU32(const uint8_t* base, uint32_t addr) {
-    return (uint32_t(base[addr + 0]) << 24) | (uint32_t(base[addr + 1]) << 16) |
-           (uint32_t(base[addr + 2]) << 8) | uint32_t(base[addr + 3]);
+    return larecomp::be::Load32(base + addr);
 }
 
 struct GuestMenuView {
@@ -33,15 +34,11 @@ inline GuestMenuView ReadGuestMenuView(const uint8_t* base) {
 }
 
 inline void WriteGuestU32(uint8_t* base, uint32_t addr, uint32_t val) {
-    base[addr + 0] = (val >> 24) & 0xFF;
-    base[addr + 1] = (val >> 16) & 0xFF;
-    base[addr + 2] = (val >> 8) & 0xFF;
-    base[addr + 3] = val & 0xFF;
+    larecomp::be::Store32(base + addr, val);
 }
 
 inline float ReadGuestF32(const uint8_t* base, uint32_t addr) {
-    uint32_t be = (uint32_t(base[addr + 0]) << 24) | (uint32_t(base[addr + 1]) << 16) |
-                  (uint32_t(base[addr + 2]) << 8) | uint32_t(base[addr + 3]);
+    uint32_t be = larecomp::be::Load32(base + addr);
     float val;
     std::memcpy(&val, &be, sizeof(float));
     return val;
@@ -50,10 +47,7 @@ inline float ReadGuestF32(const uint8_t* base, uint32_t addr) {
 inline void WriteGuestF32(uint8_t* base, uint32_t addr, float val) {
     uint32_t be;
     std::memcpy(&be, &val, sizeof(float));
-    base[addr + 0] = (be >> 24) & 0xFF;
-    base[addr + 1] = (be >> 16) & 0xFF;
-    base[addr + 2] = (be >> 8) & 0xFF;
-    base[addr + 3] = be & 0xFF;
+    larecomp::be::Store32(base + addr, be);
 }
 
 // The guest timer object is at 0x827D7500, so its struct offsets map onto
