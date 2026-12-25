@@ -9,7 +9,7 @@ namespace mcla::gpu::volumetrics {
 
 inline constexpr std::array kStrengthWords = {"1", "2", "3", "4", "5"};
 inline constexpr std::array kStrengthMultipliers = {0.25f, 0.5f, 1.0f, 1.5f, 2.0f};
-inline constexpr std::size_t kDefaultStrengthIndex = 2;
+inline constexpr std::size_t kDefaultStrengthIndex = 1;
 inline constexpr auto kDefaultStrengthWord = kStrengthWords[kDefaultStrengthIndex];
 
 constexpr std::size_t StrengthIndex(std::string_view word) {
