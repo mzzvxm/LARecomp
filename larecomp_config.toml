@@ -29052,6 +29052,12 @@ registers = ["r8"]
 after_instruction = true
 
 [[midasm_hook]]
+address = 0x82289F58
+name = "MaxPlayers_82289F58"
+registers = ["r21"]
+after_instruction = true
+
+[[midasm_hook]]
 address = 0x8265DFB0
 name = "MaxPlayers_8265DFB0"
 registers = ["r7", "r9"]
