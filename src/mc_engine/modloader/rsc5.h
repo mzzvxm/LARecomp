@@ -911,12 +911,13 @@ bool ReplaceShaderDiffuse(Rsc5Resource& resource, uint32_t shader_index, const I
 bool ReplaceDictionaryTexture(Rsc5Resource& resource, const Image& image, std::string& error,
                               TextureStats* stats = nullptr);
 
-// A bitmap of a Flash movie (.xsf, resource type 27), found by its file name
-// without the extension ("garage_0948") and written over in place, at the size
-// and format it ships in. False, the resource untouched, when the movie has no
-// such bitmap or it cannot be written.
-bool ReplaceMovieTexture(Rsc5Resource& resource, const std::string& name, const Image& image,
-                         std::string& error, TextureStats* stats = nullptr);
+// Adds a brand logo per picture to the garage movie (.xsf, resource type 27):
+// `frames` comes back with the frame of each, which is the manufacturer number
+// the garage's menus draw it by. A picture of another shape than the movie's
+// 256x64 is centred in it. False, the resource untouched, when the movie is not
+// laid out as the garage's is or cannot take them.
+bool AddMovieLogos(Rsc5Resource& resource, const std::vector<Image>& pictures,
+                   std::vector<uint32_t>& frames, std::string& error);
 
 // Which shader index of the wheel's drawable samples the texture this pack
 // holds -- the pack's materials are in the same order as the drawable's shader
