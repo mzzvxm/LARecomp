@@ -4,8 +4,11 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <map>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace mc::modloader::rules {
 
@@ -17,6 +20,137 @@ inline bool CatalogName(std::string_view name) {
                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
                       c == '_' || c == '-';
            });
+}
+
+// The order of names that mods and their files are read in, the same on every
+// system: the one Windows lists a folder in, which ignores the case of ASCII
+// letters, with a path's folders compared one at a time. Names that differ only
+// in case, which only Linux allows side by side, go by their bytes.
+inline bool NameLess(std::string_view a, std::string_view b) {
+    const auto fold = [](char c) -> unsigned {
+        if (c == '/' || c == '\\') return 1;
+        if (c >= 'a' && c <= 'z') return static_cast<unsigned>(c - 'a' + 'A');
+        return static_cast<unsigned char>(c);
+    };
+    const size_t n = std::min(a.size(), b.size());
+    for (size_t i = 0; i < n; ++i)
+        if (fold(a[i]) != fold(b[i])) return fold(a[i]) < fold(b[i]);
+    return a.size() != b.size() ? a.size() < b.size() : a < b;
+}
+
+// Sorts what a mod scan found by mod, then by the name `key` gives each entry.
+template <class Entry, class Key>
+void SortByName(std::vector<Entry>& entries, Key key) {
+    std::stable_sort(entries.begin(), entries.end(), [&](const Entry& a, const Entry& b) {
+        if (a.mod_name != b.mod_name) return NameLess(a.mod_name, b.mod_name);
+        return NameLess(key(a), key(b));
+    });
+}
+
+inline std::string Lower(std::string text) {
+    for (char& c : text)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return text;
+}
+
+// rim_order.txt: the catalog's names, one per line, and in comment lines, which
+// older builds skip, the mod that each added wheel's name belongs to.
+using RimOwners = std::map<std::string, std::string>;  // lowercased name, mod
+constexpr std::string_view kRimOwnerLine = "# owner ";
+
+inline RimOwners ParseRimOwners(std::string_view text) {
+    RimOwners owners;
+    while (!text.empty()) {
+        const size_t end = text.find('\n');
+        std::string_view line = text.substr(0, end);
+        text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        if (!line.starts_with(kRimOwnerLine)) continue;
+        line.remove_prefix(kRimOwnerLine.size());
+        const size_t tab = line.find('\t');
+        if (tab == 0 || tab == std::string_view::npos || tab + 1 == line.size()) continue;
+        owners.emplace(Lower(std::string(line.substr(0, tab))), std::string(line.substr(tab + 1)));
+    }
+    return owners;
+}
+
+inline std::string FormatRimOrder(const std::vector<std::string>& names, const RimOwners& owners) {
+    std::string text =
+        "# The rim catalog's order, which saved cars depend on. New rims are added at the\n"
+        "# end; a removed one keeps its place. Deleting this file renumbers the rims and\n"
+        "# saved cars may change wheels.\n";
+    for (const auto& [name, mod] : owners)
+        if (mod.find('\n') == std::string::npos)
+            text.append(kRimOwnerLine).append(name).append("\t").append(mod).append("\n");
+    for (const std::string& name : names) text.append(name).append("\n");
+    return text;
+}
+
+// Two mods can add a wheel of the same name, and one of them would then never be
+// seen: the archive holds one file per path and the catalog one place per name.
+// One keeps the name: the mod `owners` records for it when that mod is
+// installed, else the first in `rims`. The others go in under `own_of(rim)`,
+// made from their mod's name so that it is the same on every run, and a name
+// `remembered` holds is used again even when the other mod is gone, since saved
+// cars store the place. A copy of the same wheel (`same`) is dropped. Entries
+// that `adds` refuses keep their names. New names are recorded in `owners`.
+// Returns, per mod, the names that changed.
+enum class Repeated { kSameWheel, kNoFreeName, kRenamed };
+
+template <class Entry, class Adds, class OwnName, class Same, class Note>
+std::map<std::string, std::map<std::string, std::string>> SeparateRepeated(
+    std::vector<Entry>& rims, const std::vector<std::string>& remembered, RimOwners& owners,
+    Adds adds, OwnName own_of, Same same, Note note) {
+    const auto owns = [&](const Entry& rim) {
+        const auto owner = owners.find(Lower(rim.asset));
+        return owner != owners.end() && owner->second == rim.mod_name && adds(rim);
+    };
+    std::stable_partition(rims.begin(), rims.end(), owns);
+
+    std::map<std::string, std::map<std::string, std::string>> renames;
+    std::map<std::string, size_t> taken;  // name, and which entry of `kept` has it
+    std::vector<Entry> kept;
+    for (Entry& rim : rims) {
+        const std::string name = Lower(rim.asset);
+        if (!adds(rim)) {
+            kept.push_back(std::move(rim));
+            continue;
+        }
+        const std::string own = own_of(rim);
+        const bool known = !owns(rim) && std::find(remembered.begin(), remembered.end(), own) !=
+                                             remembered.end();
+        const auto other = taken.find(name);
+        if (other == taken.end() && !known) {
+            taken.emplace(name, kept.size());
+            kept.push_back(std::move(rim));
+            continue;
+        }
+        if (other != taken.end() && !known) {
+            const Entry& first = kept[other->second];
+            if (first.mod_name == rim.mod_name) {
+                kept.push_back(std::move(rim));
+                continue;
+            }
+            if (same(first, rim)) {
+                note(Repeated::kSameWheel, rim, first.mod_name, own);
+                continue;
+            }
+        }
+        if (taken.contains(Lower(own))) {
+            note(Repeated::kNoFreeName, rim, std::string(), own);
+            continue;
+        }
+        note(Repeated::kRenamed, rim, std::string(), own);
+        renames[rim.mod_name][rim.asset] = own;
+        rim.file_name = rim.asset;
+        rim.asset = own;
+        taken.emplace(Lower(own), kept.size());
+        kept.push_back(std::move(rim));
+    }
+    rims = std::move(kept);
+    for (const Entry& rim : rims)
+        if (adds(rim)) owners.emplace(Lower(rim.asset), rim.mod_name);
+    return renames;
 }
 
 // Writes `pieces` parts of one thing, all or none: `place` writes part `i` into a
