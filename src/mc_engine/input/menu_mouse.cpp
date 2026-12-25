@@ -1692,7 +1692,9 @@ void Tick(uint8_t* b) {
     // The theme keeper publishes the flag once a frame for any thread, the same one keyboard_native and cursor_hide read.
     // (The Director panel's pointer is the panel's everywhere in the picture while it shows: a click on the ground is not a click on a menu.)
     const bool over_overlay = mcla::ui::SettingsOpen() || mcla::ui::PointerHeldByPanel() || mcla::ui::OverlayWantsMouse();
-    const bool focused = MenuMouseCaptureFocus(ui->IsFocused());
+    // input_test_camera_focus lets a scripted run point at a menu in a window the desktop has in the background, as it does for the camera views below.
+    const bool menu_test_focus = larecomp::settings::input_test_camera_focus.Get() && larecomp::keyboard::GameEntered() && larecomp::keyboard::MenuScreenUp();
+    const bool focused = MenuMouseCaptureFocus(ui->IsFocused()) || menu_test_focus;
     const bool photo_zoom = PhotoZoomEnabled(b, focused, over_overlay, kbm_active);
     // The wheel itself can switch from pad to mouse; reserve that first event
     // as well as subsequent events while the camera is eligible for zoom.
