@@ -4660,6 +4660,7 @@ void ShaderConstantsMatch(const std::string& dir) {
       {&contact, "kCarMapMaxTan", kCarMapMaxTan}, {&contact, "kCarMapEdgeTexels", kCarMapEdgeTexels},
       {&contact, "kCarMapEmpty", kCarMapEmpty},       {&common, "kVehicleMarkOffset", kVehicleMarkOffset},
       {&contact, "kRtUnmarkedShadow", kRtUnmarkedShadow},
+      {&common, "kSkinSunWrap", kSkinSunWrap},        {&common, "kSkinSunRamp", kSkinSunRamp},
   };
   for (const Row& r : rows) {
     double got = 0.0;
@@ -4667,6 +4668,17 @@ void ShaderConstantsMatch(const std::string& dir) {
     Check(found && std::fabs(got - r.want) < 1e-9 * std::max(1.0, std::fabs(r.want)) + 1e-7,
           std::string("the shader's ") + r.name + " is the header's" + (found ? "" : " (not found)"));
   }
+  // A character's light wraps past the edge: the march pass, the apply and the traced sun all reach that far, or a lit band is
+  // left on a driver's head between the shadowed face and the back.
+  std::string traced;
+  double wrap = 0.0;
+  Check(ReadFile(dir + "/car_rt_ao_cs.hlsl", &traced) && ShaderConstant(traced, "kSkinSunWrap", &wrap) && std::fabs(wrap - kSkinSunWrap) < 1e-6 &&
+            traced.find("dot(n, to_sun) > (vehicle ? kSunFacingLow : -kSkinSunWrap)") != std::string::npos,
+        "the traced sun gets a ray as far round as a character's light goes");
+  Check(contact.find("car_shadow = CarMapShadow(pc, to_sun,") != std::string::npos &&
+            contact.find("const float weight = GbSkinSunWeight(facing);") != std::string::npos &&
+            apply.find("const float contact_cosine = character ? GbSkinSunCosine(") != std::string::npos,
+        "a character's shadow and the sun it takes away both follow the wrapped light");
   // The flags are integer constants: bits 24, 26 and 27, in the shader and in the header.
   Check(contact.find("static const uint kSkipFlag = 1u << 24;") != std::string::npos && kSkipFlag == (1u << 24) &&
             contact.find("static const uint kStatFlag = 1u << 26;") != std::string::npos && kStatFlag == (1u << 26) &&

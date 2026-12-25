@@ -92,6 +92,9 @@ static const float kGolden = 0.6180339887;
 static const float kMinAbove = 0.08;          // a ray is kept at least this far (as a cosine) above the point's tangent plane
 static const float kSelfCos = 0.85;           // a hit on the primary ray's instance that faces within 32 degrees of the point's normal is the panel itself
 static const float kSunFacingLow = 0.03;
+// A character's light wraps past the edge (ao_common.hlsli kSkinSunWrap), and this pass cannot tell a character from the world: every
+// pixel that is not a vehicle's gets its sun ray that far round. The contact march uses it on characters only.
+static const float kSkinSunWrap = 0.4;
 static const float kDepthLiftFloor = 0.006;
 static const float kDepthLiftPixels = 3.0;
 static const float kSnapFootprint = 0.75;     // car_rt_refl_cs.hlsl's primary ray window
@@ -380,7 +383,7 @@ float4 TracePixel(uint2 pixel, uint2 size)
 
     // The sun ray: from a surface that faces the sun, over the sun's disc, to the car's far side.
     float open_sun = 1.0;
-    if (want_sun && dot(n, to_sun) > kSunFacingLow)
+    if (want_sun && dot(n, to_sun) > (vehicle ? kSunFacingLow : -kSkinSunWrap))
     {
         const float2 sun_noise = CarRtSunNoise(int(pixel.x), int(pixel.y), (g_push.noise.x & kBlueNoiseFlag) != 0u, g_push.noise.z & 1023u);
         const float u1 = sun_noise.x;
