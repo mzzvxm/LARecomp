@@ -17,6 +17,7 @@
 #include "xess_sr_policy.h"
 #include "latency.h"
 #include "swap_chain_rules.h"
+#include "settings/larecomp_settings.h"
 #include "thread_load.h"
 
 #if defined(_WIN32)
