@@ -122,9 +122,7 @@ void Everything() {
     CHECK(r.m.draft().pedal[0].rest == -32768 && r.m.draft().pedal[0].full == 32767);
 
     r.Pedal(r.pedals, 2, -32768, 30000);
-    CHECK(r.m.step() == Step::kClutch);
-    r.m.Skip();
-    CHECK(r.m.step() == Step::kButton);
+    CHECK(r.m.step() == Step::kButton);  // no clutch page: the game has no clutch
     r.Press(r.rim, 4);  // RB
     r.Press(r.rim, 5);  // LB
     r.Press(r.rim, 5);  // already used
@@ -178,12 +176,11 @@ void OneDevice() {
     r.m.Next();
     r.Pedal(wheel, 2, 32767, -32768);  // counts down
     r.Pedal(wheel, 3, 32767, -32768);
-    r.Pedal(wheel, 1, 32767, -32768);
     CHECK(r.m.step() == Step::kButton);
     r.Press(wheel, 4);
     const std::string lines = setup::Lines(r.m.draft(), Mode::kEverything, "wheel");
     CHECK(Has(lines, "throttle_axis = 2") && Has(lines, "throttle_rest = 32767") && Has(lines, "throttle_full = -32768"));
-    CHECK(Has(lines, "brake_axis = 3") && Has(lines, "clutch_axis = 1") && Has(lines, "button.4 = RB"));
+    CHECK(Has(lines, "brake_axis = 3") && lines.find("clutch") == std::string::npos && Has(lines, "button.4 = RB"));
     CHECK(lines.find("_other") == std::string::npos);
     r.m.Cancel();
     CHECK(r.m.closed() && !r.m.saved());
@@ -200,7 +197,7 @@ void Combined() {
     r.Pedal(r.pedals, 0, 0, 32767);
     CHECK(r.m.step() == Step::kBrake);
     r.Pedal(r.pedals, 0, 0, -32768);
-    CHECK(r.m.step() == Step::kClutch && r.m.draft().combined);
+    CHECK(r.m.step() == Step::kButton && r.m.draft().combined);
     const std::string lines = setup::Lines(r.m.draft(), Mode::kPedals, "");
     CHECK(Has(lines, "combined_pedals = 1") && Has(lines, "throttle_other = 30b7:1001 axis 0 rest 0 full 32767"));
     CHECK(lines.find("brake") == std::string::npos);
@@ -288,7 +285,7 @@ void NoWheelAndPlugging() {
     r.pedals.axis[1] = r.pedals.axis[2] = -32768;
     r.Run(1500);
     r.Pedal(r.pedals, 1, -32768, 32767);
-    CHECK(r.m.step() == Step::kClutch);
+    CHECK(r.m.step() == Step::kButton);
     r.m.Back();
     CHECK(r.m.step() == Step::kBrake && !r.m.draft().pedal[1].Set() && r.m.draft().pedal[0].Set());
 }
@@ -348,7 +345,6 @@ void SkippedStays() {
     r.m.Choose(Mode::kPedals);
     r.Pedal(r.pedals, 0, -32768, 32767);
     r.Pedal(r.pedals, 1, -32768, 32767);
-    r.m.Skip();  // clutch
     out = setup::Apply(ini, "0483:a355", r.m.draft(), Mode::kPedals, "base");
     CHECK(Has(out, "clutch_axis = 3"));
 
@@ -481,8 +477,6 @@ void WheelAlone() {
     a.Pedal(2);
     CHECK(a.At() == Step::kBrake && a.Line("Wheel: a button is Next, D-pad left is Back."));
     a.Pedal(3);
-    CHECK(a.At() == Step::kClutch && a.Line("Wheel: a button is Next, D-pad down is Skip, D-pad left is Back."));
-    a.Dpad(Alone::kDown);
     CHECK(a.At() == Step::kButton && a.Line("Wheel: D-pad down is Skip, D-pad left is Back."));
     a.Press(4);  // RB
     a.Dpad(Alone::kDown);  // LB skipped
