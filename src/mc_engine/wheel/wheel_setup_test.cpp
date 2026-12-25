@@ -523,6 +523,23 @@ void WheelAlone() {
     CHECK(a.r.m.closed() && !a.r.m.saved());
 }
 
+// Pedals redone as one axis on the wheel take the brake over from the device that had it.
+void CombinedOnTheWheelAgain() {
+    const std::string ini =
+        "[0483:a355]\nsteer_axis = 0\nbrake_axis = 2\nbrake_other = 30b7:1001 axis 2 rest -32768 full 32767\n"
+        "throttle_other = 30b7:1001 axis 1 rest -32768 full 32767\nbutton.3 = A\n";
+    Alone a;
+    a.wheel.axis = {0, 0, 0, 0};
+    a.r.m.Open(true, kBase, 0);
+    a.r.m.Choose(Mode::kPedals);
+    a.r.Pedal(a.wheel, 1, 0, 32767);
+    a.r.Pedal(a.wheel, 1, 0, -32768);
+    CHECK(a.r.m.draft().combined);
+    const std::string out = setup::Apply(ini, "0483:a355", a.r.m.draft(), Mode::kPedals, "wheel");
+    CHECK(Has(out, "combined_pedals = 1") && Has(out, "throttle_axis = 1") && Has(out, "button.3 = A"));
+    CHECK(out.find("brake") == std::string::npos && out.find("throttle_other") == std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -537,6 +554,7 @@ int main() {
     SaveFails();
     WheelAnswersTheQuestion();
     WheelAlone();
+    CombinedOnTheWheelAgain();
     std::printf(g_failed ? "%d check(s) failed\n" : "wheel_setup_test: passed\n", g_failed);
     return g_failed ? 1 : 0;
 }

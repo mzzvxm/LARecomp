@@ -157,7 +157,8 @@ inline bool Replaced(const Draft& d, Mode mode, const std::string& key, const st
     if (mode == Mode::kEverything) return true;
     if (mode == Mode::kCentre) return key == "steer_center";
     if (mode == Mode::kPedals) {
-        const bool gas = d.pedal[0].Set(), brake = d.pedal[1].Set();
+        // One axis for both pedals is a new answer for the brake too.
+        const bool gas = d.pedal[0].Set(), brake = d.pedal[1].Set() || d.combined;
         if (key == "combined_pedals") return gas || brake;
         if (key == "invert_throttle") return gas;
         if (key == "invert_brake") return brake;
