@@ -38,9 +38,9 @@ inline std::optional<float> PickedHour(double setting, float followed) {
 }
 
 // The game's own "the day runs" flag while an hour is held. The hold clears it every update, so that the
-// clock stands still, and hands it back at the end. The game's scripts write it too: loading a session turns
-// it off first and on at its end, and a hold that began in between used to hand back "off", which left the
-// day standing for the rest of the session.
+// clock stands still, and hands it back at the end. The game's scripts turn it off and on too (loading a
+// session, a cutscene), each putting back what it found. They get and set the value kept here, not the
+// cleared flag: a hold used to end with the day standing for the rest of the session.
 class HeldDay {
 public:
     // One update with a held hour. `runs` is the flag as the game left it, before the hold clears it.
@@ -48,9 +48,13 @@ public:
         runs_ = manager == manager_ ? runs_ || runs : runs;
         manager_ = manager;
     }
+    bool Holds(uint32_t manager) const { return manager_ != 0 && manager_ == manager; }
+    // What the flag would be without the hold, and a script's new value for it.
+    bool Runs() const { return runs_; }
+    void Script(bool runs) { runs_ = runs; }
     // One update without: the flag to hand back, or none if no hour was held on this manager.
     std::optional<bool> Release(uint32_t manager) {
-        const bool held = manager_ != 0 && manager_ == manager;
+        const bool held = Holds(manager);
         manager_ = 0;
         return held ? std::optional(runs_) : std::nullopt;
     }
