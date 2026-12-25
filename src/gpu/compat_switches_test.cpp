@@ -63,5 +63,69 @@ int main() {
   if (!IsIntelArc(0x8086, "Intel(R) Arc(TM) A750 Graphics")) return 22;
   if (IsIntelArc(0x8086, "Intel(R) UHD Graphics") || IsIntelArc(0x8086, "Intel(R) Iris(R) Xe Graphics") ||
       IsIntelArc(0x10DE, "Arc")) return 23;
+  // The cut-out test: the game's constants untouched by default.
+  if (ParseCutoutTest("game") != CutoutTest::kGame || ParseCutoutTest("") != CutoutTest::kGame ||
+      ParseCutoutTest("never") != CutoutTest::kNever || ParseCutoutTest("half") != CutoutTest::kHalf) return 24;
+  float threshold = -std::numeric_limits<float>::infinity();
+  uint32_t mask = 0x1234u;
+  ApplyCutoutTest(CutoutTest::kGame, threshold, mask);
+  if (threshold != -std::numeric_limits<float>::infinity() || mask != 0x1234u) return 25;
+  ApplyCutoutTest(CutoutTest::kNever, threshold, mask);
+  if (threshold != (std::numeric_limits<float>::max)() || mask != 0x1234u || !(1.0e30f - threshold < 0.0f)) return 26;
+  ApplyCutoutTest(CutoutTest::kHalf, threshold, mask);
+  if (threshold != 0.5f || mask != 0u) return 27;
+  // The passes: depth only is a pre-pass on the main depth and a shadow map anywhere else. By day
+  // a frame has two main colour clears, and the draws with colour between them are the pre-pass.
+  // (main depth, writes colour, main picture, collector shader)
+  if (ClassifyCutout(true, false, false, false) != CutoutPass::kPrePass ||
+      ClassifyCutout(false, false, false, false) != CutoutPass::kShadow ||
+      ClassifyCutout(false, true, true, false) != CutoutPass::kElsewhere ||
+      ClassifyCutout(true, true, false, false) != CutoutPass::kElsewhere) return 28;
+  if (ClassifyCutout(true, true, true, true) != CutoutPass::kPrePassColour ||
+      ClassifyCutout(true, true, true, false) != CutoutPass::kColour) return 42;
+  if (ParseCutoutLeaveOut("none") != CutoutLeaveOut::kNone || ParseCutoutLeaveOut("prepass") != CutoutLeaveOut::kPrePass ||
+      ParseCutoutLeaveOut("colour") != CutoutLeaveOut::kColour || ParseCutoutLeaveOut("shadows") != CutoutLeaveOut::kShadows) return 35;
+  const CutoutAction nothing, out{true, false, false}, no_depth{false, true, false}, own_depth{false, false, true};
+  constexpr CutoutPass kPasses[] = {CutoutPass::kShadow, CutoutPass::kPrePass, CutoutPass::kPrePassColour,
+                                    CutoutPass::kColour, CutoutPass::kElsewhere};
+  for (const CutoutPass p : kPasses) {
+    if (ActOnCutout(CutoutLeaveOut::kNone, false, p, true, false, false, false) != nothing) return 36;
+    // Each leave-out takes its own pass and no other.
+    if (ActOnCutout(CutoutLeaveOut::kShadows, false, p, true, false, false, false) != (p == CutoutPass::kShadow ? out : nothing) ||
+        ActOnCutout(CutoutLeaveOut::kPrePass, false, p, true, false, false, false) != (p == CutoutPass::kPrePass ? out : nothing) ||
+        ActOnCutout(CutoutLeaveOut::kColour, false, p, true, false, false, false) != (p == CutoutPass::kColour ? out : nothing)) return 37;
+  }
+  if (ActOnCutout(CutoutLeaveOut::kNone, true, CutoutPass::kPrePass, true, false, false, false) != out ||
+      ActOnCutout(CutoutLeaveOut::kNone, true, CutoutPass::kPrePass, true, false, true, false) != no_depth ||
+      ActOnCutout(CutoutLeaveOut::kNone, true, CutoutPass::kPrePassColour, true, false, false, false) != no_depth ||
+      ActOnCutout(CutoutLeaveOut::kNone, true, CutoutPass::kShadow, true, false, false, false) != nothing) return 38;
+  if (ActOnCutout(CutoutLeaveOut::kNone, true, CutoutPass::kColour, true, false, false, true) != own_depth ||
+      ActOnCutout(CutoutLeaveOut::kPrePass, false, CutoutPass::kColour, true, false, false, true) != own_depth ||
+      ActOnCutout(CutoutLeaveOut::kNone, true, CutoutPass::kColour, true, true, false, true) != nothing ||
+      ActOnCutout(CutoutLeaveOut::kNone, true, CutoutPass::kColour, false, false, false, true) != nothing) return 39;
+  CutoutPasses passes;
+  const CutoutClass night{0, 0, 4, 0, true, true, true, false, false, false, true, false, true};
+  const CutoutClass colour{1, 15, 6, 1, true, true, false, false, false, false, true, true, true, false, true, 12};
+  passes.Add(night, out);
+  passes.Add(colour, own_depth);
+  passes.Add(night, no_depth);
+  if (passes.Describe() !=
+      "2 (1 left out, 1 depth off, 0 depth on): main depth, 0 colour targets, mask 0, depth > written, coverage solid, after 0 colour clears; "
+      "1 (0 left out, 0 depth off, 1 depth on): main depth, 1 colour targets, mask 15, depth >= read, coverage dithered, main picture, format 12, after 1 colour clears") return 40;
+  for (uint8_t f = 0; f < 8; ++f) {
+    for (uint8_t m = 0; m < 4; ++m) passes.Add(CutoutClass{1, m, f}, nothing);
+  }
+  if (passes.used != CutoutPasses::kMost || passes.beyond != 2) return 41;
+  CutoutCounts counts;
+  counts.Add(false, false, true, true);
+  if (counts != CutoutCounts{}) return 29;
+  counts.Add(true, true, true, false);
+  counts.Add(false, true, false, true);
+  if (counts != CutoutCounts{1, 1, 1, 1, 1, 1}) return 30;
+  CutoutReport report;
+  if (report.Due(0.0, false, "a") || report.Due(1.0, true, "a") || report.Due(5.9, true, "a")) return 31;
+  if (report.Due(6.0, false, "a") || report.Due(7.0, true, "a")) return 32;  // the wait starts again
+  if (!report.Due(12.0, true, "a") || report.Due(30.0, true, "a")) return 33;
+  if (!report.Due(31.0, true, "b") || report.Due(32.0, true, "a") || !report.Due(41.0, true, "a")) return 34;
   return 0;
 }
