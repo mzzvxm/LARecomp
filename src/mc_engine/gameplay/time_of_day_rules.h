@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cmath>
+#include <optional>
+
 namespace larecomp::tod {
 
 // Sample the winning source once per update. A negative clock hour means the
@@ -21,6 +24,16 @@ constexpr float ResolvePin(int scene_milli, int shot_milli, bool hold,
 
     while (hour >= 24.0f) hour -= 24.0f;
     return hour < 0.0f ? 0.0f : hour;
+}
+
+// While the day runs by itself, the setting follows the world's hour: `followed` is the last hour written to
+// it, below 0 before the first. A setting that reads anything else is an hour the player has just picked, and
+// the day goes on from there. The hour of a settings file is not one: it is read before the first write.
+inline std::optional<float> PickedHour(double setting, float followed) {
+    if (followed < 0.0f || !(setting >= 0.0 && setting <= 24.0)) return std::nullopt;
+    const float hour = static_cast<float>(setting);
+    if (std::fabs(hour - followed) <= 0.005f) return std::nullopt;
+    return hour >= 24.0f ? hour - 24.0f : hour;
 }
 
 // One log line per change of the forced sky. Some screens have the game write its own sky back every

@@ -662,6 +662,18 @@ void HdrOnTheMac(const RuleBook& rules) {
     f.Decodes("PM_RxGpuHdr", "off");
 }
 
+// Real Clock beats a held hour, and either one stops the day's own pace.
+void TimeOfDayRows(const RuleBook& rules) {
+    Fixture f(rules);
+    for (bool clock : flags) for (bool hold : flags) {
+        f.settings["time_of_day_realtime"] = Value::Bool(clock);
+        f.settings["time_of_day_hold"] = Value::Bool(hold);
+        f.State("PM_RxTodHold", !clock, clock ? " (REAL CLOCK)" : "");
+        f.State("PM_RxTodHour", !clock, clock ? " (REAL CLOCK)" : "");
+        f.State("PM_RxTodSpeed", !clock && !hold, clock ? " (REAL CLOCK)" : hold ? " (HOLD TIME)" : "");
+    }
+}
+
 void XessDisplay(const RuleBook& rules) {
     Fixture f(rules);
     f.S("mcla_gpu_frame_generation", "off");
@@ -1223,6 +1235,7 @@ int main(int argc, char** argv) {
     FrameGenerationAndLatency(fixture);
     MetalFxLauncherFrameGeneration(rules);
     HdrOnTheMac(rules);
+    TimeOfDayRows(rules);
     XessDisplay(rules);
     XessSrDisplay(rules);
     XessStaleMachineFacts(rules);

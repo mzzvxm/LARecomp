@@ -388,16 +388,16 @@ help = "Hide the OS pointer while the full map is up."
 help = "Leave the map's cursor magnet alone."
 
 [rows.PM_RxTodReal]
-help = "Follow your computer's clock: the world sits at the real local hour and keeps up with it."
+help = "Uses your computer's clock as the time of day."
 
 [rows.PM_RxTodHold]
-help = "Freeze the world at time_of_day instead of letting the day cycle run."
+help = "Keeps the world at the hour below."
 
 [rows.PM_RxTodHour]
-help = "Hour to hold the world at (0-24, fractional), applied while time_of_day_hold is on."
+help = "The hour in the world. The day goes on from there unless Hold Time is on."
 
 [rows.PM_RxTodSpeed]
-help = "Multiplier on the day cycle speed."
+help = "How fast the day passes. 1X is the game's own speed."
 
 [rows.PM_RxWeather]
 help = "Force the weather."

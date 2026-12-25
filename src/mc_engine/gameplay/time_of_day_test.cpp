@@ -4,6 +4,7 @@
 #include "time_of_day_rules.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -60,6 +61,17 @@ void CheckSources() {
     Check(ResolvePin(-1, 24000, false, clock, held) == 0.0f, "shot wraps at midnight");
     held_hour = -0.5f;
     Check(ResolvePin(-1, -1, true, clock, held) == 0.0f, "held hour keeps its lower clamp");
+}
+
+void CheckPickedHour() {
+    using larecomp::tod::PickedHour;
+    Check(!PickedHour(12.0, -1.0f), "the hour of the settings file is no choice: the world has not been followed yet");
+    Check(!PickedHour(15.2500, 15.2503f), "the hour written while following the world is no choice");
+    Check(PickedHour(16.75, 15.25f) == 16.75f, "another hour is the player's");
+    Check(PickedHour(0.0, 23.9f) == 0.0f, "midnight can be picked");
+    Check(PickedHour(24.0, 23.0f) == 0.0f, "24H is midnight");
+    Check(!PickedHour(-1.0, 12.0f) && !PickedHour(25.0, 12.0f) && !PickedHour(std::nan(""), 12.0f),
+          "an hour that does not exist is ignored");
 }
 
 void CheckHooks(const std::filesystem::path& root) {
@@ -261,6 +273,7 @@ int main() {
     const auto root = std::filesystem::path(__FILE__).parent_path() / "../../..";
     CheckForcedSkyLog();
     CheckSources();
+    CheckPickedHour();
     CheckHooks(root);
     CheckWeatherWake();
     CheckWeatherRejections();

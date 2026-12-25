@@ -434,6 +434,22 @@ states = [
 ]
 decode = { cases = [{ when = "(os.name ?? 'unknown') == 'macos'", value = "off" }, { when = "s.mcla_gpu_hdr != 'auto'", value = { expr = "s.mcla_gpu_hdr" } }, { when = "d.hdr_on", value = "on" }, { value = "off" }] }
 
+[rows.PM_RxTodHold]
+states = [
+  { when = "s.time_of_day_realtime", enabled = false, suffix = " (REAL CLOCK)", reason = "Real Clock sets the time." },
+]
+
+[rows.PM_RxTodHour]
+states = [
+  { when = "s.time_of_day_realtime", enabled = false, suffix = " (REAL CLOCK)", reason = "Real Clock sets the time." },
+]
+
+[rows.PM_RxTodSpeed]
+states = [
+  { when = "s.time_of_day_realtime", enabled = false, suffix = " (REAL CLOCK)", reason = "Real Clock sets the time." },
+  { when = "s.time_of_day_hold", enabled = false, suffix = " (HOLD TIME)", reason = "Hold Time keeps the hour." },
+]
+
 [rows.PM_RxLanguage]
 apply = "restart"
 values = [

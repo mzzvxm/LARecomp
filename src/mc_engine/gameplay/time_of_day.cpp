@@ -219,6 +219,25 @@ void TimeOfDay_SceneHour(float hour) {
                              std::memory_order_relaxed);
 }
 
+namespace {
+
+// The last hour the setting was given while the day ran by itself.
+float g_followed_hour = -1.0f;
+bool g_hour_picked = false;
+
+// The player chose another TIME without holding it: the world goes there and the day runs on.
+void TakePickedHour(uint8_t* base, uint32_t mgr) {
+    const auto hour = larecomp::tod::PickedHour(larecomp::settings::time_of_day.Get(), g_followed_hour);
+    if (!hour) return;
+    g_followed_hour = *hour;
+    if (std::fabs(ReadF32(base, mgr + kTodCurrent) - *hour) <= 0.005f) return;  // a hold just ended here
+    WriteF32(base, mgr + kTodCurrent, *hour);
+    g_hour_picked = true;
+    LARECOMP_APP_INFO("[TimeOfDay] the player set the hour to {:.2f}", *hour);
+}
+
+}  // namespace
+
 // The menu-camera request (0x822C27F4) and TickScene have already run.
 // The call at 0x822C2858 leads to 0x822D9F38, which evaluates the hour-keyed
 // fog (0x822E1B58) and sets the postfx constants (0x822E19B0). The stock
@@ -239,6 +258,7 @@ void Hook_TimeOfDayBeforeFog() {
     const float hour = larecomp::tod::ResolvePin(scene_hour, shot_hour, hold,
         RealTimeHour, [] { return static_cast<float>(larecomp::settings::time_of_day.Get()); });
     g_frame_pin = {mgr, -1.0f, hour, hold, scene_hour >= 0};
+    if (hour < 0.0f) TakePickedHour(base, mgr);
     if (hour >= 0.0f) {
         g_frame_pin.previous_hour = ReadF32(base, mgr + kTodCurrent);
         WriteF32(base, mgr + kTodCurrent, hour);
@@ -382,13 +402,13 @@ void Hook_TimeOfDay(PPCRegister& r3) {
     // releasing it lets the cycle carry on from wherever you left it.
     if (same_manager && !frame.hold && !larecomp::settings::time_of_day_hold.Get()) {
         static int64_t s_next_mirror_ms = 0;
-        static float s_mirrored = -1.0f;
+        if (!want_pin) TakePickedHour(base, mgr);  // for an update without the pre-fog hook
         int64_t now_ms = NowMs();
         float current = want_pin ? frame.previous_hour : ReadF32(base, mgr + kTodCurrent);
         if (now_ms >= s_next_mirror_ms && current >= 0.0f && current < 24.0f &&
-            (s_mirrored < 0.0f || std::fabs(current - s_mirrored) > 0.005f)) {
+            (g_followed_hour < 0.0f || std::fabs(current - g_followed_hour) > 0.005f)) {
             s_next_mirror_ms = now_ms + 200;
-            s_mirrored = current;
+            g_followed_hour = current;
             char buf[32];
             std::snprintf(buf, sizeof(buf), "%.4f", current);
             larecomp::cvar::SetFlagByName("time_of_day", buf);
@@ -411,6 +431,7 @@ void Hook_TimeOfDay(PPCRegister& r3) {
         // clean freeze because the extra is exactly minus the step.
         double speed = larecomp::settings::time_of_day_speed.Get();
         static float s_prev = -1.0f;
+        if (std::exchange(g_hour_picked, false)) s_prev = -1.0f;  // the jump is not a step of the cycle
         float now = ReadF32(base, mgr + kTodCurrent);
         if (speed != 1.0 && s_prev >= 0.0f) {
             float delta = now - s_prev;
