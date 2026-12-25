@@ -29155,6 +29155,460 @@ address = 0x82291D7C
 name = "NetRace_82291D7C"
 registers = ["r28"]
 
+# Racers 17..31 of a race (src/mc_engine/online/race_data_extra.cpp). The game's race data has 16
+# entries of 192 bytes; the rest live in a block of their own. Each RaceEntry_ hook follows the
+# instruction that has just computed an entry's address: a step of a loop, or 192 * index. A race of
+# 16 or fewer has no such block and every hook is a no-op.
+[[midasm_hook]]
+address = 0x825561EC
+name = "RaceData_ScriptArray"
+registers = ["r5", "r6", "r7", "r10", "r8", "r11"]
+jump_address_on_true = 0x82556210
+
+[[midasm_hook]]
+address = 0x8225D9EC
+name = "RaceEntry_Step"
+registers = ["r29"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8225DB64
+name = "RaceEntry_Step"
+registers = ["r29"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8225DCDC
+name = "RaceEntry_Step"
+registers = ["r29"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8225DE54
+name = "RaceEntry_Step"
+registers = ["r29"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8225DFCC
+name = "RaceEntry_Step"
+registers = ["r29"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8225E0D4
+name = "RaceEntry_Step"
+registers = ["r29"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8225E1DC
+name = "RaceEntry_Step"
+registers = ["r29"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8225E354
+name = "RaceEntry_Step"
+registers = ["r29"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8225F25C
+name = "RaceEntry_Step"
+registers = ["r29"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82260138
+name = "RaceEntry_Step"
+registers = ["r27"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x822692AC
+name = "RaceEntry_Step"
+registers = ["r10"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x822693C0
+name = "RaceEntry_Step"
+registers = ["r10"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8229C6BC
+name = "RaceEntry_Step"
+registers = ["r30"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8229C73C
+name = "RaceEntry_Step"
+registers = ["r26"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x822A847C
+name = "RaceEntry_Step"
+registers = ["r10"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x822A8560
+name = "RaceEntry_Step"
+registers = ["r10"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x822B7820
+name = "RaceEntry_Step"
+registers = ["r31"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x822D04F8
+name = "RaceEntry_Step"
+registers = ["r10"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82263D2C
+name = "RaceEntry_Step"
+registers = ["r9"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82263EA0
+name = "RaceEntry_Step"
+registers = ["r31"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82264064
+name = "RaceEntry_Step"
+registers = ["r9"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x822641A4
+name = "RaceEntry_Step"
+registers = ["r29"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x823A17DC
+name = "RaceEntry_Step"
+registers = ["r30"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x823BB788
+name = "RaceEntry_Step"
+registers = ["r31"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826750B0
+name = "RaceEntry_Step"
+registers = ["r29"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826B93A8
+name = "RaceEntry_Step"
+registers = ["r30"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826C8840
+name = "RaceEntry_Step"
+registers = ["r9"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826C88A8
+name = "RaceEntry_Step"
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826C93E4
+name = "RaceEntry_Step"
+registers = ["r9"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826C9740
+name = "RaceEntry_Step"
+registers = ["r31"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826C9790
+name = "RaceEntry_Step"
+registers = ["r9"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826C98C8
+name = "RaceEntry_Step"
+registers = ["r9"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826C9C60
+name = "RaceEntry_Step"
+registers = ["r31"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826C9E00
+name = "RaceEntry_Step"
+registers = ["r30"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826CA048
+name = "RaceEntry_Step"
+registers = ["r30"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826CA2D8
+name = "RaceEntry_Step"
+registers = ["r29"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826CA4F8
+name = "RaceEntry_Step"
+registers = ["r8"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826CAE80
+name = "RaceEntry_Step"
+registers = ["r30"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826CB0A8
+name = "RaceEntry_Step"
+registers = ["r29"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82742D78
+name = "RaceEntry_Step"
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82742DE0
+name = "RaceEntry_Step"
+registers = ["r31"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82743BB4
+name = "RaceEntry_Step"
+registers = ["r30"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82743EE8
+name = "RaceEntry_Step"
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82744080
+name = "RaceEntry_Step"
+registers = ["r31"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x822692CC
+name = "RaceEntry_ByRaceData"
+registers = ["r11", "r3"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82269310
+name = "RaceEntry_ByRaceData"
+registers = ["r10", "r30"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82269368
+name = "RaceEntry_ByRaceData"
+registers = ["r10", "r30"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8229C854
+name = "RaceEntry_ByRaceData"
+registers = ["r10", "r29"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8229C87C
+name = "RaceEntry_ByRaceData"
+registers = ["r10", "r29"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8229C990
+name = "RaceEntry_ByRaceData"
+registers = ["r10", "r29"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x822A84AC
+name = "RaceEntry_ByRaceData"
+registers = ["r10", "r8"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x822A8584
+name = "RaceEntry_ByRaceData"
+registers = ["r5", "r8"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x822D0688
+name = "RaceEntry_ByRaceData"
+registers = ["r25", "r24"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x822CF4E4
+name = "RaceEntry_ByRaceData"
+registers = ["r30", "r27"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82263CD4
+name = "RaceEntry_ByRaceData"
+registers = ["r7", "r31"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82264008
+name = "RaceEntry_ByRaceData"
+registers = ["r8", "r30"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826B9B44
+name = "RaceEntry_ByRaceData"
+registers = ["r27", "r30"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826C885C
+name = "RaceEntry_ByRaceData"
+registers = ["r11", "r4"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826C9464
+name = "RaceEntry_ByRaceData"
+registers = ["r26", "r27"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826C97D0
+name = "RaceEntry_ByRaceData"
+registers = ["r31", "r27"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826C9880
+name = "RaceEntry_ByRaceData"
+registers = ["r8", "r27"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826CA538
+name = "RaceEntry_ByRaceData"
+registers = ["r9", "r28"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826CA694
+name = "RaceEntry_ByRaceData"
+registers = ["r10", "r25"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8274310C
+name = "RaceEntry_ByRaceData"
+registers = ["r30", "r31"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8274349C
+name = "RaceEntry_ByRaceData"
+registers = ["r11", "r31"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x827434A0
+name = "RaceEntry_ByRaceData"
+registers = ["r10", "r31"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x827435F4
+name = "RaceEntry_ByRaceData"
+registers = ["r11", "r30"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82743BD4
+name = "RaceEntry_ByRaceData"
+registers = ["r10", "r27"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82743F74
+name = "RaceEntry_ByRaceData"
+registers = ["r8", "r28"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x822CF314
+name = "RaceEntry_ByIndex"
+registers = ["r29", "r27"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x827437E8
+name = "RaceEntry_ByIndex"
+registers = ["r29", "r30"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8229C794
+name = "RaceEntry_EliminatedRank"
+registers = ["r28", "r29"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82743E98
+name = "RaceEntry_HumanList"
+registers = ["r8"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8274400C
+name = "RaceEntry_HumanList"
+registers = ["r29"]
+after_instruction = true
+
 
 # car_guard.cpp: broken vinyl layers (NaN halves, shapes not in the catalog) in a
 # car that comes from outside. mcCarConfig::Import (sub_82390940) right after the
