@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "display_sizes.h"
+#include "window_size_refusal.h"
 
 using mcla::display::Size;
 using namespace mcla::display::sizes;
@@ -878,7 +879,26 @@ void CheckResolutionIsNotFullscreensSize() {
 
 }  // namespace
 
+void CheckSizeRefusal() {
+  mcla::display::SizeRefusal plain;
+  Check(!plain.LookAgain(true, false), "a window that has its size is left alone elsewhere");
+  Check(plain.LookAgain(false, false) && !plain.LookAgain(false, true), "a missing size is looked at until the last");
+  plain.Refused();
+  Check(!plain.Fixed(), "another compositor's refusal leaves the row usable");
+
+  mcla::display::SizeRefusal gamescope;
+  gamescope.SetGamescope(true);
+  Check(!gamescope.Fixed(), "under gamescope the row starts usable");
+  Check(gamescope.LookAgain(true, false), "a size gamescope can still take back is looked at again");
+  Check(!gamescope.LookAgain(true, true) && !gamescope.LookAgain(false, true), "the last look is the last");
+  gamescope.Refused();
+  Check(gamescope.Fixed(), "a refused size greys the row under gamescope");
+  gamescope.ModeChanged();
+  Check(!gamescope.Fixed(), "another display mode asks afresh");
+}
+
 int main() {
+  CheckSizeRefusal();
   Check1080pMonitor();
   CheckSwitchedLookAfterTheOwn();
   CheckWrongLookFirst();

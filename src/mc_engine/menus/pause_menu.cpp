@@ -1723,7 +1723,7 @@ const char* const kToneMapperNames[] = {"GAME", "GT7", "ACES", "AGX"};
 #endif
 
 const ItemDef kVideoItems[] = {
-    // The window mode and output resolution are live. Gamescope sets the size on Linux, where RESOLUTION is grey.
+    // The window mode and output resolution are live. RESOLUTION is grey on Linux once gamescope has refused a size.
     Str("PM_RxDisplayMode", "fullscreen", "DISPLAY MODE: ", nullptr, nullptr, 0),
 #if defined(LARECOMP_HAS_GPU)
     // Xenia's vsync only controls guest vblank, so it has a separate row under DEBUG > RENDERING.
