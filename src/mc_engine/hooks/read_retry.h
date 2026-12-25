@@ -1,0 +1,23 @@
+#pragma once
+// The game reads its files through sub_821C4F98 and sub_821C5038, which repeat a failed read until it succeeds. From the first
+// failure on, a flag (the byte at kReadFailedFlag) tells the render thread to draw the same frame over and over and never to report
+// it done, which is how the console showed its disc error. Nothing ever clears the flag, so one failed read that the next try gets
+// past left the game thread waiting for the render thread for ever, with the picture still being drawn. Both functions return only
+// once the read has succeeded, so the flag is cleared then. Standard library only, for the test.
+
+#include <cstdint>
+
+namespace larecomp::readretry {
+
+inline constexpr uint32_t kReadFailedFlag = 0x8286073C;
+
+// Runs one of the game's reads. True when the flag was set by the time it returned, and has been cleared.
+template <typename Read>
+bool ReadAndRelease(uint8_t& flag, Read&& read) {
+    read();
+    if (flag == 0) return false;
+    flag = 0;
+    return true;
+}
+
+}  // namespace larecomp::readretry
