@@ -29066,26 +29066,8 @@ address = 0x82631B1C
 name = "MaxPlayers_82631B1C"
 registers = ["r3", "r30", "r31"]
 
-# Lobby gamer list row budget and post-race standings above 16 players
-# (src/mc_engine/online/net_sweep.cpp). Every hook is a no-op while net_max_players = 16.
-[[midasm_hook]]
-address = 0x82286CCC
-name = "NetSweep_82286CCC"
-registers = ["r7"]
-after_instruction = true
-
-[[midasm_hook]]
-address = 0x82286D14
-name = "NetSweep_82286D14"
-registers = ["r7"]
-after_instruction = true
-
-[[midasm_hook]]
-address = 0x82286D40
-name = "NetSweep_82286D40"
-registers = ["r9"]
-after_instruction = true
-
+# Post-race standings above 16 players
+# (src/mc_engine/online/net_sweep.cpp). A no-op while net_max_players = 16.
 [[midasm_hook]]
 address = 0x826750CC
 name = "NetSweep_826750CC"
@@ -29125,6 +29107,32 @@ address = 0x82298C64
 name = "NetPeerList_82298C64"
 registers = ["r3"]
 jump_address_on_true = 0x82298CA8
+
+
+# Lists of the players of a room: the lobby's scrolls and the free roam one has as many pages as it
+# needs (src/mc_engine/online/player_list.cpp). Nothing changes while everybody fits.
+[[midasm_hook]]
+address = 0x82284598
+name = "PlayerList_82284598"
+registers = ["r31", "r6"]
+
+[[midasm_hook]]
+address = 0x82286638
+name = "PlayerList_82286638"
+registers = ["r24"]
+jump_address_on_true = 0x82286684
+
+[[midasm_hook]]
+address = 0x82286804
+name = "PlayerList_82286804"
+registers = ["r24", "r31", "r27"]
+jump_address_on_true = 0x82286820
+
+[[midasm_hook]]
+address = 0x82286834
+name = "PlayerList_82286834"
+registers = ["r24", "r16", "r5", "r25", "r20"]
+jump_address_on_true = 0x8228684C
 
 
 # Online races of up to 31 racers: the locked racer list past the 16th
