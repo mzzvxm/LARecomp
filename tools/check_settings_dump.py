@@ -41,7 +41,10 @@ DEFAULT_OUT = os.path.join(tempfile.gettempdir(), "larecomp-settings-dump")
 SOURCES = ["menus/pause_menu.cpp", "menus/debug_menu_pages.cpp", "camera/camera_look.cpp", "menus/upscaling_menu.cpp",
            "menus/frame_generation_menu.cpp"]
 # The extra functions that build their rows at run time, and the tables whose union they can return (the exporter walks the superset).
-ALTERNATIVES = {"DisplayPageRows": ["kReflexRows", "kAntiLagRows", "kXellRows", "kRows", "fg"], "CameraLookMenuItems": ["kCameraLookRows"]}
+ALTERNATIVES = {"DisplayPageRows": ["kReflexRows", "kAntiLagRows", "kXellRows", "kRows", "fg"], "CameraLookMenuItems": ["kCameraLookRows"],
+                "VinylLayerRows": ["kVinylLayerRows"]}
+# Rows the game leaves out of the dump (AllSettingsMenus in pause_menu.cpp): the keyboard has a contract of its own.
+NOT_EXPORTED = ("PM_RxKeyboardPage",)
 
 
 def load(name, path):
@@ -141,6 +144,8 @@ def write_fixture(out):
             value = table_text(whole, name, cse)
         value = re.sub(r"Carbon\((\".*?\"),\s*\w+", r"Carbon(\1, 0", value)
         value = re.sub(r'(Color\("[^"]+",\s*"[^"]+",\s*"[^"]+",)\s*g_theme_vals,\s*kNumThemeColors', r"\1 nullptr, 0", value)
+        for key in NOT_EXPORTED:
+            value = re.sub(r'\bAction\(\s*"' + key + r'",[^)]*\)\s*,', "", value)
         for m in re.finditer(r"\b(k\w+)\b", value):
             if m[1] in values:
                 lines.append(values.pop(m[1]))
@@ -286,7 +291,7 @@ def main():
     cse = menus.cse()
     text = "\n".join(cse.strip_comments(read(os.path.join(ROOT, "src/mc_engine", p))) for p in SOURCES)
     wrappers = re.compile(r'\b(?:Bool|Dbl|Str|Action|Color|Carbon|Submenu)\s*\(\s*"(PM_\w+)"')
-    source_ids = set(wrappers.findall(text))
+    source_ids = set(wrappers.findall(text)) - set(NOT_EXPORTED)
     if source_ids - dump_ids:
         failures.append("rows in the source tables, not in the dump: " + ", ".join(sorted(source_ids - dump_ids)))
     if dump_ids - source_ids:
