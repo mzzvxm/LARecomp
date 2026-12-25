@@ -44,6 +44,11 @@ bool SystemLinkOnlineSettingCvar();
 // their choice stays saved.
 bool SystemLinkClientGaveUp();
 
+// The online choice held for larecomp.toml (pause_menu.cpp). A change of server asked for while offline switches
+// online on, and puts the choice back when it fails.
+bool SystemLinkSavedChoice();
+void SystemLinkKeepChoice(bool on);
+
 // The game is in an online session (hosting one or joined to one): its own "session up at all" answer (sub_8226BE68), as the net
 // tick last saw it. False before the first net tick. Any thread. The server browser's join does not start from inside a session.
 bool SystemLinkSessionUp();
