@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <cstdint>
 #include <optional>
 
 namespace larecomp::tod {
@@ -35,6 +36,29 @@ inline std::optional<float> PickedHour(double setting, float followed) {
     if (std::fabs(hour - followed) <= 0.005f) return std::nullopt;
     return hour >= 24.0f ? hour - 24.0f : hour;
 }
+
+// The game's own "the day runs" flag while an hour is held. The hold clears it every update, so that the
+// clock stands still, and hands it back at the end. The game's scripts write it too: loading a session turns
+// it off first and on at its end, and a hold that began in between used to hand back "off", which left the
+// day standing for the rest of the session.
+class HeldDay {
+public:
+    // One update with a held hour. `runs` is the flag as the game left it, before the hold clears it.
+    void Hold(uint32_t manager, bool runs) {
+        runs_ = manager == manager_ ? runs_ || runs : runs;
+        manager_ = manager;
+    }
+    // One update without: the flag to hand back, or none if no hour was held on this manager.
+    std::optional<bool> Release(uint32_t manager) {
+        const bool held = manager_ != 0 && manager_ == manager;
+        manager_ = 0;
+        return held ? std::optional(runs_) : std::nullopt;
+    }
+
+private:
+    uint32_t manager_ = 0;
+    bool runs_ = true;
+};
 
 // One log line per change of the forced sky. Some screens have the game write its own sky back every
 // frame, so ours is forced every frame there: a line per write filled a player's log.

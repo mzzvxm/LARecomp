@@ -113,8 +113,9 @@ void CheckHooks(const std::filesystem::path& root) {
     Check(publish.find("WriteF32(base, mgr + kTodCurrent, frame.hour);") <
           publish.find("mcla::gpu::world_clock::Publish("),
           "the late hook publishes the hour fog used even if the request has changed");
-    Check(publish.contains("if (s_pinned_manager == mgr)") &&
-          publish.contains("base[mgr + kTodAuto] = s_saved_auto;"),
+    Check(publish.contains("if (const auto runs = s_held_day.Release(mgr)) {") &&
+          publish.contains("base[mgr + kTodAuto] = *runs ? 1 : 0;") &&
+          publish.contains("s_held_day.Hold(mgr, base[mgr + kTodAuto] != 0);"),
           "release restores auto-advance on the manager that was pinned");
 }
 
@@ -267,6 +268,30 @@ void CheckForcedSkyLog() {
     Check(log.Changed(2), "forcing the same sky again after a release is logged");
 }
 
+// The day runs again after a held hour, whatever the game did to its flag meanwhile.
+void CheckHeldDay() {
+    larecomp::tod::HeldDay day;
+    Check(!day.Release(1), "nothing is handed back when no hour was held");
+    day.Hold(1, true);
+    day.Hold(1, false);  // the hold cleared it
+    Check(day.Release(1) == true, "a running day runs on after the hold");
+    Check(!day.Release(1), "it is handed back once");
+
+    day.Hold(1, false);  // the session is loading
+    day.Hold(1, false);
+    day.Hold(1, true);  // loaded: the game turns its day on
+    day.Hold(1, false);
+    Check(day.Release(1) == true, "a day the game turned on during the hold runs after it");
+
+    day.Hold(1, false);
+    day.Hold(1, false);
+    Check(day.Release(1) == false, "a day the game stopped before the hold stays stopped");
+
+    day.Hold(1, true);
+    day.Hold(2, false);
+    Check(!day.Release(1), "another manager's flag is not handed back");
+}
+
 }  // namespace
 
 int main() {
@@ -274,6 +299,7 @@ int main() {
     CheckForcedSkyLog();
     CheckSources();
     CheckPickedHour();
+    CheckHeldDay();
     CheckHooks(root);
     CheckWeatherWake();
     CheckWeatherRejections();
