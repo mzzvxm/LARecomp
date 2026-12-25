@@ -24,6 +24,7 @@ struct Sample {
   int32_t weather = -1;
   float brightness = -1.0f;
   bool cut = false;
+  bool frozen = false;  // nothing in the world moves: the pause menu, photo mode, the garage
 };
 
 // The console draws the environment map in every one of its 30 frames a second.
@@ -69,8 +70,9 @@ inline bool Turned(const Vec3& a, const Vec3& b, float cosine) {
 enum class Decision : uint8_t { kHold, kMissing, kCut, kWorld, kLight, kTravel, kTurn, kAge };
 
 // Compare against the camera and lighting that made the product. Committing a
-// refresh rebases all thresholds together. Stationary noise inside the two
-// deadbands cannot start an age-driven refresh, even in a long pause.
+// refresh rebases all thresholds together. A still view of a live world is
+// redrawn at the console's rate, because the traffic goes on driving past; in a
+// frozen world stationary noise inside the two deadbands cannot start a refresh.
 inline Decision Decide(const Limits& limits, const Sample& capture, const Sample& now,
                        bool have_product) {
   if (!have_product || !Positioned(capture.camera) || !Positioned(now.camera)) return Decision::kMissing;
@@ -92,15 +94,16 @@ inline Decision Decide(const Limits& limits, const Sample& capture, const Sample
   if (travel > limits.travel_metres * limits.travel_metres) return Decision::kTravel;
   if (Turned(capture.camera.forward, now.camera.forward, limits.turn_cosine) ||
       Turned(capture.camera.up, now.camera.up, limits.turn_cosine)) return Decision::kTurn;
+  const bool moving = travel > limits.still_metres * limits.still_metres ||
+      Turned(capture.camera.forward, now.camera.forward, limits.still_cosine) ||
+      Turned(capture.camera.up, now.camera.up, limits.still_cosine);
+  if (!moving && now.frozen) return Decision::kHold;
   // Redraw now if the next frame would be too late, so the map changes every
   // whole number of frames and never less often than the limit.
-  const bool due = limits.max_age_ns == 0 ||
-      now.time_ns - capture.time_ns + now.frame_ns > limits.max_age_ns + kAgeSlackNs;
-  if (due &&
-      (travel > limits.still_metres * limits.still_metres ||
-       Turned(capture.camera.forward, now.camera.forward, limits.still_cosine) ||
-       Turned(capture.camera.up, now.camera.up, limits.still_cosine))) return Decision::kAge;
-  return Decision::kHold;
+  const uint64_t max_age_ns = moving ? limits.max_age_ns : kConsoleFrameNs;
+  const bool due = max_age_ns == 0 ||
+      now.time_ns - capture.time_ns + now.frame_ns > max_age_ns + kAgeSlackNs;
+  return due ? Decision::kAge : Decision::kHold;
 }
 
 struct MapSample {
