@@ -817,8 +817,9 @@ bool FrameGeneration::Submit(const Pair& pair, bool has_generated, uint64_t late
     item.has_generated = has_generated;
     item.latency_frame = latency_frame;
     item.guest_frame = guest_frame;
-    item.early_copy = early_copy_;
-    copies_pending_ = early_copy_;
+    item.chain = swap_chain_->display_revision();
+    item.early_copy = early_copy_ && second_image_.Wanted(item.chain);
+    copies_pending_ = item.early_copy;
     item.handed_us = NowUs();
     if (guest_frame) {
       item.slot_wait_us = pending_slot_wait_us_;
@@ -1351,6 +1352,11 @@ void FrameGeneration::Process(const Item& item) {
     std::lock_guard lock(mu_);
     pacer_stats_.early_images += uint64_t(copied[0]) + uint64_t(copied[1]);
     pacer_stats_.late_images += uint64_t(copied[0] && !copied[1]);
+    if (copied[0] && second_image_.Note(item.chain, copies[1].no_second_image)) {
+      REXLOG_WARN("[gpu] frame generation: no second swap chain image came free for {} frames in a row; "
+                  "each picture is now copied after its frame is done, until the swap chain is remade",
+                  ffx_fg::SecondImage::kMissedLimit);
+    }
     copies_pending_ = false;
     cv_.notify_all();
   }
@@ -1515,7 +1521,10 @@ bool FrameGeneration::CopyImage(HostImage& image, uint32_t lane_index,
     while ((acquired = swap_chain_->Acquire(lane.acquire.get(), &back, PresentPath::kVulkanTryAcquire)) ==
            AcquireResult::kUnavailable) {
       if (device_->CheckLost("frame generation acquire retry")) return fail();
-      if (second && Clock::now() - acquire_start >= std::chrono::milliseconds(50)) return false;
+      if (second && Clock::now() - acquire_start >= std::chrono::milliseconds(50)) {
+        out->no_second_image = true;
+        return false;
+      }
       if (ffx_fg::WaitExpired(ffx_fg::PacerWait::kAcquire, acquire_start, Clock::now())) {
         PacerTimedOut("image acquisition");
         return fail();
