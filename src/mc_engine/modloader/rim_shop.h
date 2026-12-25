@@ -11,7 +11,8 @@
 //   logo art.png              optional: the brand's own logo, a picture beside
 //                             this file. It is added to the garage movie and
 //                             the id above is not used
-//   rim whl_am_j2_bbs_lm 4560 catalog name, price
+//   rim whl_am_j2_bbs_lm 4560 BBS LM
+//                             wheel, price and, optional, the name to show
 //
 // and the states are written here, with the indices the game will have. An
 // older form of the logo line names a bitmap of the movie before the picture;
@@ -28,6 +29,7 @@ namespace larecomp::rim_shop {
 struct Wheel {
     std::string name;
     uint32_t price = 0;
+    std::string label;  // the name to show, UTF-8; empty when the file has none
 };
 
 struct Brand {

@@ -6077,6 +6077,122 @@ void CombineTables(const Rpf3Reader& stock, const std::filesystem::path& cache_d
     std::erase_if(raw_files, [&](const RawFile&) { return dropped[index++]; });
 }
 
+// UTF-8 to the UTF-16 a string table holds. A byte that is not UTF-8 is taken
+// as Latin-1, which is what a text file saved without a choice often is.
+std::u16string TableText(const std::string& text) {
+    std::u16string out;
+    for (size_t i = 0; i < text.size();) {
+        const auto byte = [&](size_t at) {
+            return at < text.size() ? static_cast<uint8_t>(text[at]) : uint8_t{0};
+        };
+        const uint8_t a = byte(i), b = byte(i + 1), c = byte(i + 2);
+        if (a >= 0xC2 && a < 0xE0 && (b & 0xC0) == 0x80) {
+            out.push_back(static_cast<char16_t>(((a & 0x1F) << 6) | (b & 0x3F)));
+            i += 2;
+        } else if (a >= 0xE0 && a < 0xF0 && (b & 0xC0) == 0x80 && (c & 0xC0) == 0x80) {
+            out.push_back(static_cast<char16_t>(((a & 0x0F) << 12) | ((b & 0x3F) << 6) | (c & 0x3F)));
+            i += 3;
+        } else {
+            out.push_back(a);
+            ++i;
+        }
+    }
+    return out;
+}
+
+// Gives a name to every wheel in the shop that no string table names: the one
+// written in rim_shop.txt, else the one its mod's table has under the wheel's
+// own name (a wheel renamed by SeparateRepeatedRims), else the file's name made
+// readable. Without one the shop shows the bare key. They go into the last of
+// the tables the game reads, with what a mod has there.
+void NameShopRims(const std::vector<rim_shop::Brand>& brands, const RimRenames& renames,
+                  const Rpf3Reader& stock, const std::filesystem::path& cache_dir,
+                  std::vector<RawFile>& raw_files,
+                  const std::vector<RawFile>& own_tables) {
+    constexpr const char* kNamesTable = "ui/mc4stringtable_0008.strtbl";
+    if (brands.empty()) return;
+    const auto read = [](const std::filesystem::path& path) {
+        std::ifstream input(path, std::ios::binary);
+        return merge::Bytes(std::istreambuf_iterator<char>(input),
+                            std::istreambuf_iterator<char>());
+    };
+
+    std::set<uint32_t> named;
+    std::string error;
+    for (int number = 0; number <= 8; ++number) {
+        const std::string path = number == 0 ? std::string("ui/mc4stringtable.strtbl")
+                                             : std::format("ui/mc4stringtable_{:04d}.strtbl", number);
+        Rpf3Entry entry;
+        merge::Bytes table;
+        if (stock.Find(path, entry) && stock.ReadPlainFile(entry, table))
+            merge::StringKeys(table, named, error);
+        for (const DlcContent::Version& version : InstalledDlc().Versions(path))
+            merge::StringKeys(version.data, named, error);
+        for (const RawFile& file : raw_files)
+            if (EqualsNoCase(file.archive_path, path)) merge::StringKeys(read(file.source), named, error);
+    }
+
+    std::vector<std::pair<std::string, std::u16string>> texts;
+    std::vector<std::string> origins;
+    for (const rim_shop::Brand& brand : brands) {
+        for (const rim_shop::Wheel& wheel : brand.wheels) {
+            const uint32_t hash = merge::StringKeyHash(wheel.name);
+            if (wheel.label.empty() && named.contains(hash)) continue;
+            std::u16string text = TableText(wheel.label);
+            std::string key = wheel.name;
+            if (const auto mine = renames.find(brand.mod_name); mine != renames.end())
+                for (const auto& [from, to] : mine->second)
+                    if (to == wheel.name) key = from;
+            for (const RawFile& file : own_tables) {
+                if (!text.empty()) break;
+                if (file.mod_name == brand.mod_name) text = merge::StringText(read(file.source), key);
+            }
+            if (text.empty()) {
+                if (key.starts_with("whl_am_")) key.erase(0, 7);
+                for (const char c : key)
+                    text.push_back(c == '_' ? u' '
+                                            : static_cast<char16_t>(std::toupper(static_cast<unsigned char>(c))));
+            }
+            const bool again = std::any_of(texts.begin(), texts.end(),
+                                           [&](const auto& have) { return have.first == wheel.name; });
+            if (again) continue;
+            texts.emplace_back(wheel.name, std::move(text));
+            origins.push_back("mod:" + brand.mod_name);
+        }
+    }
+    if (texts.empty()) return;
+
+    merge::Bytes table = merge::BuildStringTable(texts);
+    const auto have = std::find_if(raw_files.begin(), raw_files.end(), [&](const RawFile& file) {
+        return EqualsNoCase(file.archive_path, kNamesTable);
+    });
+    if (have != raw_files.end()) {
+        merge::Bytes merged;
+        if (!merge::MergeStringTable(nullptr, read(have->source), table, merged, error)) {
+            LARECOMP_APP_ERROR("[mods] rim shop: the names cannot go into {} of {}: {}", kNamesTable,
+                               have->mod_name, error);
+            return;
+        }
+        table = std::move(merged);
+    }
+    const std::filesystem::path file = cache_dir / "rim_names" / "mc4stringtable_0008.strtbl";
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    if (!WriteIfDifferent(file, table)) {
+        LARECOMP_APP_ERROR("[mods] rim shop: cannot write {}", file.string());
+        return;
+    }
+    if (have != raw_files.end()) {
+        auto all = RawOrigins(*have);
+        all.insert(all.end(), origins.begin(), origins.end());
+        have->source = file;
+        have->origins = std::move(all);
+    } else {
+        raw_files.push_back(RawFile{kNamesTable, file, "rim names", std::move(origins), true});
+    }
+    LARECOMP_APP_INFO("[mods] rim shop: {} wheel name(s) written into {}", texts.size(), kNamesTable);
+}
+
 // Runs after CombineWheelLists, on the lists that will ship. Returns the
 // catalog the game will build; empty when the lists cannot be read.
 RimPlan PlanRimCatalog(const std::filesystem::path& source_archive,
@@ -6540,9 +6656,15 @@ void BuildModArchivesEnabled() {
     NativeRimCatalogs native_rims(source_archive, raw_files, rim_renames);
     CombineWheelLists(source_archive, models_dir / ".cache", added_rims, raw_files);
     if (merge_open) {
+        std::vector<RawFile> own_tables;
+        for (const RawFile& file : raw_files)
+            if (merge::KindOf(file.archive_path) == merge::Kind::kStringTable)
+                own_tables.push_back(file);
         CombineTables(merge_archive, models_dir / ".cache", raw_files);
         if (enable_models && have_models)
             rim_brands = ReadRimShops(models_dir, rim_renames, rim_shop_errors);
+        NameShopRims(rim_brands, rim_renames, merge_archive, models_dir / ".cache", raw_files,
+                     own_tables);
     }
     const RimPlan rim_plan = PlanRimCatalog(source_archive, models_dir, models_dir / ".cache",
                                             raw_files);
