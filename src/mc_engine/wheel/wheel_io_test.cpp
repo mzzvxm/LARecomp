@@ -107,7 +107,8 @@ bool OnStep(Step s) { return Until([s] { return ReadSetup().step == s; }); }
 struct Virtual {
     SDL_JoystickID id = 0;
     SDL_Joystick* js = nullptr;
-    void Plug(uint16_t vid, uint16_t pid, const char* name, SDL_JoystickType type, int axes, int buttons) {
+    void Plug(uint16_t vid, uint16_t pid, const char* name, SDL_JoystickType type, int axes, int buttons,
+              int hats = 0) {
         SDL_VirtualJoystickDesc desc;
         SDL_INIT_INTERFACE(&desc);
         desc.type = uint16_t(type);
@@ -115,6 +116,7 @@ struct Virtual {
         desc.product_id = pid;
         desc.naxes = uint16_t(axes);
         desc.nbuttons = uint16_t(buttons);
+        desc.nhats = uint16_t(hats);
         desc.name = name;
         id = SDL_AttachVirtualJoystick(&desc);
         js = SDL_OpenJoystick(id);
@@ -303,6 +305,74 @@ void MappedDevice() {
     CHECK(Until([] { return !WheelPresent(); }));
 }
 
+// One axis for both pedals, going either way for the accelerator, set up with nothing but the wheel: its buttons
+// are Next, Skip when held, and Save. A Save that cannot write keeps the window.
+void CombinedByTheWheelsButtons(int gas) {
+    std::filesystem::remove("wheel_profiles.ini");
+    Virtual w;
+    w.Plug(0x0483, 0x0300, "test combined wheel", SDL_JOYSTICK_TYPE_WHEEL, 2, 8, 1);
+    Wait(1200);
+    OpenSetup();
+    CHECK(OnStep(Step::kCentre));
+    Wait(200);
+    w.Press(0);
+    CHECK(OnStep(Step::kLeft));
+    Wait(100);
+    w.Axis(0, -30000);
+    CHECK(OnStep(Step::kRight));
+    w.Axis(0, 30000);
+    CHECK(OnStep(Step::kRotation));
+    w.Axis(0, 0);
+    w.Press(0);
+    CHECK(OnStep(Step::kThrottle));
+    for (const int way : {gas, -gas}) {
+        Wait(200);
+        for (int k = 1; k <= 4; ++k) {
+            w.Axis(1, way * k / 4);
+            Wait(60);
+        }
+        Wait(200);
+        w.Axis(1, 0);
+        CHECK(OnStep(way == gas ? Step::kBrake : Step::kClutch));
+    }
+    auto hold = [&w](int button) {
+        Wait(150);
+        w.Button(button, true);
+        Wait(2300);
+        w.Button(button, false);
+        Wait(150);
+    };
+    hold(1);  // no clutch
+    CHECK(OnStep(Step::kButton));
+    for (int i = 0; i < setup::kButtonCount; ++i) {
+        if (i == 2) {
+            Wait(150);
+            w.Press(2);  // A
+        } else {
+            hold(1);
+        }
+    }
+    CHECK(OnStep(Step::kGear));
+    hold(2);  // no shifter: A is taken already
+    CHECK(OnStep(Step::kDone));
+    std::filesystem::create_directories("wheel_profiles.ini.tmp");
+    Wait(150);
+    w.Press(0);
+    Wait(300);
+    CHECK(SetupIsOpen() && ReadSetup().step == Step::kDone && !ReadSetup().note.empty() && Ini().empty());
+    std::filesystem::remove("wheel_profiles.ini.tmp");
+    w.Press(0);
+    CHECK(Until([] { return !SetupIsOpen(); }));
+    larecomp::settings::wheel_mode.Set("wheel");
+    Wait(1500);
+    w.Axis(1, gas);
+    CHECK(Until([] { const PadIn p = Drive(); return p.rt == 255 && p.lt == 0; }));
+    w.Axis(1, -gas);
+    CHECK(Until([] { const PadIn p = Drive(); return p.rt == 0 && p.lt == 255; }));
+    w.Unplug();
+    CHECK(Until([] { return !WheelPresent(); }));
+}
+
 // Two devices that SDL reads nothing from and DirectInput does.
 void ThroughDirectInput() {
     std::ofstream("wheel_profiles.ini") << "[1111:0001]\nsteer_axis = 0\n"
@@ -341,6 +411,8 @@ int main(int argc, char** argv) {
     ThreeDevices();
     ThroughDirectInput();
     MappedDevice();
+    CombinedByTheWheelsButtons(32767);
+    CombinedByTheWheelsButtons(-32767);
     std::printf(g_failed ? "%d check(s) failed\n" : "wheel_io_test: passed\n", g_failed);
     std::fflush(stdout);
     std::_Exit(g_failed ? 1 : 0);  // the wheel thread never ends

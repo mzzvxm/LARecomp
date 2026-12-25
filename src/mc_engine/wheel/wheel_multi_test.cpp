@@ -1,6 +1,7 @@
 // Pedals, buttons and a shifter on their own devices (wheel_multi_core.h), with made-up devices: no SDL,
 // DirectInput or game. Exit 0 = passed.
 
+#include "wheel_file.h"
 #include "wheel_multi_core.h"
 
 #include <array>
@@ -171,6 +172,27 @@ void Centre() {
     CHECK(SetKey("[x]\r\na = 1\r\n", "0483:a355", "steer_center", "7") == "[x]\na = 1\n\n[0483:a355]\nsteer_center = 7\n");
 }
 
+// A save that cannot be written leaves the file and its copy as they were.
+void Files() {
+    namespace fs = std::filesystem;
+    namespace file = larecomp::wheel::file;
+    const fs::path dir = fs::temp_directory_path() / "larecomp_wheel_file_test";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const fs::path ini = dir / "p.ini";
+    std::string text;
+    CHECK(file::Read(ini, text) && text.empty());
+    CHECK(file::Replace(ini, "", "one\n") && !fs::exists(dir / "p.ini.bak"));
+    CHECK(file::Replace(ini, "one\n", "two\n") && file::Read(ini, text) && text == "two\n");
+    CHECK(file::Read(dir / "p.ini.bak", text) && text == "one\n");
+    fs::create_directories(dir / "p.ini.tmp");  // the new file cannot be made
+    CHECK(!file::Replace(ini, "two\n", "three\n"));
+    CHECK(file::Read(ini, text) && text == "two\n");
+    CHECK(file::Read(dir / "p.ini.bak", text) && text == "two\n");  // the copy is of the file as it was read
+    CHECK(!file::Read(dir, text));  // there, and not readable as a file
+    fs::remove_all(dir);
+}
+
 }  // namespace
 
 int main() {
@@ -178,6 +200,7 @@ int main() {
     Pedals();
     Moved();
     Centre();
+    Files();
     std::printf(g_failed ? "%d check(s) failed\n" : "all passed\n", g_failed);
     return g_failed ? 1 : 0;
 }

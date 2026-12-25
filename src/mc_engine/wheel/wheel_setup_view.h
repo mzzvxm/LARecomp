@@ -22,7 +22,8 @@ struct SetupBar {
 
 struct SetupView {
     setup::Step step = setup::Step::kClosed;
-    std::string text, note;
+    std::string text, note, hint;
+    int cursor = 0;  // the start page's row a wheel button chooses
     setup::Choices can;
     int rotation = 0;       // the angle picked, 0 = keep the default
     int default_rotation = 900;

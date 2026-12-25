@@ -16,7 +16,7 @@ class WheelSettings final : public rex::SettingOwner {
   WheelSettings() : SettingOwner("larecomp") {}
 
   REX_SETTING(bool, wheel_auto_setup, true, "The first time a wheel is found that has no section in wheel_profiles.ini, ask whether to run the setup "
-    "now (in the setup window). Choosing not to writes a marker so it is not asked "
+    "now (in the setup window). 'Don't ask again' writes a marker so it is not asked "
     "again; the setup can always be started with wheel_learn. Off: never ask.", rex::kDebugOnly);
 
   REX_SETTING(f64, wheel_cancel_game_deadzone, 0.05, "The game puts a dead zone of about 5% on its stick and pedal axes (measured: steering comes out as "

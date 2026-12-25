@@ -11273,7 +11273,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/Wheel",
-  "help": "\"The first time a wheel is found that has no section in wheel_profiles.ini, ask whether to run the setup \"\n    \"now (in the setup window). Choosing not to writes a marker so it is not asked \"\n    \"again; the setup can always be started with wheel_learn. Off: never ask.\"",
+  "help": "\"The first time a wheel is found that has no section in wheel_profiles.ini, ask whether to run the setup \"\n    \"now (in the setup window). 'Don't ask again' writes a marker so it is not asked \"\n    \"again; the setup can always be started with wheel_learn. Off: never ask.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
