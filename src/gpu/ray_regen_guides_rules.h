@@ -230,6 +230,12 @@ inline constexpr uint32_t kJitterY = 13;
 inline constexpr uint32_t kDepthSign = 14;
 inline constexpr uint32_t kFlags = 15;
 inline constexpr uint32_t kFlagHaveMotion = 1;
+inline constexpr uint32_t kFlagKeepNegative = 2;  // no road stock for a texel: its trace's negative part goes to the stock image
+// Four of the reflections' own words that this pass does not read otherwise (the Hi-Z's upper levels and the colour's) carry what the road's stock needs. In the SsrPush's words, not the extra ones.
+inline constexpr uint32_t kRoadViewWord = ssr::push::kHiz23;  // ssr_rules.h PackRoadView, or no view
+inline constexpr uint32_t kOcclusionWord = ssr::push::kHiz45;  // the trace's specular occlusion: slot | half size << 16; 0xFFFF none
+inline constexpr uint32_t kShareWord = ssr::push::kCol01;      // float: the share of the road view the trace took out; 0: no stock
+inline constexpr uint32_t kCapWord = ssr::push::kCol23;        // float: the trace's brightest colour
 }  // namespace push
 
 struct Push {
@@ -288,6 +294,12 @@ inline Float4 MotionTexel(float cur_u, float cur_v, float prev_u, float prev_v, 
   if (!valid) return {};
   return {prev_u - cur_u, prev_v - cur_v, sign * prev_z - sign * t, 0.0f};
 }
+// RgStockTexel and RgSignalRadiance (per channel).
+inline float StockChannel(float trace, float road_stock, bool has_stock, bool keep_negative) {
+  if (has_stock) return road_stock;
+  return keep_negative ? std::max(-trace, 0.0f) : 0.0f;
+}
+inline float SignalRadianceChannel(float trace, float road_stock, bool has_stock) { return has_stock ? trace + road_stock : trace; }
 // RgSpecularAlbedo (per channel): saturate(F0 * scale + bias).
 inline float SpecularAlbedoChannel(float f0, float scale, float bias) { return std::min(std::max(f0 * scale + bias, 0.0f), 1.0f); }
 // RgSignalTexel. The max keeps the other value where one is NaN, as HLSL's does (a NaN radiance is 0).

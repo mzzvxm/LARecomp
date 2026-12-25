@@ -64,6 +64,8 @@ class RayRegenRadiancePass {
   void ReadDenoised(plume::RenderCommandList* list);
 
   const HostImage& image(rgd::Image image) const { return images_[size_t(image)]; }
+  // What the resolve takes out of the denoised radiance (ray_regen_common.hlsli RgStockTexel): the reflections' pass alone makes it.
+  const HostImage& stock() const { return stock_; }
   // The image as the dispatch names it (texture, size, format, flags).
   TemporalImage Tagged(rgd::Image image) const;
 
@@ -99,14 +101,15 @@ class RayRegenRadiancePass {
   bool ready_to_list_ = false;   // the layout and the shader exist (Direct3D 12)
   bool listed_ = false;
   bool failed_ = false;
-  plume::RenderDescriptorSetBuilder outputs_builder_;   // u0 .. u4 the five images
+  plume::RenderDescriptorSetBuilder outputs_builder_;   // u0 .. u4 the five images; u5 the reflections' stock
   std::unique_ptr<plume::RenderPipelineLayout> layout_;
   std::unique_ptr<plume::RenderShader> shader_;
   std::unique_ptr<plume::RenderPipeline> pipeline_;
 
   std::array<HostImage, rgd::kImageCount> images_;
+  HostImage stock_;
   std::unique_ptr<plume::RenderDescriptorSet> set_;
-  std::array<const plume::RenderTexture*, rgd::kPassImageCount> set_textures_{};
+  std::array<const plume::RenderTexture*, rgd::kPassImageCount + 1> set_textures_{};
 
   uint32_t idle_frames_ = 0;
   uint32_t image_for_[2] = {};

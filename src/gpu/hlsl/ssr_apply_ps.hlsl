@@ -133,10 +133,10 @@ float4 main(float4 position : SV_Position) : SV_Target {
       const float dz = (SsrHizAt(SsrHz(), q.x, q.y) - z) / sigma;
       w = wx * wy / (1.0f + dz * dz);
     }
-    // Ray Regeneration accepts nonnegative radiance. When the high slot
-    // names the original trace, put its signed subtraction back before blending.
+    // Ray Regeneration accepts nonnegative radiance, so it was given the whole reflection. A second image in the high slot is what to take out of its answer
+    // (ray_regen_common.hlsli RgStockTexel): the game's own road view, which the colour already holds. Ray Reconstruction's frames name the trace twice.
     if (trace_slot != accum_slot && t.w != 0.0f) {
-      radiance += min(g_textures[BindlessTexture2DIndex(trace_slot)].Load(int3(q, 0)).xyz, 0.0f);
+      radiance -= g_textures[BindlessTexture2DIndex(trace_slot)].Load(int3(q, 0)).xyz;
     }
 #else
     if (t.w > 0.0f) {
