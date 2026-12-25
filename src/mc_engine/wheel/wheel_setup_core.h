@@ -50,8 +50,17 @@ inline constexpr ButtonStep kButtonSteps[] = {
     {"BACK", "Press the button you want as Back (map)."},
     {"X", "Press the button you want as X."},
     {"Y", "Press the button you want as Y (camera)."},
+    // The rest of what the game can read from a wheel, for the spare buttons. Optional.
+    {"L3", "Spare button? Press it to use it as L3, or choose Skip."},
+    {"R3", "Spare button? Press it to use it as R3, or choose Skip."},
+    // Only for a wheel with no D-pad of its own.
+    {"UP", "Press the button you want as D-pad up, or choose Skip."},
+    {"DOWN", "Press the button you want as D-pad down, or choose Skip."},
+    {"LEFT", "Press the button you want as D-pad left, or choose Skip."},
+    {"RIGHT", "Press the button you want as D-pad right, or choose Skip."},
 };
 inline constexpr int kButtonCount = int(sizeof(kButtonSteps) / sizeof(kButtonSteps[0]));
+inline constexpr int kButtonsWithDpad = kButtonCount - 4;  // the pages a wheel with a D-pad gets
 inline constexpr int kGearOrder[8] = {1, 2, 3, 4, 5, 6, 7, 0};  // 0 = reverse
 
 inline constexpr int kHeld = 600;          // raw jitter that still counts as holding still
@@ -751,8 +760,14 @@ private:
         else Enter(Step::kButton, 0);
     }
 
+    // The button pages this wheel gets: a D-pad of its own already is up, down, left and right.
+    int ButtonPages() const {
+        const int d = IndexOf(draft_.wheel);
+        return d >= 0 && devices_[size_t(d)].in->Hats() > 0 ? kButtonsWithDpad : kButtonCount;
+    }
+
     void NextButton() {
-        if (index_ + 1 < kButtonCount) Enter(Step::kButton, index_ + 1);
+        if (index_ + 1 < ButtonPages()) Enter(Step::kButton, index_ + 1);
         else Enter(Step::kGear, 0);
     }
 
