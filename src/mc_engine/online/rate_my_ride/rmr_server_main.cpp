@@ -453,6 +453,17 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
       resp.content_type = "application/json";
       resp.body.assign(body.begin(), body.end());
       return;
+    } else if (decals && action == "decal-picture") {
+      larecomp::decals::Hash hash{};
+      if (!larecomp::decals::FromHex(QueryParam(query, "decal"), hash)) {
+        plain(400, "bad decal\n");
+      } else if (decals->AdminPicture(hash, resp.body)) {
+        resp.content_type = "application/octet-stream";
+      } else {
+        resp.body.clear();
+        plain(404, "decal not found\n");
+      }
+      return;
     } else {
       plain(400, "bad action\n");
       return;

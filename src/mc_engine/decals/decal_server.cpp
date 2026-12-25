@@ -339,6 +339,17 @@ std::string Store::AdminReports(size_t limit) {
     return json + "]";
 }
 
+bool Store::AdminPicture(const Hash& hash, std::vector<uint8_t>& picture) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    SqliteStatement s;
+    bool ok = true;
+    if (!s.Prepare(db_, "SELECT packed FROM pictures WHERE hash = ?;") ||
+        !s.BindBlob(1, hash.data(), hash.size()) || !s.Step(&ok) || !ok)
+        return false;
+    const std::vector<uint8_t> packed = s.ColumnBlob(0);
+    return UnpackBlocks(packed.data(), packed.size(), kPictureBytes, picture);
+}
+
 Store::Usage Store::usage() {
     std::lock_guard<std::mutex> lock(mutex_);
     Usage u;
