@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 
 namespace mc::pacing::rules {
@@ -20,6 +21,23 @@ inline constexpr double kStepAverage = 0.05;  // Weight of the latest step after
 inline constexpr uint32_t kLatencySamples = 128;  // Size of the readiness history.
 inline constexpr uint32_t kLatencySamplesToDecide = 16;  // Minimum history for choosing latency.
 inline constexpr double kGpuLateDecay = 0.995;  // Per-update decay of display feedback.
+
+// Carries a frame's planned time from the game's hand-over, where the render
+// thread takes the update that just ran, to that frame's swap. The swap cannot
+// tell from the update thread's clock reads whether a time is due to it: the
+// driver's low latency wait comes before the read, and can outlast the render
+// thread's whole frame. A swap left without its time goes out at once, right
+// behind the frame before it.
+template <typename Target>
+class FrameTarget {
+ public:
+  void HandOver(Target planned) { handed_.store(planned, std::memory_order_release); }
+  // Once for each hand-over: a later swap of no new frame gets no time.
+  Target TakeAtSwap() { return handed_.exchange(Target{}, std::memory_order_acq_rel); }
+
+ private:
+  std::atomic<Target> handed_{};
+};
 
 // Recent targets and readiness reports for the update-to-screen plan.
 struct Plan {
