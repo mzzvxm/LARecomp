@@ -37,6 +37,15 @@ class MultiplayerSettings final : public rex::SettingOwner {
                     "wrongly demands DLC (South Central) even when nobody owns any. Turn off to "
                     "restore the stock behaviour.", rex::kDebugOnly);
 
+  REX_SETTING(bool, mcla_online_auto, true, "Play on the closer of the two official servers. Picking a server "
+                    "yourself turns this off.");
+
+  REX_SETTING(std::string, mcla_online_auto_last, "us", "The server the automatic choice picked last (us or europe).",
+              rex::kDebugOnly);
+
+  REX_SETTING(std::string, mcla_online_test_pair, "", "For tests: two loopback addresses, comma separated, in place of the "
+                      "two official servers. Read at start.", rex::kDebugOnly);
+
   REX_SETTING(std::string, online_master_server, "play.larecomp.com:31003", "Server list for the server browser: host or host:port of a "
                       "larecomp_master_server (port 31003 if omitted). Blank (empty or only spaces) "
                       "= no list: only server_browser_servers and the current server. Deleting "
@@ -49,6 +58,9 @@ class MultiplayerSettings final : public rex::SettingOwner {
                       "is polled every frame and every change is logged. Empty = off.", rex::kDebugOnly);
 
   REX_SETTING(std::string, online_site, "https://larecomp.com", "The website that registers your name: https://name, or http://localhost:port for a site on this PC.", rex::kDebugOnly);
+
+  REX_SETTING(bool, server_browser_open_at_start, false, "For pictures: open the server browser once the city is up.",
+              rex::kDebugOnly);
 
   REX_SETTING(bool, rmr_diag, false, "Log every Rate My Ride request and record in detail.", rex::kDebugOnly);
 

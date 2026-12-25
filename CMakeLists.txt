@@ -448,6 +448,9 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/relay_info.cpp
     src/mc_engine/online/relay_info_config.cpp
     src/mc_engine/online/server_alias_game.cpp
+    src/mc_engine/online/server_auto_control.cpp
+    src/mc_engine/online/name_resolver_game.cpp
+    src/mc_engine/online/server_auto_game.cpp
     src/mc_engine/online/online_toast.cpp
     src/mc_engine/online/chat/chat.cpp
     src/mc_engine/online/xbox_live.cpp
@@ -3038,8 +3041,20 @@ else()
     if(WIN32)
         target_link_libraries(larecomp_server_alias_test PRIVATE ws2_32)
     endif()
+    # Server names looked up away from the game's thread (name_cache.h): pure logic, about eight seconds.
+    add_executable(larecomp_name_cache_test EXCLUDE_FROM_ALL src/mc_engine/online/name_cache_test.cpp)
+    # A switch on and a change of server while a name is slow or wrong (system_link_switch.inc): no network.
+    add_executable(larecomp_system_link_switch_test EXCLUDE_FROM_ALL src/mc_engine/online/system_link_switch_test.cpp)
     # Which of the two official servers AUTO and Quick Match pick (server_auto.h): pure logic.
     add_executable(larecomp_server_auto_test EXCLUDE_FROM_ALL src/mc_engine/online/server_auto_test.cpp)
+    # AUTO against two made-up servers on this machine (server_auto_control.h).
+    add_executable(larecomp_server_auto_control_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/server_auto_control_test.cpp src/mc_engine/online/server_auto_control.cpp
+        src/mc_engine/online/server_browser/browser_query.cpp src/mc_engine/online/relay_info.cpp
+        src/mc_engine/online/rate_my_ride/rmr_net.cpp src/mc_engine/online/rate_my_ride/rmr_protocol.cpp)
+    if(WIN32)
+        target_link_libraries(larecomp_server_auto_control_test PRIVATE ws2_32)
+    endif()
     add_executable(larecomp_online_version_test EXCLUDE_FROM_ALL src/mc_engine/online/online_version_test.cpp)
     # Which tournament replies may still be written into the game, and the server browser's refresh pace and master-list reuse:
     # pure logic, no SDK. cmake --build <build dir> --target <name>, then run it (exit 0 = passed).

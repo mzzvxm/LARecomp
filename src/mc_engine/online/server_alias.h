@@ -38,6 +38,7 @@ namespace detail {
 struct State {
     std::mutex mutex;
     std::string name = kName;
+    std::string europe = kEuropeName;       // empty in a test that has no second server
     std::string built_in = kBuiltInAddress;
     std::string current = kBuiltInAddress;  // what the SDK is given: the built-in one until the name says another
     std::string former = kFormerAddress;    // still means the official server when a file or a player has it
@@ -73,6 +74,13 @@ inline std::string Name() {
     detail::State& s = detail::Get();
     std::lock_guard<std::mutex> lock(s.mutex);
     return s.name;
+}
+
+// The other official server's name. Only tests have another, or none.
+inline std::string EuropeName() {
+    detail::State& s = detail::Get();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    return s.europe;
 }
 
 inline bool IsOfficial(const std::string& host) {
@@ -185,7 +193,9 @@ inline void SetPairForTests(const std::string& name, const std::string& address)
     s.name = name;
     s.built_in = address;
     s.current = address;
-    s.former = name == kName && address == kBuiltInAddress ? kFormerAddress : "";
+    const bool official = name == kName && address == kBuiltInAddress;
+    s.former = official ? kFormerAddress : "";
+    s.europe = official ? kEuropeName : "";
     s.looked_up_at_start = false;
     s.asked = false;
 }
@@ -208,8 +218,28 @@ inline bool IsLoopbackNumber(const std::string& text) {
     return parts == 4;
 }
 
+// Tests: the second server of a test pair, a loopback address.
+inline void SetEuropeForTests(const std::string& address) {
+    detail::State& s = detail::Get();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    s.europe = address;
+}
+
+// Tests of the game: two loopback addresses in place of the two official servers. The official number, which is
+// the game's default setting, means the first one too, so nothing of the official pair is left to connect to.
+inline bool UseTestServers(const std::string& us, const std::string& europe) {
+    if (!IsLoopbackNumber(us) || !IsLoopbackNumber(europe)) return false;
+    SetPairForTests("official.test", us);
+    SetEuropeForTests(europe);
+    detail::State& s = detail::Get();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    s.former = kBuiltInAddress;
+    return true;
+}
+
 // For runs against local servers: "name,address[,ms]" in LARECOMP_TEST_SERVER_PAIR puts them in place of the
-// official pair. Only a loopback address is taken. Returns the ms a look-up should take to answer, -1 for no
+// official pair, and LARECOMP_TEST_SERVER_EUROPE gives the pair a second server. Only loopback addresses are
+// taken. Returns the ms a look-up should take to answer, -1 for no
 // delay given.
 inline int UseTestPairFromEnvironment() {
     const char* pair = std::getenv("LARECOMP_TEST_SERVER_PAIR");
@@ -221,6 +251,8 @@ inline int UseTestPairFromEnvironment() {
     const std::string number = text.substr(comma + 1, second == std::string::npos ? second : second - comma - 1);
     if (!IsLoopbackNumber(number)) return -1;
     SetPairForTests(text.substr(0, comma), number);
+    if (const char* europe = std::getenv("LARECOMP_TEST_SERVER_EUROPE"); europe && IsLoopbackNumber(europe))
+        SetEuropeForTests(europe);
     return second == std::string::npos ? -1 : std::atoi(text.c_str() + second + 1);
 }
 

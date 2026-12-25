@@ -24,9 +24,11 @@ inline constexpr int kStayAwayByMs = 15;         // and to stay there once on it
 inline constexpr int kFullPlayers = 4096;        // as many as a relay takes
 inline constexpr int kLongestWaitMs = 1000;      // the most going online waits for the answers
 
-inline const char* HostOf(Side side) {
-    return side == Side::kEurope ? server_alias::kEuropeName : server_alias::kName;
+inline std::string HostOf(Side side) {
+    return side == Side::kEurope ? server_alias::EuropeName() : server_alias::Name();
 }
+
+inline std::string AddressOf(Side side) { return HostOf(side) + ":" + std::to_string(kRelayPort); }
 
 struct Answer {
     bool answered = false;
@@ -54,11 +56,12 @@ inline Side Pick(const Answer& us, const Answer& europe, Side last) {
     return europe.ping_ms + margin <= us.ping_ms ? Side::kEurope : Side::kUs;
 }
 
-// Whether AUTO decides the server. `chosen` is the AUTO setting when it was written down. Without it, AUTO
-// applies to a player whose saved server is absent or is the plain default: before there were two official
-// servers that line could not express a choice between them. `saved_host` is absent when nothing is saved.
+// Whether AUTO decides the server. `chosen` is the AUTO setting when it was written down, `saved_host` is
+// absent when no server is saved. AUTO only ever replaces the plain default: before there were two official
+// servers that line could not express a choice between them. Any other saved server is the player's choice,
+// also when it was saved after AUTO was switched on, by an older game or launcher or by hand.
 inline bool Applies(std::optional<bool> chosen, const std::optional<std::string>& saved_host, int saved_port) {
-    if (chosen) return *chosen;
+    if (chosen && !*chosen) return false;
     return !saved_host || (server_alias::IsOfficial(*saved_host) && saved_port == kRelayPort);
 }
 
@@ -66,7 +69,8 @@ inline bool Applies(std::optional<bool> chosen, const std::optional<std::string>
 inline std::optional<Side> OfficialSide(const std::string& host, int port) {
     if (port != kRelayPort) return std::nullopt;
     if (server_alias::IsOfficial(host)) return Side::kUs;
-    if (server_alias::detail::SameText(host, server_alias::kEuropeName)) return Side::kEurope;
+    const std::string europe = server_alias::EuropeName();
+    if (!europe.empty() && server_alias::detail::SameText(host, europe)) return Side::kEurope;
     return std::nullopt;
 }
 

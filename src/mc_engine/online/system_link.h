@@ -18,7 +18,8 @@ void SystemLinkOnlineRequest(bool on);
 // online on if it was off. A server that does not answer is dropped for the one
 // before; one that does is written to larecomp.toml. False, with nothing
 // changed, inside a session or while another switch is under way.
-bool SystemLinkRelayRequest(const std::string& address);
+// `for_now`: the move is never written down (a Quick Match or a friend's session on the other official server).
+bool SystemLinkRelayRequest(const std::string& address, bool for_now = false);
 
 // +1 while a switch on or a change of relay is under way, -1 a switch off, 0 none.
 int SystemLinkOnlinePending();
@@ -28,6 +29,9 @@ int SystemLinkOnlinePending();
 // an unknown applied state becomes offline, so the later request still resets
 // the network. Does nothing once the applied state is known.
 void SystemLinkOnlineLatchOffline();
+
+// Whether the last change of server asked for did not happen: the player is where they were.
+bool SystemLinkMoveFailed();
 
 // Online is on and the game's sockets were opened with it on.
 bool SystemLinkOnlineConnected();
