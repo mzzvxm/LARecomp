@@ -10,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -62,11 +63,13 @@ inline std::optional<uint64_t> FindInFile(const std::filesystem::path& path, std
     std::vector<uint8_t> buffer(kBlock + bytes.size());
     size_t kept = 0;
     uint64_t base = 0;  // the file offset of buffer[0]
+    // Skips ahead where it can: the archives are several gigabytes, and a player may close the game soon after the pop-up.
+    const std::boyer_moore_horspool_searcher searcher(bytes.begin(), bytes.end());
     while (file) {
         file.read(reinterpret_cast<char*>(buffer.data() + kept), kBlock);
         const size_t have = kept + static_cast<size_t>(file.gcount());
         const auto end = buffer.begin() + static_cast<std::ptrdiff_t>(have);
-        const auto at = std::search(buffer.begin(), end, bytes.begin(), bytes.end());
+        const auto at = std::search(buffer.begin(), end, searcher);
         if (at != end) return base + static_cast<uint64_t>(at - buffer.begin());
         kept = std::min(have, bytes.size() - 1);
         std::memmove(buffer.data(), buffer.data() + have - kept, kept);
