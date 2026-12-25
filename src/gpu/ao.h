@@ -1378,6 +1378,7 @@ class AmbientOcclusion {
   uint32_t stencil_ids_ = 0;
   temporal::VehicleMotion vehicle_motion_;
   uint64_t vehicle_motion_frame_ = 0;
+  uint64_t vehicles_moved_frame_ = 0;  // the last frame a vehicle moved on its own
   std::unique_ptr<plume::RenderShader> vehicle_table_shader_;
   HostImage vehicle_table_;  // R32G32B32A32_FLOAT, 4 x 24: a row an ID (hlsl/ao_temporal_ps.hlsl)
   // The last table RecordVehicleTable drew, for VehicleTableNow and the contact image's history: its frame (frame_), the IDs that got a row and the slot.
