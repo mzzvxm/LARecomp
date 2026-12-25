@@ -23,14 +23,23 @@ class SizeRefusal {
     return !last_look && (!has_the_size || Gamescope());
   }
 
-  // The last look found another size than the one asked.
-  void Refused() { fixed_.store(Gamescope()); }
+  // Any thread: a setting of the window was written.
+  void SettingChanged() { changed_.store(true); }
+  // The number of the look that is about to run. One queued before a new setting starts the count
+  // again, so the new size gets all its looks.
+  int StartLook(int queued) { return changed_.exchange(false) ? 0 : queued; }
+
+  // The last look found another size than `resolution` says. A refusal only when it was asked for.
+  void Refused(bool asked) {
+    if (asked) fixed_.store(Gamescope());
+  }
   // DISPLAY MODE changed: the next size is asked afresh.
   void ModeChanged() { fixed_.store(false); }
 
  private:
   std::atomic<bool> gamescope_{false};
   std::atomic<bool> fixed_{false};
+  std::atomic<bool> changed_{false};
 };
 
 }  // namespace mcla::display

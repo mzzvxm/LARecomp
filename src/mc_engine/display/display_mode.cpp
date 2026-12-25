@@ -144,7 +144,12 @@ void LogMode(Mode mode) {
 
 void ScheduleApply(int pass);
 
-void SettingChanged(std::string_view, std::string_view) { ScheduleApply(0); }
+void SettingChanged(std::string_view, std::string_view) {
+#if !defined(_WIN32)
+  g_size_refusal.SettingChanged();
+#endif
+  ScheduleApply(0);
+}
 
 }  // namespace
 
@@ -1014,9 +1019,11 @@ bool ResizeWindow(SDL_Window* sdl, Size want, bool last_look) {
     MC_WARN("[display] WINDOWED: asked for a client area of {}x{}, the window has {}x{} ({}: the "
             "window manager or compositor keeps it there)",
             want.width, want.height, have.width, have.height, driver ? driver : "no video driver");
-    g_refused_want = want;
-    g_refused_got = have;
-    g_size_refusal.Refused();
+    if (g_asked == want) {
+      g_refused_want = want;
+      g_refused_got = have;
+    }
+    g_size_refusal.Refused(g_asked == want);
     return false;
   }
   if (flags & SDL_WINDOW_FULLSCREEN) return true;  // not given back yet
@@ -1045,6 +1052,8 @@ std::atomic<int> g_last_mode{-1};
 
 void ApplyNow(int pass) {
   if (!g_ui.load()) return;
+  const int look = g_size_refusal.StartLook(pass);
+  if (look == 0) g_asked = {};
   bool again = false;
   LogMode(WantedMode());
   const int wanted = WantedMode() == Mode::kWindowed ? 0 : 1;
@@ -1060,10 +1069,10 @@ void ApplyNow(int pass) {
     // has refused one (gamescope), nor when the SDK's SDL window was not found.
     Size asked;
     if (LiveResize() && AskedWindowedSize(&asked)) {
-      again |= ResizeWindow(SdlWindow(), asked, pass >= kLastPass);
+      again |= ResizeWindow(SdlWindow(), asked, look >= kLastPass);
     }
   }
-  if (again && pass < kLastPass) ScheduleApply(pass + 1);
+  if (again && look < kLastPass) ScheduleApply(look + 1);
 }
 
 // The timer's thread only hands the pass to the UI thread, as the SDK's cursor auto-hide timer does.
