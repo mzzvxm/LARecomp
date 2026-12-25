@@ -73,7 +73,20 @@ class Library {
     std::vector<Decal> Listed() const;  // in the editor's order: oldest first
     bool ByIndex(uint32_t index, Decal& out) const;
     bool ByHash(const Hash& hash, Decal& out) const;
+    // ---- the decals window. Each reads and writes files: not for a thread that draws.
     enum class Added { kYes, kAlready, kNotPicture, kFull, kDisk };
+    // Copies a picture into the pictures folder. `out` is the decal it is now (kYes, kAlready).
+    Added Add(const std::filesystem::path& from, Decal& out);
+    // Takes a file away, to where the player can get it back if the system has such a place.
+    using RemoveFile = std::function<bool(const std::filesystem::path&)>;
+    // The picture's file goes, with any copy of it in the folder. The number stays with the
+    // cars that wear it.
+    bool Remove(uint32_t index, const RemoveFile& remove);
+    enum class Renamed { kYes, kBadName, kTaken, kDisk };
+    Renamed Rename(uint32_t index, const std::string& name);
+    // Another picture for the same decal, so the cars that wear it follow. kAlready: it is
+    // one of the other decals.
+    Added Replace(uint32_t index, const std::filesystem::path& from, const RemoveFile& remove);
 
     // Someone else's picture becomes the player's: a .dds in <pictures>/saved, found
     // by the scan like any other. The decal it already is when the player has it.

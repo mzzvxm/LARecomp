@@ -69,6 +69,27 @@ bool IsPictureName(const fs::path& path) {
 
 constexpr uint64_t kMaxFileBytes = uint64_t(64) << 20;
 
+// What a file may be called on every system: no separators, nothing Windows refuses.
+std::string FileNameFrom(const std::string& name) {
+    std::string out;
+    for (const char c : name)
+        if (uint8_t(c) >= 32 && c != 127 && !std::strchr("<>:\"/\\|?*", c)) out.push_back(c);
+    // Not in the middle of a character.
+    if (out.size() > 100) {
+        size_t end = 100;
+        while (end > 0 && (uint8_t(out[end]) & 0xC0) == 0x80) --end;
+        out.resize(end);
+    }
+    while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
+    while (!out.empty() && (out.front() == ' ' || out.front() == '.')) out.erase(out.begin());
+    std::string upper = out.substr(0, out.find('.'));
+    for (char& c : upper) c = char(std::toupper(uint8_t(c)));
+    const bool port = upper.size() == 4 && (upper.starts_with("COM") || upper.starts_with("LPT")) &&
+                      upper[3] >= '0' && upper[3] <= '9';
+    if (port || upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL") out.insert(0, "_");
+    return out;
+}
+
 int64_t TimeOf(const fs::path& path) {
     std::error_code ec;
     const auto t = fs::last_write_time(path, ec);
@@ -420,6 +441,136 @@ bool Library::ScanFiles() {
     }
     if (any) WriteIndex();
     return any;
+}
+
+// ------------------------------------------------------------ the decals window
+
+Library::Added Library::Add(const fs::path& from, Decal& out) {
+    Bytes data, picture;
+    std::string error;
+    if (!IsPictureName(from) || !ReadFile(from, data, kMaxFileBytes) || !PictureFromFile(data, picture, error))
+        return Added::kNotPicture;
+    const Hash hash = HashBytes(picture.data(), picture.size());
+    std::lock_guard<std::mutex> files(files_);
+    if (const Entry* e = WithHash(hash); e && e->listed) {
+        out = *e;
+        return Added::kAlready;
+    }
+    std::string stem = FileNameFrom(Utf8(from.stem()));
+    if (stem.empty()) stem = "decal";
+    const fs::path to = FreePath(pictures_ / FromUtf8(stem + Utf8(from.extension())));
+    if (!WriteFile(to, data.data(), data.size())) {
+        log_(true, "cannot write " + Utf8(to));
+        return Added::kDisk;
+    }
+    bool any = false;
+    const Added added = Keep(Utf8(to.lexically_relative(pictures_)), data.size(), TimeOf(to), picture, any);
+    if (any) WriteIndex();
+    if (added == Added::kYes) {
+        out = *WithHash(hash);
+    } else {
+        // Our own copy, of no use to anyone.
+        std::error_code ec;
+        fs::remove(to, ec);
+    }
+    return added;
+}
+
+bool Library::Remove(uint32_t index, const RemoveFile& remove) {
+    std::lock_guard<std::mutex> files(files_);
+    const auto it = entries_.find(index);
+    if (it == entries_.end() || !it->second.listed) return false;
+    Entry& e = it->second;
+    // A copy left behind would put the decal back.
+    for (auto p = passed_over_.begin(); p != passed_over_.end();) {
+        if (p->second.same != e.hash) {
+            ++p;
+            continue;
+        }
+        if (!remove(pictures_ / FromUtf8(p->first))) return false;
+        p = passed_over_.erase(p);
+    }
+    if (!remove(pictures_ / FromUtf8(e.file))) return false;
+    log_(false, "decal " + std::to_string(index) + " deleted: " + e.file);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        e.listed = false;
+    }
+    WriteIndex();
+    return true;
+}
+
+Library::Renamed Library::Rename(uint32_t index, const std::string& name) {
+    const std::string stem = FileNameFrom(name);
+    if (stem.empty()) return Renamed::kBadName;
+    std::lock_guard<std::mutex> files(files_);
+    const auto it = entries_.find(index);
+    if (it == entries_.end() || !it->second.listed) return Renamed::kDisk;
+    Entry& e = it->second;
+    const fs::path from = pictures_ / FromUtf8(e.file);
+    const fs::path to = from.parent_path() / FromUtf8(stem + Utf8(from.extension()));
+    if (to == from) return Renamed::kYes;
+    std::error_code ec;
+    // The same file under both names: only the case changes.
+    if (fs::exists(to, ec) && !fs::equivalent(from, to, ec)) return Renamed::kTaken;
+    fs::rename(from, to, ec);
+    if (ec) {
+        log_(true, "cannot rename " + e.file + ": " + ec.message());
+        return Renamed::kDisk;
+    }
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        e.file = Utf8(to.lexically_relative(pictures_));
+        e.time = TimeOf(to);
+    }
+    WriteIndex();
+    return Renamed::kYes;
+}
+
+Library::Added Library::Replace(uint32_t index, const fs::path& from, const RemoveFile& remove) {
+    Bytes data, picture;
+    std::string error;
+    if (!IsPictureName(from) || !ReadFile(from, data, kMaxFileBytes) || !PictureFromFile(data, picture, error))
+        return Added::kNotPicture;
+    const Hash hash = HashBytes(picture.data(), picture.size());
+    std::lock_guard<std::mutex> files(files_);
+    const auto it = entries_.find(index);
+    if (it == entries_.end() || !it->second.listed) return Added::kDisk;
+    Entry& e = it->second;
+    if (e.hash == hash) return Added::kYes;
+    if (const Entry* other = WithHash(hash); other && other->listed) return Added::kAlready;
+
+    Hash kept{};
+    if (!store_.Put(picture, kept)) return Added::kDisk;
+    const fs::path old = pictures_ / FromUtf8(e.file);
+    fs::path to = old.parent_path() / FromUtf8(Utf8(old.stem()) + Utf8(from.extension()));
+    if (to != old) to = FreePath(to);
+    fs::path fresh = to;
+    fresh += ".new";  // not a picture's name: the scan leaves it alone
+    if (!WriteFile(fresh, data.data(), data.size())) return Added::kDisk;
+    std::error_code ec;
+    if (!remove(old)) {
+        fs::remove(fresh, ec);
+        return Added::kDisk;
+    }
+    fs::rename(fresh, to, ec);
+    if (ec) {
+        log_(true, "cannot write " + Utf8(to) + ": " + ec.message());
+        return Added::kDisk;
+    }
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        e.wire = 0;
+        e.wire = FreeWire(hash);
+        e.hash = hash;
+        e.file = Utf8(to.lexically_relative(pictures_));
+        e.size = data.size();
+        e.time = TimeOf(to);
+        changed_.push_back(index);
+    }
+    WriteIndex();
+    log_(false, "decal " + std::to_string(index) + " has another picture: " + e.file);
+    return Added::kYes;
 }
 
 std::vector<Decal> Library::Listed() const {
