@@ -4282,6 +4282,9 @@ void EnsureControllerButtonRow(uint32_t list) {
 
 }  // anonymous namespace
 
+bool SystemLinkSavedChoice() { return HeldValue(kOnlineEnableCvar) == "true"; }
+void SystemLinkKeepChoice(bool on) { SetDeferred(kOnlineEnableCvar, on ? "true" : "false"); }
+
 std::vector<larecomp::settings_ui::Menu> larecomp::settings_ui::AllSettingsMenus() {
     std::vector<Menu> menus;
     for (const MenuDef& menu : kMenus) {
