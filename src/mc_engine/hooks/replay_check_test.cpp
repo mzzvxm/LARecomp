@@ -48,7 +48,7 @@ int main() {
         race.Compare(u, 0);
     }
     Check(Has(race.found().time, "update 40: the race clock"), "the first time difference, after the two updates that may differ");
-    Check(Has(race.found().cars, "update 60: car 4 y"), "the first car difference, with the car and the axis");
+    Check(Has(race.found().cars, "update 60: car 4 was elsewhere, now at 0.000000"), "the first car difference, with the car and where it is now");
 
     race.Restart();
     Check(!race.found().cars && race.compared() == 0, "a restarted replay starts over");
