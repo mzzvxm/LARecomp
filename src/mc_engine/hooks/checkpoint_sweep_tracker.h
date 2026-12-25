@@ -65,7 +65,7 @@ struct Look {
 class LookTable {
 public:
     static constexpr int kBuckets = 512;
-    static constexpr int kWays = 24;  // the cars of two places that share a bucket: 12 each (8 in an offline race, up to 12 online)
+    static constexpr int kWays = 64;  // the cars of two places that share a bucket: 31 each (8 in an offline race, up to 31 online)
 
     // This look's segment is [start, end] at `now_ms`. Returns true when it begins beyond the previous end
     // of the car this place asked about (the previous end is behind `start`, within kMaxGapM, and not older
