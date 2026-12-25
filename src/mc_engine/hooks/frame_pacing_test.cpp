@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <deque>
 #include <map>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -798,9 +799,263 @@ bool TestHorizonBurstRecovers() {
   }
   return pass;
 }
+// The whole loop, with the game's threads: the update thread takes the hand-over,
+// waits in the driver (low latency), reads the clock and runs; the guest render
+// thread draws the frame handed over and swaps; the host render thread holds one
+// image; the GPU works through the submitted frames. All times in ticks.
+struct GameLoad {
+  int cap = 60;              // FPS limit, 0 = none
+  int refresh_hz = 0;        // V-Sync at this rate, 0 = off
+  double gpu_ms = 12;        // GPU time of a frame
+  double update_ms = 5;      // the update, after its clock read
+  double render_ms = 1.4;    // the guest render thread, from the hand-over to its swap
+  bool low_latency = true;   // the driver's wait before the update's clock read
+  double start_ms = 0;       // a long first update (the camera leaving for the map)
+};
+
+struct GameResult {
+  double latency = 0;        // median, clock read to screen, ms
+  double shortest = 1e9;     // between presents, ms
+  double longest = 0;
+  int frames = 0;
+  int bunched = 0;           // presents under half a mean step after the one before
+  int untimed = 0;           // swaps that found no clock read since the swap before
+  int untimed_ever = 0;      // the same, from the first frame on
+  int uneven = 0;            // presents more than 1 ms from the mean step
+  std::vector<int64_t> intervals;  // between presents, ticks
+};
+
+// `clock_gate` is the old rule: a swap got its frame's time only when the update
+// thread had read the clock since the swap before.
+GameResult GameRun(const GameLoad& load, bool clock_gate) {
+  constexpr int kFrames = 1800;
+  constexpr int kWarmup = 900;
+  const auto ticks = [](double ms) { return static_cast<int64_t>(ms * kTicksPerMs); };
+  const int64_t period = load.cap ? kFrequency / load.cap : kTicksPerMs;
+  const int64_t refresh = load.refresh_hz ? kFrequency / load.refresh_hz : 0;
+  const int64_t phase = load.refresh_hz ? kFrequency : 0;
+  const int64_t record = ticks(1.5);
+  rules::Plan plan;
+  PresentSchedule schedule;
+  rules::FrameTarget<PresentTarget> handed;
+  struct Report {
+    int64_t at;
+    PresentReport report;
+  };
+  struct Frame {
+    int64_t start = 0, clock = 0, done = 0, target = 0;
+    bool skipped = false;
+  };
+  struct Image {
+    bool held = false;
+    int frame = 0;
+    int64_t due = 0, ready = 0, waited = 0, target = 0, gpu_done = 0;
+  };
+  std::deque<Report> reports;
+  std::vector<Frame> frames(kFrames + 2);
+  std::vector<std::pair<int64_t, int64_t>> submitted;  // submit time, GPU completion
+  std::vector<double> latencies;
+  int64_t last_present = 0, last_screen = 0;
+  GameResult result;
+  std::vector<int64_t>& intervals = result.intervals;
+  int64_t intervals_total = 0;
+  SetPacingRefresh(load.refresh_hz, refresh);
+  // Plans the update that starts at `now`.
+  const auto update = [&](int index, int64_t now) {
+    Frame& f = frames[index];
+    f.start = now;
+    rules::Update(plan, now, kTicksPerMs, [&] {
+      while (!reports.empty() && reports.front().at <= now) {
+        const auto r = reports.front().report;
+        reports.pop_front();
+        if (r.on_screen) rules::NoteScreen(plan, static_cast<double>(r.late) / kTicksPerMs);
+        else if (const auto start = rules::StartOf(plan, r.target))
+          rules::NoteReady(plan, static_cast<double>(r.target + r.late - start) / kTicksPerMs);
+      }
+    }, [period] { return period; }, refresh, phase, load.refresh_hz);
+    f.target = plan.target;
+    f.skipped = plan.skipped_refresh;
+    // The driver waits until the GPU has finished what it was given.
+    int64_t wake = now;
+    if (load.low_latency)
+      for (const auto& [at, finished] : submitted)
+        if (at <= now) wake = std::max(wake, finished);
+    f.clock = wake + ticks(0.05);
+    f.done = f.clock + ticks(index == kWarmup / 2 && load.start_ms ? load.start_ms : load.update_ms);
+  };
+  const auto present = [&](const Image& image, int64_t at) {
+    int64_t screen = std::max(at, image.gpu_done);
+    if (refresh) {
+      screen = phase + (std::max<int64_t>(0, screen - phase) + refresh - 1) / refresh * refresh;
+      screen = std::max(screen, last_screen + refresh);
+    }
+    if (image.target) {
+      schedule.NotePresented(0, image.target, image.due, image.ready, image.waited);
+      PresentReport report{};
+      while (TakePresentReports(&report, 1) == 1) reports.push_back({at, report});
+      const int64_t planned = image.due ? image.due + refresh / 2 : image.ready;
+      reports.push_back({screen, {image.target, screen - planned, true}});
+    }
+    if (image.frame >= kWarmup) {
+      const int64_t interval = at - last_present;
+      intervals.push_back(interval);
+      intervals_total += interval;
+      latencies.push_back(static_cast<double>(screen - frames[image.frame].start) / kTicksPerMs);
+    }
+    last_present = at;
+    last_screen = screen;
+  };
+  update(0, kFrequency);
+  int64_t released = 0, host_free = 0, gpu_done = 0, swap = 0;
+  Image held;
+  for (int k = 0; k < kFrames; ++k) {
+    const int64_t hand_over = std::max(released, frames[k].done);
+    handed.HandOver(PresentTarget{frames[k].target, frames[k].skipped});
+    update(k + 1, hand_over);
+    const int64_t previous_swap = swap;
+    swap = hand_over + ticks(load.render_ms);
+    bool clock_read = false;
+    for (int j = std::max(0, k - 2); j <= k + 1; ++j)
+      clock_read |= frames[j].clock > previous_swap && frames[j].clock <= swap;
+    PresentTarget target = handed.TakeAtSwap();
+    if (!clock_read && k > 0) ++result.untimed_ever;
+    if (!clock_read && k >= kWarmup) ++result.untimed;
+    if (clock_gate && !clock_read) target = {};
+    int64_t at = std::max(swap, host_free) + record;
+    int64_t waited = 0;
+    if (held.held) {
+      waited = DeadlineWaitTicks(at, std::max(at, held.due), held.due);
+      present(held, held.due);
+      at = std::max(at, held.due);
+      held.held = false;
+    }
+    const int64_t submit = at + kSubmitTail;
+    const int64_t finished = std::max(submit, gpu_done) + ticks(load.gpu_ms);
+    host_free = std::max(submit, gpu_done);  // the frame ring: two slots
+    gpu_done = finished;
+    submitted.push_back({submit, finished});
+    if (submitted.size() > 4) submitted.erase(submitted.begin());
+    // Without V-Sync the guest is let go before the submit (ReleaseGuest); with it, after.
+    released = refresh ? submit : at;
+    const int64_t due = target.Qpc() ? schedule.Due(target.Qpc(), submit, kFrequency, refresh,
+                                                    load.refresh_hz, target.SkippedRefresh())
+                                     : 0;
+    const Image image{due != 0, k, due, submit, waited, target.Qpc(), finished};
+    if (due) held = image;
+    else present(image, submit);
+  }
+  SetPacingRefresh(0);
+  const int64_t mean = intervals_total / static_cast<int64_t>(intervals.size());
+  for (const int64_t interval : intervals) {
+    const double ms = static_cast<double>(interval) / kTicksPerMs;
+    result.shortest = std::min(result.shortest, ms);
+    result.longest = std::max(result.longest, ms);
+    result.bunched += interval < mean / 2;
+    result.uneven += std::abs(interval - mean) > kTicksPerMs;
+  }
+  result.frames = static_cast<int>(intervals.size());
+  std::sort(latencies.begin(), latencies.end());
+  result.latency = latencies[latencies.size() / 2];
+  return result;
+}
+
+// A swap that beats the next update's clock read still gets its frame's time.
+// The log this comes from: 60 FPS limit, GPU 9 to 14 ms, the driver's low
+// latency wait on, and a map view whose guest render thread takes 1.4 ms after
+// a long first frame. The old rule presented every other frame at once: 31 ms,
+// 2 ms, 31 ms, 2 ms.
+bool TestSwapBeforeClockRead() {
+  bool pass = true;
+  for (const double gpu : {9.0, 10.0, 12.0, 13.0}) {
+    GameLoad load;
+    load.gpu_ms = gpu;
+    load.update_ms = 1.5;
+    load.start_ms = 60;
+    const GameResult old = GameRun(load, true);
+    const GameResult now = GameRun(load, false);
+    std::printf("map view, GPU %.0f ms: old rule %.1f to %.1f ms between presents (%d of %d bunched), "
+                "now %.1f to %.1f ms (%d bunched), %d swaps before the clock read\n",
+                gpu, old.shortest, old.longest, old.bunched, old.frames, now.shortest, now.longest,
+                now.bunched, now.untimed);
+    pass &= old.bunched > old.frames / 3 && old.longest > 28;
+    pass &= now.bunched == 0 && now.shortest > 16 && now.longest < 17.5;
+  }
+  return pass;
+}
+
+bool TestSteadyPacingUnchanged() {
+  int compared = 0;
+  for (const int cap : {30, 60, 90, 120, 0})
+    for (const int percent : {50, 80, 95})
+      for (const bool low : {true, false})
+        for (const bool vsync : {false, true}) {
+          if (vsync && !cap) continue;
+          GameLoad load;
+          load.cap = cap;
+          load.refresh_hz = vsync ? std::max(cap, 60) : 0;
+          const double frame = cap ? 1000.0 / cap : 10.0;
+          load.gpu_ms = frame * percent / 100;
+          load.update_ms = std::min(5.0, frame / 2);
+          load.render_ms = std::min(8.0, frame * 0.6);
+          load.low_latency = low;
+          const GameResult old = GameRun(load, true);
+          // The first frame is handed over before any clock read can be missed.
+          if (old.untimed_ever) continue;
+          const GameResult now = GameRun(load, false);
+          if (old.latency != now.latency || old.intervals != now.intervals) return false;
+          ++compared;
+        }
+  std::printf("%d steady loads run the same with both rules\n", compared);
+  return compared >= 36;
+}
+
+bool TestFrameTarget() {
+  rules::FrameTarget<PresentTarget> frame;
+  if (frame.TakeAtSwap().Qpc() != 0) return false;
+  frame.HandOver({1234, true});
+  const PresentTarget taken = frame.TakeAtSwap();
+  // A second swap of no new frame is not held to the first one's time.
+  return taken.Qpc() == 1234 && taken.SkippedRefresh() && frame.TakeAtSwap().Qpc() == 0;
+}
+
+// --table: every limit, load and screen with the old rule and the new one.
+// "Unpaced" counts the swaps the old rule gave no time, over the whole run;
+// where there were none, the two rules are the same run.
+void PrintTable() {
+  std::puts("| FPS limit | V-Sync | GPU load | low latency | render thread ms | unpaced before "
+            "| latency ms before | after | uneven % before | after | ms between presents before | after |");
+  std::puts("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+  struct Screen { int cap, refresh; };
+  for (const Screen screen : {Screen{30, 0}, Screen{60, 0}, Screen{90, 0}, Screen{120, 0}, Screen{0, 0},
+                              Screen{30, 60}, Screen{60, 60}, Screen{90, 90}, Screen{120, 120}, Screen{59, 60}})
+    for (const int percent : {50, 80, 95})
+      for (const bool low : {true, false})
+        for (const double render : {1.4, 8.0}) {
+          GameLoad load;
+          load.cap = screen.cap;
+          load.refresh_hz = screen.refresh;
+          const double frame = screen.cap ? 1000.0 / screen.cap : 10.0;
+          load.gpu_ms = frame * percent / 100;
+          load.update_ms = std::min(5.0, frame / 2);
+          load.render_ms = std::min(render, frame * 0.6);
+          load.low_latency = low;
+          const GameResult old = GameRun(load, true);
+          const GameResult now = GameRun(load, false);
+          std::printf("| %s | %s | %d%% | %s | %.1f | %d | %.1f | %.1f | %.0f | %.0f | %.1f to %.1f | %.1f to %.1f |\n",
+                      screen.cap ? std::to_string(screen.cap).c_str() : "none",
+                      screen.refresh ? std::to_string(screen.refresh).c_str() : "off", percent,
+                      low ? "on" : "off", load.render_ms, old.untimed_ever, old.latency, now.latency,
+                      100.0 * old.uneven / old.frames, 100.0 * now.uneven / now.frames, old.shortest,
+                      old.longest, now.shortest, now.longest);
+        }
+}
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (argc == 2 && std::string_view(argv[1]) == "--table") {
+    PrintTable();
+    return 0;
+  }
   const bool recover = argc != 2 || std::string_view(argv[1]) != "--legacy";
   const auto check = [](const char* name, bool pass) {
     std::printf("%s: %s\n", name, pass ? "pass" : "FAIL");
@@ -855,5 +1110,8 @@ int main(int argc, char** argv) {
     pass &= check("delayed flips do not stall later frames", DisplayRun(60, 15, false, DisplayPath::Phase, false, delays));
   std::puts("Control with one delayed flip");
   pass &= check("a missed display interval is detected", !DisplayRun(60, 20, false, DisplayPath::Phase, true));
+  pass &= check("a swap takes its frame's time once", TestFrameTarget());
+  pass &= check("a swap before the next clock read keeps even presents", TestSwapBeforeClockRead());
+  pass &= check("steady pacing does not change", TestSteadyPacingUnchanged());
   return pass ? 0 : 1;
 }
