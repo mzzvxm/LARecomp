@@ -458,7 +458,8 @@ bool ApplyEdgePan(uint32_t screen, int32_t mx, int32_t my, uint32_t width, uint3
     const float length = std::sqrt(dx * dx + dz * dz);
     if (length <= 0.0f) return false;
 
-    const float distance = larecomp::mapmouse::MapPanDistance(1.0f, ReadGuestFloat(screen + kCursorSpeed), dt);
+    const float speed = larecomp::mapmouse::MapPanSpeed(ReadGuestFloat(screen + kCursorSpeed), ReadGuestFloat(screen + kCameraPos + 4));
+    const float distance = larecomp::mapmouse::MapPanDistance(1.0f, speed, dt);
     dx *= distance / length;
     dz *= distance / length;
     const uint32_t vec = ScratchVec4();
@@ -785,8 +786,8 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
     // runs, so these are last frame's values -- which is the right question:
     // was a stick being held. A stick outside its deadzone takes the cursor
     // back and hands the magnet with it; the mouse takes it back by moving.
-    const float cax = ReadGuestFloat(screen + kCursorAxisX);
-    const float cay = ReadGuestFloat(screen + kCursorAxisY);
+    const float cax = larecomp::mapmouse::MapViewAxis(takes.cursor, ReadGuestFloat(screen + kCursorAxisX));
+    const float cay = larecomp::mapmouse::MapViewAxis(takes.cursor, ReadGuestFloat(screen + kCursorAxisY));
     const float vax = larecomp::mapmouse::MapViewAxis(takes.cursor, ReadGuestFloat(screen + kViewAxisX));
     const float vay = larecomp::mapmouse::MapViewAxis(takes.cursor, ReadGuestFloat(screen + kViewAxisY));
     const bool nav_key = larecomp::keyboard::MapNavigationKeyHeld();
@@ -830,10 +831,10 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
         Vec3 middle;
         const bool found = UnprojectToMapPlane(screen, int32_t(width / 2), int32_t(height / 2), width, height, middle);
         MC_INFO("[map-mouse] wheel={} gated={} cursor={} nav={} nav_key={} pad=0x{:04X} sticks=({}, {}, {}, {}) "
-                "cursor_pos=({}, {}, {}) camera=({}, {}, {}) height=({}, {}) plane_found={}",
+                "cursor_pos=({}, {}, {}) camera=({}, {}, {}) height=({}, {}) plane_found={} speed={}",
                 g_wheel_accum.load(std::memory_order_relaxed), gated_in, takes.cursor, nav_claimed, nav_key,
                 ReadGuestBE32(kPad0Buttons), cax, cay, vax, vay, cursor.x, cursor.y, cursor.z, camera.x, camera.y, camera.z,
-                ReadGuestFloat(screen + kCameraHeightMin), ReadGuestFloat(screen + kCameraHeightMax), found);
+                ReadGuestFloat(screen + kCameraHeightMin), ReadGuestFloat(screen + kCameraHeightMax), found, ReadGuestFloat(screen + kCursorSpeed));
     }
 
     // One decision, one place. Every path out of here used to return without

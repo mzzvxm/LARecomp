@@ -6,6 +6,7 @@
 
 #include <fstream>
 #include <filesystem>
+#include <limits>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -1087,6 +1088,12 @@ void TestMapGate() {
 
     // What such a map leaves unwritten does not claim the map or lift its ground to the camera.
     CHECK(MapViewAxis(false, -431602080.0f) == 0.0f && MapViewAxis(true, 0.5f) == 0.5f);
+    // The edge pans at the game's own speed, and at one that fits the zoom where the game has left none.
+    CHECK(MapPanSpeed(120.0f, 9000.0f) == 120.0f && MapPanSpeed(20.0f, 850.0f) == 20.0f);
+    for (const float field : {0.0f, -431602080.0f, -1.0f, 4.0e8f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+        const float high = MapPanSpeed(field, 9000.0f), low = MapPanSpeed(field, 850.0f);
+        CHECK(high > low && low > 0.0f && high * 25.0f < 9000.0f);
+    }
     CHECK(MapPlaneHeight(false, 9000.0f) == 0.0f && MapPlaneHeight(true, 12.0f) == 12.0f);
 
     MapGate full;
