@@ -1475,6 +1475,11 @@ add_executable(larecomp_boom_unturn_test EXCLUDE_FROM_ALL
     src/mc_engine/camera/boom_unturn_test.cpp)
 target_include_directories(larecomp_boom_unturn_test PRIVATE src src/mc_engine)
 
+# What the loading wait before a warp is held by, when the log says so and when it is ended (hooks/warper_wait.h).
+add_executable(larecomp_warper_wait_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/warper_wait_test.cpp)
+target_include_directories(larecomp_warper_wait_test PRIVATE src)
+
 # The UI movies' 30 a second steps and the blend between them (hooks/ui_glide_core.h), at several frame rates.
 add_executable(larecomp_ui_glide_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/ui_glide_core_test.cpp)

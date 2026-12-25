@@ -1175,6 +1175,7 @@
 {"warp_transition_fix", "MCLA/Patches"},
 {"warp_transition_test_miss", "MCLA/Diagnostics"},
 {"warp_transition_trace", "MCLA/Diagnostics"},
+{"warp_wait_test", "MCLA/Diagnostics"},
 {"weather", "MCLA/World"},
 {"wheel_auto_setup", "MCLA/Wheel"},
 {"wheel_cancel_game_deadzone", "MCLA/Wheel"},
