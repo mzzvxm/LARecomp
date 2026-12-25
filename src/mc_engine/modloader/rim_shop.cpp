@@ -196,6 +196,14 @@ size_t Merge(const std::vector<Brand>& brands, const std::vector<std::string>& c
     size_t listed = 0;
     uint32_t tab = static_cast<uint32_t>(existing.size());
     uint32_t longest = 0;
+    // An id names a state, so it is taken once, whoever wrote it.
+    const auto free_id = [&](const std::string& id) {
+        std::string name = id;
+        for (int n = 2; menu.find("id=\"rim_" + name + "\"") != std::string::npos ||
+                        states.find("id=\"rim_" + name + "\"") != std::string::npos; ++n)
+            name = std::format("{}_{}", id, n);
+        return name;
+    };
     for (const Brand& brand : brands) {
         std::string wheels;
         uint32_t count = 0;
@@ -227,7 +235,7 @@ size_t Merge(const std::vector<Brand>& brands, const std::vector<std::string>& c
             "    <data name=\"fs_mfr\" expr=\"{}\"></data>\r\n"
             "    <onenter expr=\"nav.setFlashVar('cur_tab',{})\"></onenter>\r\n"
             "{}  </state>\r\n",
-            brand.id, brand.manufacturer, tab + 1, wheels);
+            free_id(brand.id), brand.manufacturer, tab + 1, wheels);
         tab_lines += tab_line(tab, brand.manufacturer);
         ++tab;
         listed += count;
