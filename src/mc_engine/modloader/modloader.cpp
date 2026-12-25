@@ -2727,9 +2727,14 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
                 mesh.vertices[source[i]].v = lamps.vertices[i].v;
             }
             lamp_atlas_ready = true;
+            if (!lamp_error.empty()) {
+                LARECOMP_APP_WARN("[mods] {}/vehicles/{}: lamps: {}", vehicle.mod_name, car, lamp_error);
+            }
             LARECOMP_APP_INFO("[mods] {}/vehicles/{}: lamps share one {}x{} atlas of {} image(s) "
                               "across every CarLight drawable", vehicle.mod_name, car,
                               lamp_atlas.width, lamp_atlas.height, cells);
+        } else if (!lamps.vertices.empty()) {
+            LARECOMP_APP_INFO("[mods] {}/vehicles/{}: lamps share no atlas: {}", vehicle.mod_name, car, lamp_error);
         }
     }
 
@@ -2980,6 +2985,10 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
                 std::string atlas_error;
                 if (BuildMeshAtlas(part, kAtlasCell, shader_atlas, atlas_error, &cells, plan.atlas_cell)) {
                     if (lod == 0) {
+                        if (!atlas_error.empty()) {
+                            LARECOMP_APP_WARN("[mods] {}/vehicles/{}: {}: {}", vehicle.mod_name, car,
+                                              CarEffectName(effects[shader]), atlas_error);
+                        }
                         LARECOMP_APP_INFO("[mods] {}/vehicles/{}: {} -> {}: {} image(s) in a "
                                           "{}x{} atlas", vehicle.mod_name, car,
                                           CarEffectName(effects[shader]),
@@ -3550,6 +3559,10 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
                                                vehicle.mod_name, car, name,
                                                CarEffectName(effects[shader]));
                         } else {
+                            if (!atlas_error.empty()) {
+                                LARECOMP_APP_WARN("[mods] {}/vehicles/{}: {}: {}", vehicle.mod_name, car,
+                                                  CarEffectName(effects[shader]), atlas_error);
+                            }
                             LARECOMP_APP_INFO("[mods] {}/vehicles/{}: {} -> {}: {} image(s) in a "
                                               "{}x{} atlas", vehicle.mod_name, car,
                                               CarEffectName(effects[shader]),
@@ -4960,6 +4973,8 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
                                    mod.mod_name, kind.folder, mod.asset, atlas_error);
                 atlas = Image{};
                 step.Spoil();
+            } else if (!atlas_error.empty()) {
+                LARECOMP_APP_WARN("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, atlas_error);
             }
         }
 
@@ -5311,6 +5326,11 @@ void AddRimShopLogos(const Rpf3Reader& archive, const std::vector<RawFile>& raw_
         picture.rgba = DecodeImageRGBA(bytes.data(), bytes.size(), width, height);
         picture.width = static_cast<uint32_t>(width);
         picture.height = static_cast<uint32_t>(height);
+        if (picture.empty()) {
+            LARECOMP_APP_ERROR("[mods] rim shop: {}: logo of {} could not be decoded, the original stays",
+                               brand.mod_name, brand.id);
+            continue;
+        }
         std::string error;
         TextureStats stats;
         if (!ReplaceMovieTexture(movie, brand.logo_texture, picture, error, &stats)) {
@@ -6838,6 +6858,8 @@ void BuildModArchivesEnabled() {
                                    mod.mod_name, mod.asset, atlas_error);
                 atlas = Image{};
                 step.Spoil();
+            } else if (!atlas_error.empty()) {
+                LARECOMP_APP_WARN("[mods] {}/{}: {}", mod.mod_name, mod.asset, atlas_error);
             }
         }
 

@@ -1396,7 +1396,11 @@ larecomp::prompts::Bitmap LoadCapBitmap(const std::string& key, uint32_t width, 
     if (!ReadCapBytes(key, width, height, &bytes)) return out;
     int w = 0, h = 0;
     std::vector<uint8_t> rgba = mc::modloader::DecodeImageRGBA(bytes.data(), bytes.size(), w, h);
-    if (rgba.empty() || w <= 0 || h <= 0) return out;
+    if (rgba.empty() || w <= 0 || h <= 0) {
+        static std::atomic<bool> said{false};
+        if (!said.exchange(true)) MC_WARN("[prompts] the key picture {} could not be decoded", key);
+        return out;
+    }
     if (!larecomp::settings::keycaps_dir.Get().empty() &&
         larecomp::mods::Enabled(larecomp::mods::Route::kKeycaps, larecomp::mods::WithoutMods()))
         larecomp::mods::NoteActiveSource("keycaps");
