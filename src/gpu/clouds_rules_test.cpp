@@ -2,6 +2,7 @@
 //   - their pipelines are made by the renderer's pipeline builder (host_precache.h): listed at the start when a part is on,
 //     in the background when one is switched on during play, and never compiled where a frame draws.
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -122,11 +123,8 @@ void Teardown(const std::string& renderer) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc < 2) {
-    std::printf("usage: clouds_rules_test <src/gpu dir>\n");
-    return 2;
-  }
-  const std::string dir = argv[1];
+  // The folder of the sources: the argument, else the one this file is in.
+  const std::string dir = argc > 1 ? argv[1] : std::filesystem::path(__FILE__).parent_path().string();
   const std::string clouds = Read(dir + "/clouds.cpp");
   Check(!clouds.empty(), "clouds.cpp read");
   Pipelines(clouds);

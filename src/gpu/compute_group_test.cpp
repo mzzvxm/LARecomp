@@ -38,11 +38,9 @@ void Check(bool ok, const std::string& file, const std::string& s, size_t at) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc < 2) {
-    std::printf("usage: compute_group_test <src/gpu dir>\n");
-    return 2;
-  }
-  for (const auto& entry : std::filesystem::directory_iterator(argv[1])) {
+  // The folder of the sources: the argument, else the one this file is in.
+  const std::filesystem::path dir = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path(__FILE__).parent_path();
+  for (const auto& entry : std::filesystem::directory_iterator(dir)) {
     const std::filesystem::path path = entry.path();
     const std::string name = path.filename().string();
     if (path.extension() != ".cpp" || name.ends_with("_test.cpp")) continue;
