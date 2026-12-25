@@ -84,6 +84,16 @@ std::vector<std::string> Start(std::vector<Rim> rims, std::vector<std::string>& 
     return got;
 }
 
+void UnlistedReport() {
+    Check(rules::IsWheelList("Tune/Vehicle/wheel_models.list") &&
+              rules::IsWheelList("tune/vehicle/wheel_models0012.list") &&
+              !rules::IsWheelList("tune/vehicle/wheel_models.txt"),
+          "unlisted: which files are wheel lists");
+    Check(!rules::ReportUnlisted("Wheel.v2", {"other", "wheel.v2"}),
+          "unlisted: nothing said for a wheel the mod's list names");
+    Check(rules::ReportUnlisted("wheel.v2", {"wheel"}), "unlisted: said for one no list names");
+}
+
 void RepeatedNames() {
     using Names = std::vector<std::string>;
     Check(rules::NameLess("ab", "a_mod"), "order: '_' after letters, as Windows lists them");
@@ -231,6 +241,7 @@ int main() {
     GtrTune();
     RepeatedNames();
     CatalogNames();
+    UnlistedReport();
     SplitPasses();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
