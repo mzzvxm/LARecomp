@@ -4,6 +4,7 @@
 #include <cstdlib>
 
 #include "os/environment.h"
+#include "replay_pace.h"
 #include "settings/larecomp_settings.h"
 
 namespace mc::pacing {

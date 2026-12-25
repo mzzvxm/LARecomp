@@ -698,7 +698,8 @@ bool PollXellPacing(Device& device, SwapChain& chain,
                                               chain.through_wrapper(), m.xell_state.Failed());
   auto want = StandaloneXellMode(eligible,
       ModeWanted(larecomp::settings::mcla_gpu_low_latency.Get(), true, false, false).on,
-      mc::cinematic::FixedStepActive(), generated, mc::pacing::FpsLimit(),
+      mc::cinematic::FixedStepActive(), generated,
+      mc::pacing::VendorFrameLimit(mc::pacing::ReplayStep(), mc::pacing::FpsLimit()),
       larecomp::settings::xell_owns_pacing.Get());
   if (chain.using_xess_proxy()) {
     static Clock::time_point refresh_at{};
@@ -708,8 +709,9 @@ bool PollXellPacing(Device& device, SwapChain& chain,
       refresh_hz = ReadDisplayRefreshHz(chain.window());
       refresh_at = now + std::chrono::seconds(1);
     }
-    const int32_t cap = XellFgCap(larecomp::settings::mcla_gpu_frame_generation_fps_limit.Get(),
-                                  mc::pacing::FpsLimit(), refresh_hz, chain.XessConfiguredMultiplier());
+    const int32_t cap = mc::pacing::VendorFrameLimit(
+        mc::pacing::ReplayStep(), XellFgCap(larecomp::settings::mcla_gpu_frame_generation_fps_limit.Get(),
+                                            mc::pacing::FpsLimit(), refresh_hz, chain.XessConfiguredMultiplier()));
     want = XellFgMode(xess_requested, m.xell_fg_handover.HoldForXell(),
                       mc::cinematic::FixedStepActive(), m.xell_state.Failed(), cap);
   }

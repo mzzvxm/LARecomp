@@ -1,4 +1,5 @@
 #include "frame_pacing_rules.h"
+#include "replay_pace.h"
 #include "gpu/gpu.h"
 #include "gpu/present_schedule.h"
 #include "gpu/present_rules.h"
@@ -798,6 +799,53 @@ bool TestHorizonBurstRecovers() {
   }
   return pass;
 }
+// A replay of a race recorded at one rate, watched with the limit at another, lasts as long as the
+// race: each update is planned with the step its record holds, and the limit is back with the first
+// update outside the replay.
+bool TestReplayKeepsItsRecordedTime() {
+  bool pass = true;
+  for (const int recorded : {30, 60, 90, 144}) {
+    for (const int cap : {30, 60, 120, 0}) {
+      rules::Plan plan;
+      int64_t now = 100 * kTicksPerMs, first = 0, live_start = 0;
+      const int updates = 300;
+      // The game's own argument to its clock: the recorded step in the replay, -1 otherwise.
+      for (int i = 0; i <= updates + 60; ++i) {
+        const bool playing = i <= updates;
+        const double step = mc::pacing::ReplayStepFrom(playing, playing ? 1.0 / recorded : -1.0);
+        const double period_us = mc::pacing::UpdatePeriodUs(step, cap);
+        const int64_t period = period_us > 0.0 ? int64_t(period_us * kTicksPerMs / 1000.0) : kTicksPerMs;
+        rules::Update(plan, now, kTicksPerMs, [] {}, [period] { return period; });
+        // The next update starts its planned latency ahead of the next frame.
+        now = std::max(now + kTicksPerMs / 2, plan.target - int64_t(plan.latency));
+        if (i == 0) first = plan.target;
+        if (i == updates) {
+          const double seconds = double(plan.target - first) / kFrequency;
+          const double wanted = double(updates) / recorded;
+          if (seconds < wanted * 0.995 || seconds > wanted * 1.005) {
+            std::printf("record %d, cap %d: replay took %.3f s, race %.3f s\n", recorded, cap, seconds, wanted);
+            pass = false;
+          }
+        }
+        if (i == updates + 1) live_start = plan.target;
+      }
+      const double live = double(plan.target - live_start) / kFrequency / 59.0;
+      const double wanted = cap > 0 ? 1.0 / cap : 0.001;
+      if (live < wanted * 0.99 || live > wanted * 1.01) {
+        std::printf("record %d, cap %d: %.3f ms a frame after the replay\n", recorded, cap, live * 1000.0);
+        pass = false;
+      }
+    }
+  }
+  return pass;
+}
+
+// A vendor's own limiter is told of no limit while a replay plays.
+bool TestReplayVendorLimit() {
+  return mc::pacing::VendorFrameLimit(1.0 / 90, 30) == 0 && mc::pacing::VendorFrameLimit(0.0, 30) == 30 &&
+         mc::pacing::ReplayStepFrom(true, -1.0) == 0.0 && mc::pacing::ReplayStepFrom(false, 1.0 / 60) == 0.0 &&
+         mc::pacing::UpdatePeriodUs(0.0, 0) == 0.0;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -809,6 +857,8 @@ int main(int argc, char** argv) {
   // Exercise sustained display feedback in the range seen during holds, then at a higher load.
   bool pass = check("startup recovers with 8 ms display feedback", TestStartup(recover, 8.0));
   pass &= check("cap ownership follows missing and restored presents", TestMissingPresents());
+  pass &= check("a replay lasts as long as its race at any limit", TestReplayKeepsItsRecordedTime());
+  pass &= check("vendor limiters stand aside in a replay", TestReplayVendorLimit());
   pass &= check("one dropped guest present keeps the plan", TestTransientPresentDrop());
   pass &= check("present attempt records guest surface loss", TestPresentAttemptScope());
   pass &= check("completed present attempt records nothing", TestPresentGuardDone());
