@@ -11108,7 +11108,7 @@
   "type": "std::string",
   "default": "\"auto\"",
   "category": "MCLA/Wheel",
-  "help": "\"Which way a positive constant force turns the wheel (centring does not use it). auto: measured once per \"\n    \"device with a gentle push (keep your hands off the wheel); normal / inverted: skip the test. If the game's \"\n    \"constant forces push into the turn instead of against it, set the other one.\"",
+  "help": "\"Which way a positive constant force turns the wheel (centring does not use it). auto: measured once per \"\n    \"device with short pushes both ways, with the car standing still and your hands off the wheel; normal / inverted: skip the test. If the game's \"\n    \"constant forces push into the turn instead of against it, set the other one.\"",
   "traits": [
    "rex::Allowed(\"auto\", \"normal\", \"inverted\")"
   ],
@@ -11148,7 +11148,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Wheel",
-  "help": "\"Switch on to arm force feedback again after an emergency stop (it re-checks the wheel first). \"\n    \"Switch it off again before the next time.\"",
+  "help": "\"Switch on to arm force feedback again after an emergency stop, or to check the wheel's direction again when it could not be told. \"\n    \"Switch it off again before the next time.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0

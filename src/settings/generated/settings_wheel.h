@@ -60,7 +60,7 @@ class WheelSettings final : public rex::SettingOwner {
   REX_SETTING(bool, wheel_ffb_panic, false, "Emergency stop for the wheel's force feedback: switching it on stops every force and "
     "disarms until wheel_ffb_rearm is switched on.");
 
-  REX_SETTING(bool, wheel_ffb_rearm, false, "Switch on to arm force feedback again after an emergency stop (it re-checks the wheel first). "
+  REX_SETTING(bool, wheel_ffb_rearm, false, "Switch on to arm force feedback again after an emergency stop, or to check the wheel's direction again when it could not be told. "
     "Switch it off again before the next time.");
 
   REX_SETTING(bool, wheel_ffb_selftest, false, "When force feedback arms, play a staged test and log it: 0.5 s push one way, 0.5 s the other, 2 s of "
@@ -69,7 +69,7 @@ class WheelSettings final : public rex::SettingOwner {
     "Needs the wheel to be free.", rex::kDebugOnly);
 
   REX_SETTING(std::string, wheel_ffb_sign, "auto", "Which way a positive constant force turns the wheel (centring does not use it). auto: measured once per "
-    "device with a gentle push (keep your hands off the wheel); normal / inverted: skip the test. If the game's "
+    "device with short pushes both ways, with the car standing still and your hands off the wheel; normal / inverted: skip the test. If the game's "
     "constant forces push into the turn instead of against it, set the other one.", rex::Allowed("auto", "normal", "inverted"));
 
   REX_SETTING(i32, wheel_ffb_strength, 70, "Force feedback strength, 0-100: the share of the wheel's full force that the game's strongest effect "

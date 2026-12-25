@@ -241,6 +241,7 @@ struct Shared {
     int sh_pulses_sent = 0;
     bool sh_warned = false;
 
+    SDL_JoystickID ffb_id = 0;  // the joystick force feedback was last opened for
     std::atomic<int> transmission{-1};  // 1 Manual, 0 Automatic, -1 the game has not said
     bool lever_moved = false;           // a shifter position was read during this setup
     std::atomic<bool> driving{true};    // the wheel (not the pad) is driving; read by the FFB engine
@@ -688,6 +689,7 @@ void CloseDevice(Shared& sh) {
     }
     sh.dev = Device{};
     sh.have_dev = false;
+    sh.ffb_released = false;  // the next device opened gets its force feedback again
 }
 
 #ifdef _WIN32
@@ -1436,7 +1438,12 @@ void SetupTick(Shared& sh, Clock::time_point now) {
         if (x.ids == sh.machine.draft().wheel) v.wheel = x.name;
     }
     if (v.step == setup::Step::kTest) {
-        v.ffb = ffb::ReportText(ffb::LastReport(), larecomp::settings::wheel_ffb.Get());
+        // A wheel pulled out while this window is open keeps no line from before.
+        bool connected = false;
+        for (const Extra& x : sh.sticks) connected = connected || (x.js && SDL_GetJoystickID(x.js) == sh.ffb_id);
+        v.ffb = ffb::ReportText(connected ? ffb::LastReport() : ffb::Report::kNotStarted,
+                                larecomp::settings::wheel_ffb.Get(), larecomp::settings::wheel_ffb_strength.Get(),
+                                larecomp::settings::wheel_ffb_centering.Get());
         FillTest(sh, now, v);
     } else {
         FillBars(sh, previewing, v);
@@ -1558,11 +1565,13 @@ void WheelThread() {
         // A wheel whose every axis, button and hat reads exactly 0 is not being read: pedals at rest sit at an
         // end of their range, never at 0. Seen on a Fanatec where SDL returned nothing for minutes, which left the
         // game with both pedals half down and the wheel claiming the controls from the gamepad.
+        bool heard = true;  // the wheel reads something other than all exact zeros
         if (sh.have_dev) {
             bool all_zero = true;
             for (int i = 0; i < sh.dev.naxes && all_zero; ++i) all_zero = Ax(sh.dev, i) == 0;
             for (int i = 0; i < sh.dev.nbuttons && all_zero; ++i) all_zero = !Bt(sh.dev, i);
             for (int i = 0; i < sh.dev.nhats && all_zero; ++i) all_zero = Ht(sh.dev, i) == 0;
+            heard = !all_zero;
             if (!all_zero) {
                 sh.zero_since = {};
                 if (sh.input_dead) {
@@ -1638,6 +1647,7 @@ void WheelThread() {
                 (use::FeedbackAtOnce(d.virt, d.setup_done, d.prof.own, KnownWheel(d.vid, d.pid)) ||
                  (used && !on_the_road && d.use.StillFor(use::kSettleMs, now_ms)))) {
                 d.ffb_opened = true;
+                sh.ffb_id = d.id;
                 ffb::DeviceOpened(d.virt, d.vid, d.pid);
             }
         }
@@ -1687,7 +1697,10 @@ void WheelThread() {
             {
                 std::lock_guard<std::mutex> l(sh.tele_mutex);
                 in.speed_ms = now - sh.tele_stamp < std::chrono::milliseconds(400) ? sh.tele_speed : 0.0f;
+                // Held a while longer for the nudges: a hitch in the HUD must not pass for a car that has stopped.
+                in.car_moving = now - sh.tele_stamp < std::chrono::seconds(2) && sh.tele_speed > 0.5f;
             }
+            in.reading = heard;
             ffb::Tick(in);
         }
         // 250 Hz with a wheel to read; with none, only the once-a-second scan has anything to do, so the
