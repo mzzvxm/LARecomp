@@ -810,11 +810,15 @@ struct GameLoad {
   double update_ms = 5;      // the update, after its clock read
   double render_ms = 1.4;    // the guest render thread, from the hand-over to its swap
   bool low_latency = true;   // the driver's wait before the update's clock read
+  // The driver is handed no frame interval (the pacer alone keeps the limit): it
+  // only waits for the queued GPU work, and returns this long before its end.
+  double wake_early_ms = 0;
   double start_ms = 0;       // a long first update (the camera leaving for the map)
 };
 
 struct GameResult {
   double latency = 0;        // median, clock read to screen, ms
+  double input = 0;          // median, the input read (after the driver's wait) to screen, ms
   double shortest = 1e9;     // between presents, ms
   double longest = 0;
   int frames = 0;
@@ -854,7 +858,7 @@ GameResult GameRun(const GameLoad& load, bool clock_gate) {
   std::deque<Report> reports;
   std::vector<Frame> frames(kFrames + 2);
   std::vector<std::pair<int64_t, int64_t>> submitted;  // submit time, GPU completion
-  std::vector<double> latencies;
+  std::vector<double> latencies, from_input;
   int64_t last_present = 0, last_screen = 0;
   GameResult result;
   std::vector<int64_t>& intervals = result.intervals;
@@ -879,7 +883,7 @@ GameResult GameRun(const GameLoad& load, bool clock_gate) {
     int64_t wake = now;
     if (load.low_latency)
       for (const auto& [at, finished] : submitted)
-        if (at <= now) wake = std::max(wake, finished);
+        if (at <= now) wake = std::max(wake, finished - ticks(load.wake_early_ms));
     f.clock = wake + ticks(0.05);
     f.done = f.clock + ticks(index == kWarmup / 2 && load.start_ms ? load.start_ms : load.update_ms);
   };
@@ -901,6 +905,7 @@ GameResult GameRun(const GameLoad& load, bool clock_gate) {
       intervals.push_back(interval);
       intervals_total += interval;
       latencies.push_back(static_cast<double>(screen - frames[image.frame].start) / kTicksPerMs);
+      from_input.push_back(static_cast<double>(screen - frames[image.frame].clock) / kTicksPerMs);
     }
     last_present = at;
     last_screen = screen;
@@ -956,6 +961,8 @@ GameResult GameRun(const GameLoad& load, bool clock_gate) {
   result.frames = static_cast<int>(intervals.size());
   std::sort(latencies.begin(), latencies.end());
   result.latency = latencies[latencies.size() / 2];
+  std::sort(from_input.begin(), from_input.end());
+  result.input = from_input[from_input.size() / 2];
   return result;
 }
 
@@ -966,20 +973,28 @@ GameResult GameRun(const GameLoad& load, bool clock_gate) {
 // 2 ms, 31 ms, 2 ms.
 bool TestSwapBeforeClockRead() {
   bool pass = true;
-  for (const double gpu : {9.0, 10.0, 12.0, 13.0}) {
-    GameLoad load;
-    load.gpu_ms = gpu;
-    load.update_ms = 1.5;
-    load.start_ms = 60;
-    const GameResult old = GameRun(load, true);
-    const GameResult now = GameRun(load, false);
-    std::printf("map view, GPU %.0f ms: old rule %.1f to %.1f ms between presents (%d of %d bunched), "
-                "now %.1f to %.1f ms (%d bunched), %d swaps before the clock read\n",
-                gpu, old.shortest, old.longest, old.bunched, old.frames, now.shortest, now.longest,
-                now.bunched, now.untimed);
-    pass &= old.bunched > old.frames / 3 && old.longest > 28;
-    pass &= now.bunched == 0 && now.shortest > 16 && now.longest < 17.5;
-  }
+  for (const double gpu : {9.0, 10.0, 12.0, 13.0})
+    for (const double early : {0.0, 1.5, 3.0}) {
+      GameLoad load;
+      load.gpu_ms = gpu;
+      load.update_ms = 1.5;
+      load.start_ms = 60;
+      load.wake_early_ms = early;
+      const GameResult old = GameRun(load, true);
+      const GameResult now = GameRun(load, false);
+      load.low_latency = false;
+      const GameResult off = GameRun(load, true);
+      const GameResult off_now = GameRun(load, false);
+      std::printf("map view, GPU %.0f ms, driver %.1f ms early: old rule %.1f to %.1f ms between presents "
+                  "(%d of %d bunched), now %.1f to %.1f; input to screen %.1f ms before, %.1f now, "
+                  "%.1f with low latency off\n",
+                  gpu, early, old.shortest, old.longest, old.bunched, old.frames, now.shortest, now.longest,
+                  old.input, now.input, off_now.input);
+      pass &= old.bunched > old.frames / 3 && old.longest > 28;
+      pass &= now.bunched == 0 && now.shortest > 16 && now.longest < 17.5;
+      // Without the driver's wait there is no pair; with the fix it still reads input later.
+      pass &= off.bunched == 0 && off.untimed_ever == 0 && now.input <= off_now.input + 0.01;
+    }
   return pass;
 }
 
@@ -1009,6 +1024,34 @@ bool TestSteadyPacingUnchanged() {
   return compared >= 36;
 }
 
+// At a limit the driver's wait only lowers the delay while submitted work is still
+// queued at the GPU; the pacer's own hold keeps it from there once the queue sits
+// behind the hold. A frame that goes out early is one thing that moves the queue,
+// so the old rule's delay could be shorter by chance. Check that the fix never
+// does worse than the driver's wait switched off, and print all three.
+bool TestLowLatencyNeverWorse() {
+  struct Case { int cap; int percent; };
+  bool pass = true;
+  for (const Case c : {Case{30, 95}, Case{60, 95}, Case{120, 80}, Case{120, 95}})
+    for (const double stall : {0.0, 60.0, 200.0}) {
+      GameLoad load;
+      load.cap = c.cap;
+      load.gpu_ms = 10.0 * c.percent / c.cap;
+      load.update_ms = std::min(5.0, 500.0 / c.cap);
+      load.render_ms = c.cap == 120 ? 1.4 : 8.0;
+      load.start_ms = stall;
+      const GameResult old = GameRun(load, true);
+      const GameResult now = GameRun(load, false);
+      load.low_latency = false;
+      const GameResult off = GameRun(load, false);
+      std::printf("cap %d, GPU %d%%, %.0f ms frame first: input to screen %.1f ms before, %.1f now, "
+                  "%.1f with low latency off\n",
+                  c.cap, c.percent, stall, old.input, now.input, off.input);
+      pass &= now.input <= off.input + 0.05;
+    }
+  return pass;
+}
+
 bool TestFrameTarget() {
   rules::FrameTarget<PresentTarget> frame;
   if (frame.TakeAtSwap().Qpc() != 0) return false;
@@ -1023,8 +1066,8 @@ bool TestFrameTarget() {
 // where there were none, the two rules are the same run.
 void PrintTable() {
   std::puts("| FPS limit | V-Sync | GPU load | low latency | render thread ms | unpaced before "
-            "| latency ms before | after | uneven % before | after | ms between presents before | after |");
-  std::puts("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+            "| latency ms before | after | input to screen ms before | after | uneven % before | after | ms between presents before | after |");
+  std::puts("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
   struct Screen { int cap, refresh; };
   for (const Screen screen : {Screen{30, 0}, Screen{60, 0}, Screen{90, 0}, Screen{120, 0}, Screen{0, 0},
                               Screen{30, 60}, Screen{60, 60}, Screen{90, 90}, Screen{120, 120}, Screen{59, 60}})
@@ -1041,10 +1084,11 @@ void PrintTable() {
           load.low_latency = low;
           const GameResult old = GameRun(load, true);
           const GameResult now = GameRun(load, false);
-          std::printf("| %s | %s | %d%% | %s | %.1f | %d | %.1f | %.1f | %.0f | %.0f | %.1f to %.1f | %.1f to %.1f |\n",
+          std::printf("| %s | %s | %d%% | %s | %.1f | %d | %.1f | %.1f | %.1f | %.1f | %.0f | %.0f | %.1f to %.1f | %.1f to %.1f |\n",
                       screen.cap ? std::to_string(screen.cap).c_str() : "none",
                       screen.refresh ? std::to_string(screen.refresh).c_str() : "off", percent,
                       low ? "on" : "off", load.render_ms, old.untimed_ever, old.latency, now.latency,
+                      old.input, now.input,
                       100.0 * old.uneven / old.frames, 100.0 * now.uneven / now.frames, old.shortest,
                       old.longest, now.shortest, now.longest);
         }
@@ -1113,5 +1157,6 @@ int main(int argc, char** argv) {
   pass &= check("a swap takes its frame's time once", TestFrameTarget());
   pass &= check("a swap before the next clock read keeps even presents", TestSwapBeforeClockRead());
   pass &= check("steady pacing does not change", TestSteadyPacingUnchanged());
+  pass &= check("the low latency wait never adds delay", TestLowLatencyNeverWorse());
   return pass ? 0 : 1;
 }
