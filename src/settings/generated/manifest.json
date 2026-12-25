@@ -5629,7 +5629,7 @@
   "type": "std::string",
   "default": "\"auto\"",
   "category": "MCLA/GPU",
-  "help": "\"Cut-outs (leaves, fences): the pre-pass writes no depth, at night and by day, and the colour pass writes it. For a card that shows white or black specks around them. auto (on for Intel Arc on Direct3D 12), on or off. Live.\"",
+  "help": "\"Cut-outs (leaves, fences): the colour pass writes its own depth, not the pre-pass's: at night the pre-pass writes none, by day its depth is cleared once the shadows are collected. For a card that shows white or black specks around them. auto (on for Intel Arc on Direct3D 12), on or off. Live.\"",
   "traits": [
    "rex::Allowed(\"auto\", \"on\", \"off\")",
    "rex::kDebugOnly"
