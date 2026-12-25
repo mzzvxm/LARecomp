@@ -196,8 +196,6 @@ void ThreeDevices() {
     Pedal(pedals, 1);
     CHECK(OnStep(Step::kBrake));
     Pedal(pedals, 2);
-    CHECK(OnStep(Step::kClutch));
-    SendSetup(SetupCommand::kSkip);
     CHECK(OnStep(Step::kButton));
     rim.Press(4);
     rim.Press(5);
@@ -287,8 +285,6 @@ void MappedDevice() {
     }
     Wait(200);
     mapped.Axis(2, 0);
-    CHECK(OnStep(Step::kClutch));
-    SendSetup(SetupCommand::kSkip);
     for (int i = 0; i < setup::kButtonCount; ++i) SendSetup(SetupCommand::kSkip);
     CHECK(OnStep(Step::kGear));
     SendSetup(SetupCommand::kSkip);
@@ -343,10 +339,9 @@ void CombinedByTheWheelsButtons(int gas) {
         }
         Wait(200);
         w.Axis(1, 0);
-        CHECK(OnStep(way == gas ? Step::kBrake : Step::kClutch));
+        CHECK(OnStep(way == gas ? Step::kBrake : Step::kButton));
     }
     auto skip = [&w] { w.Dpad(SDL_HAT_DOWN); };
-    skip();  // no clutch
     CHECK(OnStep(Step::kButton));
     for (int i = 0; i < setup::kButtonsWithDpad; ++i) {
         if (i == 2) {

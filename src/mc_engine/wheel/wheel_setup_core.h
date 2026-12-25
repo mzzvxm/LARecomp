@@ -29,7 +29,6 @@ enum class Step {
     kRotation,  // the angle the wheel is set to
     kThrottle,
     kBrake,
-    kClutch,
     kButton,    // one of kButtonSteps
     kGear,      // one of kGearOrder
     kDone,      // ready to save
@@ -172,7 +171,7 @@ inline bool Replaced(const Draft& d, Mode mode, const std::string& key, const st
         if (key == "combined_pedals") return gas || brake;
         if (key == "invert_throttle") return gas;
         if (key == "invert_brake") return brake;
-        return (gas && starts("throttle_")) || (brake && starts("brake_")) || (d.pedal[2].Set() && starts("clutch_"));
+        return (gas && starts("throttle_")) || (brake && starts("brake_"));
     }
     if (starts("button.") || starts("button_other.")) {
         for (int i = 0; i < kButtonCount; ++i) {
@@ -322,7 +321,6 @@ public:
             case Step::kRight: Right(); break;
             case Step::kThrottle: PedalStep(0); break;
             case Step::kBrake: PedalStep(1); break;
-            case Step::kClutch: PedalStep(2); break;
             case Step::kGear: GearStepUpdate(); break;
             default: break;
         }
@@ -336,7 +334,6 @@ public:
             case Step::kRotation: Enter(Step::kThrottle, 0); break;
             case Step::kThrottle: TakePedal(0); break;
             case Step::kBrake: TakePedal(1); break;
-            case Step::kClutch: TakePedal(2); break;
             case Step::kDone:
                 saved_ = true;
                 step_ = Step::kClosed;
@@ -357,7 +354,6 @@ public:
                 draft_.rotation = saved_rotation_;
                 Enter(Step::kThrottle, 0);
                 break;
-            case Step::kClutch: AfterPedals(); break;
             case Step::kButton: NextButton(); break;
             case Step::kGear:
                 if (index_ == 0) Enter(Step::kDone, 0);  // no H-shifter
@@ -408,10 +404,6 @@ public:
             case Step::kRotation: c.next = c.skip = true; break;
             case Step::kThrottle:
             case Step::kBrake: c.next = moved_.axis >= 0; break;
-            case Step::kClutch:
-                c.next = moved_.axis >= 0;
-                c.skip = true;
-                break;
             case Step::kButton:
             case Step::kGear: c.skip = true; break;
             default: break;
@@ -442,7 +434,6 @@ public:
             case Step::kRotation: return "How far is your wheel set to turn in its own software?";
             case Step::kThrottle: return "Press the accelerator all the way down, then let go.";
             case Step::kBrake: return "Press the brake all the way down, then let go.";
-            case Step::kClutch: return "Press the clutch all the way down, then let go. No clutch? Choose Skip.";
             case Step::kButton: return kButtonSteps[index_].text;
             case Step::kGear:
                 if (index_ == 0) return "Have an H-shifter? Put it in 1st gear. No shifter? Choose Skip.";
@@ -467,7 +458,6 @@ public:
             case Step::kCentre:
             case Step::kThrottle:
             case Step::kBrake: return "Wheel: a button is Next, " + left;
-            case Step::kClutch: return "Wheel: a button is Next, D-pad down is Skip, " + left;
             case Step::kRotation: return "Wheel: D-pad up and down to choose, a button is Next, " + left;
             case Step::kButton:
             case Step::kGear: return "Wheel: D-pad down is Skip, " + left;
@@ -751,8 +741,7 @@ private:
             draft_.pedal[size_t(slot)] = p;
         }
         if (slot == 0) Enter(Step::kBrake, 0);
-        else if (slot == 1) Enter(Step::kClutch, 0);
-        else AfterPedals();
+        else AfterPedals();  // no clutch: the game has none
     }
 
     void AfterPedals() {

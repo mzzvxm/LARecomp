@@ -1370,7 +1370,7 @@ bool PreviewStep(const std::string& name, setup::Step& step) {
         {"ask", setup::Step::kAsk},           {"nowheel", setup::Step::kNoWheel}, {"start", setup::Step::kStart},
         {"centre", setup::Step::kCentre},     {"left", setup::Step::kLeft},       {"right", setup::Step::kRight},
         {"rotation", setup::Step::kRotation}, {"throttle", setup::Step::kThrottle}, {"brake", setup::Step::kBrake},
-        {"clutch", setup::Step::kClutch},     {"button", setup::Step::kButton},   {"gear", setup::Step::kGear},
+        {"button", setup::Step::kButton},   {"gear", setup::Step::kGear},
         {"done", setup::Step::kDone},         {"test", setup::Step::kTest}};
     for (const auto& [n, s] : pages) {
         if (name == n) {
