@@ -11,4 +11,7 @@ void NoteQuickSteer();
 // True while a replay is in an update of this session's race that took the quick rate.
 bool ReplayedQuickSteer();
 
+// True once after the game started recording a race or playing a replay.
+bool TakeStart();
+
 }  // namespace mc::replay_check

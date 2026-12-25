@@ -73,6 +73,8 @@
 #include <string>
 
 #include "mc_engine/core/logging.h"
+#include "replay_check.h"
+#include "replay_check_rules.h"
 
 REX_EXTERN(__imp__rex_sub_8221BE98);  // mcWarper::Update
 REX_EXTERN(__imp__rex_sub_8221B790);  // mcWarper finalize
@@ -104,6 +106,7 @@ constexpr uint32_t kCineScriptPtr     = 0x8286D8F0;
 constexpr uint32_t kCineGpsInterlock  = 293;
 
 constexpr uint32_t kWarperParams      = 68;
+constexpr uint32_t kWarperTimer       = 260;
 constexpr uint32_t kWarperEventId     = 256;
 constexpr uint32_t kWarperDone        = 276;
 constexpr uint32_t kWarperState       = 288;
@@ -338,6 +341,12 @@ void WatchStuckMap(PPCContext& ctx, uint8_t* base, uint32_t warper, float dt) {
 extern "C" REX_FUNC(rex_sub_8221BE98) {
     const uint32_t warper = ctx.r3.u32;
     const float dt = static_cast<float>(ctx.f1.f64);
+    if (warper && mc::replay_check::TakeStart()) {
+        const float timer = mc::replay_check::WarpTimerAtStart(ReadGuestU32(base, warper + kWarperState), ReadGuestF32(base, warper + kWarperTimer));
+        uint32_t bits;
+        std::memcpy(&bits, &timer, sizeof(bits));
+        WriteGuestU32(base, warper + kWarperTimer, bits);
+    }
     uint32_t hidden = 0;
     if (warper && larecomp::settings::warp_transition_test_miss.Get() &&
         IsWaitState(ReadGuestU32(base, warper + kWarperState))) {

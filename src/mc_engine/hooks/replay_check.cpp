@@ -17,6 +17,7 @@
 #include <rex/ppc/recompiled_code.h>
 
 #include <cstdint>
+#include <utility>
 
 #include "hooks_internal.h"
 #include "mc_engine/core/logging.h"
@@ -43,6 +44,8 @@ bool g_reported = false;
 // A recording was started: the record is emptied when its first update comes, not before,
 // because the game also gets here on the way to showing the replay of the race just run.
 bool g_new_race = false;
+// For TakeStart().
+bool g_started = false;
 enum class Now { kNeither, kRecording, kPlaying } g_now = Now::kNeither;
 
 // The cars sub_822621D8 takes its bit from, with their positions.
@@ -82,6 +85,7 @@ void NoteQuickSteer() {
     if (g_now == Now::kRecording) g_race.NoteQuickSteer();
 }
 bool ReplayedQuickSteer() { return g_now == Now::kPlaying && g_race.QuickSteer(); }
+bool TakeStart() { return std::exchange(g_started, false); }
 }  // namespace mc::replay_check
 
 extern "C" REX_FUNC(rex_sub_822621D8) {
@@ -135,6 +139,7 @@ extern "C" REX_FUNC(rex_sub_82261E10) {
         g_new_race = true;
     }
     g_reported = false;
+    g_started = true;
     __imp__rex_sub_82261E10(ctx, base);
 }
 
