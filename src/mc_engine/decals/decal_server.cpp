@@ -316,6 +316,29 @@ bool Store::AdminUnblock(const Hash& hash, std::string* detail) {
     return true;
 }
 
+std::string Store::AdminReports(size_t limit) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::string json = "[";
+    SqliteStatement s;
+    bool ok = true;
+    if (s.Prepare(db_, "SELECT r.hash, COUNT(*), p.owner, MAX(r.created) FROM reports r JOIN pictures p ON p.hash = r.hash"
+                       " GROUP BY r.hash ORDER BY MAX(r.created) DESC, r.hash LIMIT ?;") &&
+        s.BindInt(1, int64_t(limit))) {
+        while (s.Step(&ok) && ok) {
+            const std::vector<uint8_t> blob = s.ColumnBlob(0);
+            Hash hash{};
+            if (blob.size() != hash.size()) continue;
+            std::copy(blob.begin(), blob.end(), hash.begin());
+            char owner[24];
+            std::snprintf(owner, sizeof(owner), "%016llx", (unsigned long long)(s.ColumnU64(2)));
+            if (json.size() > 1) json += ",";
+            json += "{\"decal\":\"" + ToHex(hash) + "\",\"reports\":" + std::to_string(s.ColumnInt(1)) +
+                    ",\"owner\":\"" + owner + "\",\"last\":" + std::to_string(s.ColumnInt(3)) + "}";
+        }
+    }
+    return json + "]";
+}
+
 Store::Usage Store::usage() {
     std::lock_guard<std::mutex> lock(mutex_);
     Usage u;

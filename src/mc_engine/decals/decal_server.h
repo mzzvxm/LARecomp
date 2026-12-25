@@ -41,6 +41,7 @@ class Store {
 
     bool AdminBlock(const Hash& hash, std::string* detail);
     bool AdminUnblock(const Hash& hash, std::string* detail);
+    std::string AdminReports(size_t limit);  // JSON, the last reported first
 
     Usage usage();
     std::string Summary();

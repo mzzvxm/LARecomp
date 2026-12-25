@@ -448,6 +448,11 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
       }
       ok = action == "block-decal" ? decals->AdminBlock(hash, &detail)
                                    : decals->AdminUnblock(hash, &detail);
+    } else if (decals && action == "decal-reports") {
+      const std::string body = "{\"ok\":true,\"reports\":" + decals->AdminReports(100) + "}\n";
+      resp.content_type = "application/json";
+      resp.body.assign(body.begin(), body.end());
+      return;
     } else {
       plain(400, "bad action\n");
       return;
