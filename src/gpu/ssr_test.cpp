@@ -430,11 +430,14 @@ void TestWet() {
   }
   Check(seconds > 0.8 && seconds < 1.6, Num("the start of rain ramps over a second or so (%.2f s to 95%%)", seconds));
   // the shaders' use of it
-  Check(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), 0.30f, 0.0f) == 0.30f && Near(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), 0.30f, 1.0f), 0.92, 1e-6) && Near(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), 0.30f, 0.5f), 0.61, 1e-6),
+  Check(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), uint(GB_FLAG_SSR), 0.30f, 0.0f) == 0.30f && Near(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), uint(GB_FLAG_SSR), 0.30f, 1.0f), 0.92, 1e-6) && Near(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), uint(GB_FLAG_SSR), 0.30f, 0.5f), 0.61, 1e-6),
         "a road's smoothness rises with the wetness");
-  Check(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), 0.97f, 1.0f) == 0.97f, "and never falls");
-  Check(Near(hs::SsrWetSmooth(uint(GB_CLASS_SIDEWALK), 0.2f, 1.0f), 0.80, 1e-6) && hs::SsrWetSmooth(uint(GB_CLASS_METAL), 0.7f, 1.0f) == 0.7f && hs::SsrWetSmooth(uint(GB_CLASS_GLASS), 0.95f, 1.0f) == 0.95f,
+  Check(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), uint(GB_FLAG_SSR), 0.97f, 1.0f) == 0.97f, "and never falls");
+  Check(Near(hs::SsrWetSmooth(uint(GB_CLASS_SIDEWALK), uint(GB_FLAG_SSR), 0.2f, 1.0f), 0.80, 1e-6) && hs::SsrWetSmooth(uint(GB_CLASS_METAL), uint(GB_FLAG_SSR), 0.7f, 1.0f) == 0.7f && hs::SsrWetSmooth(uint(GB_CLASS_GLASS), uint(GB_FLAG_SSR), 0.95f, 1.0f) == 0.95f,
         "a sidewalk too; metal and glass do not care about rain");
+  // a covered road (no SSR flag: gbuffer_material.h IsDryInteriorRoad) takes no rain, so ray guides and denoisers do not see a mirror there
+  Check(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), 0u, 0.30f, 1.0f) == 0.30f, "a road the rain does not reach stays as rough as a dry one");
+  Check(hs::SsrClassGain(uint(GB_CLASS_ROAD), 0u) == 0.0f, "and takes no reflection");
 }
 
 // ---------------------------------------------------------------------------
@@ -1196,7 +1199,7 @@ void TestWetI2() {
   float prev = 0.0f, worst_step = 0.0f, first_on = -1.0f, full_at = -1.0f;
   for (int i = 0; i <= 200; ++i) {
     const float wet = float(i) / 200.0f;
-    const float g = hs::SsrSmoothRamp(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), 0.30f, wet), floor_smooth);
+    const float g = hs::SsrSmoothRamp(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), uint(GB_FLAG_SSR), 0.30f, wet), floor_smooth);
     if (i > 0) worst_step = std::max(worst_step, g - prev);
     if (first_on < 0.0f && g > 0.0f) first_on = wet;
     if (full_at < 0.0f && g >= 1.0f - 1e-6f) full_at = wet;

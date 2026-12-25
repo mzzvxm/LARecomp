@@ -203,7 +203,7 @@ SsrRtReceiver SsrRtReceiverAt(int2 pix) {
   const int2 texel = pick == 0u ? t0 : (pick == 1u ? t1 : (pick == 2u ? t2 : t3));
   const SsrSurface surface = SsrSurfaceAt(texel, false);
   const float gain = SsrClassGain(surface.cls, surface.flags);
-  const float smoothness = SsrWetSmooth(surface.cls, surface.smoothness, SsrF(SSR_W_WET));
+  const float smoothness = SsrWetSmooth(surface.cls, surface.flags, surface.smoothness, SsrF(SSR_W_WET));
   if (!(gain > 0.0f) || smoothness < SsrF(SSR_W_MIN_SMOOTH)) {
     return r;
   }
