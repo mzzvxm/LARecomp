@@ -39,6 +39,17 @@ int main() {
     CHECK(ReadsAsServer("SERVER"));
     CHECK(ReadsAsServer("server"));
     CHECK(ReadsAsServer(" S.e r..V e R. "));
+    for (const char* name : {"SERV3R", "5ERVER", "$ERVER", "SERVER_", "-SERVER-", "[SERVER]", "SERVER:", "SERVER!",
+                             "SERVER\xC2\xA0",               // no-break space
+                             "SER\xE2\x80\x8B" "VER",        // zero width space
+                             "\xEF\xBC\xB3" "ERVER",         // full width S
+                             "\xE2\x80\x99SERVER\xE2\x80\x99"}) {
+        CHECK(ValidName(name));
+        CHECK(ReadsAsServer(name));
+    }
+    for (const char* name : {"SERVERUS", "MYSERVER", "SERVER5", "Sever", "S\xC3\x89RVER", "Jo\xC3\xA3o-2", "$"})
+        CHECK(!ReadsAsServer(name));
+    CHECK(!ReadsAsServer("SERVE\xC3"));
     CHECK(!ReadsAsServer(""));
     CHECK(!ReadsAsServer(" . "));
     CHECK(!ReadsAsServer("Serve"));

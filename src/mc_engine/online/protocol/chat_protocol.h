@@ -29,6 +29,8 @@
 #include <string>
 #include <string_view>
 
+#include "identity_protocol.h"  // NormalizeNick
+
 namespace larecomp::chat {
 
 constexpr uint8_t kChatSend = 50;
@@ -109,16 +111,44 @@ inline bool ValidName(std::string_view s) {
 // The name on the lines the server's own admins send. No player may appear under it.
 constexpr std::string_view kServerName = "SERVER";
 
-// True for a name that reads as kServerName: any case, with spaces or full stops around or inside it.
-inline bool ReadsAsServer(std::string_view name) {
-    size_t at = 0;
-    for (char c : name) {
-        if (c == ' ' || c == '.') continue;
-        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
-        if (at >= kServerName.size() || c != kServerName[at]) return false;
-        ++at;
+// Characters a reader passes over in a name: punctuation, spaces and what does not show. '$' is not
+// one: it stands for an S.
+inline bool PassedOverInName(uint32_t cp) {
+    if (cp < 0x80) {
+        const bool letter = (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') || (cp >= '0' && cp <= '9');
+        return !letter && cp != '$';
     }
-    return at == kServerName.size();
+    switch (cp) {
+        case 0xA0: case 0xA1: case 0xAB: case 0xAD: case 0xB7: case 0xBB: case 0xBF: case 0x34F:
+        case 0x115F: case 0x1160: case 0x180E: case 0x2122: case 0x30FB: case 0x3164: case 0xFEFF:
+        case 0xFFA0:
+            return true;
+        default:
+            return (cp >= 0x2000 && cp <= 0x206F) || (cp >= 0x3000 && cp <= 0x3003) ||
+                   (cp >= 0x3008 && cp <= 0x3011) || (cp >= 0xFE00 && cp <= 0xFE0F) ||
+                   (cp >= 0xFF61 && cp <= 0xFF65) || (cp >= 0xE0000 && cp <= 0xE007F);
+    }
+}
+
+// True for a name a reader would take for kServerName. What is passed over goes first, full width
+// forms count as plain ones, and the rest is compared the way nicks are (NormalizeNick). A name that
+// only contains the word does not.
+inline bool ReadsAsServer(std::string_view name) {
+    std::string rest;
+    for (size_t i = 0; i < name.size();) {
+        const uint8_t c = static_cast<uint8_t>(name[i]);
+        const size_t n = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 4;
+        if (i + n > name.size()) return false;
+        uint32_t cp = n == 1 ? c : c & (0x7Fu >> n);
+        for (size_t k = 1; k < n; ++k) cp = (cp << 6) | (static_cast<uint8_t>(name[i + k]) & 0x3Fu);
+        if (cp >= 0xFF01 && cp <= 0xFF5E) cp -= 0xFEE0;
+        if (!PassedOverInName(cp)) {
+            if (cp < 0x80) rest += static_cast<char>(cp);
+            else rest.append(name.substr(i, n));
+        }
+        i += n;
+    }
+    return larecomp::identity::NormalizeNick(rest) == "server";
 }
 
 // One direction of a stop-and-wait line: what is queued, and when the head was
