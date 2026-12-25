@@ -25,6 +25,7 @@
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/cut_request.h"
 #include "gpu/env_hold_link.h"
+#include "gpu/gpu_class.h"
 #include "gpu/gpu.h"
 #include "gpu/hud_map_hold.h"
 #include "gpu/menu_world.h"
@@ -143,6 +144,7 @@ thread_local env::Eye g_env_view_eye{};
 thread_local uint32_t g_env_renderer = 0;
 thread_local uint32_t g_env_marker = 0;
 thread_local bool g_env_have_capture = false;
+thread_local uint64_t g_env_last_ns = 0;
 thread_local hold::MapSample g_map_sample{};
 thread_local bool g_map_scope = false;
 
@@ -196,8 +198,10 @@ void ApplyEnvViewHold(PPCRegister& effective, const PPCRegister& renderer) {
         g_env_have_capture = false;
         return;
     }
-    now.time_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
+    // The scene clock follows the take's own time during a capture.
+    now.time_ns = uint64_t(mc::cinematic::SceneClockNowNs());
+    now.frame_ns = now.time_ns > g_env_last_ns ? now.time_ns - g_env_last_ns : 0;
+    g_env_last_ns = now.time_ns;
     const bool sharp = env::Resolution(larecomp::settings::mcla_gpu_env_resolution.Get()) == "on";
     // A rig swap can be a cut even when both cameras point along the road.
     const uint32_t rig = uint32_t(CurrentRenderedCameraRig()) & 0xFFu;
@@ -211,7 +215,8 @@ void ApplyEnvViewHold(PPCRegister& effective, const PPCRegister& renderer) {
 
     // CHECK: inspect both APIs on a fast turn and across tunnel/menu transitions.
     const bool can_hold = g_env_have_capture && ready && !env::g_scene_refresh.Pending(g_env_view_eye.refresh);
-    if (hold::Decide({}, g_env_capture, now, can_hold) == hold::Decision::kHold) {
+    const bool low = mcla::gpu::gpu_class::Current() == mcla::gpu::gpu_class::GpuClass::kLow;
+    if (hold::Decide(hold::EnvLimits(low), g_env_capture, now, can_hold) == hold::Decision::kHold) {
         effective.u64 &= ~uint64_t(kEnvPhases);
         g_env_marker = env::kHeld;
         return;

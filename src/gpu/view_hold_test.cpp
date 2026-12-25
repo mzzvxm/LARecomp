@@ -28,11 +28,11 @@ Vec3 Yaw(float degrees) {
 
 void RefreshRules() {
   const Sample capture{.camera = {{0, 0, 0}, {0, 0, 1}, {0, 1, 0}},
-                       .time_ms = 100, .brightness = 0.4f};
+                       .time_ns = 100'000'000, .brightness = 0.4f};
   const Limits limits;
   Sample now = capture;
   Check(Decide(limits, capture, now, false) == Decision::kMissing, "wait for both resolved products");
-  now.time_ms = 60'000;
+  now.time_ns = 60'000'000'000;
   Check(Decide(limits, capture, now, true) == Decision::kHold, "parked has no periodic redraw");
   now.camera.position[0] = 0.049f;
   now.camera.forward = Yaw(0.49f);
@@ -47,13 +47,13 @@ void RefreshRules() {
   Check(Decide(limits, capture, now, true) == Decision::kAge, "slow camera roll still refreshes");
 
   now = capture;
-  now.time_ms = 165;
+  now.time_ns = 133'000'000;
   now.camera.position = {8.0f, 0, 0};
   now.camera.forward = Yaw(19.99f);
   Check(Decide(limits, capture, now, true) == Decision::kHold, "within all moving limits");
-  now.time_ms = 166;
-  Check(Decide(limits, capture, now, true) == Decision::kAge, "66 ms age floor");
-  now.time_ms = 101;
+  now.time_ns = 135'000'000;
+  Check(Decide(limits, capture, now, true) == Decision::kAge, "never older than a console frame");
+  now.time_ns = 101'000'000;
   now.camera.position[0] = 8.01f;
   Check(Decide(limits, capture, now, true) == Decision::kTravel, "8 m travel forces a refresh");
   now.camera.position[0] = 0;
@@ -67,7 +67,7 @@ void RefreshRules() {
   now.cut = true;
   Check(Decide(limits, capture, now, true) == Decision::kCut, "cut at identical pose refreshes");
   now.cut = false;
-  now.time_ms--;
+  now.time_ns--;
   Check(Decide(limits, capture, now, true) == Decision::kCut, "clock regression refreshes");
   now = capture;
   for (uint32_t world : {1u, 2u, 4u, 8u, 16u}) {
@@ -124,23 +124,44 @@ void SceneRefreshRules() {
 void MovingAndSettling() {
   Limits limits;
   Sample capture{.camera = {{0, 0, 0}, {0, 0, 1}, {0, 1, 0}}};
-  uint32_t redraws = 0;
-  for (uint64_t frame = 1; frame <= 60; ++frame) {
-    Sample now = capture;
-    now.time_ms = frame * 1000 / 60;
-    now.camera.position[0] = 0.12f * float(frame);
-    if (Decide(limits, capture, now, true) != Decision::kHold) {
-      Check(now.time_ms - capture.time_ms <= 67, "motion refreshes on the first eligible frame");
-      capture = now;
-      ++redraws;
+  // Frames between redraws in steady motion, with a jitter of 0.4 ms.
+  const auto check_period = [](const Limits& rule, uint64_t fps, uint64_t want, const char* message) {
+    Sample drawn{.camera = {{0, 0, 0}, {0, 0, 1}, {0, 1, 0}}};
+    uint64_t before = 0, last = 0;
+    bool even = true;
+    for (uint64_t frame = 1; frame <= 120; ++frame) {
+      Sample now = drawn;
+      now.time_ns = frame * 1'000'000'000 / fps + (frame % 2) * 400'000;
+      now.frame_ns = now.time_ns - before;
+      before = now.time_ns;
+      now.camera.position[0] = 0.12f * float(frame);
+      if (Decide(rule, drawn, now, true) != Decision::kHold) {
+        if (last) even &= frame - last == want;
+        last = frame;
+        drawn = now;
+      }
     }
+    Check(last && even, message);
+  };
+  check_period(EnvLimits(true), 30, 1, "low class at 30: every frame");
+  check_period(EnvLimits(true), 40, 1, "low class at 40: every frame, not 20 Hz");
+  check_period(EnvLimits(true), 50, 1, "low class at 50: every frame, not 25 Hz");
+  check_period(EnvLimits(true), 60, 2, "low class at 60: every second frame");
+  check_period(EnvLimits(true), 90, 3, "low class at 90: every third frame");
+  check_period(EnvLimits(true), 120, 4, "low class at 120: every fourth frame");
+  check_period(EnvLimits(true), 144, 4, "low class at 144: at least 30 Hz");
+  for (uint64_t fps : {30, 60, 120, 240}) {
+    check_period(EnvLimits(false), fps, 1, "every frame while the view moves");
   }
-  Check(redraws == 15, "15 captures per second in steady motion at 60 FPS");
   Sample now = capture;
+  now.time_ns = 60'000'000'000;
+  now.frame_ns = 16'666'667;
+  Check(Decide(EnvLimits(false), capture, now, true) == Decision::kHold, "a still view holds on every class");
+  now = capture;
   now.camera.position[0] += 8.1f;
   Check(Decide(limits, capture, now, true) == Decision::kTravel, "crossing the travel threshold refreshes");
   capture = now;
-  now.time_ms += 90;
+  now.time_ns += 90'000'000;
   now.camera.position[0] -= 0.02f;
   Check(Decide(limits, capture, now, true) == Decision::kHold, "settling around the old threshold does not oscillate");
 }

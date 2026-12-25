@@ -17,7 +17,8 @@ struct Camera {
 
 struct Sample {
   Camera camera{};
-  uint64_t time_ms = 0;
+  uint64_t time_ns = 0;
+  uint64_t frame_ns = 0;  // since the frame before this one
   uint32_t world = 0;
   uint32_t clock_jumps = 0;
   int32_t weather = -1;
@@ -25,14 +26,27 @@ struct Sample {
   bool cut = false;
 };
 
+// The console draws the environment map in every one of its 30 frames a second.
+inline constexpr uint64_t kConsoleFrameNs = 33'333'333;
+// Frame times jitter: a frame that is this much late still counts as on time.
+inline constexpr uint64_t kAgeSlackNs = 1'000'000;
+
 struct Limits {
-  uint64_t max_age_ms = 66;
+  uint64_t max_age_ns = kConsoleFrameNs;  // 0: every frame while the view moves
   float travel_metres = 8.0f;
   float turn_cosine = 0.93969262f;  // 20 degrees
   float still_metres = 0.05f;
   float still_cosine = 0.99996192f;  // 0.5 degrees
   float brightness_ratio = 1.5f;
 };
+
+// The car environment map's limits. It is about 240 draws: the smallest GPUs
+// keep it at the console's 30 updates a second, all others draw it each frame.
+constexpr Limits EnvLimits(bool low_class) {
+  Limits limits;
+  if (!low_class) limits.max_age_ns = 0;
+  return limits;
+}
 
 inline float Dot(const Vec3& a, const Vec3& b) {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -60,7 +74,7 @@ enum class Decision : uint8_t { kHold, kMissing, kCut, kWorld, kLight, kTravel, 
 inline Decision Decide(const Limits& limits, const Sample& capture, const Sample& now,
                        bool have_product) {
   if (!have_product || !Positioned(capture.camera) || !Positioned(now.camera)) return Decision::kMissing;
-  if (now.cut || now.time_ms < capture.time_ms) return Decision::kCut;
+  if (now.cut || now.time_ns < capture.time_ns) return Decision::kCut;
   if (now.world != capture.world) return Decision::kWorld;
   if (now.clock_jumps != capture.clock_jumps || now.weather != capture.weather) return Decision::kLight;
   if (capture.brightness >= 0.0f && now.brightness >= 0.0f) {
@@ -78,7 +92,11 @@ inline Decision Decide(const Limits& limits, const Sample& capture, const Sample
   if (travel > limits.travel_metres * limits.travel_metres) return Decision::kTravel;
   if (Turned(capture.camera.forward, now.camera.forward, limits.turn_cosine) ||
       Turned(capture.camera.up, now.camera.up, limits.turn_cosine)) return Decision::kTurn;
-  if (now.time_ms - capture.time_ms >= limits.max_age_ms &&
+  // Redraw now if the next frame would be too late, so the map changes every
+  // whole number of frames and never less often than the limit.
+  const bool due = limits.max_age_ns == 0 ||
+      now.time_ns - capture.time_ns + now.frame_ns > limits.max_age_ns + kAgeSlackNs;
+  if (due &&
       (travel > limits.still_metres * limits.still_metres ||
        Turned(capture.camera.forward, now.camera.forward, limits.still_cosine) ||
        Turned(capture.camera.up, now.camera.up, limits.still_cosine))) return Decision::kAge;
