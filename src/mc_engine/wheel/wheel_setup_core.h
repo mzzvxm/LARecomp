@@ -303,7 +303,7 @@ public:
     void Skip() {
         if (!Can().skip) return;
         switch (step_) {
-            case Step::kAsk:  // "not now": remembered, so it is not asked again
+            case Step::kAsk:  // "Don't ask again"; "Not now" is Cancel, and the next start asks
                 declined_ = true;
                 step_ = Step::kClosed;
                 break;

@@ -108,7 +108,7 @@ class WheelSettings final : public rex::SettingOwner {
     "(who drives, steering, pedals, buttons). For finding out why a wheel behaves oddly: start the game with it, "
     "reproduce the problem, send the log.", rex::kDebugOnly);
 
-  REX_SETTING(bool, wheel_set_center, false, "Sets the steering centre again: hold the wheel straight and turn this on. It writes "
+  REX_SETTING(bool, wheel_set_center, false, "Sets the steering center again: hold the wheel straight and turn this on. It writes "
     "where the wheel is now as steer_center in its section of wheel_profiles.ini, leaves everything else there "
     "as it is, and switches itself off.", rex::kDebugOnly);
 

@@ -116,7 +116,7 @@ private:
     void Start(bool turned, bool ready) {
         const struct { const char* label; SetupCommand command; } rows[] = {
             {"Set up everything", SetupCommand::kEverything},
-            {"Only the centre", SetupCommand::kCentre},
+            {"Only the center", SetupCommand::kCentre},
             {"Only the pedals", SetupCommand::kPedals},
             {"Only the buttons and shifter", SetupCommand::kButtons},
             {"Test the saved setup", SetupCommand::kTest},
@@ -192,23 +192,28 @@ private:
 
     void Buttons(const wheel::SetupView& v, bool turned, bool ready) {
         const char* next = v.step == Step::kDone   ? "Save"
-                           : v.step == Step::kAsk  ? "Set it up"
                            : v.step == Step::kTest ? "Done"
                                                    : "Next";
-        const char* skip = v.step == Step::kAsk ? "No" : "Skip";
-        const ImVec2 size(150.0f, 0.0f);
         ImGui::Separator();
         const auto button = [&](const char* label, bool enabled, SetupCommand command, bool focus) {
             ImGui::BeginDisabled(!enabled);
             if (focus && turned) ImGui::SetKeyboardFocusHere();
-            if (ImGui::Button(label, size) && ready) wheel::SendSetup(command);
+            const float width = std::max(150.0f, ImGui::CalcTextSize(label).x + 24.0f);
+            if (ImGui::Button(label, ImVec2(width, 0.0f)) && ready) wheel::SendSetup(command);
             ImGui::EndDisabled();
             ImGui::SameLine();
         };
+        if (v.step == Step::kAsk) {
+            button("Set it up", v.can.next, SetupCommand::kNext, true);
+            button("Not now", true, SetupCommand::kCancel, false);
+            button("Don't ask again", v.can.skip, SetupCommand::kSkip, false);
+            ImGui::NewLine();
+            return;
+        }
         const bool has_next = v.step != Step::kStart && v.step != Step::kNoWheel && v.step != Step::kLeft &&
                               v.step != Step::kRight && v.step != Step::kButton && v.step != Step::kGear;
         if (v.can.back) button("Back", true, SetupCommand::kBack, false);
-        if (v.can.skip) button(skip, true, SetupCommand::kSkip, !has_next);
+        if (v.can.skip) button("Skip", true, SetupCommand::kSkip, !has_next);
         if (has_next) button(next, v.can.next, SetupCommand::kNext, true);
         button("Cancel", true, SetupCommand::kCancel, !has_next && !v.can.skip && v.step != Step::kStart);
         ImGui::NewLine();

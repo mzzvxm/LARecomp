@@ -11228,7 +11228,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Wheel",
-  "help": "\"Sets the steering centre again: hold the wheel straight and turn this on. It writes \"\n    \"where the wheel is now as steer_center in its section of wheel_profiles.ini, leaves everything else there \"\n    \"as it is, and switches itself off.\"",
+  "help": "\"Sets the steering center again: hold the wheel straight and turn this on. It writes \"\n    \"where the wheel is now as steer_center in its section of wheel_profiles.ini, leaves everything else there \"\n    \"as it is, and switches itself off.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
