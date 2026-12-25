@@ -3008,8 +3008,21 @@ bool RewriteDrawableGeometry(Rsc5Resource& resource, Mesh mesh, uint32_t bone,
       }
       const size_t slots_to_grow = offset.grow_probe ? size_t(1) : geometries.size();
       for (size_t growing = 0; growing < slots_to_grow; ++growing) {
-        if (have_vertices >= mesh.vertices.size() && have_indices >= mesh.indices.size()) break;
         GeometryRef& target = geometries[growing];
+        // See MeshOffset::share_blocks. How the vertices fall across the slots is
+        // only known once they are dealt, so every slot gets the same room.
+        constexpr uint32_t kMaxDrawIndices = 65535;  // explained below
+        const size_t mesh_vertex_bytes = mesh.vertices.size() * target.layout.stride;
+        const size_t mesh_index_bytes = std::min<size_t>(mesh.indices.size(), kMaxDrawIndices) * 2;
+        const bool shared =
+            offset.share_blocks && offset.block_align != 0 &&
+            (mesh_vertex_bytes > offset.block_align ||
+             (geometries.size() > 1 &&
+              mesh_vertex_bytes + mesh_index_bytes + offset.grow_slack + 512 > offset.block_align));
+        if (!shared && have_vertices >= mesh.vertices.size() &&
+            have_indices >= mesh.indices.size()) {
+            break;
+        }
         const uint32_t had_vertices = target.vertex_count;
         const uint32_t had_indices = target.index_count;
 
@@ -3035,8 +3048,15 @@ bool RewriteDrawableGeometry(Rsc5Resource& resource, Mesh mesh, uint32_t bone,
             mesh.indices.size() > have_indices
                 ? (mesh.indices.size() - have_indices) * 5 / 4 + 3072
                 : 0;
+        // Never more than the mesh has, though: a slot holds each vertex once. The
+        // worst case alone asked for 65,535 vertices, 1.8 MB of a wheel's, which no
+        // block can hold: the buffer ran into the next allocation and the wheel
+        // came out as polygons across the screen.
         uint32_t want_vertices = static_cast<uint32_t>(std::min<size_t>(
-            growing == 0 ? mesh.vertices.size() : target.vertex_count + indices_short,
+            growing == 0 ? mesh.vertices.size()
+                         : std::max<size_t>(target.vertex_count,
+                                            std::min<size_t>(target.vertex_count + indices_short,
+                                                             mesh.vertices.size())),
             0xFFFFu));
         // Indices have a ceiling of their own, and it is not the buffer's.
         //
@@ -3060,10 +3080,19 @@ bool RewriteDrawableGeometry(Rsc5Resource& resource, Mesh mesh, uint32_t bone,
         //
         // 65535 is a whole number of triangles, 21845, so the cap costs nothing
         // beyond the triangles it leaves for the other slots.
-        constexpr uint32_t kMaxDrawIndices = 65535;
         uint32_t want_indices = static_cast<uint32_t>(std::min<size_t>(
-            growing == 0 ? mesh.indices.size() : target.index_count + indices_short,
+            growing == 0 || shared ? mesh.indices.size() : target.index_count + indices_short,
             kMaxDrawIndices));
+        if (shared) {
+            // One block holds the slot whole: vertices, a full index buffer, the
+            // slack after them and the alignment between them.
+            const uint32_t beside = kMaxDrawIndices * 2 + offset.grow_slack + 512;
+            const uint32_t room = offset.block_align > beside ? offset.block_align - beside : 0;
+            want_vertices = std::max<uint32_t>(
+                target.vertex_count,
+                static_cast<uint32_t>(std::min<size_t>(mesh.vertices.size(),
+                                                       room / target.layout.stride)));
+        }
         if (growing == 0 && mesh.indices.size() > kMaxDrawIndices) {
             say("the mesh states " + std::to_string(mesh.indices.size()) +
                 " indices; one submesh can be asked for at most " +

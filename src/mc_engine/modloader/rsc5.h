@@ -352,6 +352,14 @@ struct MeshOffset {
     // perfect on disk. 0 places buffers wherever they fit, which is what the
     // loader did before this was measured.
     uint32_t block_align = 0;
+    // Let a mesh that outgrows one block be shared among the submeshes.
+    //
+    // Without it the first submesh is asked for every vertex, and a mesh of more
+    // than a block of them has nowhere to go. With it each submesh is given what
+    // fits one block beside a full index buffer, and the triangles are dealt
+    // across them. Needs block_align and grow_buffers, and blocks big enough for
+    // a full index buffer (131,070 bytes) to leave most of one to the vertices.
+    bool share_blocks = false;
     // Carry the template's MATERIAL BANDS across instead of flooding one.
     //
     // The band is texcoord1.x, and xRimMain's VS_Common indexes materialHookups
