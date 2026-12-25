@@ -156,6 +156,13 @@ struct Rpf3Added {
 using Rpf3ResourceGate = std::function<bool(const std::string& path, std::vector<uint8_t>& data,
                                             uint32_t& flag, uint32_t resource_type)>;
 
+// What a writer was given for one entry and by whom: the archive itself keeps neither names nor origins.
+struct Rpf3Source {
+    uint32_t hash = 0;
+    uint64_t size = 0;
+    std::vector<std::string> origins;
+};
+
 // Builds a fresh archive from a set of resource files held in memory.
 class Rpf3Writer {
  public:
@@ -210,6 +217,16 @@ class Rpf3Writer {
         std::vector<std::string> result;
         for (const auto& file : files_)
             result.insert(result.end(), file.origins.begin(), file.origins.end());
+        return result;
+    }
+
+    std::vector<Rpf3Source> Sources() const {
+        std::vector<Rpf3Source> result;
+        for (const auto& file : files_) {
+            const std::string_view path = file.path;
+            const uint32_t hash = file.hashed ? file.name_hash : RageHash(path.substr(path.find_last_of('/') + 1));
+            result.push_back({hash, file.payload_size(), file.origins});
+        }
         return result;
     }
 
