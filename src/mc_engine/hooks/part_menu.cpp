@@ -18,6 +18,10 @@
 //   two spare bits of that byte, so a save keeps its layout and a game without
 //   this hook reads it unchanged. Variants 8 and 9 are still not remembered
 //   (sub_823900E0 refuses them), so a list line that selects one should be free.
+//   The test of a bit (sub_823901C0) has no such check: past the category's last
+//   bit it answers with the next category's. Rims have 150 bits, so a wheel added
+//   by a mod was free or not by the tires and dimensions the player had bought.
+//   Now what cannot be remembered is not bought.
 //
 // And the list's scrollbar ends short of its rows. The part panel of
 // garage.xsf is taller by `big_interline`, the maker's picture under the
@@ -44,6 +48,7 @@
 #include "part_menu.h"
 
 REX_EXTERN(__imp__rex_sub_8238F838);  // purchase bits of a part category
+REX_EXTERN(__imp__rex_sub_823901C0);  // is a part bought: (record, category, variant)
 REX_EXTERN(__imp__rex_sub_825EE1C8);  // (swfCONTEXT, name, float*): a _global number
 
 namespace {
@@ -133,6 +138,15 @@ void PartMenu_ScrollTick(uint8_t* base) {
 extern "C" REX_FUNC(rex_sub_8238F838) {
     __imp__rex_sub_8238F838(ctx, base);
     if (ctx.r3.u32 == kGameBits) ctx.r3.u64 = kBits;
+}
+
+extern "C" REX_FUNC(rex_sub_823901C0) {
+    const int32_t bits = larecomp::guest::Call<int32_t>(rex_sub_8238F838, ctx.r3.u32, ctx.r4.u32);
+    if (ctx.r5.s32 >= bits) {
+        ctx.r3.u64 = 0;
+        return;
+    }
+    __imp__rex_sub_823901C0(ctx, base);
 }
 
 #endif  // REXGLUE_HAS_XEO3_TARGET
