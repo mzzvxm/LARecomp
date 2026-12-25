@@ -2040,6 +2040,21 @@ int main() {
           "SaveName writes the name after the config settles");
   }
 
+  // A drain tells the players, once.
+  {
+    ServicePeer p;
+    check(p.Register(0x7f20000000000001ull, port, "Drained"), "a player registers before the drain");
+    p.SetNonblocking();
+    const std::string drain = "/drain?key=" + admin_key;
+    check(Panel(http_port, "POST", drain, nullptr).find(" 200 ") != std::string::npos, "drain is accepted");
+    ChatGot got;
+    check(RecvChat(p, &got, 2000) && got.name == "SERVER" && got.text == kRestartLine,
+          "a drain sends the restart line");
+    check(Panel(http_port, "POST", drain, nullptr).find(" 200 ") != std::string::npos, "a second drain is accepted");
+    check(!RecvChat(p, &got, 600), "the restart line is sent only once");
+    // It stays: a draining relay with no players stops by itself, and the stop below is checked with SIGTERM.
+  }
+
   // SIGTERM with a slow HTTP client (connected, sends nothing) and a client
   // that stops reading a mod download: state is saved first and stop is bounded.
   socket_t idle_client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
