@@ -47,12 +47,15 @@ inline bool ReportUnlisted(std::string_view name, const std::vector<std::string>
 // The wheel whose model a mod's wheel is given when its own could not be built,
 // or "" when it needs none: the game ships one under its name, or one was built.
 // A wheel in the catalog with no model leaves a car wearing it with no wheels.
-// `shipped(name)` says whether the game has a wheel of that name.
-template <class Shipped>
+// `stock(name)` says whether the game's own archive has a wheel of that name,
+// `dlc(name)` whether an installed content package does. Only a wheel in the
+// game's archive can be copied, so a content package's donor gives way to the
+// placeholder.
+template <class Stock, class Dlc>
 std::string StandInModel(std::string_view asset, std::string_view donor,
-                         std::string_view placeholder, bool built, Shipped shipped) {
-    if (built || shipped(std::string(asset))) return {};
-    if (!donor.empty() && shipped(std::string(donor))) return std::string(donor);
+                         std::string_view placeholder, bool built, Stock stock, Dlc dlc) {
+    if (built || stock(std::string(asset)) || dlc(std::string(asset))) return {};
+    if (!donor.empty() && stock(std::string(donor))) return std::string(donor);
     return std::string(placeholder);
 }
 

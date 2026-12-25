@@ -4871,16 +4871,17 @@ size_t AddUnbuiltRims(const std::vector<ModEntry>& rims, const Rpf3Reader& archi
     const auto paint_of = [&](const std::string& name) {
         return std::string(kind.archive_dir) + name + "/" + name + ".xtp";
     };
-    const auto shipped = [&](const std::string& name) {
+    const auto stock = [&](const std::string& name) {
         Rpf3Entry entry;
         return archive.Find(mesh_of(name), entry);
     };
+    const auto dlc = [&](const std::string& name) { return InstalledDlc().Has(mesh_of(name)); };
     size_t added = 0;
     for (const ModEntry& rim : rims) {
         std::vector<uint8_t> data;
         const std::string from =
             rules::StandInModel(rim.asset, rim.donor, "whl_am_placeholder",
-                                writer.Read(mesh_of(rim.asset), data), shipped);
+                                writer.Read(mesh_of(rim.asset), data), stock, dlc);
         if (from.empty()) continue;
         Rpf3Entry mesh, paint;
         std::vector<uint8_t> paint_data;
