@@ -42,6 +42,31 @@ public:
         return entry.address;
     }
 
+    enum class Known { kReady, kAsking, kNone };
+
+    // Never waits. kNone when a lookup made since `since` found nothing.
+    Known Poll(const std::string& name, std::chrono::steady_clock::time_point since) {
+        std::lock_guard<std::mutex> lock(state_->mutex);
+        Entry& entry = state_->entries[name];
+        if (!entry.address.empty()) {
+            if (Clock::now() - entry.answered >= age_) Start(name, entry);
+            return Known::kReady;
+        }
+        if (!entry.running && (entry.started == Clock::time_point{} || entry.started < since)) Start(name, entry);
+        return entry.running ? Known::kAsking : Known::kNone;
+    }
+
+    // The name's address, waiting up to `limit` from now for a lookup that has not answered.
+    std::string Await(const std::string& name, std::chrono::milliseconds limit) {
+        std::unique_lock<std::mutex> lock(state_->mutex);
+        Entry& entry = state_->entries[name];
+        if (entry.address.empty()) {
+            Start(name, entry);
+            state_->changed.wait_for(lock, limit, [&] { return !entry.running; });
+        }
+        return entry.address;
+    }
+
     // Looks the name up ahead of the first caller.
     void Prepare(const std::string& name) {
         std::lock_guard<std::mutex> lock(state_->mutex);
