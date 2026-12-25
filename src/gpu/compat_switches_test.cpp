@@ -103,6 +103,11 @@ int main() {
       ActOnCutout(CutoutLeaveOut::kPrePass, false, CutoutPass::kColour, true, false, false, true) != own_depth ||
       ActOnCutout(CutoutLeaveOut::kNone, true, CutoutPass::kColour, true, true, false, true) != nothing ||
       ActOnCutout(CutoutLeaveOut::kNone, true, CutoutPass::kColour, false, false, false, true) != nothing) return 39;
+  // late_depth by itself: Intel Arc on Direct3D 12 only.
+  const CutoutFix fix = ParseCutoutFix("auto");
+  if (ParseCutoutFix("") != CutoutFix::kAuto || !FixesCutouts(fix, true, true) || FixesCutouts(fix, false, true) ||
+      FixesCutouts(fix, true, false) || !FixesCutouts(ParseCutoutFix("on"), false, false) ||
+      FixesCutouts(ParseCutoutFix("off"), true, true)) return 43;
   CutoutPasses passes;
   const CutoutClass night{0, 0, 4, 0, true, true, true, false, false, false, true, false, true};
   const CutoutClass colour{1, 15, 6, 1, true, true, false, false, false, false, true, true, true, false, true, 12};

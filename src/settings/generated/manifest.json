@@ -5626,11 +5626,12 @@
   "pp_depth": 0
  },
  "mcla_gpu_cutout_late_depth": {
-  "type": "bool",
-  "default": "false",
+  "type": "std::string",
+  "default": "\"auto\"",
   "category": "MCLA/GPU",
-  "help": "\"For comparing: the main view's cut-out pre-pass writes no depth, at night and by day, and the colour pass writes it. Live.\"",
+  "help": "\"Cut-outs (leaves, fences): the pre-pass writes no depth, at night and by day, and the colour pass writes it. For a card that shows white or black specks around them. auto (on for Intel Arc on Direct3D 12), on or off. Live.\"",
   "traits": [
+   "rex::Allowed(\"auto\", \"on\", \"off\")",
    "rex::kDebugOnly"
   ],
   "comments": [],
