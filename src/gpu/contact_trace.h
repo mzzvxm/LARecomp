@@ -148,7 +148,7 @@ inline constexpr float kLiftPixels = 4.0f;      // footprints
 inline constexpr float kSunFacingLow = 0.03f;
 inline constexpr float kSunFacingHigh = 0.15f;
 // A character is lit past the sun's edge (ao_common.hlsli, where the laws are): how far, and the cosine over which its shadow comes in.
-inline constexpr float kSkinSunWrap = 0.4f;
+inline constexpr float kSkinSunWrap = 0.25f;
 inline constexpr float kSkinSunRamp = 0.15f;
 inline constexpr float kNearZ = 0.05f;
 

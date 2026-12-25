@@ -218,7 +218,7 @@ bool GbNormalSkin(float2 texel) {
 // turned a little away from the sun still gets some. A shadow has to take it as far as it goes, or a lit band is left between the shadowed
 // front and the back. kSkinSunWrap is how far past the edge (the cosine to the sun) that light is taken to reach. KEEP IN STEP with
 // contact_trace.h.
-static const float kSkinSunWrap = 0.4f;
+static const float kSkinSunWrap = 0.25f;
 static const float kSkinSunRamp = 0.15f;  // the cosine over which the shadow comes in, from -kSkinSunWrap
 // The sun's part of a character's light at this cosine (what the apply takes in place of N.L).
 float GbSkinSunCosine(float cosine) {
