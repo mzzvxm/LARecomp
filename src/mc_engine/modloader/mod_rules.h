@@ -44,6 +44,18 @@ inline bool ReportUnlisted(std::string_view name, const std::vector<std::string>
                         [&](const std::string& other) { return Lower(other) == wanted; });
 }
 
+// The wheel whose model a mod's wheel is given when its own could not be built,
+// or "" when it needs none: the game ships one under its name, or one was built.
+// A wheel in the catalog with no model leaves a car wearing it with no wheels.
+// `shipped(name)` says whether the game has a wheel of that name.
+template <class Shipped>
+std::string StandInModel(std::string_view asset, std::string_view donor,
+                         std::string_view placeholder, bool built, Shipped shipped) {
+    if (built || shipped(std::string(asset))) return {};
+    if (!donor.empty() && shipped(std::string(donor))) return std::string(donor);
+    return std::string(placeholder);
+}
+
 // The order of names that mods and their files are read in, the same on every
 // system: the one Windows lists a folder in, which ignores the case of ASCII
 // letters, with a path's folders compared one at a time. Names that differ only

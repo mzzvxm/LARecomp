@@ -4874,6 +4874,45 @@ bool GrowRimBlocks(Rsc5Resource& resource, const Mesh& mesh, std::string& error)
 // all; they live in the sibling <name>.xtp, and both are rewritten here and
 // added to the archive together. A mod that brings no image of its own gets
 // only the mesh, and keeps the shipped wheel's paint.
+// Gives each wheel that could not be built its donor's model and paint under its
+// own name; see rules::StandInModel.
+size_t AddUnbuiltRims(const std::vector<ModEntry>& rims, const Rpf3Reader& archive,
+                      const WheelKind& kind, Rpf3Writer& writer) {
+    const auto mesh_of = [&](const std::string& name) {
+        return std::string(kind.archive_dir) + name + "/body_lod_0.xrsc";
+    };
+    const auto paint_of = [&](const std::string& name) {
+        return std::string(kind.archive_dir) + name + "/" + name + ".xtp";
+    };
+    const auto shipped = [&](const std::string& name) {
+        Rpf3Entry entry;
+        return archive.Find(mesh_of(name), entry);
+    };
+    size_t added = 0;
+    for (const ModEntry& rim : rims) {
+        std::vector<uint8_t> data;
+        const std::string from =
+            rules::StandInModel(rim.asset, rim.donor, "whl_am_placeholder",
+                                writer.Read(mesh_of(rim.asset), data), shipped);
+        if (from.empty()) continue;
+        Rpf3Entry mesh, paint;
+        std::vector<uint8_t> paint_data;
+        if (!archive.Find(mesh_of(from), mesh) || !archive.ReadFile(mesh, data) ||
+            !archive.Find(paint_of(from), paint) || !archive.ReadFile(paint, paint_data)) {
+            LARECOMP_APP_ERROR("[mods] {}: rims/{}: cannot read {}, the wheel has no model",
+                               rim.mod_name, rim.obj.filename().string(), from);
+            continue;
+        }
+        const ModOrigin origin(writer, rim.mod_name);
+        writer.Add(mesh_of(rim.asset), std::move(data), mesh.flag, mesh.resource_type());
+        writer.Add(paint_of(rim.asset), std::move(paint_data), paint.flag, paint.resource_type());
+        LARECOMP_APP_WARN("[mods] {}: rims/{}: could not be built, it looks like {} in the game",
+                          rim.mod_name, rim.obj.filename().string(), from);
+        ++added;
+    }
+    return added;
+}
+
 size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive,
                     const std::filesystem::path& cache_dir, bool passthrough, Rpf3Writer& writer,
                     const WheelKind& kind) {
@@ -5285,6 +5324,7 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
         LARECOMP_APP_INFO("[mods] {} -> {} {} ({})", mod.mod_name, kind.cache_tag, mod.asset, summary);
         step.Summary(summary);
     }
+    if (kind.rim) built += AddUnbuiltRims(build_list, archive, kind, writer);
     boot::EndPhase();
     LARECOMP_APP_INFO("[mods] {}: {} of {} from cache, {} ms", kind.folder, from_cache, build_list.size(),
                       std::chrono::duration_cast<std::chrono::milliseconds>(
