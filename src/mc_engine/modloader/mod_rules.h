@@ -29,6 +29,21 @@ inline bool CatalogName(std::string_view name) {
            });
 }
 
+// Whether an archive path is one of the game's wheel lists, of any number.
+inline bool IsWheelList(std::string_view path) {
+    const std::string lower = Lower(std::string(path));
+    return lower.starts_with("tune/vehicle/wheel_models") && lower.ends_with(".list");
+}
+
+// Whether to say that a wheel file got no place in the catalog by its file name.
+// Not when its mod's own wheel list names it: it is in the catalog through the
+// list, and renaming the file would take it out.
+inline bool ReportUnlisted(std::string_view name, const std::vector<std::string>& listed) {
+    const std::string wanted = Lower(std::string(name));
+    return std::none_of(listed.begin(), listed.end(),
+                        [&](const std::string& other) { return Lower(other) == wanted; });
+}
+
 // The order of names that mods and their files are read in, the same on every
 // system: the one Windows lists a folder in, which ignores the case of ASCII
 // letters, with a path's folders compared one at a time. Names that differ only

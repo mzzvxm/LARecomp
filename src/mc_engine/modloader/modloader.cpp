@@ -6019,6 +6019,20 @@ bool ListableRim(const Rpf3Reader& stock, const ModEntry& rim) {
            stock.Find(RimResourcePath(rim.donor.empty() ? rim.asset : rim.donor), entry);
 }
 
+// The wheels that a mod's own wheel lists name.
+std::vector<std::string> OwnListedRims(const std::string& mod_name,
+                                       const std::vector<RawFile>& raw_files) {
+    std::vector<std::string> names;
+    for (const RawFile& file : raw_files) {
+        if (file.mod_name != mod_name || !rules::IsWheelList(file.archive_path)) continue;
+        std::ifstream input(file.source, std::ios::binary);
+        for (std::string& rim : merge::RimNames(merge::Bytes(std::istreambuf_iterator<char>(input),
+                                                            std::istreambuf_iterator<char>())))
+            names.push_back(std::move(rim));
+    }
+    return names;
+}
+
 // Gives the wheels of mods that picked the same name one name each; see
 // rules::SeparateRepeated. A wheel the game ships is being replaced, not added,
 // and a car's own wheel is asked for by name: both keep theirs.
@@ -6711,7 +6725,8 @@ void BuildModArchivesEnabled() {
         for (const ModEntry& rim : rim_mods) {
             if (ListableRim(merge_archive, rim)) {
                 added_rims.push_back(rim.asset);
-            } else if (!AddsRim(merge_archive, rim.asset)) {
+            } else if (!AddsRim(merge_archive, rim.asset) ||
+                       !rules::ReportUnlisted(rim.asset, OwnListedRims(rim.mod_name, raw_files))) {
                 continue;
             } else if (!rules::CatalogName(rim.asset)) {
                 LARECOMP_APP_ERROR("[mods] {}: rims/{}: not added to the wheel catalog. Rename the "
