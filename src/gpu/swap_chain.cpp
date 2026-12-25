@@ -669,12 +669,9 @@ bool SwapChain::MakeChain(PresentOutput output) {
                                                  test_d3d12_latency_one_ && !queue_);
   // Frame generation on a present queue that is the render queue holds two back buffers at once
   // (frame_generation.h "One graphics queue"): one more buffer than usual.
-  const uint32_t buffers =
-      kFramesInFlight + 1 +
-      (queue_ && larecomp::settings::mcla_gpu_frame_generation_early_copy.Get() &&
-               backend::SharesNativeQueue(device_->queue(), queue_)
-           ? 1
-           : 0);
+  const uint32_t buffers = SwapChainBuffers(
+      kFramesInFlight, queue_ && larecomp::settings::mcla_gpu_frame_generation_early_copy.Get() &&
+                           backend::SharesNativeQueue(device_->queue(), queue_));
   const auto create_chain = [&](const plume::RenderSwapChainDesc& desc) {
 #if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
     if (xess_proxy_) {
