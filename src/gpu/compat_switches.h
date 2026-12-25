@@ -5,6 +5,7 @@
 
 #include <bit>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 
@@ -115,5 +116,206 @@ inline std::string Describe(CpuDecompress mode, bool coarse_alpha_floor, bool di
   if (all) add("mcla_gpu_d3d12_compare_all = true");
   return line;
 }
+
+// Cut-out draws: an alpha test that can discard, or alpha to coverage.
+enum class CutoutTest : uint8_t { kGame, kNever, kHalf };
+
+inline CutoutTest ParseCutoutTest(std::string_view text) {
+  if (text == "never") return CutoutTest::kNever;
+  if (text == "half") return CutoutTest::kHalf;
+  return CutoutTest::kGame;
+}
+
+// What a draw that runs the discarding pixel shader takes instead of the game's constants. The
+// shader runs clip(alpha - threshold) before it works out the coverage, so a threshold nothing
+// reaches drops alpha-to-coverage draws as well.
+inline void ApplyCutoutTest(CutoutTest mode, float& threshold, uint32_t& alpha_to_mask) {
+  if (mode == CutoutTest::kNever) {
+    threshold = (std::numeric_limits<float>::max)();
+  } else if (mode == CutoutTest::kHalf) {
+    threshold = 0.5f;
+    alpha_to_mask = 0;  // every sample covered
+  }
+}
+
+// Which pass a cut-out draw belongs to. The game draws the main view's cut-outs twice: first a
+// pre-pass, then the colour pass. At night the pre-pass writes depth only. By day it also writes
+// colour into the main picture's target, where the sun's shadow is collected, and only its pixel
+// shader tells it from the colour pass: it is the collector's.
+enum class CutoutPass : uint8_t { kShadow, kPrePass, kPrePassColour, kColour, kElsewhere };
+
+constexpr CutoutPass ClassifyCutout(bool main_depth, bool writes_colour, bool main_colour, bool collector) {
+  if (!writes_colour) return main_depth ? CutoutPass::kPrePass : CutoutPass::kShadow;
+  if (!main_depth || !main_colour) return CutoutPass::kElsewhere;
+  return collector ? CutoutPass::kPrePassColour : CutoutPass::kColour;
+}
+
+enum class CutoutLeaveOut : uint8_t { kNone, kPrePass, kColour, kShadows };
+
+inline CutoutLeaveOut ParseCutoutLeaveOut(std::string_view text) {
+  if (text == "prepass") return CutoutLeaveOut::kPrePass;
+  if (text == "colour") return CutoutLeaveOut::kColour;
+  if (text == "shadows") return CutoutLeaveOut::kShadows;
+  return CutoutLeaveOut::kNone;
+}
+
+// What happens to one cut-out draw under the two switches.
+struct CutoutAction {
+  bool leave_out = false;
+  bool depth_off = false;  // drawn, writing no depth
+  bool depth_on = false;   // drawn, writing depth whatever the game asked
+  bool operator==(const CutoutAction&) const = default;
+};
+
+// late_depth keeps the pre-pass from leaving any depth. A night pre-pass then has nothing left to
+// do and is left out, unless it writes stencil. prepass_left_out says an earlier draw of this frame
+// lost its depth in one of these ways, so the colour pass has to write it.
+constexpr CutoutAction ActOnCutout(CutoutLeaveOut mode, bool late_depth, CutoutPass pass, bool depth_tested,
+                                   bool blended, bool stencil, bool prepass_left_out) {
+  CutoutAction a;
+  switch (pass) {
+    case CutoutPass::kShadow:
+      a.leave_out = mode == CutoutLeaveOut::kShadows;
+      break;
+    case CutoutPass::kPrePass:
+      a.leave_out = mode == CutoutLeaveOut::kPrePass || (late_depth && !stencil);
+      a.depth_off = !a.leave_out && late_depth;
+      break;
+    case CutoutPass::kPrePassColour:
+      a.depth_off = late_depth;
+      break;
+    case CutoutPass::kColour:
+      a.leave_out = mode == CutoutLeaveOut::kColour;
+      a.depth_on = !a.leave_out && prepass_left_out && depth_tested && !blended;
+      break;
+    case CutoutPass::kElsewhere:
+      break;
+  }
+  return a;
+}
+
+// The state a cut-out draw is drawn with, as the game set it.
+struct CutoutClass {
+  uint8_t targets = 0;       // colour targets bound
+  uint8_t mask = 0;          // colour 0's write mask
+  uint8_t depth_func = 0;    // the guest's compare function
+  uint8_t clears = 0;        // main colour clears earlier in the frame, at most 3
+  bool main_depth = false, depth_tested = false, depth_write = false, stencil = false;
+  bool blended = false, tested = false, to_coverage = false, dithered = false, cuts = false;
+  bool collector = false, main_colour = false;
+  uint8_t format = 0;  // colour 0's guest format
+
+  constexpr uint32_t Pack() const {
+    return uint32_t(targets & 7u) | uint32_t(mask & 15u) << 3 | uint32_t(depth_func & 7u) << 7 |
+           uint32_t(clears & 3u) << 10 | uint32_t(main_depth) << 12 | uint32_t(depth_tested) << 13 |
+           uint32_t(depth_write) << 14 | uint32_t(stencil) << 15 | uint32_t(blended) << 16 | uint32_t(tested) << 17 |
+           uint32_t(to_coverage) << 18 | uint32_t(dithered) << 19 | uint32_t(cuts) << 20 | uint32_t(collector) << 21 |
+           uint32_t(main_colour) << 22 | uint32_t(format & 15u) << 23;
+  }
+};
+
+// One frame's cut-out draws by class, in the order each class first appeared.
+struct CutoutPasses {
+  static constexpr size_t kMost = 32;
+  struct Row {
+    uint32_t key = 0, draws = 0, left_out = 0, depth_off = 0, depth_on = 0;
+  };
+  Row rows[kMost] = {};
+  uint32_t used = 0, beyond = 0;
+
+  void Add(const CutoutClass& c, const CutoutAction& act) {
+    const uint32_t key = c.Pack();
+    uint32_t i = 0;
+    while (i < used && rows[i].key != key) ++i;
+    if (i == used) {
+      if (used == kMost) {
+        ++beyond;
+        return;
+      }
+      rows[used++].key = key;
+    }
+    ++rows[i].draws;
+    rows[i].left_out += act.leave_out;
+    rows[i].depth_off += act.depth_off;
+    rows[i].depth_on += act.depth_on;
+  }
+
+  // Which classes there are, without their counts.
+  std::string Classes() const {
+    std::string s;
+    for (uint32_t i = 0; i < used; ++i) s += std::to_string(rows[i].key) + ' ';
+    return s;
+  }
+
+  std::string Describe() const {
+    static constexpr const char* kFunc[8] = {"never", "<", "=", "<=", ">", "!=", ">=", "always"};
+    std::string s;
+    for (uint32_t i = 0; i < used; ++i) {
+      const uint32_t k = rows[i].key;
+      const auto bit = [k](int at) { return (k >> at & 1u) != 0; };
+      if (i) s += "; ";
+      s += std::to_string(rows[i].draws) + " (" + std::to_string(rows[i].left_out) + " left out, " + std::to_string(rows[i].depth_off) + " depth off, " +
+           std::to_string(rows[i].depth_on) + " depth on): ";
+      s += bit(12) ? "main depth" : "other depth";
+      s += ", " + std::to_string(k & 7u) + " colour targets, mask " + std::to_string(k >> 3 & 15u);
+      s += bit(13) ? std::string(", depth ") + kFunc[k >> 7 & 7u] + (bit(14) ? " written" : " read") : ", no depth test";
+      if (bit(15)) s += ", stencil";
+      if (bit(16)) s += ", blended";
+      if (bit(17)) s += ", alpha test";
+      if (bit(18)) s += bit(19) ? ", coverage dithered" : ", coverage solid";
+      if (!bit(20)) s += ", shader cannot discard";
+      if (bit(21)) s += ", shadow collector shader";
+      if (k & 7u) s += std::string(bit(22) ? ", main picture" : ", other colour target") + ", format " + std::to_string(k >> 23 & 15u);
+      s += ", after " + std::to_string(k >> 10 & 3u) + " colour clears";
+    }
+    if (beyond) s += "; " + std::to_string(beyond) + " draws of further classes";
+    return s;
+  }
+};
+
+// One frame's cut-out draws.
+struct CutoutCounts {
+  uint32_t variant = 0, no_variant = 0;  // with and without the pixel shader that can discard
+  uint32_t colour = 0, depth_only = 0;   // with and without colour writes
+  uint32_t by_test = 0, by_coverage = 0;  // the alpha test, or alpha to coverage alone
+
+  void Add(bool test, bool to_coverage, bool has_variant, bool writes_colour) {
+    if (!test && !to_coverage) return;
+    ++(has_variant ? variant : no_variant);
+    ++(writes_colour ? colour : depth_only);
+    ++(test ? by_test : by_coverage);
+  }
+  bool operator==(const CutoutCounts&) const = default;
+};
+
+// When the cut-out line is logged: once the player has driven for a few seconds, and again when
+// what it reports about the setup changes, never more often than every few seconds.
+class CutoutReport {
+ public:
+  static constexpr double kAfterDriving = 5.0;
+  static constexpr double kApart = 10.0;
+
+  bool Due(double now, bool driving, const std::string& setup) {
+    if (!driving) {
+      if (!logged_) driving_since_ = -1.0;
+      return false;
+    }
+    if (driving_since_ < 0.0) driving_since_ = now;
+    if (!logged_) {
+      if (now - driving_since_ < kAfterDriving) return false;
+    } else if (setup == setup_ || now - logged_at_ < kApart) {
+      return false;
+    }
+    logged_ = true;
+    logged_at_ = now;
+    setup_ = setup;
+    return true;
+  }
+
+ private:
+  double driving_since_ = -1.0, logged_at_ = 0.0;
+  bool logged_ = false;
+  std::string setup_;
+};
 
 }  // namespace mcla::gpu::compat

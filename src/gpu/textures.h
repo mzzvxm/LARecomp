@@ -244,6 +244,14 @@ class TextureCache {
   static constexpr uint64_t kEvictFrames = 600;
   static constexpr uint64_t kRefreshFrames = 60;
 
+  // Textures made from the game's memory since the start, by the format the host holds them in,
+  // and the mip levels an upload left unwritten (the game has no memory for them).
+  struct Made {
+    uint32_t bc1 = 0, bc2 = 0, bc3 = 0, other_block = 0, decompressed = 0, uncompressed = 0;
+    uint64_t unwritten_levels = 0;
+  };
+  const Made& made() const { return made_; }
+
   struct Binding {
     uint32_t slot = kNullTexture2DSlot;  // with kTextureGammaBit when asked
     bool per_frame = false;              // good for this frame only
@@ -629,6 +637,7 @@ class TextureCache {
     uint64_t prefetch_small = 0;       // new textures left to their draws for being under kPrefetchMinBytes
   };
   Stats stats_;
+  Made made_;
 };
 
 }  // namespace mcla::gpu
