@@ -516,8 +516,9 @@ function sendSay(e){
  e.preventDefault();sayClean();var v=$('#sayIn').value.trim(),out=$('#sayOut');if($('#sayGo').disabled)return;
  sayBusy=true;sayState();T(out,'Sending...');
  fetch(api('/api/say',{text:v,room:$('#sayTo').value}),{method:'POST',cache:'no-store'}).then(function(r){
-  // 409 and 503 say for themselves what became of the message; any other refusal means it was not sent
-  if(!r.ok)return r.text().then(function(t){T(out,r.status===409||r.status===503?t:'Not sent: '+t)});
+  // 409 and 503 say for themselves what became of the message; any other refusal means it was not sent.
+  // A 503 with no text is the panel's own, sent before the request was read
+  if(!r.ok)return r.text().then(function(t){T(out,r.status===409||(r.status===503&&t)?t:t?'Not sent: '+t:'Not sent')});
   return r.json().then(function(j){
    T(out,'Sent to '+j.players+(j.players===1?' player, ':' players, ')+j.in_sessions+' in a session.'+(j.players>j.in_sessions?' Players in the menus miss it.':''));
    $('#sayIn').value=''})
