@@ -26,6 +26,7 @@ using wheel::SetupCommand;
 using wheel::setup::Step;
 
 constexpr float kTextSize = 20.0f;
+constexpr float kSmallTextSize = 16.0f;
 
 class WheelSetupDialog final : public mcla::ui::PanelDialog {
 public:
@@ -57,12 +58,15 @@ protected:
 
         ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
                                 ImVec2(0.5f, 0.5f));
+        // A short window (a small one, or a high display scale) gets smaller text, tighter rows and less margin.
+        small_ = io.DisplaySize.y < 520.0f;
+        const float margin = small_ ? 16.0f : 40.0f;
         ImGui::SetNextWindowSize(
-            ImVec2(std::min(io.DisplaySize.x - 40.0f, 860.0f), std::min(io.DisplaySize.y - 40.0f, 640.0f)),
+            ImVec2(std::min(io.DisplaySize.x - margin, 860.0f), std::min(io.DisplaySize.y - margin, 640.0f)),
             ImGuiCond_Always);
         const mcla::ui::Prompt prompts[] = {
             {v.can.back ? "BACK" : "CLOSE", mcla::ui::CloseKeyLabel("wheel setup"), mcla::ui::kPromptBack}};
-        ImGui::PushFont(nullptr, kTextSize);
+        ImGui::PushFont(nullptr, small_ ? kSmallTextSize : kTextSize);
         const bool panel = mcla::ui::BeginPanel("###wheel_setup", "STEERING WHEEL SETUP", mcla::ui::PanelIcon::kGamepad,
                                                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
                                                     ImGuiWindowFlags_NoScrollWithMouse,
@@ -73,7 +77,10 @@ protected:
             const float buttons = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
             if (ImGui::BeginChild("##wheel_body", ImVec2(0.0f, ImGui::GetContentRegionAvail().y - footer - buttons),
                                   ImGuiChildFlags_NavFlattened)) {
+                const float gap = ImGui::GetStyle().ItemSpacing.x;
+                if (small_) ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, 3.0f));
                 Body(v, turned, ready);
+                if (small_) ImGui::PopStyleVar();
             }
             ImGui::EndChild();
             Buttons(v, turned, ready);
@@ -105,7 +112,8 @@ private:
         if (v.step == Step::kRotation) Rotation(v, ready);
         if (v.step == Step::kTest) {
             Test(v);
-        } else if (v.step != Step::kStart && v.step != Step::kAsk && v.step != Step::kNoWheel) {
+        } else if (v.step != Step::kStart && v.step != Step::kAsk && v.step != Step::kNoWheel &&
+                   !(small_ && v.step == Step::kRotation)) {  // no room there, and no pedal to watch
             // While a step waits, a bar fills from where the axis was when the step began, so that only what the
             // player moves lights up (an untouched pedal resting at the end of its range would look half pressed).
             if (turned || start_.size() != v.bars.size()) {
@@ -130,8 +138,13 @@ private:
         for (int i = 0; i < int(std::size(rows)); ++i) {
             if (i == 0 && turned) ImGui::SetKeyboardFocusHere();
             const bool on = i == v.cursor;
+            // Two to a line where five lines do not fit.
+            if (small_ && i % 2 == 1) ImGui::SameLine();
+            const float width = !small_ ? -1.0f
+                                : i % 2 ? -1.0f
+                                        : (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
             if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-            if (ImGui::Button(rows[i].label, ImVec2(-1.0f, 0.0f)) && ready) wheel::SendSetup(rows[i].command);
+            if (ImGui::Button(rows[i].label, ImVec2(width, 0.0f)) && ready) wheel::SendSetup(rows[i].command);
             if (on) ImGui::PopStyleColor();
         }
     }
@@ -202,10 +215,12 @@ private:
                            : v.step == Step::kTest ? "Done"
                                                    : "Next";
         ImGui::Separator();
+        // Four buttons share a narrow window's width.
+        const float share = (ImGui::GetContentRegionAvail().x - 3.0f * ImGui::GetStyle().ItemSpacing.x) * 0.25f;
         const auto button = [&](const char* label, bool enabled, SetupCommand command, bool focus) {
             ImGui::BeginDisabled(!enabled);
             if (focus && enabled && turned) ImGui::SetKeyboardFocusHere();
-            const float width = std::max(150.0f, ImGui::CalcTextSize(label).x + 24.0f);
+            const float width = std::max(std::min(150.0f, share), ImGui::CalcTextSize(label).x + 24.0f);
             if (ImGui::Button(label, ImVec2(width, 0.0f)) && ready) wheel::SendSetup(command);
             ImGui::EndDisabled();
             ImGui::SameLine();
@@ -239,6 +254,7 @@ private:
     rex::ui::IUISystem* ui_;
     mcla::ui::InputBlock pad_block_;
     bool shown_ = false;
+    bool small_ = false;
     Step step_ = Step::kClosed;
     std::string text_;
     std::vector<float> start_;
