@@ -755,6 +755,12 @@ add_executable(larecomp_content_merge_test EXCLUDE_FROM_ALL
     src/mc_engine/modloader/content_merge.cpp)
 target_include_directories(larecomp_content_merge_test PRIVATE src/mc_engine/modloader)
 target_compile_features(larecomp_content_merge_test PRIVATE cxx_std_23)
+# The modloader rules that need no game (src/mc_engine/modloader/mod_rules.h):
+#   cmake --build <build dir> --target larecomp_mod_rules_test, then run <build dir>/larecomp_mod_rules_test (exit 0 = passed).
+add_executable(larecomp_mod_rules_test EXCLUDE_FROM_ALL
+    src/mc_engine/modloader/mod_rules_test.cpp)
+target_include_directories(larecomp_mod_rules_test PRIVATE src/mc_engine/modloader)
+target_compile_features(larecomp_mod_rules_test PRIVATE cxx_std_23)
 # The lists the restored GT-R is added to (src/mc_engine/modloader/gtr_lists.h: the roster and the numbered sample lists the game reads) have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_gtr_lists_test, then run <build dir>/larecomp_gtr_lists_test (exit 0 = passed).
 add_executable(larecomp_gtr_lists_test EXCLUDE_FROM_ALL
