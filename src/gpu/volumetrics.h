@@ -23,7 +23,7 @@
 //
 // SETTING: mcla_gpu_volumetrics = auto | off | medium | high | ultra (volumetrics_level.h; gpu_class.h kEffects: Low off, Mid medium, High high),
 // live: the grid is made again at the next frame, the history dropped. Off costs a flag read. The debug cvars mcla_gpu_vol_* tune the look.
-// mcla_gpu_vol_strength scales the volume's scattered light and reduces its dimming at levels below the default, live.
+// mcla_gpu_vol_strength scales the volume's scattered light and reduces its dimming at levels below 3, live.
 //
 // GATING: needs a volume light source, a valid camera and a main depth plane.
 // Pause, photo and garage composite at their tiled depth copy. The moving pause
