@@ -386,8 +386,7 @@ void Hook_TimeOfDay(PPCRegister& r3) {
     // cycle stays dead for the rest of the session and every later request to
     // just rescale it silently does nothing, because there is no advance left to
     // scale. That is exactly what made time_of_day_speed look broken.
-    static uint32_t s_pinned_manager = 0;
-    static uint8_t s_saved_auto = 1;
+    static larecomp::tod::HeldDay s_held_day;
 
     const bool from_scene = want_pin && frame.from_scene;
     static bool s_scene_hour = false;
@@ -420,10 +419,10 @@ void Hook_TimeOfDay(PPCRegister& r3) {
     }
 
     if (!want_pin) {
-        if (s_pinned_manager == mgr) {
-            base[mgr + kTodAuto] = s_saved_auto;  // hand the day cycle back
+        if (const auto runs = s_held_day.Release(mgr)) {
+            base[mgr + kTodAuto] = *runs ? 1 : 0;  // hand the day cycle back
+            LARECOMP_APP_INFO("[TimeOfDay] the hour is no longer held: the day {}", *runs ? "runs on" : "stands still, as the game wants it here");
         }
-        s_pinned_manager = 0;
 
         // Rescale the game's own cycle. Rather than guess at the frame time and
         // the rate it will pick, measure what it actually advanced last frame and
@@ -448,10 +447,7 @@ void Hook_TimeOfDay(PPCRegister& r3) {
         return;
     }
 
-    if (s_pinned_manager != mgr) {
-        s_saved_auto = base[mgr + kTodAuto];
-        s_pinned_manager = mgr;
-    }
+    s_held_day.Hold(mgr, base[mgr + kTodAuto] != 0);
 
     // Keep the hour sampled before fog through the stock render-slot publish.
     // The game can request a warp between the two hooks.
