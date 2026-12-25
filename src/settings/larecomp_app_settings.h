@@ -74,8 +74,8 @@ class AppSettings final : public rex::SettingOwner {
 
   REX_SETTING(rex::i32, mcla_lzx_damage_stream, 0,
               "A test of the pop-up for a damaged game file: spoil the compressed data of the stream with this number, counted from the "
-              "start of the game. Zero disables the test.",
-              rex::kInitOnly, rex::kDebugOnly, rex::Range{0, 1000000});
+              "start of the game, or from when this is set while it runs. Zero disables the test.",
+              rex::kDebugOnly, rex::Range{0, 1000000});
 
   REX_SETTING(std::string, mcla_gpu_crash_diag, "auto",
               "GPU crash diagnostics: auto enables detailed capture for the launch after a GPU device loss. "
