@@ -823,6 +823,18 @@ void Hook_MapInputTick(PPCRegister& r31, PPCRegister& f1) {
         }
     }
 
+    // A turned wheel that does nothing says why here: who claimed the map, and whether the view's plane is found.
+    if (larecomp::settings::map_mouse_diag.Get() && g_wheel_accum.load(std::memory_order_relaxed)) {
+        const Vec3 cursor = ReadGuestVec3(screen + kCursorPos), camera = ReadGuestVec3(screen + kCameraPos);
+        Vec3 middle;
+        const bool found = UnprojectToMapPlane(screen, int32_t(width / 2), int32_t(height / 2), width, height, middle);
+        MC_INFO("[map-mouse] wheel={} gated={} cursor={} nav={} nav_key={} pad=0x{:04X} sticks=({}, {}, {}, {}) "
+                "cursor_pos=({}, {}, {}) camera=({}, {}, {}) height=({}, {}) plane_found={}",
+                g_wheel_accum.load(std::memory_order_relaxed), gated_in, takes.cursor, nav_claimed, nav_key,
+                ReadGuestBE32(kPad0Buttons), cax, cay, vax, vay, cursor.x, cursor.y, cursor.z, camera.x, camera.y, camera.z,
+                ReadGuestFloat(screen + kCameraHeightMin), ReadGuestFloat(screen + kCameraHeightMax), found);
+    }
+
     // One decision, one place. Every path out of here used to return without
     // putting the pointer back, so opening anything over the map -- Active
     // Missions above all -- left the player with no visible cursor to use it
