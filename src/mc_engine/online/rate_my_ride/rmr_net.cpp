@@ -227,7 +227,8 @@ size_t DefaultRouteBodyLimit(const std::string& method, const std::string& path)
   if (path == "/servers") return kSmallRouteBodyBytes;
   if (path == "/rmr/v1" && method == "POST") return kMaxServerRequestBytes;
   if (path == "/lb/v1" && method == "POST") return kLeaderboardBodyBytes;
-  if (path == "/identity/v1" || path == "/rmr/v1" || path == "/lb/v1")
+  if (path == "/decals/v1" && method == "POST") return kDecalBodyBytes;
+  if (path == "/identity/v1" || path == "/rmr/v1" || path == "/lb/v1" || path == "/decals/v1")
     return kSmallRouteBodyBytes;
   return std::numeric_limits<size_t>::max();
 }

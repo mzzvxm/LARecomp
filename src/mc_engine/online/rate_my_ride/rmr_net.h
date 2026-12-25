@@ -44,6 +44,8 @@ inline constexpr int kServerListenBacklog = 128;
 inline constexpr size_t kSmallRouteBodyBytes = 256;
 inline constexpr size_t kMasterIdentityBodyBytes = 4096;
 inline constexpr size_t kLeaderboardBodyBytes = 4096;
+// One packed decal picture and its header (decals/decal_protocol.h).
+inline constexpr size_t kDecalBodyBytes = 264 * 1024;
 
 using RouteBodyLimit = std::function<size_t(const std::string& method, const std::string& path)>;
 

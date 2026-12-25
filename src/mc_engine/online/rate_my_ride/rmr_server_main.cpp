@@ -70,6 +70,7 @@
 #include <mutex>
 #include <string>
 
+#include "../../decals/decal_server.h"
 #include "../bind_address.h"
 #include "../leaderboards/lb_protocol.h"
 #include "../leaderboards/lb_store.h"
@@ -360,7 +361,8 @@ std::filesystem::path ExeDir(const char* argv0) {
 void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& resp,
                    rmr::Store& store, lb::Store& boards, bool log_full_addresses,
                    int64_t started, const std::string& admin_key, AbuseRuntime& abuse,
-                   const std::filesystem::path& admin_audit_log) {
+                   const std::filesystem::path& admin_audit_log,
+                   larecomp::decals::net::Store* decals = nullptr) {
   std::string path = req.path;
   std::string query;
   if (const size_t q = path.find('?'); q != std::string::npos) {
@@ -522,6 +524,7 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
         ",\"lb_rows_percent\":" + PercentText(lusage.rows, lusage.max_rows) +
         ",\"lb_bytes_percent\":" + PercentText(lusage.bytes, lusage.max_bytes) +
         ",\"lb_quota_alert\":" + (lusage.quota_alert ? "true" : "false") +
+        ",\"decals\":" + larecomp::online::JsonString(decals ? decals->Summary() : "") +
         ",\"abuse\":{\"limiter\":" + abuse.limiter.StatusJson() +
         ",\"bans\":" + abuse.bans.StatusJson() +
         ",\"counters\":" + abuse.counters.Json() + "}}\n";
@@ -656,6 +659,61 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
     }
     resp.body = lb::EncodeResponse(lb_out);
     Log(larecomp::online::LogAddress(req.peer, log_full_addresses) + "  lb " + line);
+    return;
+  }
+  if (decals && path == larecomp::decals::net::kHttpPath) {
+    namespace dn = larecomp::decals::net;
+    if (req.method != "POST") {
+      resp.status = 405;
+      return;
+    }
+    dn::Request q;
+    const bool decoded = dn::Decode(req.body, q);
+    dn::Reply reply;
+    std::string line = "malformed request (" + std::to_string(req.body.size()) + " bytes)";
+    const uint64_t owner = decoded ? rmr::OwnerKeyFromToken(q.token) : 0;
+    ab::BucketClass cls = ab::BucketClass::kControl;
+    if (decoded) {
+      switch (q.op) {
+        case dn::Op::kPublish: cls = ab::BucketClass::kWrite; break;
+        case dn::Op::kPut: cls = ab::BucketClass::kUpload; break;
+        case dn::Op::kSheet: cls = ab::BucketClass::kRead; break;
+        case dn::Op::kGet: cls = ab::BucketClass::kDownload; break;
+        case dn::Op::kReport: break;
+      }
+    }
+    const bool banned = banned_address() ||
+        (decoded && (snapshot->IsBannedOwner(owner, now_unix) ||
+                     snapshot->IsBannedKey(rmr::TokenKeyHex(q.token), now_unix)));
+    ab::ConsumeResult rate;
+    if (banned) {
+      abuse.counters.Add("banned_decals");
+      refusal_log("ban", cls);
+      reply.status = dn::Status::kRefused;
+    } else {
+      if (decoded) {
+        rate = has_ip
+            ? abuse.limiter.Consume({{ab::BucketScope::kAddress, ab::Ipv4AddressKey(peer_ip)},
+                                     {ab::BucketScope::kNetwork, ab::Ipv4Net24Key(peer_ip)},
+                                     {ab::BucketScope::kOwner, owner}}, cls)
+            : abuse.limiter.Consume({{ab::BucketScope::kOwner, owner}}, cls);
+      } else if (has_ip) {
+        rate = abuse.limiter.Consume({{ab::BucketScope::kAddress, ab::Ipv4AddressKey(peer_ip)},
+                                      {ab::BucketScope::kNetwork, ab::Ipv4Net24Key(peer_ip)}}, cls);
+      }
+      if (!rate.allowed) {
+        abuse.counters.Add("rate_refused");
+        abuse.counters.Add(std::string("rate_refused_") + ab::BucketClassName(cls));
+        refusal_log("rate", cls);
+        reply.status = dn::Status::kBusy;
+      } else if (decoded) {
+        reply = decals->Handle(q, owner, peer, &line);
+      }
+    }
+    resp.content_type = "application/octet-stream";
+    resp.body = dn::Encode(q.op, reply);
+    if (!banned && rate.allowed)
+      Log(larecomp::online::LogAddress(req.peer, log_full_addresses) + "  decals " + line);
     return;
   }
   if (path != rmr::kHttpPath) {
@@ -979,6 +1037,11 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "cannot open the leaderboards: %s\n", error.c_str());
     return 1;
   }
+  larecomp::decals::net::Store decals(data / "decals" / "decals.sqlite3");
+  if (!decals.Open(&error)) {
+    std::fprintf(stderr, "cannot open the decals: %s\n", error.c_str());
+    return 1;
+  }
   store.AttachBoards(&boards);
   boards.AttachOwnerTokenCheck(
       [&store](uint64_t owner, const rmr::Token& token, bool legacy_row,
@@ -1009,7 +1072,7 @@ int main(int argc, char** argv) {
   const int64_t started = static_cast<int64_t>(std::time(nullptr));
   auto handler = [&](const rmr::net::HttpRequest& req, rmr::net::HttpResponse& resp) {
     HandleRmrHttp(req, resp, store, boards, log_full_addresses, started, admin_key, abuse,
-                  admin_audit_log);
+                  admin_audit_log, &decals);
   };
 
   larecomp::online::ActivatedSocket activated = larecomp::online::kNoActivatedSocket;
@@ -1054,6 +1117,7 @@ int main(int argc, char** argv) {
         ", from " + bind_to.source);
   Log(store.Summary());
   Log(boards.Summary());
+  Log(decals.Summary());
 
   const bool served = activated != larecomp::online::kNoActivatedSocket
       ? rmr::net::ServeOnSocket(static_cast<std::intptr_t>(activated), handler, g_stop,
@@ -1070,7 +1134,9 @@ int main(int argc, char** argv) {
   const bool boards_saved = boards.SaveNow();
   if (!store_saved) std::fprintf(stderr, "cannot save the ride database on shutdown\n");
   if (!boards_saved) std::fprintf(stderr, "cannot save the leaderboards on shutdown\n");
-  const bool saved = store_saved && boards_saved;
+  const bool decals_saved = decals.SaveNow();
+  if (!decals_saved) std::fprintf(stderr, "cannot save the decals on shutdown\n");
+  const bool saved = store_saved && boards_saved && decals_saved;
   Log("stopped (" + store.Summary() + "; " + boards.Summary() + ")");
   return saved ? 0 : 1;
 }

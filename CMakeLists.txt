@@ -2680,6 +2680,7 @@ else()
         src/mc_engine/online/rate_my_ride/rmr_net.cpp
         src/mc_engine/online/leaderboards/lb_protocol.cpp
         src/mc_engine/online/leaderboards/lb_store.cpp
+        src/mc_engine/decals/decal_server.cpp
         src/mc_engine/online/server_abuse/server_abuse.cpp
         thirdparty/monocypher/monocypher.c
     )
@@ -2802,6 +2803,7 @@ else()
         src/mc_engine/online/leaderboards/lb_protocol.cpp
         src/mc_engine/online/tournament_schedule.cpp
         src/mc_engine/online/tournament_awards.cpp
+        src/mc_engine/decals/decal_server.cpp
         src/mc_engine/online/server_abuse/server_abuse.cpp
         thirdparty/monocypher/monocypher.c
     )
@@ -3033,6 +3035,7 @@ else()
         src/mc_engine/online/rate_my_ride/rmr_net.cpp
         src/mc_engine/online/leaderboards/lb_protocol.cpp
         src/mc_engine/online/leaderboards/lb_store.cpp
+        src/mc_engine/decals/decal_server.cpp
         src/mc_engine/online/server_abuse/server_abuse.cpp
         thirdparty/monocypher/monocypher.c
     )
@@ -3238,6 +3241,7 @@ else()
         src/mc_engine/online/leaderboards/lb_store.cpp
         src/mc_engine/online/tournament_awards.cpp
         src/mc_engine/online/online_tables_core.cpp
+        src/mc_engine/decals/decal_server.cpp
     )
     larecomp_enable_sqlite_store(larecomp_online_tool_remote_test)
     target_include_directories(larecomp_online_tool_remote_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

@@ -89,6 +89,7 @@ larecomp_servers_target(larecomp_rmr_server
     "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_net.cpp"
     "${LARECOMP_ONLINE_DIR}/leaderboards/lb_protocol.cpp"
     "${LARECOMP_ONLINE_DIR}/leaderboards/lb_store.cpp"
+    "${LARECOMP_ONLINE_DIR}/../decals/decal_server.cpp"
     "${LARECOMP_ABUSE_CORE}"
     "${LARECOMP_MONOCYPHER}"
 )
@@ -101,6 +102,7 @@ larecomp_servers_target(larecomp_rmr_server_test
     "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_net.cpp"
     "${LARECOMP_ONLINE_DIR}/leaderboards/lb_protocol.cpp"
     "${LARECOMP_ONLINE_DIR}/leaderboards/lb_store.cpp"
+    "${LARECOMP_ONLINE_DIR}/../decals/decal_server.cpp"
     "${LARECOMP_ABUSE_CORE}"
     "${LARECOMP_MONOCYPHER}"
 )
@@ -189,6 +191,7 @@ larecomp_servers_target(larecomp_rmr_log_test
     "${LARECOMP_ONLINE_DIR}/leaderboards/lb_protocol.cpp"
     "${LARECOMP_ONLINE_DIR}/tournament_schedule.cpp"
     "${LARECOMP_ONLINE_DIR}/tournament_awards.cpp"
+    "${LARECOMP_ONLINE_DIR}/../decals/decal_server.cpp"
     "${LARECOMP_ABUSE_CORE}"
     "${LARECOMP_MONOCYPHER}"
 )
