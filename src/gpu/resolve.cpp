@@ -2030,6 +2030,7 @@ ResolveCache::Summary ResolveCache::Execute(const ResolveRecord& r,
         EncodeColorClear(format, bias, color, value);
         if (edram_->ClearColor(list, *target, plume::RenderRect(ax0, ay0, ax1, ay1), value)) {
           ++stats_.color_clears;
+          summary.clears_main_colour = temporal::MainColorSamples(key) != 0;
         }
         list->setFramebuffer(nullptr);
       } else {
