@@ -211,4 +211,46 @@ inline bool MapClickAccepts(bool map_takes_mouse, bool focused, bool overlay_up,
   return map_takes_mouse && focused && !overlay_up && !button_bound_elsewhere;
 }
 
+// The GPS map opened during a race takes input and draws no cursor. What the map takes: its view (pan, zoom, edge
+// pan and the keys), and its cursor (hover and click).
+struct MapTakes {
+  bool view = false;
+  bool cursor = false;
+};
+
+// Map ticks without a cursor before the map counts as one that has none; an opening map raises its cursor later than
+// its input.
+inline constexpr uint32_t kMapCursorlessTicks = 30;
+
+// A cursor taken away from a map that had one means something is in front of the map (the Active Missions list), and
+// the map takes nothing until the cursor is back. A map that never had one keeps its view.
+class MapGate {
+ public:
+  MapTakes Step(bool input_enabled, bool cursor_active, bool screen_active) {
+    if (!input_enabled || !screen_active) {
+      Closed();
+      return {};
+    }
+    if (cursor_active) {
+      had_cursor_ = true;
+      return {true, true};
+    }
+    if (had_cursor_) return {};
+    if (ticks_without_ < kMapCursorlessTicks) {
+      ++ticks_without_;
+      return {};
+    }
+    return {true, false};
+  }
+
+  void Closed() {
+    had_cursor_ = false;
+    ticks_without_ = 0;
+  }
+
+ private:
+  bool had_cursor_ = false;
+  uint32_t ticks_without_ = 0;
+};
+
 }  // namespace larecomp::mapmouse
