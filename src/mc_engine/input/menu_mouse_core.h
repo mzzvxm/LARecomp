@@ -360,6 +360,49 @@ inline void ListWindow(int count, bool scrolls, int scroll, int max_rows, int* f
     *end = std::min(scroll + std::max(max_rows, 0), count);
 }
 
+// The same window from the list's own two answers, the questions the renderer asks it: the first row it draws (vfunc 660) and the row past the last one (664). Only a scrolling list's class
+// keeps a scroll at +256 / +260; for the other list classes those offsets are past the object, in whatever the heap has there, so they are not read. `false`: the answers are not a window of
+// `count` rows. A list that draws all its rows does not count as scrolling.
+struct RowWindow {
+    bool scrolls = false;
+    int scroll = 0;    // the first row drawn
+    int rows_fit = 0;  // the rows drawn
+};
+inline bool WindowFromAnswers(int count, int first, int end, RowWindow* out) {
+    if (first < 0 || end <= first || end > count) return false;
+    out->scrolls = first != 0 || end != count;
+    out->scroll = first;
+    out->rows_fit = end - first;
+    return true;
+}
+
+// The two questions, asked of the list itself. `ask(slot, &answer)` calls the list's vtable slot and returns false when it cannot.
+inline constexpr uint32_t kVfFirstRow = 660;
+inline constexpr uint32_t kVfEndRow = 664;
+template <class Ask>
+bool AskRowWindow(Ask&& ask, int count, RowWindow* out) {
+    int first = 0, end = 0;
+    return ask(kVfFirstRow, &first) && ask(kVfEndRow, &end) && WindowFromAnswers(count, first, end, out);
+}
+
+// A list the renderer hands over whole can still show only some of its rows: the movie scrolls its own slots, so slot j shows row ScrollOffset + j. The list keeps no top row; the movie's
+// script does, in its _global, beside the slot its highlight is on (List_Selection = highlight - ScrollOffset) and the number of its slots (tempListMax).
+inline constexpr int kPauseListSlots = 6;
+struct MovieScroll {
+    bool read = false;  // all of them could be read
+    int offset = 0;
+    int highlight_slot = 0;
+    int slots = 0;
+};
+// The row the first slot shows; -1 when it cannot be told, and then the menu is not pointed at (a click accepts the highlighted row). A list with a slot on screen for every row starts at
+// 0. Otherwise the movie's answer is taken only when it agrees with the list: a highlight the movie has not drawn yet, or numbers left by another page, do not.
+inline int MovieTopRow(int rows, int on_screen, int highlight, const MovieScroll& m) {
+    if (on_screen >= rows) return 0;
+    if (!m.read || m.slots < 1 || m.offset < 0 || m.offset + on_screen > rows) return -1;
+    if (m.highlight_slot < 0 || m.highlight_slot >= m.slots || m.offset + m.highlight_slot != highlight) return -1;
+    return m.offset;
+}
+
 // The clip tree and the list agree: at least one row is shown and every shown row is one the list draws. A list the movie is not showing (an older one) shows rows outside its window or
 // none at all.
 inline bool SlotsMatchList(const Layout& l, int first, int end) {

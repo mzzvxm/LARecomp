@@ -37,6 +37,7 @@
 #include "mc_engine/keyboard_native.h"
 #include "mc_engine/menus/pause_menu.h"
 #include "mc_engine/menus/swf_dom.h"
+#include "mc_engine/menus/swf_import.h"
 #include "mc_engine/sdk_access.h"
 #include "mc_engine/ui/imgui_theme.h"
 #include "mc_engine/ui/settings.h"
@@ -46,18 +47,18 @@
 REX_EXTERN(__imp__rex_sub_821E6800);  // play a UI sound by name
 
 namespace larecomp {
+REX_EXTERN(__imp__rex_sub_825EE1C8);  // (swfCONTEXT, name, float*): a _global number
+
 namespace {
 
 namespace mm = larecomp::menumouse;
 
 // ── guest addresses and layouts ─────────────────────────────────────────
 
-// mcListViewFixed (ui_forms.cpp / pause_menu.cpp): row pointers at +176, row count (u16) at +180, the highlighted row at +184, the first row on screen at +256 when +260 is set.
+// mcListViewFixed (ui_forms.cpp / pause_menu.cpp): row pointers at +176, row count (u16) at +180, the highlighted row at +184.
 constexpr uint32_t kListRows = 176;
 constexpr uint32_t kListCount = 180;
 constexpr uint32_t kListSelect = 184;
-constexpr uint32_t kListScroll = 256;
-constexpr uint32_t kListScrolls = 260;
 // vfunc 162 of the list: select a row (list, index). It is what the list's own UP / DOWN handler (sub_826334D0) calls after it has worked out the row and played the sound.
 constexpr uint32_t kVfSelectRow = 648;
 
@@ -879,6 +880,26 @@ int RowCountOf(const uint8_t* b, uint32_t list) {
     return int(int32_t(n));
 }
 
+// A number of the movie's _global, as its script reads it.
+bool MovieNumber(const uint8_t* b, uint32_t ctx, uint32_t name, uint32_t out, int* value) {
+    if (!name || !larecomp::guest::Call<uint32_t>(__imp__rex_sub_825EE1C8, ctx, name, out)) return false;
+    const float f = ReadGuestF32(b, out);
+    if (!std::isfinite(f) || f < -1.0f || f > 1024.0f) return false;
+    *value = int(std::lround(f));
+    return true;
+}
+
+// Where the pause movie has scrolled its list (mm::MovieScroll).
+mm::MovieScroll ReadMovieScroll(const uint8_t* b, uint32_t ctx) {
+    static const uint32_t offset = larecomp::swf::GuestString("ScrollOffset");
+    static const uint32_t selection = larecomp::swf::GuestString("List_Selection");
+    static const uint32_t slots = larecomp::swf::GuestString("tempListMax");
+    static const uint32_t out = larecomp::swf::GuestScratch(4);
+    mm::MovieScroll m;
+    m.read = ctx && out && MovieNumber(b, ctx, offset, out, &m.offset) && MovieNumber(b, ctx, selection, out, &m.highlight_slot) && MovieNumber(b, ctx, slots, out, &m.slots);
+    return m;
+}
+
 // A live mcListViewFixed: the vtable has the select slot, the counts make sense.
 bool ReadList(const uint8_t* b, uint32_t list, ListRead* out) {
     *out = ListRead{};
@@ -902,21 +923,30 @@ bool ReadList(const uint8_t* b, uint32_t list, ListRead* out) {
     }
     const int n = RowCountOf(b, list);
     const int sel = int(int32_t(R32(b, list + kListSelect)));
-    const bool scrolls = R32(b, list + kListScrolls) != 0;
-    const int scroll = scrolls ? int(int32_t(R32(b, list + kListScroll))) : 0;
-    switch (mm::JudgeList(true, n, sel, scrolls, scroll)) {
+    switch (mm::JudgeList(true, n, sel, false, 0)) {
         case mm::Verdict::BadCount:
             std::snprintf(out->why, sizeof(out->why), "row count %d (adapter 0x%08X, table 0x%08X, half word %d)", n, R32(b, list + kListAdapter), R32(b, list + kListTable), int(R16(b, list + kListCount)));
             return false;
         case mm::Verdict::BadHighlight: std::snprintf(out->why, sizeof(out->why), "highlight %d of %d rows", sel, n); return false;
-        case mm::Verdict::BadScroll: std::snprintf(out->why, sizeof(out->why), "scroll %d of %d rows", scroll, n); return false;
         default: break;
+    }
+    mm::RowWindow window;
+    const auto ask = [&](uint32_t slot, int* answer) {
+        const uint32_t fn = VSlot(b, list, slot);
+        uint32_t r = 0;
+        if (!fn || !CallAt(fn, &r, list)) return false;
+        *answer = int(int32_t(r));
+        return true;
+    };
+    if (!mm::AskRowWindow(ask, n, &window)) {
+        std::snprintf(out->why, sizeof(out->why), "no window of its %d rows (vtable 0x%08X)", n, R32(b, list));
+        return false;
     }
     out->count = n;
     out->selected = sel;
-    out->scrolls = scrolls;
-    out->scroll = scroll;
-    out->max_rows = int(int32_t(R32(b, list + kListMaxRows)));
+    out->scrolls = window.scrolls;
+    out->scroll = window.scroll;
+    out->max_rows = window.rows_fit;
     out->ok = true;
     return true;
 }
@@ -1077,6 +1107,7 @@ void ReadMenuRaw(const uint8_t* b, MenuView& view) {
         view.clip_world = sl.world;
     };
 
+    const mm::MovieScroll scrolled = pause_movie ? ReadMovieScroll(b, mv.ctx) : mm::MovieScroll{};
     ListRead model_list;
     uint32_t model_obj = 0;
     // Two passes. The strict one reads every candidate against every slot clip. When nothing passed, the clip called slotsA is read again with the limits opened up (PlausibleRelaxed): shown
@@ -1105,10 +1136,22 @@ void ReadMenuRaw(const uint8_t* b, MenuView& view) {
                 for (int ci = 0; ci < nclips; ++ci) {
                     const Slots& sl = clips[ci];
                     if (relaxed && !IsSlotsAClip(sl)) continue;
+                    // The row slot 0 shows: the list's own scroll, or for a pause card list drawn whole, the movie's.
+                    int top = lr.scroll;
+                    if (pause_movie && !lr.scrolls) {
+                        top = mm::MovieTopRow(lr.count, sl.shown, lr.selected, scrolled);
+                        // Only the row slots are known to move with it.
+                        if (top < 0 || (top > 0 && !IsSlotsAClip(sl))) {
+                            if (!relaxed)
+                                Note(view, "list 0x%08X: the movie's scroll does not say which rows clip %s shows (offset %d, highlight slot %d of %d, list highlight %d of %d rows); ", c.obj, sl.path,
+                                    scrolled.offset, scrolled.highlight_slot, scrolled.slots, lr.selected, lr.count);
+                            continue;
+                        }
+                    }
                     mm::SlotIn shifted[kMaxSlots];
                     for (int k = 0; k < sl.found; ++k) {
                         shifted[k] = sl.in[k];
-                        shifted[k].row += lr.scroll;
+                        shifted[k].row += top;
                         // The relaxed pass takes the slots the list draws and leaves out the rest (a page change leaves the old page's slots shown for a moment).
                         if (relaxed && (shifted[k].row < first || shifted[k].row >= end)) shifted[k].visible = false;
                     }
@@ -1225,6 +1268,16 @@ void ReadMenuRaw(const uint8_t* b, MenuView& view) {
     if (pause_movie && model_obj) {
         int first = 0, end = 0;
         mm::ListWindow(model_list.count, model_list.scrolls, model_list.scroll, model_list.max_rows, &first, &end);
+        if (!model_list.scrolls) {
+            const int slots = scrolled.read && scrolled.slots > 0 ? scrolled.slots : mm::kPauseListSlots;
+            const int top = mm::MovieTopRow(model_list.count, std::min(model_list.count, slots), model_list.selected, scrolled);
+            if (top < 0) {
+                Note(view, "list 0x%08X: the movie's scroll does not say which rows the model would place; ", model_obj);
+                return;
+            }
+            first = top;
+            end = std::min(model_list.count, top + slots);
+        }
         bool values = false;
         for (int r = first; r < end && r < first + mm::kMaxRows; ++r) values = values || IsValueRow(b, model_obj, r, model_list.count);
         const mm::ModelPage page = values ? mm::ModelPage::Settings : mm::ModelPage::Hub;
@@ -1424,9 +1477,9 @@ void DumpList(const uint8_t* b, const char* label, uint32_t list, uint32_t seq) 
         std::snprintf(read, sizeof(read), "does not read: %s", lr.why);
     }
     MC_INFO("[menu-mouse] dump: {} list 0x{:08X} (rendered #{}, a page of ours: {}): vtable 0x{:08X}, select slot 0x{:08X}, flags 0x{:08X}; +176 rows 0x{:08X}, +180 0x{:08X}, +184 highlight {}, "
-            "+188 rows that fit {}, +192 table 0x{:08X}, +196 vhsm state 0x{:08X}, +256 scroll {} (+260 {}); {}",
+            "+188 rows that fit {}, +192 table 0x{:08X}, +196 vhsm state 0x{:08X}; {}",
         label, list, seq, PauseMenuIsOurList(list) ? "yes" : "no", R32(b, list), VSlot(b, list, kVfSelectRow), R32(b, list + kObjFlags), R32(b, list + kListRows), R32(b, list + kListCount),
-        int32_t(R32(b, list + kListSelect)), R32(b, list + kListMaxRows), R32(b, list + kListTable), R32(b, list + kListAdapter), int32_t(R32(b, list + kListScroll)), R32(b, list + kListScrolls), read);
+        int32_t(R32(b, list + kListSelect)), R32(b, list + kListMaxRows), R32(b, list + kListTable), R32(b, list + kListAdapter), read);
     // The vhsm state a pause page's rows come from: its name (+20) and its first children's (the state's children at +44, each next at +36, as Hook_ListViewPopulate's diagnostics walk them).
     const uint32_t adapter = R32(b, list + kListAdapter);
     if (Plausible(adapter)) {
@@ -1692,7 +1745,9 @@ void Tick(uint8_t* b) {
     // The theme keeper publishes the flag once a frame for any thread, the same one keyboard_native and cursor_hide read.
     // (The Director panel's pointer is the panel's everywhere in the picture while it shows: a click on the ground is not a click on a menu.)
     const bool over_overlay = mcla::ui::SettingsOpen() || mcla::ui::PointerHeldByPanel() || mcla::ui::OverlayWantsMouse();
-    const bool focused = MenuMouseCaptureFocus(ui->IsFocused());
+    // input_test_camera_focus lets a scripted run point at a menu in a window the desktop has in the background, as it does for the camera views below.
+    const bool menu_test_focus = larecomp::settings::input_test_camera_focus.Get() && larecomp::keyboard::GameEntered() && larecomp::keyboard::MenuScreenUp();
+    const bool focused = MenuMouseCaptureFocus(ui->IsFocused()) || menu_test_focus;
     const bool photo_zoom = PhotoZoomEnabled(b, focused, over_overlay, kbm_active);
     // The wheel itself can switch from pad to mouse; reserve that first event
     // as well as subsequent events while the camera is eligible for zoom.
