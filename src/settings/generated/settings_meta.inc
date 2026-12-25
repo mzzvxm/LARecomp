@@ -314,6 +314,7 @@
 {"mcla_gpu_ao_gbuffer_normals", "MCLA/GPU"},
 {"mcla_gpu_ao_half_above_1080", "MCLA/GPU"},
 {"mcla_gpu_ao_history", "MCLA/GPU"},
+{"mcla_gpu_ao_uncovered_road", "MCLA/GPU"},
 {"mcla_gpu_ao_intensity", "MCLA/GPU"},
 {"mcla_gpu_ao_paint", "MCLA/GPU"},
 {"mcla_gpu_ao_rt", "MCLA/GPU"},

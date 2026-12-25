@@ -456,6 +456,11 @@ if(WIN32)
     add_executable(larecomp_rtao_temporal_warp_test EXCLUDE_FROM_ALL rtao_temporal_warp_test.cpp)
     target_compile_definitions(larecomp_rtao_temporal_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
     target_link_libraries(larecomp_rtao_temporal_warp_test PRIVATE d3d12 dxgi)
+    # The trail a driving car leaves in the accumulation over frames (hlsl/ao_temporal_ps.hlsl, the text itself, the occlusion's, the contact shadows' and the bounce light's forms) at 30 to 240 frames a
+    # second, over a road behind a box the size of a car, with the noise a still car is left with.
+    add_executable(larecomp_ao_trail_warp_test EXCLUDE_FROM_ALL ao_trail_warp_test.cpp)
+    target_compile_definitions(larecomp_ao_trail_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
+    target_link_libraries(larecomp_ao_trail_warp_test PRIVATE d3d12 dxgi)
     add_executable(larecomp_car_shadow_map_damage_warp_test EXCLUDE_FROM_ALL car_shadow_map_damage_warp_test.cpp)
     target_compile_definitions(larecomp_car_shadow_map_damage_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
     target_link_libraries(larecomp_car_shadow_map_damage_warp_test PRIVATE d3d12 dxgi)

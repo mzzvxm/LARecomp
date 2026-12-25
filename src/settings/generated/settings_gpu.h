@@ -152,6 +152,8 @@ class GPUSettings final : public rex::SettingOwner {
     "the bounce light on, mcla_gpu_ssgi_half decides instead (the bounce light's images give the visibility too). "
     "Live; the first frame after the change makes the images again.", rex::kDebugOnly);
 
+  REX_SETTING(bool, mcla_gpu_ao_uncovered_road, true, "Diagnostic: the road a moving car has just left takes this frame's ambient occlusion instead of "
+    "keeping the darkness the car cast on it, which showed as a trail behind the car. false: as it was. Live.", rex::kDebugOnly);
   REX_SETTING(i32, mcla_gpu_ao_history, 12, "Diagnostic: how many frames ambient occlusion averages to take its sampling noise out, 1 to "
     "64. Each frame's occlusion is found again in the next by the camera's motion and kept only "
     "where it is the same surface; more frames is smoother and slower to follow a moving shadow "
@@ -2221,6 +2223,7 @@ constinit inline auto& mcla_gpu_ao_fast_math = g_gpu.mcla_gpu_ao_fast_math;
 constinit inline auto& mcla_gpu_ao_gbuffer_agree = g_gpu.mcla_gpu_ao_gbuffer_agree;
 constinit inline auto& mcla_gpu_ao_gbuffer_normals = g_gpu.mcla_gpu_ao_gbuffer_normals;
 constinit inline auto& mcla_gpu_ao_half_above_1080 = g_gpu.mcla_gpu_ao_half_above_1080;
+constinit inline auto& mcla_gpu_ao_uncovered_road = g_gpu.mcla_gpu_ao_uncovered_road;
 constinit inline auto& mcla_gpu_ao_history = g_gpu.mcla_gpu_ao_history;
 constinit inline auto& mcla_gpu_ao_intensity = g_gpu.mcla_gpu_ao_intensity;
 constinit inline auto& mcla_gpu_ao_paint = g_gpu.mcla_gpu_ao_paint;

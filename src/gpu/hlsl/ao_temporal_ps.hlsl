@@ -100,6 +100,7 @@ static const float kPlaneShare = 0.012f;
 static const float kPlaneFloor = 0.02f;
 static const float kDepthShare = 0.08f;
 static const float kClampMargin = 0.08f;
+static const float kUncoveredMargin = 0.02f;  // how much darker than that a history may stay
 static const float kConfidenceLow = 0.15f;
 static const float kConfidenceHigh = 0.75f;
 // A vehicle's stencil ID is the stencil byte >> 2: 1 to 23 (the UI's draws use 24 and up).
@@ -426,6 +427,8 @@ float4 main(float4 position : SV_Position) : SV_Target {
     float hi = sampled ? current : 0.0f;
     float fresh_sum = 0.0f;
     float fresh_weight = 0.0f;
+    float near_sum = 0.0f;  // the same pixels' plain average
+    float near_count = 0.0f;
     if (sampled || confidence < kConfidenceHigh) {
       [unroll]
       for (int j = -1; j <= 1; ++j) {
@@ -447,6 +450,8 @@ float4 main(float4 position : SV_Position) : SV_Target {
           }
           lo = min(lo, v.x);
           hi = max(hi, v.x);
+          near_sum += v.x;
+          near_count += 1.0f;
           if (confidence < 1.0f) {
             const float w = exp2(kAoNegHalfLog2e * (off_plane * off_plane + float(i*i + j*j)));
             fresh_sum += v.x * w;
@@ -468,7 +473,13 @@ float4 main(float4 position : SV_Position) : SV_Target {
     // One-ray samples are binary. Use a wider clip than GTAO so a quiet, dark
     // mean is not clamped toward white each time the neighbourhood misses.
     const float margin = trace ? 0.25f : kClampMargin;
-    const float clipped = clamp(history, lo - margin, hi + margin);
+    float clipped = clamp(history, lo - margin, hi + margin);
+    // A car darkens the road round it, and the road keeps that in its history after the car has gone: a trail,
+    // longer in frames the less the car moves in one of them. A history darker than both this pixel and the
+    // average round it is brought up to the darker of the two. Flag bit 31 leaves the history as it was.
+    if (!trace && vehicle == 0u && near_count > 0.0f && (g_push.slots2.z & (1u << 31)) == 0u) {
+      clipped = max(clipped, min(current, near_sum / near_count) - kUncoveredMargin);
+    }
     const float stable_age = abs(clipped - history) > margin ? 0.0f : old_age * confidence;
     const uint age = AoNextAge(stable_age, uint(g_push.lens.z));
     const float keep = 1.0f - rcp(max(float(age), 1.0f));
@@ -482,15 +493,21 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // margin.
   float lo = current;
   float hi = current;
+  float near_sum = 0.0f;
   for (int dy = -1; dy <= 1; ++dy) {
     for (int dx = -1; dx <= 1; ++dx) {
       const int2 q = clamp(pixel + int2(dx, dy), int2(0, 0), isize - 1);
       const float v = g_textures[BindlessTexture2DIndex(visibility_slot)].Load(int3(q, 0)).x;
       lo = min(lo, v);
       hi = max(hi, v);
+      near_sum += v;
     }
   }
   history = clamp(history, lo - kClampMargin, hi + kClampMargin);
+  // Road a car has just left, as in the fused blur above. This form is the occlusion's while the bounce light runs; the contact shadows' image stays as it was.
+  if (vehicle == 0u && !AoContactHistory() && (g_push.slots2.z & (1u << 31)) == 0u) {
+    history = max(history, min(current, near_sum / 9.0f) - kUncoveredMargin);
+  }
 
   // Where the history does not hold, the wide blur of this frame instead of its own value (not on the contact shadows' image: AoContactHistory).
   float fresh = current;
