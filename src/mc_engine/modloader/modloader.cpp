@@ -5985,6 +5985,14 @@ bool AddsRim(const Rpf3Reader& stock, const std::string& rim) {
            !stock.Find(RimResourcePath(rim), entry);
 }
 
+// Whether a new wheel gets a place in the catalog: its name can be written into
+// a wheel list, and there is a wheel of the game to build it from.
+bool ListableRim(const Rpf3Reader& stock, const ModEntry& rim) {
+    Rpf3Entry entry;
+    return AddsRim(stock, rim.asset) && rules::CatalogName(rim.asset) &&
+           stock.Find(RimResourcePath(rim.donor.empty() ? rim.asset : rim.donor), entry);
+}
+
 // Two mods can add a wheel of the same name, and one of them would then never be
 // seen: the archive holds one file per path and the catalog one place per name.
 // The later one goes in under a name of its own, made from its mod's so that it
@@ -6013,7 +6021,7 @@ RimRenames SeparateRepeatedRims(const Rpf3Reader& stock,
     std::vector<ModEntry> kept;
     for (ModEntry& rim : rims) {
         const std::string name = lower(rim.asset);
-        if (!AddsRim(stock, rim.asset)) {
+        if (!ListableRim(stock, rim)) {
             kept.push_back(std::move(rim));
             continue;
         }
@@ -6703,8 +6711,21 @@ void BuildModArchivesEnabled() {
     const bool merge_open = merge_archive.Open(source_archive);
     if (merge_open) {
         rim_renames = SeparateRepeatedRims(merge_archive, models_dir / kRimOrderFile, rim_mods);
-        for (const ModEntry& rim : rim_mods)
-            if (AddsRim(merge_archive, rim.asset)) added_rims.push_back(rim.asset);
+        for (const ModEntry& rim : rim_mods) {
+            if (ListableRim(merge_archive, rim)) {
+                added_rims.push_back(rim.asset);
+            } else if (!AddsRim(merge_archive, rim.asset)) {
+                continue;
+            } else if (!rules::CatalogName(rim.asset)) {
+                LARECOMP_APP_ERROR("[mods] {}: rims/{}: not added to the wheel catalog. Rename the "
+                                   "file to 1 to 31 letters, digits, '_' or '-'",
+                                   rim.mod_name, rim.obj.filename().string());
+            } else {
+                LARECOMP_APP_ERROR("[mods] {}: rims/{}: not added to the wheel catalog. There is no "
+                                   "wheel of the game to build it from: name one in {}.donor",
+                                   rim.mod_name, rim.obj.filename().string(), rim.FileName());
+            }
+        }
     }
     NativeRimCatalogs native_rims(source_archive, raw_files, rim_renames);
     CombineWheelLists(source_archive, models_dir / ".cache", added_rims, raw_files);
