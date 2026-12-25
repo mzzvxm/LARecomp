@@ -29213,6 +29213,17 @@ address = 0x826C9E88
 name = "RaceResults_Row"
 registers = ["r28", "r4"]
 
+# 21st, 22nd, 23rd and 31st (src/mc_engine/online/place_suffix.cpp).
+[[midasm_hook]]
+address = 0x82285A38
+name = "PlaceSuffix_82285A38"
+registers = ["r3", "r27"]
+
+[[midasm_hook]]
+address = 0x82675174
+name = "PlaceSuffix_82675174"
+registers = ["r4", "r25"]
+
 # Online races of up to 31 racers: the locked racer list past the 16th
 # (src/mc_engine/online/net_race.cpp). Always on; nothing changes in a race of 16 or fewer.
 [[midasm_hook]]
