@@ -5375,6 +5375,13 @@ void AddRimShopLogos(const Rpf3Reader& archive, const std::vector<RawFile>& raw_
                                brand.mod_name, brand.id);
             continue;
         }
+        if (!rules::LogoFits(picture.width, picture.height)) {
+            LARECOMP_APP_ERROR("[mods] rim shop: {}: logo of {}: {} is {}x{}. Make it {} pixels or "
+                               "less on each side", brand.mod_name, brand.id,
+                               brand.logo.filename().string(), picture.width, picture.height,
+                               rules::kLogoSide);
+            continue;
+        }
         pictures.push_back(std::move(picture));
         owners.push_back(&brand);
         origins.push_back("mod:" + brand.mod_name);

@@ -163,6 +163,13 @@ inline bool SkipsGtrPlaceholder(std::string_view file, std::string_view car, std
            Lower(std::string(car)) == donor && file == std::string(donor) + ".xct";
 }
 
+// A brand's logo is padded out to the shape of the movie's, so a picture longer
+// than this on a side would ask for more memory than there is.
+constexpr unsigned kLogoSide = 4096;
+inline bool LogoFits(unsigned width, unsigned height) {
+    return width <= kLogoSide && height <= kLogoSide;
+}
+
 // Writes `pieces` parts of one thing, all or none: `place` writes part `i` into a
 // copy of `state`, which replaces `state` only when every part has gone in.
 template <class State, class Place>

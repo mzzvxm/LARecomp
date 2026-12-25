@@ -1,8 +1,11 @@
 // Check of mod_rules.h and the other modloader pieces that need no game.
 #include "mod_rules.h"
+#include "objmesh.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -120,9 +123,48 @@ void GtrTune() {
     Check(!rules::SkipsGtrPlaceholder("vp_nsn_gtr_08.xtp", gtr, gtr, true), "tune: only the tune");
 }
 
+void LogoSize() {
+    Check(rules::LogoFits(4096, 4096) && rules::LogoFits(1, 1), "logo: up to 4096 a side");
+    Check(!rules::LogoFits(1, 1000000) && !rules::LogoFits(4097, 1), "logo: longer is refused");
+}
+
+void BadVertices() {
+    using mc::modloader::Mesh;
+    using mc::modloader::MeshVertex;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    Mesh mesh;
+    for (int i = 0; i < 6; ++i) {
+        MeshVertex vertex;
+        vertex.px = static_cast<float>(i);
+        mesh.vertices.push_back(vertex);
+    }
+    mesh.vertices[1].py = nan;
+    mesh.vertices[4].nx = inf;
+    mesh.vertices[5].u = nan;
+    mesh.indices = {0, 1, 2, 3, 4, 5};
+    mesh.parts.resize(2);
+    mesh.parts[0].vertex_count = 3;
+    mesh.parts[1].first_vertex = 3;
+    mesh.parts[1].vertex_count = 3;
+    mc::modloader::DropNonFinite(mesh);
+    Check(mesh.vertices.size() == 5 && std::all_of(mesh.vertices.begin(), mesh.vertices.end(),
+                                                  [](const MeshVertex& v) {
+                                                      return std::isfinite(v.px + v.py + v.pz +
+                                                                           v.nx + v.ny + v.u);
+                                                  }),
+          "mesh: no vertex that is not a number is left");
+    Check(mesh.indices == std::vector<uint32_t>{2, 3, 4}, "mesh: its triangle goes with it");
+    Check(mesh.parts[0].vertex_count == 2 && mesh.parts[1].first_vertex == 2 &&
+              mesh.parts[1].vertex_count == 3,
+          "mesh: the parts still hold their own vertices");
+}
+
 }  // namespace
 
 int main() {
+    LogoSize();
+    BadVertices();
     GtrTune();
     RepeatedNames();
     CatalogNames();
