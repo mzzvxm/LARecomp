@@ -1215,80 +1215,150 @@ constexpr int kOcclusionRays = 12;
 // baked lane because a baked one carries bounce light this does not.
 constexpr float kOcclusionContrast = 52.0f / 77.0f;
 
+// The mesh's triangles in a tree of boxes, so a ray only tests what is closer it.
+//
+// This was a grid of cells an eighth of a metre wide, and a whole wheel is four of
+// them across: nearly every ray tested nearly every triangle, which is minutes for
+// one 50,000-triangle wheel at the first start after installing it.
+class TriangleTree {
+ public:
+    explicit TriangleTree(const Mesh& mesh) {
+        triangles_.reserve(mesh.indices.size() / 3);
+        for (size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+            const MeshVertex& a = mesh.vertices[mesh.indices[t]];
+            const MeshVertex& b = mesh.vertices[mesh.indices[t + 1]];
+            const MeshVertex& c = mesh.vertices[mesh.indices[t + 2]];
+            Triangle triangle;
+            triangle.a = Vec3{a.px, a.py, a.pz};
+            triangle.e1 = Vec3{b.px - a.px, b.py - a.py, b.pz - a.pz};
+            triangle.e2 = Vec3{c.px - a.px, c.py - a.py, c.pz - a.pz};
+            const float p[3][3] = {{a.px, a.py, a.pz}, {b.px, b.py, b.pz}, {c.px, c.py, c.pz}};
+            for (int i = 0; i < 3; ++i) {
+                triangle.low[i] = std::min({p[0][i], p[1][i], p[2][i]});
+                triangle.high[i] = std::max({p[0][i], p[1][i], p[2][i]});
+            }
+            triangles_.push_back(triangle);
+        }
+        if (!triangles_.empty()) Build(0, static_cast<uint32_t>(triangles_.size()));
+    }
+
+    // Whether anything stands on the ray within kOcclusionReach of its origin.
+    bool Blocked(const float* origin, const float* direction) const {
+        if (nodes_.empty()) return false;
+        uint32_t stack[64];  // halving a mesh never goes this deep
+        int depth = 0;
+        stack[depth++] = 0;
+        while (depth > 0) {
+            const uint32_t index = stack[--depth];
+            const Node& node = nodes_[index];
+            if (!Reaches(node, origin, direction)) continue;
+            if (node.count == 0) {
+                stack[depth++] = node.right;
+                stack[depth++] = index + 1;
+                continue;
+            }
+            for (uint32_t t = node.first; t < node.first + node.count; ++t)
+                if (Hits(triangles_[t], origin, direction)) return true;
+        }
+        return false;
+    }
+
+ private:
+    struct Triangle {
+        Vec3 a, e1, e2;
+        float low[3], high[3];
+    };
+    // The left child follows its parent; a leaf has a count.
+    struct Node {
+        float low[3], high[3];
+        uint32_t first = 0, count = 0, right = 0;
+    };
+    static constexpr uint32_t kLeaf = 4;
+    // Boxes are widened by this much: a flat one has no inside to enter.
+    static constexpr float kSkin = 1e-5f;
+
+    uint32_t Build(uint32_t first, uint32_t count) {
+        const uint32_t index = static_cast<uint32_t>(nodes_.size());
+        Node node;
+        float middle_low[3], middle_high[3];
+        for (int i = 0; i < 3; ++i) {
+            node.low[i] = middle_low[i] = std::numeric_limits<float>::max();
+            node.high[i] = middle_high[i] = std::numeric_limits<float>::lowest();
+            for (uint32_t t = first; t < first + count; ++t) {
+                const float middle = triangles_[t].low[i] + triangles_[t].high[i];
+                node.low[i] = std::min(node.low[i], triangles_[t].low[i]);
+                node.high[i] = std::max(node.high[i], triangles_[t].high[i]);
+                middle_low[i] = std::min(middle_low[i], middle);
+                middle_high[i] = std::max(middle_high[i], middle);
+            }
+            node.low[i] -= kSkin;
+            node.high[i] += kSkin;
+        }
+        nodes_.push_back(node);
+        if (count <= kLeaf) {
+            nodes_[index].first = first;
+            nodes_[index].count = count;
+            return index;
+        }
+        int axis = 0;
+        for (int i = 1; i < 3; ++i)
+            if (middle_high[i] - middle_low[i] > middle_high[axis] - middle_low[axis]) axis = i;
+        const uint32_t half = count / 2;
+        std::nth_element(triangles_.begin() + first, triangles_.begin() + first + half,
+                         triangles_.begin() + first + count,
+                         [axis](const Triangle& x, const Triangle& y) {
+                             return x.low[axis] + x.high[axis] < y.low[axis] + y.high[axis];
+                         });
+        Build(first, half);
+        const uint32_t right = Build(first + half, count - half);
+        nodes_[index].right = right;
+        return index;
+    }
+
+    static bool Reaches(const Node& node, const float* origin, const float* direction) {
+        float enter = 0.0f, leave = kOcclusionReach;
+        for (int i = 0; i < 3; ++i) {
+            if (std::fabs(direction[i]) < 1e-12f) {
+                if (origin[i] < node.low[i] || origin[i] > node.high[i]) return false;
+                continue;
+            }
+            const float inverse = 1.0f / direction[i];
+            float closer = (node.low[i] - origin[i]) * inverse;
+            float farther = (node.high[i] - origin[i]) * inverse;
+            if (closer > farther) std::swap(closer, farther);
+            enter = std::max(enter, closer);
+            leave = std::min(leave, farther);
+            if (enter > leave) return false;
+        }
+        return true;
+    }
+
+    // Moller-Trumbore, the usual one.
+    static bool Hits(const Triangle& triangle, const float* origin, const float* direction) {
+        const Vec3 ray{direction[0], direction[1], direction[2]};
+        const Vec3 h = Cross(ray, triangle.e2);
+        const float det = Dot(triangle.e1, h);
+        if (std::fabs(det) < 1e-9f) return false;
+        const float inverse = 1.0f / det;
+        const Vec3 sv{origin[0] - triangle.a.x, origin[1] - triangle.a.y, origin[2] - triangle.a.z};
+        const float u = inverse * Dot(sv, h);
+        if (u < 0.0f || u > 1.0f) return false;
+        const Vec3 q = Cross(sv, triangle.e1);
+        const float v = inverse * Dot(ray, q);
+        if (v < 0.0f || u + v > 1.0f) return false;
+        const float distance = inverse * Dot(triangle.e2, q);
+        return distance > 1e-4f && distance < kOcclusionReach;
+    }
+
+    std::vector<Triangle> triangles_;
+    std::vector<Node> nodes_;
+};
+
 void BakeOcclusion(const Mesh& mesh, std::vector<uint8_t>& out) {
     out.assign(mesh.vertices.size(), 255);
     if (mesh.indices.size() < 3 || mesh.vertices.empty()) return;
 
-    float low[3], high[3];
-    mesh.Bounds(low, high);
-    const float cell = kOcclusionReach * 0.5f;
-    if (cell <= 0.0f) return;
-
-    // A uniform grid over the triangles, so a ray only tests what is near it.
-    auto cell_of = [&](const float* p, int* c) {
-        for (int i = 0; i < 3; ++i) {
-            c[i] = static_cast<int>(std::floor((p[i] - low[i]) / cell));
-        }
-    };
-    std::map<std::array<int, 3>, std::vector<uint32_t>> grid;
-    for (size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
-        std::array<int, 3> seen[3];
-        for (int k = 0; k < 3; ++k) {
-            const MeshVertex& v = mesh.vertices[mesh.indices[t + k]];
-            const float p[3] = {v.px, v.py, v.pz};
-            int c[3];
-            cell_of(p, c);
-            seen[k] = {c[0], c[1], c[2]};
-        }
-        for (int k = 0; k < 3; ++k) {
-            if (k && seen[k] == seen[0]) continue;
-            if (k == 2 && seen[2] == seen[1]) continue;
-            grid[seen[k]].push_back(static_cast<uint32_t>(t));
-        }
-    }
-
-    // Moller-Trumbore, the usual one.
-    auto blocked = [&](const float* origin, const float* direction) {
-        const int steps = static_cast<int>(kOcclusionReach / cell) + 2;
-        for (int s = 0; s < steps; ++s) {
-            const float p[3] = {origin[0] + direction[0] * s * cell,
-                                origin[1] + direction[1] * s * cell,
-                                origin[2] + direction[2] * s * cell};
-            int c[3];
-            cell_of(p, c);
-            for (int dx = -1; dx <= 1; ++dx) {
-                for (int dy = -1; dy <= 1; ++dy) {
-                    for (int dz = -1; dz <= 1; ++dz) {
-                        const auto found =
-                            grid.find({c[0] + dx, c[1] + dy, c[2] + dz});
-                        if (found == grid.end()) continue;
-                        for (uint32_t t : found->second) {
-                            const MeshVertex& a = mesh.vertices[mesh.indices[t]];
-                            const MeshVertex& b = mesh.vertices[mesh.indices[t + 1]];
-                            const MeshVertex& cc = mesh.vertices[mesh.indices[t + 2]];
-                            const Vec3 e1{b.px - a.px, b.py - a.py, b.pz - a.pz};
-                            const Vec3 e2{cc.px - a.px, cc.py - a.py, cc.pz - a.pz};
-                            const Vec3 ray{direction[0], direction[1], direction[2]};
-                            const Vec3 h = Cross(ray, e2);
-                            const float det = Dot(e1, h);
-                            if (std::fabs(det) < 1e-9f) continue;
-                            const float inverse = 1.0f / det;
-                            const Vec3 sv{origin[0] - a.px, origin[1] - a.py,
-                                          origin[2] - a.pz};
-                            const float u = inverse * Dot(sv, h);
-                            if (u < 0.0f || u > 1.0f) continue;
-                            const Vec3 q = Cross(sv, e1);
-                            const float v = inverse * Dot(ray, q);
-                            if (v < 0.0f || u + v > 1.0f) continue;
-                            const float distance = inverse * Dot(e2, q);
-                            if (distance > 1e-4f && distance < kOcclusionReach) return true;
-                        }
-                    }
-                }
-            }
-        }
-        return false;
-    };
+    const TriangleTree tree(mesh);
 
     // A fixed set of directions rather than a random one, so two runs of the
     // same build produce the same lane and a difference in game is a difference
@@ -1317,7 +1387,7 @@ void BakeOcclusion(const Mesh& mesh, std::vector<uint8_t>& out) {
             direction = direction * (1.0f / size);
             if (Dot(direction, normal) < 0.0f) direction = direction * -1.0f;
             const float d[3] = {direction.x, direction.y, direction.z};
-            if (blocked(origin, d)) ++hits;
+            if (tree.Blocked(origin, d)) ++hits;
         }
         const float open = 1.0f - static_cast<float>(hits) / kOcclusionRays;
         out[i] = static_cast<uint8_t>(std::clamp(open * 255.0f, 0.0f, 255.0f));
