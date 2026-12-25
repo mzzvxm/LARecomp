@@ -85,7 +85,8 @@ int main() {
       ClassifyCutout(true, true, true, false) != CutoutPass::kColour) return 42;
   if (ParseCutoutLeaveOut("none") != CutoutLeaveOut::kNone || ParseCutoutLeaveOut("prepass") != CutoutLeaveOut::kPrePass ||
       ParseCutoutLeaveOut("colour") != CutoutLeaveOut::kColour || ParseCutoutLeaveOut("shadows") != CutoutLeaveOut::kShadows) return 35;
-  const CutoutAction nothing, out{true, false, false}, no_depth{false, true, false}, own_depth{false, false, true};
+  const CutoutAction nothing, out{true, false, false}, no_depth{false, true, false}, own_depth{false, false, true},
+      cleared{false, false, false, true};
   constexpr CutoutPass kPasses[] = {CutoutPass::kShadow, CutoutPass::kPrePass, CutoutPass::kPrePassColour,
                                     CutoutPass::kColour, CutoutPass::kElsewhere};
   for (const CutoutPass p : kPasses) {
@@ -97,13 +98,16 @@ int main() {
   }
   if (ActOnCutout(CutoutLeaveOut::kNone, true, CutoutPass::kPrePass, true, false, false, false) != out ||
       ActOnCutout(CutoutLeaveOut::kNone, true, CutoutPass::kPrePass, true, false, true, false) != no_depth ||
-      ActOnCutout(CutoutLeaveOut::kNone, true, CutoutPass::kPrePassColour, true, false, false, false) != no_depth ||
+      // The day pre-pass keeps its depth writes, so that the nearest leaf's shadow wins.
+      ActOnCutout(CutoutLeaveOut::kNone, true, CutoutPass::kPrePassColour, true, false, false, false) != cleared ||
+      ActOnCutout(CutoutLeaveOut::kNone, true, CutoutPass::kPrePassColour, true, false, true, false) != cleared ||
       ActOnCutout(CutoutLeaveOut::kNone, true, CutoutPass::kShadow, true, false, false, false) != nothing) return 38;
   if (ActOnCutout(CutoutLeaveOut::kNone, true, CutoutPass::kColour, true, false, false, true) != own_depth ||
       ActOnCutout(CutoutLeaveOut::kPrePass, false, CutoutPass::kColour, true, false, false, true) != own_depth ||
       ActOnCutout(CutoutLeaveOut::kNone, true, CutoutPass::kColour, true, true, false, true) != nothing ||
       ActOnCutout(CutoutLeaveOut::kNone, true, CutoutPass::kColour, false, false, false, true) != nothing) return 39;
   // late_depth by itself: Intel Arc on Direct3D 12 only.
+  if (!ClearsPrePassDepth(true, true) || ClearsPrePassDepth(true, false) || ClearsPrePassDepth(false, true)) return 44;
   const CutoutFix fix = ParseCutoutFix("auto");
   if (ParseCutoutFix("") != CutoutFix::kAuto || !FixesCutouts(fix, true, true) || FixesCutouts(fix, false, true) ||
       FixesCutouts(fix, true, false) || !FixesCutouts(ParseCutoutFix("on"), false, false) ||

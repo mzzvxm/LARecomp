@@ -161,7 +161,9 @@ inline CutoutLeaveOut ParseCutoutLeaveOut(std::string_view text) {
 
 // late_depth by itself is for Intel Arc under Direct3D 12. There the pre-pass leaves depth at
 // pixels the colour pass then drops, which stay the shadow collector's pale colour by day and the
-// clear colour at night: white and black specks around leaves and fences.
+// clear colour at night: white and black specks around leaves and fences. At night the pre-pass
+// writes no depth at all. By day the shadow collector needs it, to keep the nearest leaf's shadow, so
+// there the depth stays until the collector is done and is cleared before the colour pass.
 enum class CutoutFix : uint8_t { kAuto, kOn, kOff };
 
 inline CutoutFix ParseCutoutFix(std::string_view text) {
@@ -182,12 +184,14 @@ struct CutoutAction {
   bool leave_out = false;
   bool depth_off = false;  // drawn, writing no depth
   bool depth_on = false;   // drawn, writing depth whatever the game asked
+  bool clear_after = false;  // drawn as it is; the depth it leaves is cleared before the colour pass
   bool operator==(const CutoutAction&) const = default;
 };
 
-// late_depth keeps the pre-pass from leaving any depth. A night pre-pass then has nothing left to
-// do and is left out, unless it writes stencil. prepass_left_out says an earlier draw of this frame
-// lost its depth in one of these ways, so the colour pass has to write it.
+// late_depth keeps the pre-pass's depth from the colour pass. A night pre-pass writes nothing but
+// depth, so it then has nothing left to do and is left out, unless it writes stencil. The day one is
+// drawn as the game asks and its depth cleared afterwards (ClearsPrePassDepth). prepass_left_out says
+// an earlier draw of this frame lost its depth in one of these ways, so the colour pass has to write it.
 constexpr CutoutAction ActOnCutout(CutoutLeaveOut mode, bool late_depth, CutoutPass pass, bool depth_tested,
                                    bool blended, bool stencil, bool prepass_left_out) {
   CutoutAction a;
@@ -200,7 +204,7 @@ constexpr CutoutAction ActOnCutout(CutoutLeaveOut mode, bool late_depth, CutoutP
       a.depth_off = !a.leave_out && late_depth;
       break;
     case CutoutPass::kPrePassColour:
-      a.depth_off = late_depth;
+      a.clear_after = late_depth;
       break;
     case CutoutPass::kColour:
       a.leave_out = mode == CutoutLeaveOut::kColour;
@@ -211,6 +215,11 @@ constexpr CutoutAction ActOnCutout(CutoutLeaveOut mode, bool late_depth, CutoutP
   }
   return a;
 }
+
+// Whether the main depth is cleared at a resolve. The game copies the collected shadows out of the
+// main colour and clears the colour for the colour pass in the same call, and leaves the depth: that
+// call is where a day pre-pass's depth goes. Stencil is not touched.
+constexpr bool ClearsPrePassDepth(bool owed, bool cleared_main_colour) { return owed && cleared_main_colour; }
 
 // The state a cut-out draw is drawn with, as the game set it.
 struct CutoutClass {
