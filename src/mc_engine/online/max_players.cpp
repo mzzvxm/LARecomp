@@ -20,7 +20,10 @@
 //
 // A room the game opens by itself holds as many as the host menu may offer. The
 // host menu still starts at the default for the host to change, but a ranked
-// match has no such row, so the room it confirms gets the same size.
+// match has no such row, so the room it confirms gets the same size. The game
+// turns traffic and damage off in a room of more than 8, so without
+// net_lift_big_session_limits these rooms, whose size nobody chose, keep the
+// game's own: 8 for a quick match, 16 for a custom ranked one.
 //
 // With net_max_players = N the spinner offers 2,4,...,2*floor(N/2) and N itself
 // when N is odd: index i means min(2*(i+1), N). Every place that turns an index
@@ -298,6 +301,11 @@ int MaxPlayers() {
 bool MaxPlayersChanged() { return MaxPlayers() != kGameMax; }
 }  // namespace net_limits
 
+// May a room whose size nobody chose be larger than the game's own?
+static bool GrowUnchosenRooms() {
+    return net_limits::MaxPlayersChanged() && larecomp::settings::net_lift_big_session_limits.Get();
+}
+
 // 0x8227D3D4 (after lwz r3,80(r1)) in sub_8227D3B0: r3 = netMaxPlayers.
 void MaxPlayers_8227D3D4(PPCRegister& r3) {
     if (!net_limits::MaxPlayersChanged()) return;
@@ -341,7 +349,7 @@ void MaxPlayers_8265DEA4(PPCRegister& r8) {
     if (!net_limits::MaxPlayersChanged()) return;
     const uint8_t* b = Base();
     const uint32_t settings = Rd32(b, Rd32(b, Rd32(b, kNetMgrPtr) + kSettingsAt));
-    const bool ranked = Rd32(b, settings + kGameTypeValue) == kRanked;
+    const bool ranked = GrowUnchosenRooms() && Rd32(b, settings + kGameTypeValue) == kRanked;
     r8.u64 = uint64_t(ranked ? net_limits::MaxPlayers()
                              : std::min<int>(r8.s32, net_limits::MaxPlayers()));
 }
@@ -349,7 +357,7 @@ void MaxPlayers_8265DEA4(PPCRegister& r8) {
 // 0x82289F58 (after lwz r21,28(r9)) in sub_82289F20: r21 = DefaultMaxPlayers, the
 // size of a room the game opens by itself.
 void MaxPlayers_82289F58(PPCRegister& r21) {
-    if (!net_limits::MaxPlayersChanged()) return;
+    if (!GrowUnchosenRooms()) return;
     r21.u64 = uint64_t(net_limits::MaxPlayers());
 }
 
