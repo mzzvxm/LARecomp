@@ -308,6 +308,13 @@ struct ModEntry {
     // "vp_" and asks for "whl_stk_<rest>"), so a car nobody has heard of needs
     // a wheel nobody has heard of, and there is no template under that name.
     std::string donor;
+
+    // The file's own name, when the wheel goes in under another because two
+    // mods picked the same one (SeparateRepeatedRims). Empty otherwise.
+    std::string file_name;
+
+    // What the files beside the mesh are called.
+    const std::string& FileName() const { return file_name.empty() ? asset : file_name; }
 };
 
 // A car replacement is a folder, not a file: one mesh plus the mapping that
@@ -4870,9 +4877,9 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
             key.Add(std::string_view(mod.asset));
             key.Add(std::string_view(mod.donor));
             key.Add(static_cast<uint64_t>(std::filesystem::exists(
-                mod.obj.parent_path() / (mod.asset + ".overlay"), ec)));
+                mod.obj.parent_path() / (mod.FileName() + ".overlay"), ec)));
             if (!kind.rim) {
-                std::ifstream stretch_in(mod.obj.parent_path() / (mod.asset + ".stretch"));
+                std::ifstream stretch_in(mod.obj.parent_path() / (mod.FileName() + ".stretch"));
                 key.Add(std::string(std::istreambuf_iterator<char>(stretch_in), {}));
             }
             cacheable = AddModelFiles(mod.obj, key);
@@ -4889,7 +4896,7 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
         }
         step.Record(built);
 
-        const std::filesystem::path stretch_file = mod.obj.parent_path() / (mod.asset + ".stretch");
+        const std::filesystem::path stretch_file = mod.obj.parent_path() / (mod.FileName() + ".stretch");
         if (!kind.rim && std::filesystem::exists(stretch_file)) {
             float tread = 0.0f;
             std::ifstream(stretch_file) >> tread;
@@ -5065,7 +5072,7 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
         // twice: the body on the first, then the same mesh again on the
         // textured one, whose picture is clear wherever the metal should show.
         const bool overlay =
-            kind.rim && sampled && std::filesystem::exists(mod.obj.parent_path() / (mod.asset + ".overlay"));
+            kind.rim && sampled && std::filesystem::exists(mod.obj.parent_path() / (mod.FileName() + ".overlay"));
         if (overlay) {
             whole_rim = false;
             offset.force_shader = -1;
@@ -5399,11 +5406,12 @@ void FillModTablePortuguese(const std::filesystem::path& cache_dir, const std::s
                       mod_name, key);
 }
 
-// Writes the shop files with every mod's rim_shop.txt added; see rim_shop.h.
-void AddRimShop(const std::filesystem::path& models_dir, const Rpf3Reader& archive,
-                const std::vector<RawFile>& raw_files, const std::vector<std::string>& catalog,
-                Rpf3Writer& writer, std::vector<std::string>& taken_paths,
-                std::vector<std::filesystem::path>& taken_sources) {
+using RimRenames = std::map<std::string, std::map<std::string, std::string>>;
+
+// The brands of every mod's rim_shop.txt, each wheel under the name it goes in by.
+std::vector<rim_shop::Brand> ReadRimShops(const std::filesystem::path& models_dir,
+                                          const RimRenames& renames,
+                                          std::vector<std::string>& errors) {
     std::error_code ec;
     std::vector<std::filesystem::path> shops;
     for (const auto& mod_dir : std::filesystem::directory_iterator(models_dir, ec)) {
@@ -5414,15 +5422,31 @@ void AddRimShop(const std::filesystem::path& models_dir, const Rpf3Reader& archi
         const std::filesystem::path shop = mod_dir.path() / rim_shop::kShopFile;
         if (std::filesystem::is_regular_file(shop, file_ec)) shops.push_back(shop);
     }
-    if (shops.empty()) return;
     // The directory order is the file system's; the tabs keep the mods' names'.
     std::sort(shops.begin(), shops.end());
 
     std::vector<rim_shop::Brand> brands;
-    std::vector<std::string> errors;
-    for (const std::filesystem::path& shop : shops)
-        rim_shop::Parse(shop, shop.parent_path().filename().string(), brands, errors);
+    for (const std::filesystem::path& shop : shops) {
+        const std::string mod_name = shop.parent_path().filename().string();
+        const size_t first = brands.size();
+        rim_shop::Parse(shop, mod_name, brands, errors);
+        const auto renamed = renames.find(mod_name);
+        if (renamed == renames.end()) continue;
+        for (size_t i = first; i < brands.size(); ++i)
+            for (rim_shop::Wheel& wheel : brands[i].wheels)
+                if (const auto to = renamed->second.find(wheel.name); to != renamed->second.end())
+                    wheel.name = to->second;
+    }
+    return brands;
+}
 
+// Writes the shop files with every mod's rim_shop.txt added; see rim_shop.h.
+void AddRimShop(std::vector<rim_shop::Brand>& brands, std::vector<std::string>& errors,
+                const Rpf3Reader& archive, const std::vector<RawFile>& raw_files,
+                const std::vector<std::string>& catalog, Rpf3Writer& writer,
+                std::vector<std::string>& taken_paths,
+                std::vector<std::filesystem::path>& taken_sources) {
+    if (brands.empty()) return;
     const char* paths[2] = {rim_shop::kShopMenuPath, rim_shop::kShopTabsPath};
     std::string texts[2];
     std::filesystem::path sources[2];
@@ -5590,8 +5614,8 @@ class NativeRimCatalogs {
     // Before CombineWheelLists and PlanRimCatalog point the raw files at their
     // rewritten lists: what is read here is what each mod itself shipped.
     NativeRimCatalogs(const std::filesystem::path& source_archive,
-                      const std::vector<RawFile>& raw_files)
-        : source_archive_(source_archive) {
+                      const std::vector<RawFile>& raw_files, RimRenames renames)
+        : source_archive_(source_archive), renames_(std::move(renames)) {
         for (const RawFile& file : raw_files) {
             for (size_t list = 0; list < kLists; ++list) {
                 if (!EqualsNoCase(file.archive_path, PathOf(list))) continue;
@@ -5618,6 +5642,10 @@ class NativeRimCatalogs {
             for (std::string& rim : merge::RimNames(*text))
                 if (seen.insert(rim).second) catalog.push_back(std::move(rim));
         }
+        if (const auto renamed = renames_.find(mod_name); renamed != renames_.end())
+            for (std::string& rim : catalog)
+                if (const auto to = renamed->second.find(rim); to != renamed->second.end())
+                    rim = to->second;
         return catalogs_.emplace(mod_name, std::move(catalog)).first->second;
     }
 
@@ -5645,6 +5673,7 @@ class NativeRimCatalogs {
     }
 
     std::filesystem::path source_archive_;
+    RimRenames renames_;
     std::map<std::string, std::map<size_t, merge::Bytes>> own_;
     std::array<merge::Bytes, kLists> base_;
     bool base_read_ = false;
@@ -5916,6 +5945,76 @@ bool AddsRim(const Rpf3Reader& stock, const std::string& rim) {
     Rpf3Entry entry;
     return !EqualsNoCase(rim, kEveryAsset) && !EqualsNoCase(rim.substr(0, 8), "whl_stk_") &&
            !stock.Find(RimResourcePath(rim), entry);
+}
+
+// Two mods can add a wheel of the same name, and one of them would then never be
+// seen: the archive holds one file per path and the catalog one place per name.
+// The later one goes in under a name of its own, made from its mod's so that it
+// is the same on every run -- models/rim_order.txt remembers it, and a name it
+// remembers is used again even when the other mod is gone, since saved cars
+// store the place. A wheel the game ships is being replaced, not added, and a
+// car's own wheel is asked for by name: both keep theirs, as does a copy of the
+// same mesh, which is dropped.
+RimRenames SeparateRepeatedRims(const Rpf3Reader& stock,
+                                const std::filesystem::path& order_file,
+                                std::vector<ModEntry>& rims) {
+    const auto lower = [](std::string text) {
+        std::transform(text.begin(), text.end(), text.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return text;
+    };
+    const auto read = [](const std::filesystem::path& path) {
+        std::ifstream input(path, std::ios::binary);
+        return merge::Bytes(std::istreambuf_iterator<char>(input),
+                            std::istreambuf_iterator<char>());
+    };
+    const std::vector<std::string> remembered = ReadRimOrder(order_file);
+
+    RimRenames renames;
+    std::map<std::string, size_t> taken;  // name, and which entry of `kept` has it
+    std::vector<ModEntry> kept;
+    for (ModEntry& rim : rims) {
+        const std::string name = lower(rim.asset);
+        if (!AddsRim(stock, rim.asset)) {
+            kept.push_back(std::move(rim));
+            continue;
+        }
+        // A catalog name is at most 31 characters.
+        const std::string own = std::format("{}_{:04x}", rim.asset.substr(0, 26),
+                                            RageHash(rim.mod_name) & 0xFFFF);
+        const bool known = std::find(remembered.begin(), remembered.end(), own) != remembered.end();
+        const auto other = taken.find(name);
+        if (other == taken.end() && !known) {
+            taken.emplace(name, kept.size());
+            kept.push_back(std::move(rim));
+            continue;
+        }
+        if (other != taken.end() && !known) {
+            const ModEntry& first = kept[other->second];
+            if (first.mod_name == rim.mod_name) {
+                kept.push_back(std::move(rim));
+                continue;
+            }
+            if (first.donor == rim.donor && read(first.obj) == read(rim.obj)) {
+                LARECOMP_APP_INFO("[mods] {}: {} is the same wheel as in {}, used once",
+                                  rim.mod_name, rim.asset, first.mod_name);
+                continue;
+            }
+        }
+        if (taken.contains(lower(own))) {
+            LARECOMP_APP_ERROR("[mods] {}: {} has no free name, left out", rim.mod_name, rim.asset);
+            continue;
+        }
+        LARECOMP_APP_INFO("[mods] {}: {} goes in as {}, the name is another mod's", rim.mod_name,
+                          rim.asset, own);
+        renames[rim.mod_name][rim.asset] = own;
+        rim.file_name = rim.asset;
+        rim.asset = own;
+        taken.emplace(lower(own), kept.size());
+        kept.push_back(std::move(rim));
+    }
+    rims = std::move(kept);
+    return renames;
 }
 
 // Two mods can ship the same string table or sample list, and the game has room
@@ -6442,17 +6541,24 @@ void BuildModArchivesEnabled() {
     }
 
     // Read before the two passes below send the wheel lists elsewhere.
+    RimRenames rim_renames;
     std::vector<std::string> added_rims;
+    std::vector<rim_shop::Brand> rim_brands;
+    std::vector<std::string> rim_shop_errors;
     Rpf3Reader merge_archive;
     const bool merge_open = merge_archive.Open(source_archive);
     if (merge_open) {
+        rim_renames = SeparateRepeatedRims(merge_archive, models_dir / kRimOrderFile, rim_mods);
         for (const ModEntry& rim : rim_mods)
             if (AddsRim(merge_archive, rim.asset)) added_rims.push_back(rim.asset);
     }
-    NativeRimCatalogs native_rims(source_archive, raw_files);
+    NativeRimCatalogs native_rims(source_archive, raw_files, rim_renames);
     CombineWheelLists(source_archive, models_dir / ".cache", added_rims, raw_files);
-    if (merge_open)
+    if (merge_open) {
         CombineTables(merge_archive, models_dir / ".cache", raw_files);
+        if (enable_models && have_models)
+            rim_brands = ReadRimShops(models_dir, rim_renames, rim_shop_errors);
+    }
     const RimPlan rim_plan = PlanRimCatalog(source_archive, models_dir, models_dir / ".cache",
                                             raw_files);
 
@@ -6528,8 +6634,8 @@ void BuildModArchivesEnabled() {
     // of the two shop files when one ships them; the pass below then finds the
     // paths taken.
     if (!rim_catalog.empty()) {
-        AddRimShop(models_dir, archive, raw_files, rim_catalog, writer, taken_paths,
-                   taken_sources);
+        AddRimShop(rim_brands, rim_shop_errors, archive, raw_files, rim_catalog, writer,
+                   taken_paths, taken_sources);
     }
 
     if (!raw_files.empty()) boot::BeginPhase("Files", static_cast<int>(raw_files.size()));
