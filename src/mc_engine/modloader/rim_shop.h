@@ -49,8 +49,8 @@ void Parse(const std::filesystem::path& file, const std::string& mod_name,
            std::vector<Brand>& brands, std::vector<std::string>& errors);
 
 // Adds the brands to the two shop files. A wheel absent from `catalog` is left
-// out and named in `errors`. Returns the number of wheels listed; 0 leaves both
-// texts untouched.
+// out and named in `errors`. Two brands of the same id each get their own tab.
+// Returns the number of wheels listed; 0 leaves both texts untouched.
 size_t Merge(const std::vector<Brand>& brands, const std::vector<std::string>& catalog,
              std::string& menu, std::string& tabs, std::vector<std::string>& errors);
 
