@@ -4,10 +4,12 @@
 //   cmake --build <dir> --target larecomp_menu_mouse_test, then run it (exit 0 = passed).
 // Or by hand: clang++ -std=c++20 -I src -I src/mc_engine src/mc_engine/input/menu_mouse_test.cpp -o menu_mouse_test
 
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -735,6 +737,52 @@ void TestPending() {
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Where a movie is drawn, the world matrix, the rows a list draws, the model of the pause pages
+// Issue 148: the current viewport pointer was read half before and half after it changed, and reading the width where it led crashed the game.
+void TestReadScreen() {
+    std::map<uint32_t, uint32_t> memory;
+    bool faulted = false;
+    const auto readable = [&](uint32_t ea) { return memory.count(ea) != 0; };
+    const auto word = [&](uint32_t ea) -> uint32_t {
+        const auto it = memory.find(ea);
+        if (it == memory.end()) faulted = true;
+        return it == memory.end() ? 0u : it->second;
+    };
+    const auto put = [&](uint32_t viewport, uint32_t w, uint32_t h, float k) {
+        memory[viewport + kViewportW] = w;
+        memory[viewport + kViewportH] = h;
+        memory[viewport + kViewportKx] = std::bit_cast<uint32_t>(k);
+        memory[viewport + kViewportKy] = std::bit_cast<uint32_t>(k);
+    };
+
+    ScreenState last;
+    // The crash's address, with nothing read yet: zeros, and nothing is loaded.
+    ScreenState s = ReadScreen(0x70F2DFE0u, readable, word, &last);
+    CHECK(!faulted && s.w == 0 && s.h == 0 && !FrameScale(float(s.w), s.kx, float(s.h), s.ky, 1280, 720).applied);
+
+    put(0x40001000u, 1280, 720, 1.0f);
+    s = ReadScreen(0x40001000u, readable, word, &last);
+    CHECK(s.w == 1280 && s.h == 720 && s.kx == 1.0f && s.ky == 1.0f);
+
+    // Gone again: the last good screen.
+    s = ReadScreen(0x70F2DFE0u, readable, word, &last);
+    CHECK(!faulted && s.w == 1280 && s.h == 720);
+
+    // Only partly there (a viewport that ends past readable memory): nothing is loaded from it.
+    memory[0x70F2DFE0u + kViewportKx] = 0;
+    s = ReadScreen(0x70F2DFE0u, readable, word, &last);
+    CHECK(!faulted && s.w == 1280);
+
+    // Readable, with no screen size in it: the last good one stays.
+    put(0x40002000u, 0, 0, 0.0f);
+    s = ReadScreen(0x40002000u, readable, word, &last);
+    CHECK(s.w == 1280 && last.w == 1280);
+
+    // A new screen size replaces it.
+    put(0x40003000u, 1920, 1080, 1.0f);
+    s = ReadScreen(0x40003000u, readable, word, &last);
+    CHECK(s.w == 1920 && last.h == 1080);
+}
+
 void TestFrameScale() {
     // The pause movie: a 1280 x 720 frame on the 1280 x 720 screen is drawn 1:1.
     StageScale s = FrameScale(1280, 1.0f, 720, 1.0f, 1280, 720);
@@ -1519,6 +1567,7 @@ int main() {
     TestWalk();
     TestPending();
     TestFrameScale();
+    TestReadScreen();
     TestWorldMatrix();
     TestListWindow();
     TestRowWindow();

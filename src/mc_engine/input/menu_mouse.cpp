@@ -95,14 +95,11 @@ constexpr uint32_t kInstName = 196;
 constexpr int kMaxSlots = 24;  // slot0 .. slot23 (ui_palette.cpp RowSlot)
 
 // How a movie is put on the screen (sub_825EE970 -> sub_825EE428): the swfFILE's frame (+36 width, +44 height, floats) onto the game's display state, a pointer at 0x82839704 to a struct with
-// the width (+688) and height (+692) as ints and their factors (+648, +652) as floats: scale = int(width x k) / frame width.
+// the width (+688) and height (+692) as ints and their factors (+648, +652) as floats: scale = int(width x k) / frame width. The pointer is the game's current viewport, which the render
+// thread changes while it draws: it is read through mm::ReadScreen.
 constexpr uint32_t kFileFrameW = 36;
 constexpr uint32_t kFileFrameH = 44;
 constexpr uint32_t kDisplayPtrCell = 0x82839704;
-constexpr uint32_t kDisplayW = 688;
-constexpr uint32_t kDisplayH = 692;
-constexpr uint32_t kDisplayKx = 648;
-constexpr uint32_t kDisplayKy = 652;
 // mcListViewFixed's other fields (sub_82631F88 / sub_82631FD0): the rows in a table (+192, its vfunc +4 = the count) or a vhsm state (+196, its vfunc +324 = the count; the pause screen's own
 // pages) instead of the row objects at +176; the rows that fit on screen (+188).
 constexpr uint32_t kObjFlags = 16;
@@ -724,6 +721,15 @@ int RankClips(const uint8_t* b, const ClipCand* c, int n, int* order) {
     return m;
 }
 
+// A word that can be loaded without faulting. HeapLike only says the number is in the heap's range, which text passes too.
+bool ReadableWord(uint32_t ea) {
+    if (!HeapLike(ea) || (ea & 3u) != 0) return false;
+    auto* memory = larecomp::guest::AddressSpace();
+    auto* heap = memory ? memory->LookupHeap(ea) : nullptr;
+    uint32_t protect = 0;
+    return heap && heap->QueryProtect(ea, &protect) && (protect & rex::kernel::kMemoryProtectRead) != 0;
+}
+
 // ── the movie's scale onto the screen ───────────────────────────────────
 
 struct Display {
@@ -733,13 +739,12 @@ struct Display {
 
 mm::StageScale ScaleOf(const uint8_t* b, const larecomp::swf::Movie& mv, Display* d) {
     *d = Display{};
-    const uint32_t cell = R32(b, kDisplayPtrCell);
-    if (Plausible(cell)) {
-        d->w = float(int32_t(R32(b, cell + kDisplayW)));
-        d->h = float(int32_t(R32(b, cell + kDisplayH)));
-        d->kx = ReadGuestF32(b, cell + kDisplayKx);
-        d->ky = ReadGuestF32(b, cell + kDisplayKy);
-    }
+    static mm::ScreenState last_screen;  // guest thread only, as the rest of this file's state
+    const mm::ScreenState screen = mm::ReadScreen(R32(b, kDisplayPtrCell), ReadableWord, [b](uint32_t ea) { return R32(b, ea); }, &last_screen);
+    d->w = float(screen.w);
+    d->h = float(screen.h);
+    d->kx = screen.kx;
+    d->ky = screen.ky;
     if (Plausible(mv.file)) {
         d->frame_w = ReadGuestF32(b, mv.file + kFileFrameW);
         d->frame_h = ReadGuestF32(b, mv.file + kFileFrameH);
@@ -831,15 +836,6 @@ int ReadSlotClips(const uint8_t* b, const larecomp::swf::Movie& mv, const mm::St
 }
 
 // ── reading the menu ────────────────────────────────────────────────────
-
-// A word that can be loaded without faulting. HeapLike only says the number is in the heap's range, which text passes too.
-bool ReadableWord(uint32_t ea) {
-    if (!HeapLike(ea) || (ea & 3u) != 0) return false;
-    auto* memory = larecomp::guest::AddressSpace();
-    auto* heap = memory ? memory->LookupHeap(ea) : nullptr;
-    uint32_t protect = 0;
-    return heap && heap->QueryProtect(ea, &protect) && (protect & rex::kernel::kMemoryProtectRead) != 0;
-}
 
 // `row_count` is the rows the list has: a slot clip can show more slots than that, and the row array holds nothing meaningful past it. Not every list keeps its row objects there,
 // so both pointers are also checked before they are followed.
