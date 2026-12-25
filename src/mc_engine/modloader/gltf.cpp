@@ -882,6 +882,7 @@ bool LoadGltf(const std::filesystem::path& path, Mesh& out, std::string& error) 
         out.joint_bind.clear();
     }
 
+    DropNonFinite(out);
     if (out.vertices.empty() || out.indices.empty()) {
         error = "glTF primitive has no geometry";
         return false;

@@ -96,6 +96,11 @@ void FitMeshToBox(Mesh& mesh, const float target_min[3], const float target_max[
 // game on which way is forward.
 void TransformMesh(Mesh& mesh, float yaw, float pitch, float roll, float scale);
 
+// Removes the vertices whose position is not a finite number, and the triangles
+// that use them: sorting by position is undefined with them. A normal or UV that
+// is not finite gets the default. Both loaders end with it.
+void DropNonFinite(Mesh& mesh);
+
 // Reduces the mesh until it fits within `max_vertices` and `max_indices`, by
 // welding vertices onto a grid and dropping the triangles that collapse. The
 // grid is searched for the finest spacing that still fits, so the result is as
