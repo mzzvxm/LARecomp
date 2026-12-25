@@ -50,6 +50,10 @@ ServerNames::Step CheckServerName(const std::string& server) { return Names().Ch
 
 void EndServerNameWait() { Names().EndWait(); }
 
+bool AwaitServerAddress(const std::string& host, std::string* number) {
+    return Names().Await(server_alias::DialHost(host), number);
+}
+
 bool ClientIsOn(const std::string& server) { return Names().ClientOn(HostOf(server)); }
 
 }  // namespace larecomp::online
