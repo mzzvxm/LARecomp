@@ -4677,6 +4677,9 @@ void ShaderConstantsMatch(const std::string& dir) {
             contact.find("const float weight = GbSkinSunWeight(facing);") != std::string::npos &&
             apply.find("const float contact_cosine = character ? GbSkinSunCosine(") != std::string::npos,
         "a character's shadow and the sun it takes away both follow the wrapped light");
+  Check(contact.find("const bool skin = normal_slot != 0u && GbNormalSkin(") != std::string::npos &&
+            apply.find("character = GbNormalSkin(texel);") != std::string::npos,
+        "both contact passes read the normal image's character mark");
   // The flags are integer constants: bits 24, 26 and 27, in the shader and in the header.
   Check(contact.find("static const uint kSkipFlag = 1u << 24;") != std::string::npos && kSkipFlag == (1u << 24) &&
             contact.find("static const uint kStatFlag = 1u << 26;") != std::string::npos && kStatFlag == (1u << 26) &&

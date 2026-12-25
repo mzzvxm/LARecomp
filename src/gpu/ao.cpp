@@ -1392,6 +1392,7 @@ void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
     uint32_t surface_planes = ao_gbuffer::PlanesWanted(ao_gbuffer::WantNormals(normals_setting, contact), mode_ != Mode::kOff || contact);
     // The body pass uses the road class independently of reflections and screen AO.
     if (body_shadow_.active()) surface_planes |= gbuffer::PlaneBit(gbuffer::kPlaneMaterial);
+    surface_planes |= ao_gbuffer::CharacterMarkPlanes(contact, larecomp::settings::mcla_gpu_car_shadow_map.Get() != "off", rt_ao_ && rt_ao_->wanted());
     gbuffer_->Want(gbuffer::Consumer::kAmbientOcclusion, surface_planes);
     uint32_t bounce_planes = ao_gbuffer::BouncePlanesWanted(normals_setting, gi_active_);
     if (gi_active_ && pbr_screen::Enabled()) bounce_planes |= gbuffer::PlaneBit(gbuffer::kPlaneMaterial);
@@ -2881,7 +2882,7 @@ ao_gbuffer::Why AmbientOcclusion::PlanNormals(const ResolveCache::Summary& summa
   out->occlusion = occlusion_normals;
   out->pause_fx = facts.pause_fx;
   out->plane_slot = frame->slot[gbuffer::kPlaneNormal];
-  // The material plane is used where something else asked for it (reflections, bounce light); it is not asked for here.
+  // The material plane marks characters (ao_gbuffer.h CharacterMarkPlanes asks for it under a car's sun shadow; reflections and bounce light ask too).
   if (frame->Has(gbuffer::kPlaneMaterial) && frame->slot[gbuffer::kPlaneMaterial] < kBindlessTextureCount) {
     out->material_code = frame->slot[gbuffer::kPlaneMaterial] + 1u;
   }
