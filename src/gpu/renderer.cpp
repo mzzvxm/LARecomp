@@ -2975,6 +2975,7 @@ void Renderer::ExecutePresentGenerated(PresentSource source) {
   markers_.Pop(list, PerfMarkers::kPhase);
   overlay_.Prepare(list, slot);
   const bool has_generated = RecordGeneratedPresent(list, slot, pair, source);
+  fg_.WaitForCopies();
 
   if (!frames_.Submit(nullptr, 0, nullptr, 0)) {
     fg_.ReturnSlot(pair);

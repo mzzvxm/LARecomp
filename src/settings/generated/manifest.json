@@ -2961,6 +2961,28 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_frame_generation_early_copy": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/GPU",
+  "help": "\"Vulkan on a card with one graphics queue (RADV, the Steam Deck and other AMD cards on Linux): frame generation copies both pictures to the screen's images as soon as they are handed over, ahead of the next frame's drawing. Off copies each after its frame is done, which then waits behind the next frame: for comparing. Read when frame generation switches on.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_frame_generation_shared_queue": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"Vulkan: frame generation presents on the render queue's own native queue, as a card with one graphics queue does. For testing that case on a card that has two. Read when frame generation switches on.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_frame_generation_tearing": {
   "type": "bool",
   "default": "false",

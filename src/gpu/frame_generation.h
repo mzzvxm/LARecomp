@@ -65,6 +65,15 @@
 // colour attachment, which that wait does guard). The pair's slot comes back to the render thread
 // after the pacer has seen the copy's fence.
 //
+// One graphics queue (RADV: the present queue is the render queue's VkQueue). A copy submitted after
+// the frame's fence would then run behind the whole next frame, and the pacer's present and the
+// render thread's slot with it. So the pacer copies BOTH pictures as soon as the pair is handed over,
+// without waiting for the frame: submission order on the one queue puts them after this frame's work
+// (the frame's list leaves the present images in SHADER_READ with a barrier) and before the next
+// frame's, which the render thread does not submit until the copies are in (WaitForCopies). The pacer
+// then holds two back buffers, so the chain gets one more (swap_chain.cpp); when a second image
+// cannot be had, that picture is copied after the first is presented, as with a queue of its own.
+//
 // Back-pressure: two slots. ExecutePresentGenerated takes a free slot before it records the present
 // images and waits for one up to a second; after that (the pacer is stalled) it does not wait again
 // until the pacer has taken a pair, and the frames that found none are dropped (counted, logged).
@@ -347,6 +356,9 @@ class FrameGeneration {
   // present markers (0: none). Returns false (the slot is free again, nothing will be shown) when the
   // submission could not be made.
   bool Submit(const Pair& pair, bool has_generated, uint64_t latency_frame, bool guest_frame);
+  // Before the render thread submits a frame's list: with a shared queue, waits (up to a second)
+  // until the pacer has submitted the copies of the pair before it. Returns at once otherwise.
+  void WaitForCopies();
 
   // Video memory frame generation holds now (images, the context as the runtime reports it).
   uint64_t HeldBytes() const;
@@ -372,6 +384,7 @@ class FrameGeneration {
     bool has_generated = false;
     uint64_t latency_frame = 0;
     bool guest_frame = false;
+    bool early_copy = false;  // copy both pictures at once (a shared queue, above)
     int64_t handed_us = 0;
     // How long the render thread waited for a free slot since the last guest frame was handed over:
     // time the pacer itself caused, left out of the rendered interval it paces from.
@@ -382,6 +395,14 @@ class FrameGeneration {
     std::unique_ptr<plume::RenderCommandSemaphore> acquire;
     std::unique_ptr<plume::RenderCommandList> list;
     std::unique_ptr<plume::RenderCommandFence> fence;
+  };
+
+  // A picture copied into a back buffer and submitted, not yet presented.
+  struct Copy {
+    uint32_t back = 0;
+#if defined(LARECOMP_GPU_HAS_METAL)
+    metal_frame_log::CopyToken metal_copy{};
+#endif
   };
 
   // ---- setting and state
@@ -429,9 +450,17 @@ class FrameGeneration {
 #endif
   }
   void Process(const Item& item);
-  // One present image: acquire, copy, wait for the copy, wait for the time it is due, present.
+  // Acquires a back buffer and submits the copy of `image` into it with the lane's list and fence.
+  // `second` is a second buffer held at once: no free one within 50 ms is not an error then.
+  bool CopyImage(HostImage& image, uint32_t lane, bool try_acquire, bool second, Copy* out
+#if defined(LARECOMP_GPU_HAS_METAL)
+                 , const metal_frame_log::Token& metal_log
+#endif
+                 );
+  // One present image: CopyImage and the wait for the copy (unless `ready` has been through both
+  // already), the wait for the time it is due, present.
   // Returns when the Present call started, or zero if no call was made or it found device loss.
-  int64_t PresentImage(HostImage& image, uint32_t lane, int64_t due_us, uint64_t latency_frame,
+  int64_t PresentImage(const Copy* ready, HostImage& image, uint32_t lane, int64_t due_us, uint64_t latency_frame,
                        bool* ok
 #if defined(LARECOMP_GPU_HAS_METAL)
                        , const metal_frame_log::Token& metal_log
@@ -515,6 +544,9 @@ class FrameGeneration {
   // The pacer.
   std::unique_ptr<plume::RenderCommandQueue> present_queue_;
   Lane lanes_[2];
+  bool shared_queue_ = false;   // the present queue and the render queue are one native queue
+  bool early_copy_ = false;     // shared_queue_, and the copies go ahead of the next frame
+  bool copies_pending_ = false;  // under mu_: a pair is handed over whose copies are not yet in
   std::unique_ptr<plume::RenderCommandList> idle_list_;
   std::unique_ptr<plume::RenderCommandFence> idle_fence_;
   std::thread thread_;
@@ -548,6 +580,8 @@ class FrameGeneration {
     uint64_t dropped = 0;             // frames dropped: no slot in time
     uint64_t slot_waits = 0;
     double slot_wait_ms = 0.0;
+    uint64_t copy_waits = 0;          // frames held before submission for the pacer's copies
+    double copy_wait_ms = 0.0;
     uint64_t handed_while_busy = 0;   // pairs handed over while the pacer was still on the one before
   };
   Stats stats_;
@@ -557,6 +591,8 @@ class FrameGeneration {
     uint64_t generated_presents = 0;
     uint64_t late = 0;                // presents more than 1 ms after their time
     uint64_t failed = 0;
+    uint64_t early_images = 0;        // copied ahead of the next frame (a shared queue)
+    uint64_t late_images = 0;         // ... wanted so, and no second back buffer: copied late
     // The time between the starts of consecutive Present calls (the gaps of a pause of over half a
     // second are counted apart, not summed).
     double gap_sum_ms = 0.0;

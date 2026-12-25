@@ -475,6 +475,8 @@
 {"mcla_gpu_frame_generation", "MCLA/GPU"},
 {"mcla_gpu_frame_generation_fps_limit", "MCLA/GPU"},
 {"mcla_gpu_frame_generation_multiplier", "MCLA/GPU"},
+{"mcla_gpu_frame_generation_early_copy", "MCLA/GPU"},
+{"mcla_gpu_frame_generation_shared_queue", "MCLA/GPU"},
 {"mcla_gpu_frame_generation_tearing", "MCLA/GPU"},
 {"mcla_gpu_fsr", "MCLA/GPU"},
 {"mcla_gpu_fsr31_mode", "MCLA/GPU"},
