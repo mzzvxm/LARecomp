@@ -481,7 +481,7 @@ void WheelAlone() {
     a.Press(4);  // RB
     a.Dpad(Alone::kDown);  // LB skipped
     CHECK(a.r.m.draft().button[0].button == 4 && !a.r.m.draft().button[1].Set());
-    for (int i = 2; i < setup::kButtonsWithDpad; ++i) a.Dpad(Alone::kDown);
+    for (int i = 2; i < setup::kButtonCount; ++i) a.Dpad(Alone::kDown);
     CHECK(a.At() == Step::kGear && a.Line("Wheel: D-pad down is Skip, D-pad left is Back.") && a.r.m.Note().empty());
     a.Dpad(Alone::kDown);  // no shifter
     CHECK(a.At() == Step::kDone && a.Line("Wheel: a button saves, D-pad left is Back."));
@@ -532,7 +532,7 @@ void ShifterAlreadyInGear() {
     a.r.Run(100);
     CHECK(a.r.m.draft().button[1].button == 6);  // (that one was taken as LB)
     a.wheel.button[2] = true;  // a button with a job is no lever
-    for (int i = 2; i < setup::kButtonsWithDpad; ++i) a.Dpad(Alone::kDown);
+    for (int i = 2; i < setup::kButtonCount; ++i) a.Dpad(Alone::kDown);
     CHECK(a.At() == Step::kGear && a.r.m.Note().empty());
     a.wheel.button[2] = false;
     a.r.m.Back();
@@ -573,7 +573,7 @@ void SwitchLeftOn() {
     a.r.m.Choose(Mode::kButtons);
     a.wheel.button[3] = true;
     a.r.Run(100);
-    for (int i = 0; i < setup::kButtonsWithDpad; ++i) a.Dpad(Alone::kDown);
+    for (int i = 0; i < setup::kButtonCount; ++i) a.Dpad(Alone::kDown);
     CHECK(a.At() == Step::kGear && !a.r.m.Note().empty());
     a.wheel.button[5] = true;  // 1st
     a.r.Run(200);
@@ -622,19 +622,12 @@ void SpareButtons() {
     bare.r.m.Choose(Mode::kButtons);
     bare.r.Run(100);
     for (int b = 0; b < 8; ++b) bare.Press(b);
+    // No D-pad: the two spare buttons and no page that asks for directions, and no word of a D-pad to use.
+    CHECK(bare.At() == Step::kButton && bare.r.m.Hint().find("D-pad") == std::string::npos);
     bare.r.m.Skip();  // L3
     bare.r.m.Skip();  // R3
     bare.r.Run(100);
-    static const char* names[4] = {"up", "down", "left", "right"};
-    for (int i = 0; i < 4; ++i) {
-        CHECK(bare.At() == Step::kButton &&
-              bare.r.m.Text() == "Press the button you want as D-pad " + std::string(names[i]) + ", or choose Skip.");
-        bare.Press(12 + i);
-    }
-    CHECK(bare.At() == Step::kGear);
-    const std::string four = setup::Apply("", "0483:a355", bare.r.m.draft(), Mode::kButtons, "wheel");
-    CHECK(Has(four, "button.12 = UP") && Has(four, "button.13 = DOWN") && Has(four, "button.14 = LEFT") &&
-          Has(four, "button.15 = RIGHT"));
+    CHECK(bare.At() == Step::kGear && bare.r.m.Hint().find("D-pad") == std::string::npos);
 }
 
 // The shifter needs Manual: said only when the lever has worked and the style is known to be Automatic.

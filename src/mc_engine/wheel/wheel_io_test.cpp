@@ -344,7 +344,7 @@ void CombinedByTheWheelsButtons(int gas) {
     }
     auto skip = [&w] { w.Dpad(SDL_HAT_DOWN); };
     CHECK(OnStep(Step::kButton));
-    for (int i = 0; i < setup::kButtonsWithDpad; ++i) {
+    for (int i = 0; i < setup::kButtonCount; ++i) {
         if (i == 2) {
             Wait(150);
             w.Press(2);  // A
@@ -448,7 +448,7 @@ void ShifterOfItsOwn() {
     SendSetup(SetupCommand::kButtons);
     CHECK(OnStep(Step::kButton));
     CHECK(ReadSetup().wheel == "test base");
-    for (int i = 0; i < setup::kButtonsWithDpad; ++i) wheel.Dpad(SDL_HAT_DOWN);
+    for (int i = 0; i < setup::kButtonCount; ++i) wheel.Dpad(SDL_HAT_DOWN);
     CHECK(OnStep(Step::kGear));
     CHECK(ReadSetup().shifter.empty());  // the lever has not moved yet
     shifter.Press(0);                    // 1st
