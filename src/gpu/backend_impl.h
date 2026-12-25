@@ -128,6 +128,10 @@ void EndSwapChainFactory(plume::RenderDevice* device, void* original, void* wrap
 namespace vulkan {
 AcquireResult TryAcquireImage(plume::RenderSwapChain* swap_chain,
                               plume::RenderCommandSemaphore* signal, uint32_t* image);
+bool SharesNativeQueue(const plume::RenderCommandQueue* render_queue,
+                       const plume::RenderCommandQueue* present_queue);
+void ShareNativeQueue(plume::RenderCommandQueue* render_queue,
+                      plume::RenderCommandQueue* present_queue);
 bool EnableDebugLayer();
 void InstallDebugMessageSink(plume::RenderDevice* device, bool requested);
 void* CaptureDebugDevice(plume::RenderDevice* device);

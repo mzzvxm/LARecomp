@@ -862,6 +862,13 @@ class GPUSettings final : public rex::SettingOwner {
     "(the plugin says how many the card takes; a higher number than it takes is lowered). The frame "
     "cap counts rendered frames (mcla_gpu_frame_generation_fps_limit). Live.", rex::Range{2, 4});
 
+  REX_SETTING(bool, mcla_gpu_frame_generation_early_copy, true, "Vulkan on a card with one graphics queue (RADV, the Steam Deck and other AMD cards on Linux): "
+    "frame generation copies both pictures to the screen's images as soon as they are handed over, ahead of the next frame's drawing. "
+    "Off copies each after its frame is done, which then waits behind the next frame: for comparing. Read when frame generation switches on.", rex::kDebugOnly);
+
+  REX_SETTING(bool, mcla_gpu_frame_generation_shared_queue, false, "Vulkan: frame generation presents on the render queue's own native queue, as a card with one graphics queue does. "
+    "For testing that case on a card that has two. Read when frame generation switches on.", rex::kDebugOnly);
+
   REX_SETTING(bool, mcla_gpu_frame_generation_tearing, false, "Frame generation presents with vertical sync (FIFO), so a frame is never torn and a variable "
     "refresh display follows the frames. On presents immediately instead, which tears. Live: read at "
     "every present while frame generation runs.", rex::kDebugOnly);
@@ -2377,8 +2384,10 @@ constinit inline auto& mcla_gpu_flicker_probe = g_gpu.mcla_gpu_flicker_probe;
 constinit inline auto& mcla_gpu_flicker_probe_dumps = g_gpu.mcla_gpu_flicker_probe_dumps;
 constinit inline auto& mcla_gpu_flicker_probe_shots = g_gpu.mcla_gpu_flicker_probe_shots;
 constinit inline auto& mcla_gpu_frame_generation = g_gpu.mcla_gpu_frame_generation;
+constinit inline auto& mcla_gpu_frame_generation_early_copy = g_gpu.mcla_gpu_frame_generation_early_copy;
 constinit inline auto& mcla_gpu_frame_generation_fps_limit = g_gpu.mcla_gpu_frame_generation_fps_limit;
 constinit inline auto& mcla_gpu_frame_generation_multiplier = g_gpu.mcla_gpu_frame_generation_multiplier;
+constinit inline auto& mcla_gpu_frame_generation_shared_queue = g_gpu.mcla_gpu_frame_generation_shared_queue;
 constinit inline auto& mcla_gpu_frame_generation_tearing = g_gpu.mcla_gpu_frame_generation_tearing;
 constinit inline auto& mcla_gpu_fsr = g_gpu.mcla_gpu_fsr;
 constinit inline auto& mcla_gpu_fsr31_mode = g_gpu.mcla_gpu_fsr31_mode;

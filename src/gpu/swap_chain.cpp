@@ -667,6 +667,14 @@ bool SwapChain::MakeChain(PresentOutput output) {
   //
   const uint32_t latency = SwapChainFrameLatency(kFramesInFlight, factory.wrapped(),
                                                  test_d3d12_latency_one_ && !queue_);
+  // Frame generation on a present queue that is the render queue holds two back buffers at once
+  // (frame_generation.h "One graphics queue"): one more buffer than usual.
+  const uint32_t buffers =
+      kFramesInFlight + 1 +
+      (queue_ && larecomp::settings::mcla_gpu_frame_generation_early_copy.Get() &&
+               backend::SharesNativeQueue(device_->queue(), queue_)
+           ? 1
+           : 0);
   const auto create_chain = [&](const plume::RenderSwapChainDesc& desc) {
 #if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
     if (xess_proxy_) {
@@ -704,7 +712,7 @@ bool SwapChain::MakeChain(PresentOutput output) {
     // CHECK: with the renderer on one GPU and the display on another, whether D3D12 accepts the HDR10
     // colour space is not verified; a refusal lands in the SDR chain below with the log line.
     const plume::RenderSwapChainDesc hdr_desc(
-        window_, FormatFor(true), kFramesInFlight + 1, present_wait_, latency,
+        window_, FormatFor(true), buffers, present_wait_, latency,
         plume::RenderSwapChainColorSpace::HDR10_ST2084);
     swap_chain_ = create_chain(hdr_desc);
     if (!swap_chain_) {
@@ -716,7 +724,7 @@ bool SwapChain::MakeChain(PresentOutput output) {
   }
 #if defined(_WIN32) && defined(LARECOMP_GPU_HAS_VULKAN)
   if (output == PresentOutput::kSdrRgb10 && ActiveBackend() == Backend::kVulkan) {
-    const plume::RenderSwapChainDesc rgb10_desc(window_, FormatFor(true), kFramesInFlight + 1,
+    const plume::RenderSwapChainDesc rgb10_desc(window_, FormatFor(true), buffers,
                                                present_wait_, latency,
                                                plume::RenderSwapChainColorSpace::SRGB_NONLINEAR);
     swap_chain_ = Queue()->createSwapChain(rgb10_desc);
@@ -739,7 +747,7 @@ bool SwapChain::MakeChain(PresentOutput output) {
     output_ = output;
   }
   if (!swap_chain_) {
-    const plume::RenderSwapChainDesc desc(window_, kSdrFormat, kFramesInFlight + 1, present_wait_,
+    const plume::RenderSwapChainDesc desc(window_, kSdrFormat, buffers, present_wait_,
                                           latency);
     swap_chain_ = create_chain(desc);
   }
