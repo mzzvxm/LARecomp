@@ -1972,7 +1972,8 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, mcla_gpu_cutout_leave_out, "none", "For comparing: leave out the cut-outs (alpha tested or alpha to coverage draws) of one pass. prepass: the main view's depth-only pre-pass, which the game draws at night; the colour pass then writes the depth. colour: the colour pass. shadows: the shadow maps and other depth-only views. Live.",
     rex::Allowed("none", "prepass", "colour", "shadows"), rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_cutout_late_depth, false, "For comparing: the main view's cut-out pre-pass writes no depth, at night and by day, and the colour pass writes it. Live.", rex::kDebugOnly);
+  REX_SETTING(std::string, mcla_gpu_cutout_late_depth, "auto", "Cut-outs (leaves, fences): the pre-pass writes no depth, at night and by day, and the colour pass writes it. For a card that shows white or black specks around them. auto (on for Intel Arc on Direct3D 12), on or off. Live.",
+    rex::Allowed("auto", "on", "off"), rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_cutout_magenta, false, "For comparing: clear the main picture to bright magenta, so that pixels nothing is drawn on show. Live.", rex::kDebugOnly);
 

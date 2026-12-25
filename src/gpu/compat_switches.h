@@ -159,6 +159,24 @@ inline CutoutLeaveOut ParseCutoutLeaveOut(std::string_view text) {
   return CutoutLeaveOut::kNone;
 }
 
+// late_depth by itself is for Intel Arc under Direct3D 12. There the pre-pass leaves depth at
+// pixels the colour pass then drops, which stay the shadow collector's pale colour by day and the
+// clear colour at night: white and black specks around leaves and fences.
+enum class CutoutFix : uint8_t { kAuto, kOn, kOff };
+
+inline CutoutFix ParseCutoutFix(std::string_view text) {
+  if (text == "on") return CutoutFix::kOn;
+  if (text == "off") return CutoutFix::kOff;
+  return CutoutFix::kAuto;
+}
+
+constexpr bool FixesCutouts(CutoutFix mode, bool d3d12, bool intel_arc) {
+  return mode == CutoutFix::kOn || (mode == CutoutFix::kAuto && d3d12 && intel_arc);
+}
+
+// Written once at start, before the render thread reads it.
+inline bool g_d3d12_intel_arc = false;
+
 // What happens to one cut-out draw under the two switches.
 struct CutoutAction {
   bool leave_out = false;
