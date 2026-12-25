@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <limits>
 
 namespace larecomp::camorbit {
 
@@ -271,6 +272,16 @@ struct GarageOrbit {
   bool game_valid = false;
 };
 inline constexpr float kGarageSettleSeconds = 0.15f;
+// How high above its floor the camera may go. Doc's Garage (South Central) has a roof between 6.2 and 6.8 m up that is not in the physics
+// level, so no ray finds it. Zoomed all the way out our arm is longer than the game's (8.6 m against 7.6), and raised it ends above that
+// roof: a dark picture. 6.1 m is where the game's own camera stops there. The other garages have no limit of ours.
+inline constexpr float kDocsGarageX = -53.6f, kDocsGarageZ = 1331.6f;  // its door, as the game's garage table has it
+inline constexpr float kDocsGarageNear = 100.0f;                       // the car in the garage view is within this of the door
+inline constexpr float kDocsGarageCameraHeight = 6.1f;
+inline float GarageHeightLimit(const V3& pivot) {
+  const float dx = pivot.x - kDocsGarageX, dz = pivot.z - kDocsGarageZ;
+  return dx * dx + dz * dz < kDocsGarageNear * kDocsGarageNear ? kDocsGarageCameraHeight : std::numeric_limits<float>::infinity();
+}
 // No zoom takes our arm below this (or below where it latched, if that is nearer): inside it the camera is in the car.
 inline constexpr float kGarageMinRadius = 3.0f;
 // How far the game's camera may leave its view line, or turn from it, before it counts as a new framing. A zoom does neither.
@@ -320,7 +331,9 @@ inline void TurnGarageOrbit(GarageOrbit& g, float yaw, float elevation, float ma
   g.elevation += elevation;
   const float floor_elev = FloorElevation(g.pivot, g.radius, g.floor_y, floor_margin);
   const float min_elev = std::max(g.base_elevation, floor_elev);
-  g.elevation = std::clamp(g.elevation, min_elev, std::max(max_elevation, min_elev));
+  // The roof, where there is a limit: the angle that leaves the camera at that height, so it follows the zoom without a jump.
+  const float roof_elev = std::asin(std::clamp((g.floor_y + GarageHeightLimit(g.pivot) - g.pivot.y) / g.radius, -1.0f, 1.0f));
+  g.elevation = std::clamp(g.elevation, min_elev, std::max(std::min(max_elevation, roof_elev), min_elev));
 }
 inline void StepGarageOrbit(GarageOrbit& g, uint8_t rx, uint8_t ry, float dt,
                             float max_elevation = 0.773f, float floor_margin = 0.15f) {
