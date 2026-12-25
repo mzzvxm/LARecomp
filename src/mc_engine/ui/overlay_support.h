@@ -38,6 +38,7 @@
 
 // modloader/texture.cpp: the stb decoder this program carries (the SDK's rex::ui::DecodeImageRGBA is private since 0.11).
 namespace mc::modloader {
+bool ImageDimensions(const uint8_t* data, size_t size, int& width, int& height);
 std::vector<uint8_t> DecodeImageRGBA(const uint8_t* data, size_t size, int& width, int& height);
 }  // namespace mc::modloader
 
@@ -146,12 +147,15 @@ class IconTexture {
     return icon;
   }
 
-  // A PNG (or any picture stb reads) as an icon; null when it does not decode or is larger than `max_size` a side.
+  // A PNG, JPEG, TGA or BMP as an icon; null when it does not decode or is larger than `max_size` a side.
   static std::unique_ptr<IconTexture> FromEncoded(const uint8_t* data, size_t size, int max_size = 2048) {
     int width = 0;
     int height = 0;
+    if (!mc::modloader::ImageDimensions(data, size, width, height) || width > max_size || height > max_size) {
+      return nullptr;
+    }
     const std::vector<uint8_t> rgba = mc::modloader::DecodeImageRGBA(data, size, width, height);
-    if (rgba.empty() || width > max_size || height > max_size) {
+    if (rgba.empty()) {
       return nullptr;
     }
     return Create(width, height, rgba.data());

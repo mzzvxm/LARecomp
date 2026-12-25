@@ -46,6 +46,7 @@ enum class BlockFormat { kBc1, kBc3 };
 // keeps its texels instead of being squeezed into 256. Only worth asking for
 // where the texture the atlas lands on can grow with it -- see
 // ReplacePackMaterialDiffuse's PackGrowth.
+// On success `error` is empty, or says how many pictures were left out because they did not decode.
 bool BuildMeshAtlas(Mesh& mesh, uint32_t cell, Image& atlas, std::string& error,
                     uint32_t* out_cells = nullptr, uint32_t max_cell = 0);
 
@@ -113,7 +114,7 @@ Image LampNormalMap(const Image& picture, float strength = 2.0f);
 // bright as a stock car's. 0.55 brings the mean back to the donor's.
 Image LampGlowMap(const Image& picture, float scale = 0.55f);
 
-// A PNG, anything else stb reads, or a .dds, as tightly packed RGBA8; empty on failure.
+// A PNG, JPEG, TGA, BMP or .dds, as tightly packed RGBA8; empty on failure.
 Image DecodePicture(const std::vector<uint8_t>& encoded);
 
 // Inflates a raw deflate stream (no zlib header), the shape a compressed plain
@@ -122,9 +123,10 @@ Image DecodePicture(const std::vector<uint8_t>& encoded);
 // file that owns stb_image, whose zlib decoder it borrows.
 bool InflateRaw(const uint8_t* data, size_t size, size_t expected, std::vector<uint8_t>& out);
 
-// A PNG (or any picture stb reads) as tightly packed RGBA8 for a dialog's icons; empty, with 0 x 0, on failure.
+// The size a PNG, JPEG, TGA or BMP states, read without decoding it.
 bool ImageDimensions(const uint8_t* data, size_t size, int& width, int& height);
 
+// A PNG, JPEG, TGA or BMP as tightly packed RGBA8; empty, with 0 x 0, on failure.
 // Replaces the SDK's rex::ui::DecodeImageRGBA, which is private since rexglue 0.11.
 std::vector<uint8_t> DecodeImageRGBA(const uint8_t* data, size_t size, int& width, int& height);
 

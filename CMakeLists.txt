@@ -705,6 +705,13 @@ add_executable(larecomp_damaged_file_test EXCLUDE_FROM_ALL
 target_compile_features(larecomp_damaged_file_test PRIVATE cxx_std_20)
 target_include_directories(larecomp_damaged_file_test PRIVATE src/mc_engine/hooks src/mc_engine/modloader)
 
+# What the mod loader's picture decoder accepts and refuses (no game, no SDK).
+add_executable(larecomp_picture_decode_test EXCLUDE_FROM_ALL
+    src/mc_engine/modloader/picture_decode_test.cpp
+    src/mc_engine/modloader/texture.cpp)
+target_compile_features(larecomp_picture_decode_test PRIVATE cxx_std_20)
+target_include_directories(larecomp_picture_decode_test PRIVATE src/mc_engine/modloader)
+
 # The one-session mod policy has a host test.
 add_executable(larecomp_mod_session_test EXCLUDE_FROM_ALL src/mc_engine/modloader/mod_session_test.cpp)
 target_compile_features(larecomp_mod_session_test PRIVATE cxx_std_20)
