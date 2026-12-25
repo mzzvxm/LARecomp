@@ -30,6 +30,9 @@ int SystemLinkOnlinePending();
 // the network. Does nothing once the applied state is known.
 void SystemLinkOnlineLatchOffline();
 
+// Whether the last change of server asked for did not happen: the player is where they were.
+bool SystemLinkMoveFailed();
+
 // Online is on and the game's sockets were opened with it on.
 bool SystemLinkOnlineConnected();
 

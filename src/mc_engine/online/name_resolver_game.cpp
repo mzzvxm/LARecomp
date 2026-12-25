@@ -7,7 +7,6 @@
 #include <rex/xam/title_channel.h>
 
 // The socket headers come first: server_alias_lookup.h expects them.
-#include "name_cache.h"
 #include "server_alias_lookup.h"
 #include "settings/larecomp_settings.h"
 
@@ -16,8 +15,8 @@ namespace {
 
 constexpr const char* kServerSetting = "mcla_online_server";
 
-NameCache& Names() {
-    static NameCache* names = new NameCache(server_alias::SystemLookup);  // never destroyed: a thread may still use it
+ServerNames& Names() {
+    static ServerNames* names = new ServerNames(server_alias::SystemLookup);  // never destroyed: a thread may still use it
     return *names;
 }
 
@@ -28,20 +27,15 @@ std::string HostOf(const std::string& server) {
 }
 
 bool Resolve(const char* host, uint32_t* ipv4_network_order) {
+    std::string number;
     in_addr address{};
-    if (inet_pton(AF_INET, host, &address) != 1) {
-        const std::string found = Names().Address(host);
-        if (found.empty() || inet_pton(AF_INET, found.c_str(), &address) != 1) return false;
-    }
+    if (!Names().Resolve(host, &number) || inet_pton(AF_INET, number.c_str(), &address) != 1) return false;
     *ipv4_network_order = address.s_addr;
+    Names().Given(server_alias::DialHost(host));
     return true;
 }
 
-void Prepare(const std::string& server) {
-    const std::string host = HostOf(server);
-    in_addr address{};
-    if (!host.empty() && inet_pton(AF_INET, host.c_str(), &address) != 1) Names().Prepare(host);
-}
+void Prepare(const std::string& server) { Names().Prepare(HostOf(server)); }
 
 }  // namespace
 
@@ -51,5 +45,11 @@ void StartNameResolver() {
     larecomp::cvar::RegisterChangeCallback(
         kServerSetting, [](std::string_view, std::string_view value) { Prepare(std::string(value)); });
 }
+
+ServerNames::Step CheckServerName(const std::string& server) { return Names().Check(HostOf(server)); }
+
+void EndServerNameWait() { Names().EndWait(); }
+
+bool ClientIsOn(const std::string& server) { return Names().ClientOn(HostOf(server)); }
 
 }  // namespace larecomp::online

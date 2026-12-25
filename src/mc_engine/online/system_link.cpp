@@ -29,6 +29,8 @@
 #include "larecomp_guest.h"
 #include "profile/larecomp_profile_store.h"
 #include "server_auto_game.h"
+#include "name_resolver_game.h"
+#include "online_toast.h"
 #include "mc_engine/core/config_save.h"
 #include <rex/platform/file.h>
 #include <rex/kernel/guest_memory.h>

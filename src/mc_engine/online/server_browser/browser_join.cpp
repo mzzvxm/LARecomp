@@ -111,6 +111,7 @@ PauseGate g_pause_gate;  // what the join does about an open pause menu (browser
 // game's error box is gone (when it shows one) the join does what PM_Continue does (sub_8265F428: goto HudPlayerList), back to free roam.
 bool g_left_free_roam = false;     // the goto into the net menu was made from free roam for this join
 std::string g_relay_to;            // the relay still to move to, empty once asked for
+bool g_moved = false;              // this join asked for a change of server
 joinserver::PauseOpener g_menu_opener;  // the pause menu is opened before a join that found none (join_server_core.h, PauseOpener)
 bool g_menu_opener_started = false;     // the opener ran for this join (it found no pause menu)
 bool g_menu_opener_done = false;        // the pause menu is up, or the opener is over
@@ -619,6 +620,7 @@ void TickServerBrowserJoin() {
         g_phase = JoinPhase::kGoingOnline;
         g_phase_deadline = now + kOnlineWait;
         g_relay_to = req.relay;
+        g_moved = false;
         // The relay cannot change under a session: refused here, not left to time out.
         if (!g_relay_to.empty() && SystemLinkSessionUp())
             Finish(JoinPhase::kFailed, reason::kInSession, "Leave the session before changing servers");
@@ -635,6 +637,7 @@ void TickServerBrowserJoin() {
             const joinserver::ParseResult to = joinserver::Parse(g_relay_to);
             const bool visit = to.ok && server_auto::OfficialSide(to.target.host, to.target.port);
             if (SystemLinkRelayRequest(g_relay_to, visit)) {
+                g_moved = true;
                 if (visit) server_auto::Visiting();
                 g_relay_to.clear();
             } else if (now > g_phase_deadline) {
@@ -649,6 +652,9 @@ void TickServerBrowserJoin() {
                 }
                 BeginVersionRecheck(host, port, reason::kOnlineFailed, "Could not change servers");
             }
+        } else if (g_moved && SystemLinkOnlinePending() == 0 && SystemLinkMoveFailed()) {
+            // Still on the old server: the room is not looked for there.
+            Finish(JoinPhase::kFailed, reason::kOnlineFailed, "Could not change servers");
         } else if (SystemLinkOnlinePending() == 0 && SystemLinkOnlineConnected()) {
             g_phase = JoinPhase::kStarting;
             g_start_step = 0;
