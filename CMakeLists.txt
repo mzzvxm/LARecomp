@@ -794,6 +794,9 @@ add_executable(larecomp_timer_carry_test EXCLUDE_FROM_ALL src/mc_engine/hooks/ti
 add_executable(larecomp_replay_check_test EXCLUDE_FROM_ALL src/mc_engine/hooks/replay_check_test.cpp)
 target_compile_features(larecomp_timer_carry_test PRIVATE cxx_std_20)
 target_compile_features(larecomp_replay_check_test PRIVATE cxx_std_20)
+# The lengths of UI transitions (transition_time.h) likewise: build larecomp_transition_time_test and run it.
+add_executable(larecomp_transition_time_test EXCLUDE_FROM_ALL src/mc_engine/hooks/transition_time_test.cpp)
+target_compile_features(larecomp_transition_time_test PRIVATE cxx_std_20)
 # The native versions of the Race Line's two hottest functions (hooks/race_line_native.h) against reference checks (exit 0 = passed):
 #   cmake --build <build dir> --target larecomp_race_line_test, then run <build dir>/larecomp_race_line_test.
 # This target runs the reference checks without game codegen. For the comparisons against the recompiled functions and the path twins,

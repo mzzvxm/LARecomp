@@ -33,6 +33,7 @@
 #include <string>
 
 #include "mc_engine/core/logging.h"
+#include "transition_time.h"
 
 REX_EXTERN(__imp__rex_sub_82229AA0);  // UITransition container tick
 REX_EXTERN(rex_sub_826355A8);         // UITransition: tick the children
@@ -91,5 +92,11 @@ extern "C" REX_FUNC(rex_sub_82229AA0) {
     ctx.r3.u64 = transition;
     ctx.f1.f64 = fixed != 0.0f ? static_cast<double>(fixed) : dt;
     rex_sub_826355A8(ctx, base);
+}
+
+// Rounds a transition's duration or delay (sub_822290D8 and sub_82229100 are the only callers): f1 in
+// and out, in seconds. The game's own rounding takes the current update's length (transition_time.h).
+extern "C" REX_FUNC(rex_sub_82229060) {
+    ctx.f1.f64 = static_cast<double>(mc::ui::WholeConsoleUpdates(static_cast<float>(ctx.f1.f64)));
 }
 #endif  // REXGLUE_HAS_XEO3_TARGET
