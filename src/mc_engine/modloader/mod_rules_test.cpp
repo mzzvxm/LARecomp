@@ -282,7 +282,7 @@ void OrderedBuilds() {
     Check(BuildThreads(0) == 1 && BuildThreads(1) == 1 && BuildThreads(2) == 1 && BuildThreads(8) == 7 &&
               BuildThreads(64) == 8,
           "one core is left, and the threads are bounded");
-    const auto run = [](unsigned threads, size_t count) {
+    const auto run = [](unsigned threads, size_t count, bool slow_use = false) {
         const auto caller = std::this_thread::get_id();
         std::atomic<size_t> used{0};
         std::atomic<bool> ran_ahead{false}, elsewhere{false};
@@ -291,11 +291,14 @@ void OrderedBuilds() {
             count, threads,
             [&](size_t i) {
                 if (i >= used.load() + size_t{threads} * 2 + 1) ran_ahead = true;
-                std::this_thread::sleep_for(std::chrono::microseconds((i * 7919) % 300));
+                // Uneven, so that items finish out of order.
+                for (size_t n = (i * 7919) % 50; n; --n) std::this_thread::yield();
                 return std::to_string(i * i);
             },
             [&](size_t i, std::string result) {
                 if (std::this_thread::get_id() != caller) elsewhere = true;
+                // Slower than the threads, which would run off if nothing held them.
+                if (slow_use) std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 out.push_back(std::to_string(i) + "=" + result);
                 used = i + 1;
             });
@@ -308,6 +311,7 @@ void OrderedBuilds() {
     for (unsigned threads : {2u, 3u, 8u, 32u})
         for (int repeat = 0; repeat < 5; ++repeat)
             Check(run(threads, 200) == one, "many threads give what one gives, in the same order");
+    Check(run(4, 60, true).size() == 60, "a slow use holds the threads back");
     Check(run(8, 0).empty() && run(8, 1).size() == 1, "nothing and one item");
 
     for (unsigned threads : {1u, 8u}) {
