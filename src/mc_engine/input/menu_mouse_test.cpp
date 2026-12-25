@@ -10,6 +10,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "menu_mouse_core.h"
 
@@ -822,6 +823,40 @@ void TestListWindow() {
 
 }
 
+// A list's window is what the list answers. The after-race page of the pause card is a list that draws all its rows: the words at +256 / +260, a scrolling list's scroll, held other objects'
+// addresses there, and reading them as its scroll left the menu click-only.
+void TestRowWindow() {
+    RowWindow w;
+    std::vector<uint32_t> asked;
+    const auto list = [&](int first, int end) {
+        return [&asked, first, end](uint32_t slot, int* answer) {
+            asked.push_back(slot);
+            *answer = slot == kVfFirstRow ? first : end;
+            return true;
+        };
+    };
+    CHECK(AskRowWindow(list(0, 8), 8, &w));
+    CHECK(asked == (std::vector<uint32_t>{660, 664}));
+    CHECK(!w.scrolls && w.scroll == 0 && w.rows_fit == 8);
+    CHECK(JudgeList(true, 8, 1, w.scrolls, w.scroll) == Verdict::Ok);
+    int first = -1, end = -1;
+    ListWindow(8, w.scrolls, w.scroll, w.rows_fit, &first, &end);
+    CHECK(first == 0 && end == 8);
+
+    // A scrolling list, at its top and further down.
+    CHECK(AskRowWindow(list(0, 6), 8, &w));
+    CHECK(w.scrolls && w.scroll == 0 && w.rows_fit == 6);
+    CHECK(AskRowWindow(list(2, 8), 8, &w));
+    ListWindow(8, w.scrolls, w.scroll, w.rows_fit, &first, &end);
+    CHECK(first == 2 && end == 8);
+
+    // Answers that are no window of the list's rows, and a list that cannot be asked.
+    CHECK(!AskRowWindow(list(-1093688128, 8), 8, &w));
+    CHECK(!AskRowWindow(list(0, 9), 8, &w));
+    CHECK(!AskRowWindow(list(3, 3), 8, &w));
+    CHECK(!AskRowWindow([](uint32_t, int*) { return false; }, 8, &w));
+}
+
 void TestJudging() {
     // Where a list's rows come from.
     CHECK(RowSourceOf(0x40001000, 0) == RowSource::Adapter);
@@ -1460,6 +1495,7 @@ int main() {
     TestFrameScale();
     TestWorldMatrix();
     TestListWindow();
+    TestRowWindow();
     TestJudging();
     TestModelLayout();
     TestCardFixtures();
