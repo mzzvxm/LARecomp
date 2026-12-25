@@ -10,6 +10,7 @@
 
 #include "wheel_multi_core.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -457,7 +458,9 @@ public:
     std::string Hint() const {
         // A wheel with no D-pad is not told to use one.
         const int wheel = IndexOf(draft_.wheel);
-        if (wheel >= 0 && devices_[size_t(wheel)].in->Hats() == 0) {
+        // Before a wheel is chosen: none of what is plugged in has one.
+        if (wheel >= 0 ? devices_[size_t(wheel)].in->Hats() == 0
+                       : std::none_of(devices_.begin(), devices_.end(), [](const auto& d) { return d.in->Hats() > 0; })) {
             if (step_ == Step::kCentre || step_ == Step::kThrottle || step_ == Step::kBrake || step_ == Step::kRotation) {
                 return "Wheel: a button is Next.";
             }

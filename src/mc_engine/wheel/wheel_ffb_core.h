@@ -52,7 +52,8 @@ inline int NudgePercent(int step, int strength) {
 
 class Calibration {
 public:
-    enum class Result { kRunning, kFound, kUnknown };
+    // kLater: no nudge may be given now. The check waits, and the centring and damping need not wait with it.
+    enum class Result { kRunning, kFound, kUnknown, kLater };
     struct Out {
         Result result = Result::kRunning;
         bool set = false;  // send `percent` now (0 ends the push); negative pushes the other way
@@ -82,6 +83,7 @@ public:
         if (!allowed || (pushing_ && gap > kGapMs)) {
             out.set = pushing_;
             Rest(now_ms, pos);
+            if (!allowed) out.result = Result::kLater;
             return out;
         }
         if (!pushing_) {
