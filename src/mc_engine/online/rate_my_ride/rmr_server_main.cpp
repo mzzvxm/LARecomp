@@ -808,6 +808,7 @@ int main(int argc, char** argv) {
   size_t http_body_budget = rmr::net::kServerBodyBudgetBytes;
   rmr::Store::Limits rmr_limits;
   lb::Store::Limits lb_limits;
+  larecomp::decals::net::Store::Limits decal_limits;
   larecomp::online::abuse::LimiterOptions limiter_options = DefaultRmrAbuseOptions();
   std::string bans_file;
   std::filesystem::path data = ExeDir(argv[0]) / "rmr_data";
@@ -923,6 +924,25 @@ int main(int argc, char** argv) {
       }
       rmr_limits.quota_alert_percent = static_cast<uint32_t>(n);
       lb_limits.quota_alert_percent = static_cast<uint32_t>(n);
+    } else if (const char* v = flag_value("--max-decal-bytes")) {
+      if (!ParseU64(v, &decal_limits.max_bytes)) {
+        std::fprintf(stderr, "invalid --max-decal-bytes\n");
+        return 2;
+      }
+    } else if (const char* v = flag_value("--decals-per-owner-per-day")) {
+      uint64_t n = 0;
+      if (!ParseU64(v, &n) || n > 1000000) {
+        std::fprintf(stderr, "invalid --decals-per-owner-per-day\n");
+        return 2;
+      }
+      decal_limits.pictures_per_owner_day = static_cast<uint32_t>(n);
+    } else if (const char* v = flag_value("--decals-per-address-per-day")) {
+      uint64_t n = 0;
+      if (!ParseU64(v, &n) || n > 1000000) {
+        std::fprintf(stderr, "invalid --decals-per-address-per-day\n");
+        return 2;
+      }
+      decal_limits.pictures_per_address_day = static_cast<uint32_t>(n);
     } else if (const char* v = flag_value("--max-lb-views")) {
       if (!ParseU64(v, &lb_limits.max_views)) {
         std::fprintf(stderr, "invalid --max-lb-views\n");
@@ -1001,6 +1021,8 @@ int main(int argc, char** argv) {
                   "  [--quota-alert-percent 85] [--max-lb-views 1024] [--max-lb-rows 200000] [--max-lb-bytes 67108864]\n"
                   "  [--new-lb-rows-per-address-per-day 25000] [--admin-key-file <path>]\n"
                   "  [--admin-audit-log <path>]\n"
+                  "  [--max-decal-bytes 1073741824] [--decals-per-owner-per-day 60]\n"
+                  "  [--decals-per-address-per-day 600]\n"
                   "  [--bans-file <path>]\n"
                   "  [--rate-<read|write|upload|download|rate|leaderboard_write|control>-per-sec <n>]\n"
                   "  [--rate-<class>-burst <n>]\n"
@@ -1038,6 +1060,7 @@ int main(int argc, char** argv) {
     return 1;
   }
   larecomp::decals::net::Store decals(data / "decals" / "decals.sqlite3");
+  decals.SetLimits(decal_limits);
   if (!decals.Open(&error)) {
     std::fprintf(stderr, "cannot open the decals: %s\n", error.c_str());
     return 1;
