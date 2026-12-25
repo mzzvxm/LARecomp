@@ -8,7 +8,7 @@ This folder builds the three programs behind LARecomp's online play, for anyone 
 
 Most people only need a relay. The wiki explains how to set it up in [Relay Server](https://github.com/mzzvxm/LARecomp/wiki/Relay-Server), with the other two, their options and their admin panels.
 
-Rooms hold up to 31 players, with up to 16 in a race. A relay only accepts online version 2 unless you set `online_version_min = 1` in its `server.toml`, and then every room is limited to 16 players.
+Rooms and races hold up to 31 players. Builds with online version 2 leave the players past the 16th out of a race, so set `online_version_min = 3` in `server.toml` to keep them from joining the same race as newer builds. A relay only accepts online version 2 or newer unless you set `online_version_min = 1`, and then every room is limited to 16 players.
 
 The master keeps player names in `identity.sqlite3` in its data directory. Older versions used `identity_db.txt`. The first start of a new master imports that file and leaves it as it was. If the text file changes after that, because an older master ran on it, the new one refuses to start: move `identity.sqlite3` (with its `-wal` and `-shm` files) aside to import the text file again, which drops the names registered since the first import, or move `identity_db.txt` aside to keep the database.
 

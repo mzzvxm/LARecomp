@@ -103,5 +103,6 @@ max_peers_per_ip = 128
 search_routing = "all"
 
 # Set online_version_min to 1 to allow older builds and limit rooms to 16 players.
+# Builds with number 2 only race 16 players: set it to 3 for races of up to 31.
 online_version_min = 2
 # online_version_max = 2

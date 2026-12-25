@@ -59,7 +59,7 @@ Reports are public, so check them for personal details before you post.
 <tr><td><b>Screens</b></td><td>Ultrawide, 16:10, 4:3 and portrait, with a HUD you can move to the edges</td></tr>
 <tr><td><b>Graphics</b></td><td>HDR, ambient occlusion, volumetric light, ray traced shadows and reflections</td></tr>
 <tr><td><b>Upscaling</b></td><td>DLSS, FSR, XeSS and MetalFX, with frame generation where the card supports it</td></tr>
-<tr><td><b>Online</b></td><td>Server browser, friends, rooms of up to 31 players and races of up to 16</td></tr>
+<tr><td><b>Online</b></td><td>Server browser, friends, rooms and races of up to 31 players</td></tr>
 <tr><td><b>Mods</b></td><td>Cars, wheels, maps, textures and your own MP3s on the radio</td></tr>
 <tr><td><b>Garage</b></td><td>Carbon fiber on any group of parts, saved with the car</td></tr>
 <tr><td><b>Controls</b></td><td>Keyboard and mouse, controllers, wheels and DualSense triggers</td></tr>

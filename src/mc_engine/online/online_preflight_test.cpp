@@ -137,7 +137,7 @@ void TestPreflightAndFailedJoin() {
     Check(!first && first.reason == nullptr && first.message == nullptr,
           "first check: unknown old relay is compatible");
     // Then the relay is restored to a refusing range: the failed join requery shows the words.
-    relay.Set(true, 3, 4);
+    relay.Set(true, 4, 5);
     std::string why = "server_unreachable";
     std::string message = "The server did not answer.";
     const bool refused = ov::VersionFailureAfterJoin(
@@ -154,14 +154,14 @@ void TestPreflightAndFailedJoin() {
               [&] { return larecomp::relay_info::QueryRange("127.0.0.1", relay.port, 150); }, &why, &message) &&
               why == ov::kVersionTooNewReason && message == ov::kTooNewText,
           "failed join requery: too-new words come out");
-    relay.Set(true, 2, 2);
+    relay.Set(true, 3, 3);
     why = "server_unreachable";
     message = "The server did not answer.";
     Check(!ov::VersionFailureAfterJoin(
               [&] { return larecomp::relay_info::QueryRange("127.0.0.1", relay.port, 150); }, &why, &message) &&
               why == "server_unreachable" && message == "The server did not answer.",
           "failed join requery: a fitting relay keeps the original failure");
-    const ov::PreflightResult fit = ov::Preflight([&] { return ov::Range{2, 2, true}; });
+    const ov::PreflightResult fit = ov::Preflight([&] { return ov::Range{3, 3, true}; });
     Check(!fit && !ov::PreflightForFit(ov::Fit::kUnknown) && !ov::PreflightForFit(ov::Fit::kFits) &&
               ov::PreflightForFit(ov::Fit::kTooOld).reason == ov::kVersionTooOldReason &&
               ov::PreflightForFit(ov::Fit::kTooNew).reason == ov::kVersionTooNewReason,
@@ -171,10 +171,10 @@ void TestPreflightAndFailedJoin() {
 void TestCachedQueryRange() {
     FakeRelay known;
     Check(known.Start(), "known fake relay starts");
-    known.Set(true, 3, 4);
+    known.Set(true, 4, 5);
     const ov::Range a = larecomp::relay_info::CachedQueryRange("127.0.0.1", known.port, 150);
     const ov::Range b = larecomp::relay_info::CachedQueryRange("127.0.0.1", known.port, 150);
-    Check(a.known && a.min == 3 && a.max == 4 && b.known && b.min == 3 && b.max == 4 && known.queries.load() == 1,
+    Check(a.known && a.min == 4 && a.max == 5 && b.known && b.min == 4 && b.max == 5 && known.queries.load() == 1,
           "CachedQueryRange keeps a known range 3 s (second call hits the cache)");
     const ov::PreflightResult cached = ov::Preflight(
         [&] { return larecomp::relay_info::CachedRange("127.0.0.1", known.port); });
@@ -200,7 +200,7 @@ void TestCachedQueryRange() {
 void TestRangeCacheClock() {
     ov::RangeCache cache;
     const ov::RangeCache::TimePoint base{};
-    cache.Store("known", ov::Range{3, 4, true}, base);
+    cache.Store("known", ov::Range{4, 5, true}, base);
     Check(cache.Lookup("known", base + std::chrono::milliseconds(2999)).has_value(),
           "known range kept just under 3 s");
     Check(!cache.Lookup("known", base + std::chrono::milliseconds(3000)).has_value(),
@@ -212,9 +212,9 @@ void TestRangeCacheClock() {
           "unknown range expires at 60 s");
     ov::RangeCache many;
     for (int i = 0; i < 512; ++i)
-        many.Store("key" + std::to_string(i), ov::Range{2, 2, true}, base);
+        many.Store("key" + std::to_string(i), ov::Range{3, 3, true}, base);
     Check(many.size() == 512, "cache holds 512 entries");
-    many.Store("extra", ov::Range{2, 2, true}, base);
+    many.Store("extra", ov::Range{3, 3, true}, base);
     Check(many.size() == 1 && !many.Lookup("key0", base).has_value() &&
               many.Lookup("extra", base).has_value(),
           "cache clears at 512 entries");
@@ -223,7 +223,7 @@ void TestRangeCacheClock() {
 void TestSwitchCheckColdCache() {
     FakeRelay relay;
     Check(relay.Start(), "cold-cache relay starts");
-    relay.Set(true, 3, 4);
+    relay.Set(true, 4, 5);
     ov::Range cached;
     Check(!larecomp::relay_info::LookupCachedRange("127.0.0.1", relay.port, &cached),
           "cold cache miss is reported as a miss");
@@ -252,7 +252,7 @@ void TestSwitchCheckColdCache() {
     Check(!online_on && refused_action.show_words && !refused_action.switch_on && !check.checking(),
           "cold cache refusal leaves online off and shows the words");
     Check(larecomp::relay_info::LookupCachedRange("127.0.0.1", relay.port, &cached) &&
-              cached.known && cached.min == 3 && cached.max == 4,
+              cached.known && cached.min == 4 && cached.max == 5,
           "warm cache now has the refusing range");
     const ov::PreflightResult warm = ov::PreflightForRange(cached);
     Check(warm && warm.message == ov::kTooOldText, "warm cache refusal gives the same words");
@@ -260,7 +260,7 @@ void TestSwitchCheckColdCache() {
     // A cold cache and a fitting relay allows switching on after the query.
     FakeRelay fitting;
     Check(fitting.Start(), "fitting relay starts");
-    fitting.Set(true, 2, 2);
+    fitting.Set(true, 3, 3);
     ov::Range fresh;
     Check(!larecomp::relay_info::LookupCachedRange("127.0.0.1", fitting.port, &fresh),
           "fitting relay cache is cold");
@@ -283,17 +283,17 @@ void TestSwitchCheckColdCache() {
 
     // The time limit allows the switch (old relay unknown) and a late answer is ignored.
     const uint64_t gen_timeout = check.Begin(2000, 100);
-    Check(check.Finish(gen_timeout, ov::Range{2, 2, true}), "answer arrives before the poll");
+    Check(check.Finish(gen_timeout, ov::Range{3, 3, true}), "answer arrives before the poll");
     const ov::SwitchPoll timed_out = check.Poll(2101);
     Check(timed_out.outcome == ov::SwitchOutcome::kTimeout &&
               ov::ActionForOutcome(timed_out.outcome).switch_on,
           "the time limit wins over a late answer and allows the old-relay switch");
-    Check(!check.Finish(gen_timeout, ov::Range{3, 4, true}) &&
+    Check(!check.Finish(gen_timeout, ov::Range{4, 5, true}) &&
               check.Poll(2102).outcome == ov::SwitchOutcome::kIdle,
           "late answer after the time limit is ignored");
     const uint64_t gen_cancel = check.Begin(3000, 10000);
     check.Cancel();
-    Check(!check.Finish(gen_cancel, ov::Range{3, 4, true}) && check.checking() == false,
+    Check(!check.Finish(gen_cancel, ov::Range{4, 5, true}) && check.checking() == false,
           "cancelled check ignores its late answer");
 }
 
@@ -333,7 +333,7 @@ void TestSwitchActionsAndF4Sequence() {
     // setting and makes no request; a fit requests the switch after the check.
     FakeRelay refusing;
     Check(refusing.Start(), "F4 fake relay starts");
-    refusing.Set(true, 3, 4);
+    refusing.Set(true, 4, 5);
     ov::Range cold;
     Check(!larecomp::relay_info::LookupCachedRange("127.0.0.1", refusing.port, &cold), "F4 cache is cold");
     ov::OnlineSwitchCheck check;
@@ -368,7 +368,7 @@ void TestSwitchActionsAndF4Sequence() {
           "F4 cold cache pending makes no request; refusal shows words, resets setting and stays off");
     FakeRelay fitting;
     Check(fitting.Start(), "F4 fitting relay starts");
-    fitting.Set(true, 2, 2);
+    fitting.Set(true, 3, 3);
     request_on = false;
     const ov::SwitchPoll fit = run_f4_check(fitting);
     Check(fit.outcome == ov::SwitchOutcome::kAllow && request_on,

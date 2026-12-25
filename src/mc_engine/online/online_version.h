@@ -9,6 +9,9 @@
 // room (empty gamer pool, racer list past 16, Net_NumRacers) are active in every
 // build from here on; a build with number 1 crashes in a room of 17 or more, so a
 // relay that sets online_version_min = 2 keeps those builds out.
+// 3: races of more than 16 racers. A build with number 2 leaves the racers past the
+// 16th out of a race, so in a race of 17 or more it would run a different race than
+// the others; a relay that sets online_version_min = 3 keeps those builds out.
 #include <cstddef>
 #include <cstdint>
 
@@ -17,7 +20,7 @@
 namespace larecomp::online_version {
 
 inline constexpr uint32_t kBaseline = 1;
-inline constexpr uint32_t kGame = 2;
+inline constexpr uint32_t kGame = 3;
 
 // A server's accepted range. known=false means an old relay did not answer:
 // treat it as compatible (unknown), not as a mismatch.
