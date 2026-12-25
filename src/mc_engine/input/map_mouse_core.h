@@ -186,6 +186,13 @@ inline float MapPanDistance(float direction, float cursor_speed, float seconds) 
   return direction * cursor_speed * 25.0f * seconds;
 }
 
+// The cursor speed the pan above takes. The game keeps it for its cursor, and nothing says it is filled in on a map without one: a value that can't be a
+// speed at this height gives way to one about as fast as the game's at the same zoom.
+inline float MapPanSpeed(float cursor_speed, float camera_height) {
+  const float height = camera_height > 0.0f ? camera_height : 0.0f;
+  return cursor_speed > 0.0f && cursor_speed * 25.0f <= height * 10.0f ? cursor_speed : height * 0.024f;
+}
+
 // A tick's cursor steps are bounded, so after a jump of the pointer the cursor can be short of it. It goes on while it gets closer; one held by the
 // map's border does not.
 inline bool MapCursorStillBehind(float distance_before, float distance_after) {

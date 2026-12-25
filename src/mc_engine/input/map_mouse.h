@@ -46,7 +46,7 @@ void InitMapMouse();
 void TickMapMouse();
 
 // True while the full map is on screen and the mouse is allowed to drive it --
-// map_mouse on, the map's own input and cursor enables up, the screen active.
+// map_mouse on, the map's own input enable up and nothing in front of it, the screen active.
 //
 // Anything else that takes the pointer has to stand down on this. Free look
 // re-centres the pointer every time it reads a delta, and with the map up that
@@ -56,7 +56,8 @@ void TickMapMouse();
 // the map" -- by the time that is true it is already too late.
 bool MapMouseWantsPointer();
 
-// True while the full map is on screen and listening: its own input and cursor enables are up, so nothing lies over it. The mouse setting
+// True while the full map is on screen and listening: its own input enable is up and nothing lies over it. The map opened during a race has no
+// cursor and counts too. The mouse setting
 // plays no part.
 bool MapScreenTakesInput();
 
