@@ -33,7 +33,30 @@ bool Has(const std::optional<std::string>& text, const char* part) {
 
 }  // namespace
 
+namespace {
+
+// The update in which the flight starts: the wait of states 21 to 26, over the recorded steps, from what the timer held.
+int FlightStart(float timer, const float* steps, int count) {
+    for (int i = 0; i < count; ++i) {
+        if (timer + steps[i] + 0.0001f >= 0.1f) return i;
+        timer += steps[i];
+    }
+    return count;
+}
+
+}  // namespace
+
 int main() {
+    // Measured steps at an uncapped frame rate; the update before the recording took 4.1 ms in the race and 17.2 ms in its replay.
+    constexpr float kSteps[] = {0.0333f, 0.0144f, 0.0059f, 0.0166f, 0.0143f, 0.0059f, 0.0164f, 0.0143f, 0.0065f, 0.0161f};
+    constexpr float kRaceTimer = 0.0041f, kReplayTimer = 0.0172f;
+    Check(FlightStart(kRaceTimer, kSteps, 10) != FlightStart(kReplayTimer, kSteps, 10), "the unrecorded step alone moves the flight");
+    Check(FlightStart(mc::replay_check::WarpTimerAtStart(26, kRaceTimer), kSteps, 10) ==
+              FlightStart(mc::replay_check::WarpTimerAtStart(26, kReplayTimer), kSteps, 10),
+          "with the timer started with the recording, the race's and the replay's flight start in one update");
+    Check(mc::replay_check::WarpTimerAtStart(19, 1.5f) == 1.5f && mc::replay_check::WarpTimerAtStart(29, 1.5f) == 1.5f,
+          "a flight already running and an idle warper keep their timer");
+
     Record race;
     for (int i = 0; i < 100; ++i) race.Add(At(i));
     for (int i = 0; i < 100; ++i) race.Compare(At(i), 0);

@@ -43,6 +43,14 @@ inline uint32_t Packed(const Car& car) {
     return (car.slot << 24) | ((h ^ (h >> 24)) & 0x00FFFFFFu);
 }
 
+// Before a warp's camera flight, the warper (sub_8221BE98, states 21 to 26) waits until its own timer has 0.1 s. When a race or a replay
+// starts, the timer already holds the step of an update that is not recorded, and whatever that step was moves the flight to another
+// recorded update: the countdown then starts elsewhere and the replay ends. The timer is therefore started again with the recording, so
+// that only recorded updates count. Returns what the timer holds from then on.
+inline float WarpTimerAtStart(uint32_t warper_state, float timer) {
+    return warper_state >= 21 && warper_state <= 26 ? 0.0f : timer;
+}
+
 // The first differences between a race and its replay, one for the cars and one for the time.
 struct Differences {
     std::optional<std::string> cars;
