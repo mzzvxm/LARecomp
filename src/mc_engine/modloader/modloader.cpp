@@ -56,6 +56,8 @@
 #include "picture_dict.h"
 #include "placement_repair.h"
 #include "read_failures.h"
+#include "mod_source.h"
+#include "mc_engine/hooks/damaged_file_core.h"
 #include "mc_engine/ui/mod_file_toast.h"
 #include "rim_names.h"
 #include "rim_shop.h"
@@ -131,6 +133,9 @@ constexpr float kRimLipShare = 0.84f;
 constexpr uint32_t kCarPageShift = 8;
 
 bool g_mod_archive_ready = false;
+// The mod archive and what went into it, for ModsWithData.
+std::filesystem::path& g_mod_archive_path = larecomp::Leak<std::filesystem::path>();
+std::vector<Rpf3Source>& g_mod_entry_sources = larecomp::Leak<std::vector<Rpf3Source>>();
 // How many names AppendModArchiveTo put at the end of the game's list: those are
 // the last devices of the list, which PromoteModArchives looks for.
 std::atomic<uint32_t> g_appended_archives{0};
@@ -7039,6 +7044,8 @@ void BuildModArchivesEnabled() {
 
     g_archives_to_mount.push_back(kModArchiveName);
     g_archive_origins.push_back(writer.Origins());
+    g_mod_archive_path = mod_archive;
+    g_mod_entry_sources = writer.Sources();
     g_mod_archive_ready = true;
     LARECOMP_APP_INFO("[mods] {} with {} replacement(s) and {} music archive(s), mounted last",
                        kModArchiveName, writer.size(), music_archives);
@@ -7076,6 +7083,14 @@ void Init() {
     const std::filesystem::path game_root = runtime->GetTitlePaths().game_root.Get();
     gtr::Prepare(game_root,
                  g_mod_archive_ready ? game_root / kModArchiveName : std::filesystem::path());
+}
+
+std::vector<std::string> ModsWithData(std::span<const uint8_t> bytes) {
+    if (!g_mod_archive_ready) return {};
+    const auto at = larecomp::damaged::FindInFile(g_mod_archive_path, bytes);
+    Rpf3Reader archive;
+    if (!at || !archive.Open(g_mod_archive_path)) return {};
+    return ModsAtOffset(archive, g_mod_entry_sources, *at);
 }
 
 std::filesystem::path ModRawFile(std::string_view archive_path) {

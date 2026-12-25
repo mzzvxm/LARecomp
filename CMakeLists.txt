@@ -271,6 +271,8 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/race_line.cpp
     src/mc_engine/hooks/vol_lamps.cpp
     src/mc_engine/hooks/lzx_native.cpp
+    src/mc_engine/hooks/damaged_file.cpp
+    src/mc_engine/ui/damaged_file_notice.cpp
 
     src/mc_engine/core/guest_profiler.cpp
     src/mc_engine/gameplay/carbon_parts.cpp
@@ -687,6 +689,17 @@ target_compile_features(larecomp_identity_schedule_test PRIVATE cxx_std_20)
 # Dates from the friends list and the identity server, including ones that cannot be converted.
 add_executable(larecomp_local_date_test EXCLUDE_FROM_ALL src/mc_engine/online/local_date_test.cpp)
 target_compile_features(larecomp_local_date_test PRIVATE cxx_std_20)
+# A file the game cannot unpack (src/mc_engine/hooks/damaged_file_core.h): a damaged stream the test builds itself is noticed, and the
+# file and the mod behind its bytes are found.
+#   cmake --build <build dir> --target larecomp_damaged_file_test, then run <build dir>/larecomp_damaged_file_test (exit 0 = passed).
+add_executable(larecomp_damaged_file_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/damaged_file_test.cpp
+    src/mc_engine/modloader/rpf3.cpp
+    src/mc_engine/modloader/aes256.cpp
+    src/mc_engine/modloader/texture.cpp)
+target_compile_features(larecomp_damaged_file_test PRIVATE cxx_std_20)
+target_include_directories(larecomp_damaged_file_test PRIVATE src/mc_engine/hooks src/mc_engine/modloader)
+
 # The one-session mod policy has a host test.
 add_executable(larecomp_mod_session_test EXCLUDE_FROM_ALL src/mc_engine/modloader/mod_session_test.cpp)
 target_compile_features(larecomp_mod_session_test PRIVATE cxx_std_20)
