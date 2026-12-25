@@ -1,15 +1,20 @@
 // Check of mod_rules.h and the other modloader pieces that need no game.
 #include "mod_rules.h"
 #include "objmesh.h"
+#include "ordered_parallel.h"
 #include "rim_shop.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -269,6 +274,71 @@ void RimShop() {
 
 }  // namespace
 
+// Work done on several threads is used on the caller's, in order, whatever
+// order it is finished in, and nothing runs far ahead of its turn.
+void OrderedBuilds() {
+    using mc::modloader::BuildThreads;
+    using mc::modloader::OrderedParallel;
+    Check(BuildThreads(0) == 1 && BuildThreads(1) == 1 && BuildThreads(2) == 1 && BuildThreads(8) == 7 &&
+              BuildThreads(64) == 8,
+          "one core is left, and the threads are bounded");
+    const auto run = [](unsigned threads, size_t count) {
+        const auto caller = std::this_thread::get_id();
+        std::atomic<size_t> used{0};
+        std::atomic<bool> ran_ahead{false}, elsewhere{false};
+        std::vector<std::string> out;
+        OrderedParallel(
+            count, threads,
+            [&](size_t i) {
+                if (i >= used.load() + size_t{threads} * 2 + 1) ran_ahead = true;
+                std::this_thread::sleep_for(std::chrono::microseconds((i * 7919) % 300));
+                return std::to_string(i * i);
+            },
+            [&](size_t i, std::string result) {
+                if (std::this_thread::get_id() != caller) elsewhere = true;
+                out.push_back(std::to_string(i) + "=" + result);
+                used = i + 1;
+            });
+        Check(!ran_ahead, "no item starts far ahead of the one in use");
+        Check(!elsewhere, "results are used on the calling thread");
+        return out;
+    };
+    const std::vector<std::string> one = run(1, 200);
+    Check(one.size() == 200 && one[13] == "13=169", "one thread uses every result");
+    for (unsigned threads : {2u, 3u, 8u, 32u})
+        for (int repeat = 0; repeat < 5; ++repeat)
+            Check(run(threads, 200) == one, "many threads give what one gives, in the same order");
+    Check(run(8, 0).empty() && run(8, 1).size() == 1, "nothing and one item");
+
+    for (unsigned threads : {1u, 8u}) {
+        size_t used = 0;
+        bool thrown = false;
+        try {
+            OrderedParallel(
+                50, threads,
+                [](size_t i) {
+                    if (i == 20) throw std::runtime_error("item 20");
+                    return i;
+                },
+                [&](size_t, size_t) { ++used; });
+        } catch (const std::runtime_error&) {
+            thrown = true;
+        }
+        Check(thrown && used == 20, "an item's exception comes out in its turn");
+        thrown = false;
+        try {
+            OrderedParallel(
+                50, threads, [](size_t i) { return i; },
+                [](size_t i, size_t) {
+                    if (i == 3) throw std::runtime_error("use 3");
+                });
+        } catch (const std::runtime_error&) {
+            thrown = true;
+        }
+        Check(thrown, "a failure in use ends the work and its threads");
+    }
+}
+
 int main() {
     PurchaseBits();
     RimShop();
@@ -281,6 +351,7 @@ int main() {
     UnbuiltWheel();
     WheelPastCatalog();
     SplitPasses();
+    OrderedBuilds();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
