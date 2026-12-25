@@ -475,6 +475,74 @@ struct ServicePeer {
   }
 };
 
+// A server or player line as a game receives it.
+struct ChatGot {
+  uint32_t id = 0;
+  std::string name, text;
+};
+
+void AckChat(ServicePeer& p, uint32_t id) {
+  uint8_t out[sizeof(MsgHeader) + sizeof(larecomp::chat::AckBody)];
+  const MsgHeader h{kMagic, kProtocolVersion, larecomp::chat::kChatDeliverAck};
+  const larecomp::chat::AckBody ack{id};
+  std::memcpy(out, &h, sizeof(h));
+  std::memcpy(out + sizeof(h), &ack, sizeof(ack));
+  sendto(p.sock, reinterpret_cast<const char*>(out), static_cast<int>(sizeof(out)), 0,
+         reinterpret_cast<const sockaddr*>(&p.relay), sizeof(p.relay));
+}
+
+// The next chat line on a peer's socket, skipping other datagrams. ack false plays a game that never answers.
+bool RecvChat(ServicePeer& p, ChatGot* got, int timeout_ms, bool ack = true) {
+  const auto deadline = http::Clock::now() + std::chrono::milliseconds(timeout_ms);
+  for (;;) {
+    if (!http::Ready(p.sock, false, (std::max)(deadline, http::Clock::now() + std::chrono::milliseconds(1))))
+      return false;
+    uint8_t buf[2048];
+    const int n = static_cast<int>(recv(p.sock, reinterpret_cast<char*>(buf), sizeof(buf), 0));
+    larecomp::chat::DeliverBody body{};
+    constexpr int kHead = sizeof(MsgHeader) + sizeof(body);
+    if (n >= kHead && reinterpret_cast<const MsgHeader*>(buf)->type == larecomp::chat::kChatDeliver) {
+      std::memcpy(&body, buf + sizeof(MsgHeader), sizeof(body));
+      if (n != kHead + body.len) return false;
+      got->id = body.id;
+      got->name.assign(body.name, strnlen(body.name, sizeof(body.name)));
+      got->text.assign(reinterpret_cast<const char*>(buf + kHead), body.len);
+      if (ack) AckChat(p, body.id);
+      return true;
+    }
+    if (http::Clock::now() >= deadline) return false;
+  }
+}
+
+void SendChat(ServicePeer& p, uint32_t seq, const std::string& text) {
+  uint8_t out[sizeof(MsgHeader) + sizeof(larecomp::chat::SendBody) + larecomp::chat::kTextMax];
+  const MsgHeader h{kMagic, kProtocolVersion, larecomp::chat::kChatSend};
+  const larecomp::chat::SendBody body{seq, static_cast<uint16_t>(text.size())};
+  std::memcpy(out, &h, sizeof(h));
+  std::memcpy(out + sizeof(h), &body, sizeof(body));
+  std::memcpy(out + sizeof(h) + sizeof(body), text.data(), text.size());
+  sendto(p.sock, reinterpret_cast<const char*>(out), static_cast<int>(sizeof(h) + sizeof(body) + text.size()), 0,
+         reinterpret_cast<const sockaddr*>(&p.relay), sizeof(p.relay));
+}
+
+std::string PercentAll(const std::string& s) {
+  static const char* const hex = "0123456789ABCDEF";
+  std::string o;
+  for (const unsigned char c : s) o += {'%', hex[c >> 4], hex[c & 15]};
+  return o;
+}
+
+// A request to the panel as given: its own deadline, so a late test is not cut off by the startup budget.
+std::string Panel(uint16_t port, const std::string& method, const std::string& path, const char* origin) {
+  const std::string host = "localhost:" + std::to_string(port);
+  std::string request = method + " " + path + " HTTP/1.1\r\nHost: " + host + "\r\n";
+  if (origin) request += std::string("Origin: ") + (*origin ? origin : ("http://" + host).c_str()) + "\r\n";
+  std::string response;
+  HttpRequestUntil(port, request + "Content-Length: 0\r\n\r\n", &response,
+                   http::Clock::now() + std::chrono::seconds(5));
+  return response;
+}
+
 std::atomic<bool> g_test_slow_mods_entered{false};
 std::atomic<bool> g_test_slow_mods_release{false};
 
@@ -1373,6 +1441,124 @@ int main() {
     g_test_kick_cooldown_ms.store(30000);
     g_test_recompute_ms.store(250);
     check(SetConfig("all"), "all routing restored after removal tests");
+
+    // A line from the server's admins (/api/say).
+    {
+      const std::string say = "/api/say?key=" + admin_key;
+      auto Say = [&](const std::string& text, const std::string& room = "") {
+        return Panel(http_port, "POST", say + "&text=" + PercentAll(text) + (room.empty() ? "" : "&room=" + room), "");
+      };
+      auto Answered = [](const std::string& reply, int players, int in_sessions) {
+        return reply.find(" 200 ") != std::string::npos &&
+               HttpBody(reply) == "{\"ok\":true,\"players\":" + std::to_string(players) +
+                                      ",\"in_sessions\":" + std::to_string(in_sessions) + "}";
+      };
+      ServicePeer a, b, c, d, lone;
+      check(a.Register(0x7f00000000000001ull, port, "SayA") && b.Register(0x7f00000000000002ull, port, "SayB") &&
+                c.Register(0x7f00000000000003ull, port, "SayC") && d.Register(0x7f00000000000004ull, port, "SayD") &&
+                lone.Register(0x7f00000000000005ull, port, " s.Er V.e r. "),
+            "say peers register");
+      for (ServicePeer* p : {&a, &b, &c, &d, &lone}) p->SetNonblocking();
+      check(TwoWay(a, b, 300) && TwoWay(c, d, 310), "say peers form two rooms");
+      ChatGot got;
+
+      // 240 bytes of UTF-8, the most a line may hold.
+      std::string longest;
+      for (int i = 0; i < 80; ++i) longest += "\xE2\x82\xAC";
+      check(Answered(Say(longest), 5, 4), "a line to everyone is queued for every player");
+      for (ServicePeer* p : {&a, &b, &c, &d, &lone})
+        check(RecvChat(*p, &got, 2000) && got.name == "SERVER" && got.text == longest,
+              "a player of either room gets the line as SERVER");
+
+      const std::string room = VipStr((std::min)(c.vip, d.vip));
+      check(Answered(Say("room two & + = %", room), 2, 2), "a line to one room is queued for that room");
+      check(RecvChat(c, &got, 2000) && got.text == "room two & + = %" && RecvChat(d, &got, 2000),
+            "the chosen room gets the line unchanged");
+      check(!RecvChat(a, &got, 200) && !RecvChat(b, &got, 50), "the other room gets nothing");
+      check(Answered(Say("nobody", "10.255.255.254"), 0, 0), "a room that is gone reaches nobody");
+
+      const std::string text = "&text=refused";
+      auto Refused = [&](const std::string& reply, const char* status) {
+        return reply.find(std::string(" ") + status + " ") != std::string::npos;
+      };
+      check(Refused(Panel(http_port, "POST", "/api/say?key=wrong" + text, ""), "403"), "say refuses a wrong key");
+      check(Refused(Panel(http_port, "POST", "/api/say?text=refused", ""), "403"), "say refuses a missing key");
+      check(Refused(Panel(http_port, "POST", say + text, "http://evil.example"), "403"), "say refuses a wrong origin");
+      check(Refused(Panel(http_port, "POST", say + text, nullptr), "403"), "say refuses a missing origin");
+      check(Refused(Panel(http_port, "GET", say + text, ""), "405"), "say refuses GET");
+      check(Refused(Say(""), "400"), "say refuses empty text");
+      check(Refused(Say("   "), "400"), "say refuses blank text");
+      check(Refused(Say(std::string(larecomp::chat::kTextMax + 1, 'x')), "400"), "say refuses too long text");
+      check(Refused(Say("broken \xC3"), "400"), "say refuses broken UTF-8");
+      check(Refused(Say("two\nlines"), "400"), "say refuses a control character");
+      check(Refused(Say(std::string("cut\0off", 7)), "400"), "say refuses a NUL");
+      check(Refused(Say("x", "not-a-room"), "400"), "say refuses a bad room");
+      check(!RecvChat(a, &got, 200) && !RecvChat(c, &got, 50), "a refused line reaches nobody");
+
+      SendChat(lone, 1, "it is me, the server");
+      check(RecvChat(lone, &got, 2000) && got.name == "Player" && got.text == "it is me, the server",
+            "a player named like the server appears as Player");
+
+      // a never acknowledges: the others get the next line without waiting for it.
+      check(Answered(Say("first"), 5, 4) && Answered(Say("second"), 5, 4), "two lines in a row are queued");
+      check(RecvChat(a, &got, 2000, false) && got.text == "first", "the silent player is sent the first line");
+      for (ServicePeer* p : {&b, &c, &d, &lone})
+        check(RecvChat(*p, &got, 2000) && got.text == "first" && RecvChat(*p, &got, 300) && got.text == "second",
+              "a silent player holds up no other");
+      check(RecvChat(a, &got, 1000, false) && got.text == "first", "the silent player is sent the line again");
+      for (ServicePeer* p : {&a, &b, &c, &d, &lone}) Leave(*p);
+
+      // A full server: sent in batches, and everybody gets it.
+      {
+        constexpr int kMany = 300;
+        std::vector<std::unique_ptr<ServicePeer>> many;
+        bool registered = true;
+        for (int i = 0; i < kMany && registered; ++i) {
+          many.push_back(std::make_unique<ServicePeer>());
+          registered = many.back()->Register(0x7f10000000000000ull + i, port, ("Many" + std::to_string(i)).c_str());
+          many.back()->SetNonblocking();
+        }
+        check(registered, "300 players register");
+        // Batches far apart, so that "not all at once" can be seen.
+        g_test_say_every_ms.store(200);
+        check(Answered(Say("slow batches"), kMany, 0), "a line is queued for 300 players");
+        std::vector<bool> have(kMany);
+        int count = 0;
+        auto Collect = [&](const char* want, bool ack) {
+          for (int i = 0; i < kMany; ++i) {
+            ChatGot line;
+            if (have[i] || !RecvChat(*many[i], &line, 0, ack) || line.text != want) continue;
+            have[i] = true;
+            ++count;
+          }
+          return count;
+        };
+        const int early = Collect("slow batches", true);
+        check(early >= 1 && early < 200, "300 players are not sent to in one burst");
+        const auto slow_end = http::Clock::now() + std::chrono::seconds(8);
+        while (Collect("slow batches", true) < kMany && http::Clock::now() < slow_end)
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        check(count == kMany, "every one of the 300 players gets the line");
+
+        g_test_say_every_ms.store(kSayEveryMs);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2100));  // the slow hold times have passed
+        have.assign(kMany, false);
+        count = 0;
+        const auto asked = http::Clock::now();
+        check(Answered(Say("at full speed"), kMany, 0), "a second line is queued for 300 players");
+        const auto answered = http::Clock::now();
+        while (Collect("at full speed", true) < kMany && http::Clock::now() < asked + std::chrono::seconds(8))
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        const auto done = http::Clock::now();
+        auto Ms = [&](http::Clock::time_point t) {
+          return static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t - asked).count());
+        };
+        std::fprintf(stderr, "say to %d players: answered after %lld ms, all received after %lld ms\n", kMany,
+                     Ms(answered), Ms(done));
+        check(count == kMany && done - asked < std::chrono::seconds(2), "300 players get a line within 2 s");
+        for (auto& p : many) Leave(*p);
+      }
+    }
 
     // M3: lan_reach and bcast_reach expire and leave the nested maps.
     g_test_lan_reach_ms.store(2000);

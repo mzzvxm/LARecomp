@@ -36,6 +36,17 @@ int main() {
     CHECK(ValidName("Jo\xC3\xA3o-2"));
     CHECK(!ValidName("sixteen_chars_xx"));
 
+    CHECK(ReadsAsServer("SERVER"));
+    CHECK(ReadsAsServer("server"));
+    CHECK(ReadsAsServer(" S.e r..V e R. "));
+    CHECK(!ReadsAsServer(""));
+    CHECK(!ReadsAsServer(" . "));
+    CHECK(!ReadsAsServer("Serve"));
+    CHECK(!ReadsAsServer("Servers"));
+    CHECK(!ReadsAsServer("TheServer"));
+    CHECK(!ReadsAsServer("Server_1"));
+    CHECK(ValidName(kServerName));
+
     // A line lost on the way is resent; the next one waits for it.
     Outbox<std::string> out;
     out.Seed(100);

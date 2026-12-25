@@ -73,6 +73,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -489,6 +490,7 @@ struct Peer {
   larecomp::chat::Intake chat_in;
   larecomp::chat::Outbox<ChatLine> chat_out;
   bool chat_seeded = false;
+  int64_t chat_hold_ms = 0;  // nothing is sent before this: spreads a line to many players
   Bucket friends_budget;  // friends messages (protocol/friends_protocol.h)
 };
 
@@ -979,10 +981,30 @@ SafeStr<N> Safe(const char (&raw)[N]) {
 // drains. It never touches the peer map directly, so the hot relay path stays
 // lock-free.
 // ---------------------------------------------------------------------------
-struct AdminCmd {
-  int type;         // 0 = kick (drop + short cooldown), 1 = ban (block ip), 2 = unban
-  uint32_t ip_net;  // target ip, network byte order
+// What a server line was queued for: players, and how many of them are in a session (the game shows
+// chat only there).
+struct SayResult {
+  int players = 0;
+  int in_sessions = 0;
 };
+
+struct AdminCmd {
+  int type;         // 0 = kick (drop + short cooldown), 1 = ban (block ip), 2 = unban, 3 = say
+  uint32_t ip_net;  // target ip, network byte order
+  std::string text;  // say: the line, already checked
+  uint32_t room = 0;  // say: the room, or 0 for every room
+  std::shared_ptr<std::promise<SayResult>> said;  // say: the answer for the panel
+};
+
+// A server line goes to this many players at a time, then waits this long.
+constexpr int kSayBatch = 32;
+constexpr int64_t kSayEveryMs = 20;
+#ifdef LARECOMP_RELAY_TESTING
+std::atomic<int64_t> g_test_say_every_ms{kSayEveryMs};
+int64_t SayEveryMs() { return g_test_say_every_ms.load(); }
+#else
+int64_t SayEveryMs() { return kSayEveryMs; }
+#endif
 
 template <typename Remove>
 void ApplyAdminCommand(const AdminCmd& cm, int64_t now, std::unordered_map<uint64_t, Peer>& peers,
@@ -2592,7 +2614,7 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
         return false;
       }
       const bool change = path == "/drain" || path == "/api/kick" || path == "/api/ban" ||
-                          path == "/api/unban" || path == "/api/name";
+                          path == "/api/unban" || path == "/api/name" || path == "/api/say";
       if (method != (change ? "POST" : "GET")) {
         reply("405 Method Not Allowed", "text/plain", "method not allowed");
         return false;
@@ -2641,6 +2663,32 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
         reply("200 OK", "application/json", "{\"ok\":true}");
       } else {
         reply("400 Bad Request", "text/plain", "bad ip");
+      }
+    } else if (path == "/api/say") {
+      AdminCmd cmd{3, 0};
+      cmd.text = UrlDecode(QueryParam(query, "text"));
+      const std::string room = QueryParam(query, "room");
+      in_addr ia{};
+      if (!larecomp::chat::ValidText(cmd.text)) {
+        reply("400 Bad Request", "text/plain", "text must be 1 to 240 bytes of UTF-8 on one line");
+      } else if (!room.empty() && (inet_pton(AF_INET, room.c_str(), &ia) != 1 || !ia.s_addr)) {
+        reply("400 Bad Request", "text/plain", "bad room");
+      } else {
+        cmd.room = ntohl(ia.s_addr);
+        cmd.said = std::make_shared<std::promise<SayResult>>();
+        std::future<SayResult> answer = cmd.said->get_future();
+        {
+          std::lock_guard<std::mutex> lk(g_mtx);
+          g_cmds.push_back(std::move(cmd));
+        }
+        if (answer.wait_for(std::chrono::seconds(2)) == std::future_status::ready) {
+          const SayResult r = answer.get();
+          reply("200 OK", "application/json",
+                "{\"ok\":true,\"players\":" + std::to_string(r.players) +
+                    ",\"in_sessions\":" + std::to_string(r.in_sessions) + "}");
+        } else {
+          reply("503 Service Unavailable", "text/plain", "the relay has not answered; check its log");
+        }
       }
     } else if (path == "/api/name") {
       if (SaveName(UrlDecode(QueryParam(query, "name")))) {
@@ -3906,7 +3954,7 @@ int main(int argc, char** argv) {
     return room_sizes().find(a.room)->second + room_sizes().find(b.room)->second <= 16;
   };
 
-  // Lobby chat. Text is forwarded and dropped: never logged, never stored.
+  // Lobby chat. A player's text is forwarded and dropped: never logged, never stored.
   auto chat_header = [&](void* out, uint8_t type) {
     auto* h = static_cast<MsgHeader*>(out);
     h->magic = kMagic;
@@ -3915,6 +3963,7 @@ int main(int argc, char** argv) {
   };
 
   auto chat_tick = [&](Peer& p, int64_t now) {
+    if (now < p.chat_hold_ms) return;
     p.chat_out.Tick(now, [&](uint32_t id, const ChatLine& line) {
       uint8_t out[sizeof(MsgHeader) + sizeof(larecomp::chat::DeliverBody) + larecomp::chat::kTextMax];
       chat_header(out, larecomp::chat::kChatDeliver);
@@ -4433,6 +4482,15 @@ int main(int argc, char** argv) {
     }
   };
 
+  // False when that player's queue is full: it misses the line.
+  auto chat_queue = [&](Peer& p, const ChatLine& line, int64_t now) {
+    if (!p.chat_seeded) {
+      p.chat_out.Seed(static_cast<uint32_t>(now));
+      p.chat_seeded = true;
+    }
+    return p.chat_out.Push(line);
+  };
+
   // A chat message from a game: its own line, or the ack of a delivered one.
   auto chat_message = [&](uint8_t type, const uint8_t* body, size_t len, const sockaddr_in& src) {
     Peer* sp = peer_by_addr(src);  // only an address that echoed a ping
@@ -4463,17 +4521,14 @@ int main(int argc, char** argv) {
     // The sender is named here, from what it registered with, never by the line.
     ChatLine line;
     const std::string_view tag(sp->info.gamertag, strnlen(sp->info.gamertag, sizeof(sp->info.gamertag)));
-    const std::string_view name = larecomp::chat::ValidName(tag) ? tag : std::string_view("Player");
+    const bool usable = larecomp::chat::ValidName(tag) && !larecomp::chat::ReadsAsServer(tag);
+    const std::string_view name = usable ? tag : std::string_view("Player");
     std::memcpy(line.name, name.data(), name.size());
     line.text.assign(text);
     const uint32_t room = sp->room;
     for (auto& [sid, pr] : peers) {
       if (pr.room != room) continue;
-      if (!pr.chat_seeded) {
-        pr.chat_out.Seed(static_cast<uint32_t>(now));
-        pr.chat_seeded = true;
-      }
-      pr.chat_out.Push(line);  // full queue: that player misses the line
+      chat_queue(pr, line, now);
       chat_tick(pr, now);
     }
   };
@@ -4488,6 +4543,34 @@ int main(int argc, char** argv) {
     auto it = sizes.find(p.room);
     if (it != sizes.end() && it->second >= 2) return "active";
     return "idle";
+  };
+
+  // A line under the server's own name, for every player of a room (0: of all rooms). It is queued at
+  // once; the first sends go out kSayBatch at a time, so a full server is not one burst of datagrams.
+  int64_t say_until = 0;  // while batches are waiting, the loop wakes sooner
+  auto say = [&](const std::string& text, uint32_t room, int64_t now) {
+    ChatLine line;
+    std::memcpy(line.name, larecomp::chat::kServerName.data(), larecomp::chat::kServerName.size());
+    line.text = text;
+    SayResult result;
+    const auto sizes = room_sizes();
+    for (auto& [sid, pr] : peers) {
+      if (room && pr.room != room) continue;
+      if (!chat_queue(pr, line, now)) continue;
+      const int64_t hold = now + result.players / kSayBatch * SayEveryMs();
+      pr.chat_hold_ms = hold;
+      say_until = (std::max)(say_until, hold);
+      ++result.players;
+      const auto at = sizes.find(pr.room);
+      if ((at != sizes.end() && at->second >= 2) || std::strcmp(host_state(pr, now, sizes), "active") == 0)
+        ++result.in_sessions;
+      chat_tick(pr, now);
+    }
+    char to[64] = "all";
+    if (room) std::snprintf(to, sizeof(to), "%s", VipStr(room).c_str());
+    LogInfo("say: room=%s players=%d in_sessions=%d text=\"%s\"\n", to, result.players, result.in_sessions,
+            text.c_str());
+    return result;
   };
 
   bool drain_started = false;
@@ -4537,7 +4620,8 @@ int main(int argc, char** argv) {
     }
     timeval tv;
     tv.tv_sec = 0;
-    tv.tv_usec = rx_count ? 0 : 250000;  // 250 ms; none while packets still wait here
+    // 250 ms; none while packets still wait here
+    tv.tv_usec = rx_count ? 0 : (NowMs() <= say_until + SayEveryMs() ? 10000 : 250000);
     int sel = select(static_cast<int>(widest) + 1, &rfds, nullptr, nullptr, &tv);
 
     if ((sel > 0 && FD_ISSET(sock, &rfds)) || rx_count) {
@@ -5404,6 +5488,10 @@ int main(int argc, char** argv) {
       }
       bool bans_changed = false;
       for (const auto& cm : cmds) {
+        if (cm.type == 3) {
+          cm.said->set_value(say(cm.text, cm.room, now));
+          continue;
+        }
         ApplyAdminCommand(cm, now, peers, banned_ips, kick_until, remove_peer);
         if (cm.type == 1 || cm.type == 2) bans_changed = true;
       }
