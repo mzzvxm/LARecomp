@@ -106,6 +106,7 @@ Mat4 Wheel(const double c[3], double deg, double dx) {
   return m;
 }
 
+const Mat4 kStill = temporal::Identity();
 constexpr double kBody[3] = {0.0, 0.0, -10.0};
 constexpr double kOther[3] = {4.0, 0.0, -12.0};
 
@@ -126,7 +127,7 @@ void Play(PausedBlur& b, double dx, double step, const double* body = kBody) {
   Mat4 motion[paused_blur::kIds] = {};
   motion[1] = Drive(dx);
   motion[2] = temporal::Identity();
-  b.Play(0b110, motion, step);
+  b.Play(0b110, motion, &kStill, step);
 }
 
 // The last frame before the menu flag: the game's matrices there are already the paused ones (one common motion, and a
@@ -137,7 +138,7 @@ void Last(PausedBlur& b) {
   Mat4 motion[paused_blur::kIds] = {};
   motion[1] = motion[2] = Drive(0.7);
   motion[3] = Wheel(third, 170.0, 9.0);
-  b.Play(0b1110, motion, 1.0 / 30.0);
+  b.Play(0b1110, motion, &kStill, 1.0 / 30.0);
 }
 
 void TestStreakIsKept() {
@@ -243,7 +244,7 @@ void TestWheel() {
   Mat4 motion[paused_blur::kIds] = {};
   motion[1] = Wheel(before, 20.0, 0.5);
   motion[2] = temporal::Identity();
-  b.Play(0b110, motion, 1.0 / 30.0);
+  b.Play(0b110, motion, &kStill, 1.0 / 30.0);
   Last(b);
   Draws(b, {{1, kBody}, {2, kOther}});
   std::vector<float> bank = Bank();
@@ -337,6 +338,200 @@ void TestTeleport() {
   Check(b.Paused(bank.data()) == 1, "the limit is a speed: a short frame allows less distance");
 }
 
+// ---------------------------------------------------------------------------------------------- the camera moves too
+
+struct Pose {
+  double yaw = 0.0;
+  double at[3] = {};
+};
+
+// Bank() for a camera that stands somewhere else.
+std::vector<float> BankAt(const Pose& pose) {
+  std::vector<float> bank = Bank(pose.yaw);
+  for (int c = 0; c < 4; ++c) {
+    double v = 0.0;
+    for (int r = 0; r < 3; ++r) v -= pose.at[r] * double(bank[(8 + r) * 4 + c]);
+    bank[11 * 4 + c] = float(v + (c == 2 ? -1.0 : 0.0));
+  }
+  for (int c = 0; c < 3; ++c) bank[15 * 4 + c] = float(pose.at[c]);
+  cut::NeutralizeMotionBlur(bank.data());
+  return bank;
+}
+
+Mat4 Slot(const std::vector<float>& bank, uint32_t k) {
+  Mat4 m;
+  for (int r = 0; r < 4; ++r) {
+    for (int c = 0; c < 4; ++c) m.m[r][c] = bank[(cut::kBlurFirstRegister + 4 * k + r) * 4 + c];
+  }
+  return m;
+}
+
+void SetSlot(std::vector<float>& bank, uint32_t k, const Mat4& m) {
+  for (int r = 0; r < 4; ++r) {
+    for (int c = 0; c < 4; ++c) bank[(cut::kBlurFirstRegister + 4 * k + r) * 4 + c] = float(m.m[r][c]);
+  }
+}
+
+// The blur draw of a frame of play as the game makes it: c69 is the previous camera's, each part's slot its own motion and
+// then that.
+std::vector<float> PlayBank(const Pose& now, const Pose& before, const std::vector<std::pair<uint32_t, Mat4>>& parts) {
+  std::vector<float> bank = BankAt(now);
+  const Mat4 previous = Slot(BankAt(before), 0);
+  SetSlot(bank, 0, previous);
+  for (const auto& [id, motion] : parts) SetSlot(bank, id, temporal::Mul(motion, previous));
+  return bank;
+}
+
+struct Car {
+  double at[3];       // where it stands in the frame read
+  double velocity;    // along x, m/s
+};
+
+// A frame of play with a camera driving along x at `camera` m/s, the cars at their speeds; then the frame before the menu
+// flag. Fills `play` with what play drew for the frame read.
+void Driving(PausedBlur& b, double camera, double fps, const std::vector<Car>& cars, std::vector<float>* play,
+             double turn = 0.0) {
+  const double step = 1.0 / fps;
+  const Pose now;
+  Pose before;
+  before.yaw = -turn;
+  before.at[0] = -camera * step;
+  std::vector<std::pair<uint32_t, const double*>> draws;
+  std::vector<std::pair<uint32_t, Mat4>> parts;
+  Mat4 motion[paused_blur::kIds] = {};
+  uint32_t valid = 0;
+  for (size_t i = 0; i < cars.size(); ++i) {
+    const uint32_t id = uint32_t(i + 1);
+    draws.push_back({id, cars[i].at});
+    motion[id] = Drive(cars[i].velocity * step);
+    parts.push_back({id, motion[id]});
+    valid |= 1u << id;
+  }
+  *play = PlayBank(now, before, parts);
+  Draws(b, draws);
+  Mat4 moved;
+  const bool cameras = paused_blur::CameraMotion(play->data(), step, &moved);
+  b.Play(valid, motion, cameras ? &moved : nullptr, step);
+  Draws(b, draws);
+  b.Play(valid, motion, &kStill, step);
+}
+
+std::vector<float> Pause(PausedBlur& b, const std::vector<Car>& cars, double yaw = 0.0) {
+  std::vector<std::pair<uint32_t, const double*>> draws;
+  for (size_t i = 0; i < cars.size(); ++i) draws.push_back({uint32_t(i + 1), cars[i].at});
+  Draws(b, draws);
+  std::vector<float> bank = BankAt({yaw, {}});
+  b.Paused(bank.data());
+  return bank;
+}
+
+void TestCameraMotion() {
+  Mat4 moved;
+  std::vector<float> bank = PlayBank({0.0, {3.0, 1.0, 2.0}}, {0.0, {2.5, 1.0, 2.0}}, {});
+  Check(paused_blur::CameraMotion(bank.data(), 1.0 / 60.0, &moved), "two cameras are read");
+  Near(moved.m[3][0], 0.5, "a camera that went 0.5 m: a point standing with the old one is 0.5 m on", 0.001);
+  bank = PlayBank({}, {0.0, {-20.0, 0.0, 0.0}}, {});
+  Check(!paused_blur::CameraMotion(bank.data(), 1.0 / 60.0, &moved), "a camera that jumped 20 m cut");
+  bank = PlayBank({}, {90.0, {}}, {});
+  Check(!paused_blur::CameraMotion(bank.data(), 1.0 / 60.0, &moved), "a camera that turned 90 degrees cut");
+  bank = BankAt({});
+  SetSlot(bank, 0, temporal::Identity());
+  Check(!paused_blur::CameraMotion(bank.data(), 1.0 / 60.0, &moved), "no previous camera in c69");
+}
+
+// The case a player showed: straight and steady, the camera behind the car.
+void TestSteadyDrive() {
+  for (const double fps : {60.0, 144.0, 15.0}) {
+    PausedBlur b;
+    const std::vector<Car> cars = {{{0.0, -1.0, -6.0}, 40.0}};
+    std::vector<float> play;
+    Driving(b, 40.0, fps, cars, &play);
+    Near(Length(play, 1, cars[0].at), 0.0, "play draws the followed car sharp", 0.1);
+    const std::vector<float> paused = Pause(b, cars);
+    Near(Length(paused, 1, cars[0].at), 0.0, "a steady drive with a following camera: the paused car is sharp", 0.5);
+  }
+}
+
+// Every part's paused streak is what play drew for it in the frame read, at a 30 fps frame's length: the car that stopped
+// hard while the camera went on, one coming the other way, one driving alongside, a parked one.
+void TestAsPlayDrewIt() {
+  const std::vector<Car> cars = {
+      {{0.0, -1.0, -6.0}, 0.0}, {{-4.0, 0.0, -18.0}, -30.0}, {{4.0, 0.0, -12.0}, 25.0}, {{6.0, 0.0, -25.0}, 0.0}};
+  for (const double fps : {60.0, 144.0, 15.0}) {
+    for (const double turn : {0.0, 1.0}) {
+      PausedBlur b;
+      std::vector<float> play;
+      Driving(b, 25.0, fps, cars, &play, turn);
+      const std::vector<float> paused = Pause(b, cars);
+      for (uint32_t id = 1; id <= 4; ++id) {
+        double drawn[2];
+        double kept[2];
+        Streak(play, id, cars[id - 1].at, drawn);
+        Streak(paused, id, cars[id - 1].at, kept);
+        const double stretch = fps / 30.0;
+        const double slack = 0.6 + 0.06 * std::hypot(drawn[0], drawn[1]) * stretch;  // a straight line through a turn
+        Near(kept[0], drawn[0] * stretch, "the paused streak is play's, a 30 fps frame long (x)", slack);
+        Near(kept[1], drawn[1] * stretch, "... (y)", slack);
+        Check(std::hypot(kept[0], kept[1]) <= std::hypot(drawn[0], drawn[1]) * stretch + slack,
+              "... and never longer than what play drew");
+      }
+      if (turn == 0.0) {
+        Check(Length(paused, 1, cars[0].at) > 20.0, "a hard stop with the camera going on is a streak");
+        Check(Length(paused, 2, cars[1].at) > 20.0, "an oncoming car keeps its streak");
+        Near(Length(paused, 3, cars[2].at), 0.0, "a car driving alongside is sharp", 0.5);
+      }
+    }
+  }
+}
+
+// Photo mode from another angle: the same movement in the world, one value while paused.
+void TestPhotoAngle() {
+  PausedBlur b;
+  const std::vector<Car> cars = {{{0.0, -1.0, -6.0}, 0.0}};
+  std::vector<float> play;
+  Driving(b, 30.0, 60.0, cars, &play);
+  const std::vector<float> turned = Pause(b, cars, 25.0);
+  const std::vector<float> again = Pause(b, cars, 25.0);
+  Check(std::memcmp(turned.data(), again.data(), turned.size() * sizeof(float)) == 0, "one value while paused");
+  // the car stood and the camera went +x at 30 m/s: in the world, over a 30 fps frame, the car went -x by 1 m
+  std::vector<float> want = BankAt({25.0, {}});
+  SetSlot(want, 1, temporal::Mul(Drive(-1.0), Slot(want, 0)));
+  double got[2];
+  double expected[2];
+  Streak(turned, 1, cars[0].at, got);
+  Streak(want, 1, cars[0].at, expected);
+  Near(got[0], expected[0], "from the photo camera: the streak of the movement past the play camera (x)", 0.5);
+  Near(got[1], expected[1], "... (y)", 0.5);
+}
+
+// The part is followed through the world, where it went, not by how little it moved in the picture.
+void TestFollowedCarIsFound() {
+  PausedBlur b;
+  const double step = 1.0 / 30.0;
+  const double read[3] = {0.0, -1.0, -6.0};
+  const double on[3] = {1.5, -1.0, -6.0};  // 45 m/s, a frame later
+  Mat4 motion[paused_blur::kIds] = {};
+  motion[1] = Drive(1.5);
+  const Mat4 camera = Drive(-1.5);  // a camera that went the same way
+  Draws(b, {{1, read}});
+  b.Play(0b10, motion, &camera, step);
+  Draws(b, {{1, on}});
+  b.Play(0b10, motion, &kStill, step);
+  b.EndFrame();
+  b.NoteDraw(1u << 1, on);
+  std::vector<float> bank = BankAt({});
+  Check(b.Paused(bank.data()) == 1, "a followed car at 45 m/s is found 1.5 m on");
+}
+
+// A frame whose camera cut leaves nothing to trust.
+void TestCameraCut() {
+  PausedBlur b;
+  const std::vector<Car> cars = {{{0.0, -1.0, -6.0}, 0.0}};
+  std::vector<float> play;
+  Driving(b, 600.0, 60.0, cars, &play);  // 10 m in a frame
+  Near(Length(Pause(b, cars), 1, cars[0].at), 0.0, "after a camera cut the car is sharp");
+}
+
 // Driving costs the render thread no part middles, and a pause works them out for two frames once.
 void TestCost() {
   PausedBlur b;
@@ -355,7 +550,7 @@ void TestCost() {
       for (uint32_t k = 1; k < paused_blur::kIds; ++k) b.NoteDraw(1u << k, places[k]);
     }
     const auto start = std::chrono::steady_clock::now();
-    b.Play(0xfffffe, motion, 1.0 / 60.0);
+    b.Play(0xfffffe, motion, &kStill, 1.0 / 60.0);
     in_play += std::chrono::steady_clock::now() - start;
   }
   Check(b.middles() == 0, "100 frames of play work out no part middles");
@@ -400,6 +595,12 @@ int main() {
   TestTeleport();
   TestCost();
   TestOption();
+  TestCameraMotion();
+  TestSteadyDrive();
+  TestAsPlayDrewIt();
+  TestPhotoAngle();
+  TestCameraCut();
+  TestFollowedCarIsFound();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
 }

@@ -29,7 +29,8 @@
 //
 // The bitstream (other players, Rate My Ride) carries three bytes from +0x844
 // and its layout stays: an extended rim goes out as 0xFF, so the receiver
-// shows the car's own rim instead of an unrelated one.
+// shows the car's own rim instead of an unrelated one. Rate My Ride also reads
+// the player's own car back from such a stream (rim_own_ride.h).
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include <rex/ppc/recompiled_code.h>
@@ -46,6 +47,7 @@
 #include "../../larecomp_log.h"
 #include "larecomp_guest.h"
 #include "owned_cars.h"
+#include "rim_own_ride.h"
 #include "../modloader/mod_rules.h"
 #include "../modloader/rim_shop.h"
 
@@ -53,16 +55,15 @@ REX_EXTERN(__imp__rex_sub_8269E340);  // mcGarage::InstallRimOnVehicle
 REX_EXTERN(__imp__rex_sub_823934E8);  // copy the customization block: (dst, src)
 REX_EXTERN(__imp__rex_sub_82395A50);  // customization from a bitstream: (block, stream)
 REX_EXTERN(__imp__rex_sub_823955C8);  // customization to a bitstream: (block, stream)
+REX_EXTERN(__imp__rex_sub_826B1C88);  // Rate My Ride's car on show: (menu, flag, own car or 0)
 
 namespace {
 
-// Offsets from the customization block, CarConfig+0x40.
-constexpr uint32_t kHigh = 0x802;
-constexpr uint32_t kMarkByte = 0x803;
-constexpr uint32_t kLow = 0x804;
-
-constexpr uint8_t kMark = 0xB1;
-constexpr uint8_t kByName = 0xFF;
+using rim_index::kByName;
+using rim_index::kHigh;
+using rim_index::kLow;
+using rim_index::kMark;
+using rim_index::kMarkByte;
 // Past any catalog, so the game's own "index >= count" test resolves by name.
 constexpr uint32_t kByNameIndex = 0xFFFF;
 
@@ -81,6 +82,9 @@ void WriteIndex(uint8_t* base, uint32_t block, uint32_t index) {
 }
 
 constexpr uint32_t kBlockInConfig = 0x40;
+
+// The block of the player's car while Rate My Ride builds its own copy of it, else 0.
+thread_local uint32_t t_own_ride = 0;
 
 // The vehicle catalog: its wheel names are an array of string pointers at +40
 // with a u16 count at +44. A car's name is at CarConfig+8109.
@@ -201,6 +205,14 @@ extern "C" REX_FUNC(rex_sub_82395A50) {
     __imp__rex_sub_82395A50(ctx, base);
     base[block + kHigh] = 0;
     base[block + kMarkByte] = 0;
+    if (t_own_ride) rim_index::KeepOwnRim(base + block, base + t_own_ride);
+}
+
+extern "C" REX_FUNC(rex_sub_826B1C88) {
+    const uint32_t own = ctx.r5.u32;
+    t_own_ride = own ? own + kBlockInConfig : 0;
+    __imp__rex_sub_826B1C88(ctx, base);
+    t_own_ride = 0;
 }
 
 extern "C" REX_FUNC(rex_sub_823955C8) {
