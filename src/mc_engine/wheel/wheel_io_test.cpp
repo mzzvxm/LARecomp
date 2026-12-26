@@ -252,6 +252,16 @@ void ThreeDevices() {
     base.Axis(0, 16384);
     pedals.Axis(1, 32767);
     CHECK(Until([] { const PadIn p = Drive(); return p.rt == 255 && p.lt == 0 && p.lx > 16000; }));
+    {
+        // The steering is lifted over the game's dead zone only where the game takes one off.
+        larecomp::settings::wheel_cancel_game_deadzone.Set(0.05);
+        PadIn wheel_path, pad_path;
+        wheel_path.game_reads_wheel = true;
+        ApplyToState(wheel_path, false);
+        ApplyToState(pad_path, false);
+        CHECK(wheel_path.lx > 16000 && pad_path.lx - wheel_path.lx > 600);
+        larecomp::settings::wheel_cancel_game_deadzone.Set(0.0);
+    }
     rim.Button(4, true);
     CHECK(Until([] { return (Drive().buttons & 0x0200) != 0; }));  // RB
     rim.Button(4, false);

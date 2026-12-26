@@ -263,6 +263,8 @@ int main() {
     LateWheel();
     ThroughTheMiddle();
     Pedals();
+    // The gamepad keeps its own path, and force feedback still finds the wheel.
+    CHECK(GameSeesWheel(true, false) && GameSeesWheel(false, true) && !GameSeesWheel(false, false));
     TestNoiseAndRest();
     TestLateFirstReport();
     TestTurnedAtStartAndSelfCentring();
