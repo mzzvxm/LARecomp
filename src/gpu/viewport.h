@@ -52,6 +52,18 @@ inline constexpr uint32_t kMaxViewportExtent = 8192;
 ViewportInfo ComputeViewport(const XenosState& state, bool pixel_shader_writes_depth,
                              Scale resolution_scale);
 
+// Direct3D 9 has its pixel centres on whole coordinates, so a full-screen
+// rectangle with texture coordinates 0..1 reads a same-sized picture exactly on
+// the borders between texels. The two triangles of the rectangle can round that
+// differently, which shows as a diagonal seam (AMD: one pixel). Rectangles are
+// drawn this much of a guest pixel up and left, so every such read is just
+// inside its texel. Up and left, so the top-left rule covers the same pixels.
+inline constexpr float kRectangleSampleNudge = 1.0f / 128.0f;
+
+// Applies it to the NDC offset of a rectangle list draw's viewport. Nothing to
+// do when the guest has its pixel centres at halves.
+void NudgeRectangle(const XenosState& state, Scale resolution_scale, ViewportInfo& viewport);
+
 // D3D's effective window scissor (draw_state.h), clamped to the surface pitch
 // and to [0, height), as Xenia's draw_util::GetScissor does for the pitch.
 // `target_height` in guest pixels; the rect returned is in host pixels
