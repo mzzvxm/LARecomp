@@ -28,17 +28,19 @@ constexpr uint32_t kType = 0x50000000u;
 
 // A file with every object apart from the others and every byte that is no pointer or count set from `seed`.
 Bytes MakeFile(uint32_t seed) {
-    Bytes file(0x8000);
+    Bytes file(0x10000);
     uint32_t state = seed;
     for (uint8_t& byte : file) byte = static_cast<uint8_t>((state = state * 1103515245u + 12345u) >> 16);
     uint32_t next = 0x400;
-    const auto point = [&](uint32_t from) {
-        Store(file.data() + from, 4, kType + next);
-        next += 0x180;
-        return next - 0x180;
+    const auto point = [&](uint32_t from, uint32_t size = 0x180) {
+        const uint32_t at = next;
+        Store(file.data() + from, 4, kType + at);
+        next += size;
+        return at;
     };
     for (const Root& root : kRoots) {
-        const uint32_t object = point(root.slot);
+        const Field& last = root.fields.back();
+        const uint32_t object = point(root.slot, std::max<uint32_t>(0x180, last.at + last.size * last.count));
         if (root.sim)
             for (const Part& part : kSimParts) point(object + part.slot);
     }
@@ -99,7 +101,7 @@ void CheckMadeUp() {
     // A file cut short, a pointer out of it and a table with too many records do not read outside.
     Bytes broken = b;
     Store(broken.data() + 104, 4, 0xDEADBEEFu);
-    Store(broken.data() + 108, 4, 0x50007FFEu);
+    Store(broken.data() + 108, 4, 0x5000FFFEu);
     const Plan partial = Compare(FileImage{broken}, kType, stock_image, kType);
     Check(partial.missing != 0, "missing values are not counted");
     Check(Write(FileImage{broken}, kType, partial, true) == 0, "a plan holds values that were missing");

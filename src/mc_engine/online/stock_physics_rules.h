@@ -10,8 +10,9 @@
 //
 // Left out on purpose, because they fit the model and not the engine: ModelOffset, WheelPositionScale, the sizes of the
 // collision shape (Bound* but friction, elasticity and gravity), the whole vehModel, how much damage
-// its panels show (MaxDamage, MedDamage), the doors' damage poses and the smoke. Size and InertiaBox are special: a file may hold zero there and the game then fills them in from the model
-// (sub_8255D7F0), so they are taken after the game did.
+// its panels show (MaxDamage, MedDamage), the doors' damage poses, the smoke, the camera shake and the stuck test. Size and
+// InertiaBox are special: a file may hold zero there and the game then fills them in from the model (sub_8255D7F0), so they
+// are taken after the game did.
 //
 // No game code in here: stock_physics_rules_test.cpp runs it on the files themselves.
 #pragma once
@@ -31,7 +32,7 @@ namespace larecomp::stock_physics {
 struct Field {
     uint16_t at;     // offset in its object
     uint8_t size;    // bytes of one value: 1, 2 or 4
-    uint8_t count;   // values in a row
+    uint16_t count;  // values in a row
     const char* name;
 };
 
@@ -164,6 +165,10 @@ inline constexpr Field kDamage[] = {
 // The values the game fills in when the file holds zero, in a vehSim.
 inline constexpr Field kFilled[] = {{64, 4, 3, "Size"}, {80, 4, 3, "InertiaBox"}};
 
+// aivVehicleTuning: what an AI driver believes the car can do. MaxSpeed, the curvature and acceleration limits, and tables by
+// speed and gear; floats from end to end. The game mixes one for every car, the player's included (sub_82549D60).
+inline constexpr Field kAiDriving[] = {{0, 4, 2195, "AI driving"}};
+
 struct Part {
     uint16_t slot;  // of the pointer, in the vehSim
     std::span<const Field> fields;
@@ -181,7 +186,8 @@ struct Root {
 };
 inline constexpr Root kRoots[] = {
     {84, kInput},  {88, kInput},     {92, kDamage},    {104, kSim, true}, {108, kSim, true}, {112, kGyro},
-    {116, kGyro},  {120, kAbility},  {124, kAbility},  {136, kZone},      {140, kZone},
+    {116, kGyro},  {120, kAbility},  {124, kAbility},  {128, kAiDriving}, {132, kAiDriving}, {136, kZone},
+    {140, kZone},
 };
 
 // The upgrade table: pairs of pointer and u16 count, each with records of a size of its own.
