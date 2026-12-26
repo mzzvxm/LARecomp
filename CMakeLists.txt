@@ -622,6 +622,11 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
         target_compile_options(larecomp_texture_endian_test PRIVATE -msse4.1)
     endif()
 endif()
+# guest::Call with a hook's own registers, and the test of a bought part (src/mc_engine/hooks/part_bought.h): no game.
+#   cmake --build <build dir> --target larecomp_guest_call_test, then run it (exit 0 = passed).
+add_executable(larecomp_guest_call_test EXCLUDE_FROM_ALL src/guest_call_test.cpp)
+target_include_directories(larecomp_guest_call_test PRIVATE src)
+target_link_libraries(larecomp_guest_call_test PRIVATE rex::sdk)
 # The vinyl shape-prefetch gate (src/mc_engine/hooks/vinyl_prefetch_policy.h):
 #   cmake --build <build dir> --target larecomp_vinyl_prefetch_gate_test, then run it (exit 0 = passed).
 add_executable(larecomp_vinyl_prefetch_gate_test EXCLUDE_FROM_ALL
