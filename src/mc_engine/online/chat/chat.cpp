@@ -58,6 +58,8 @@ constexpr int64_t kLineLifeMs = 10 * 60 * 1000;
 constexpr int64_t kSessionGoneMs = 10000;
 // The key that opened the box also types its character; drop what arrives then.
 constexpr int64_t kOpenKeyMs = 120;
+// A note waits this long for the session it is about.
+constexpr int64_t kNoteWaitMs = 30 * 1000;
 
 int64_t NowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
@@ -70,10 +72,11 @@ struct Line {
     std::string text;
 };
 
-// What the receive thread leaves for the UI thread.
+// What the receive thread and the game leave for the UI thread.
 struct Incoming {
     std::mutex mutex;
     std::deque<Line> lines;
+    std::deque<Line> notes;  // of this game
     std::deque<uint32_t> acked;
     uint32_t last_id = 0;
     bool has_last = false;
@@ -197,17 +200,29 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         scroll_ = true;
     }
 
+    // A note that is still in the box is not said again.
+    void AddNote(Line note, int64_t now) {
+        for (const Line& line : lines_) {
+            if (line.name.empty() && line.text == note.text) return;
+        }
+        Add(std::move(note), now);
+    }
+
     void Receive(int64_t now, bool keep) {
         std::deque<Line> lines;
+        std::deque<Line> notes;
         std::deque<uint32_t> acked;
         {
             Incoming& in = In();
             std::lock_guard<std::mutex> lock(in.mutex);
             lines.swap(in.lines);
             acked.swap(in.acked);
+            if (keep) notes.swap(in.notes);
+            while (!in.notes.empty() && now - in.notes.front().at > kNoteWaitMs) in.notes.pop_front();
         }
         for (const uint32_t id : acked) outbox_.Ack(id);
         if (keep) {
+            for (Line& line : notes) AddNote(std::move(line), now);
             for (Line& line : lines) {
                 if (!muted_.count(line.name)) Add(std::move(line), now);
             }
@@ -333,5 +348,11 @@ void StartChat(rex::ui::IUISystem& ui) { ui.AddDialog(std::make_unique<ChatDialo
 void ChatKeyPressed() { g_open_asked.store(true); }
 
 bool ChatCapturesInput() { return g_captures.load(std::memory_order_relaxed); }
+
+void ChatNote(std::string text) {
+    Incoming& in = In();
+    std::lock_guard<std::mutex> lock(in.mutex);
+    if (in.notes.size() < chat::kQueueMax) in.notes.push_back({NowMs(), {}, std::move(text)});
+}
 
 }  // namespace larecomp
