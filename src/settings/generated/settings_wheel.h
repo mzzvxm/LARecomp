@@ -69,7 +69,7 @@ class WheelSettings final : public rex::SettingOwner {
     "Needs the wheel to be free.", rex::kDebugOnly);
 
   REX_SETTING(std::string, wheel_ffb_sign, "auto", "Which way a positive constant force turns the wheel (centring does not use it). auto: measured once per "
-    "device with short pushes both ways, with the car standing still and your hands off the wheel; normal / inverted: skip the test. If the game's "
+    "device with short pushes both ways, with the car standing still and your hands off the wheel, and inverted, the usual direction, when it can't tell; normal / inverted: skip the test. If the game's "
     "constant forces push into the turn instead of against it, set the other one.", rex::Allowed("auto", "normal", "inverted"));
 
   REX_SETTING(i32, wheel_ffb_strength, 70, "Force feedback strength, 0-100: how much of the wheel's full force the game may use. With a "

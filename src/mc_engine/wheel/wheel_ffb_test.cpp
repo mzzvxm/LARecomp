@@ -202,7 +202,7 @@ void Words() {
     CHECK(std::strstr(ReportText(Report::kStopped, true), "Close this window") != nullptr);
     CHECK(ReportArmed(true, 1) == Report::kWorking && ReportArmed(false, -1) == Report::kWorking);
     CHECK(ReportArmed(true, 0) == Report::kCentringOnly && ReportArmed(false, 0) == Report::kNoDirection);
-    for (int i = 0; i <= int(Report::kPanic); ++i) {
+    for (int i = 0; i <= int(Report::kRunaway); ++i) {
         CHECK(std::strlen(ReportText(Report(i), true)) > 0);
         CHECK(std::strstr(ReportText(Report(i), false), "turned off") != nullptr);
         for (int j = 0; j < i; ++j) CHECK(std::strcmp(ReportText(Report(i), true), ReportText(Report(j), true)) != 0);
@@ -374,6 +374,70 @@ void Centring() {
     CHECK(!g.Now().spring.on);
 }
 
+// ---------------------------------------------------------------------------
+// The safety of the game's pushes: a soft start, and a wheel running to full lock.
+// ---------------------------------------------------------------------------
+
+void StartsSoftly() {
+    SoftStart s;
+    CHECK(s.Apply(0.0f, 5.0f) == 0.0f);  // time with no push does not count
+    float share = 0.0f;
+    for (int i = 0; i < 1250; ++i) share = s.Apply(0.8f, 0.004f);  // 5 s
+    CHECK(share > 0.49f && share < 0.51f);
+    for (int i = 0; i < 1300; ++i) share = s.Apply(-0.8f, 0.004f);
+    CHECK(share == 1.0f);
+}
+
+// Plays a turn of the wheel: from `from` to `to` over `travel_ms`, then held, with the game pushing `level`.
+bool Turn(Runaway& r, int64_t& now, float to, int travel_ms, float level, float speed = 20.0f, int hold_ms = 600) {
+    bool cut = false;
+    for (int t = 0; t <= travel_ms + hold_ms; t += 4, now += 4) {
+        const float pos = t >= travel_ms ? to : to * t / travel_ms;
+        cut = r.Feed(now, level, pos, speed) || cut;
+    }
+    return cut;
+}
+
+void RunsAway() {
+    for (float side : {1.0f, -1.0f}) {  // the wheel goes one way while the game pushes back towards the middle
+        Runaway r;
+        int64_t now = 0;
+        CHECK(Turn(r, now, side, 500, -0.6f * side, 30.0f));
+        CHECK(r.trips() == 1);
+        CHECK(r.Feed(now += 4, -0.6f * side, side, 30.0f));  // stays off at the stop
+        CHECK(r.Feed(now += 500, -0.6f * side, 0.0f, 30.0f));  // and for a second at least
+        CHECK(!r.Feed(now += 1000, 0.0f, 0.0f, 30.0f));
+        CHECK(Turn(r, now, side, 500, -0.6f * side));
+        CHECK(r.trips() == 2);
+    }
+    auto trips = [](float to, int travel, float level, float speed, int hold = 600) {
+        Runaway r;
+        int64_t now = 0;
+        return Turn(r, now, to, travel, level, speed, hold);
+    };
+    CHECK(!trips(1.0f, 500, -0.6f, 8.0f));    // a donut
+    CHECK(!trips(1.0f, 2500, -0.6f, 30.0f));  // turning in slowly
+    CHECK(!trips(0.7f, 400, -0.6f, 30.0f));   // a hard corner short of the stop
+    CHECK(!trips(1.0f, 400, 0.6f, 30.0f));    // opposite lock: the game pushes the way the wheel went
+    CHECK(!trips(1.0f, 400, -0.1f, 30.0f));   // too weak a push to be the cause
+    CHECK(!trips(1.0f, 400, -0.6f, 30.0f, 100));  // to the stop and straight back
+    Runaway r;  // a wall: the wheel is thrown to and fro
+    int64_t now = 0;
+    bool cut = false;
+    for (int i = 0; i < 500; ++i, now += 4) cut = r.Feed(now, i % 20 < 10 ? 1.0f : -1.0f, i % 60 < 30 ? 1.0f : -1.0f, 30.0f) || cut;
+    CHECK(!cut);
+}
+
+void AfterARunaway() {
+    CHECK(kUsualSign == -1);
+    CHECK(AfterRunaway(1, false, false, false) == OnRunaway::kCut);
+    CHECK(AfterRunaway(2, false, false, false) == OnRunaway::kStayOff);
+    CHECK(AfterRunaway(1, true, false, false) == OnRunaway::kTurnRound);
+    CHECK(AfterRunaway(2, true, true, false) == OnRunaway::kStayOff);
+    CHECK(AfterRunaway(5, false, false, true) == OnRunaway::kCut);
+    CHECK(std::strstr(ReportText(Report::kAssumed, true, 0), "strength is 0") != nullptr);
+}
+
 }  // namespace
 
 int main() {
@@ -396,6 +460,9 @@ int main() {
     HitNotReplayed();
     NotDriven();
     Centring();
+    StartsSoftly();
+    RunsAway();
+    AfterARunaway();
     std::printf(g_failed ? "%d check(s) failed\n" : "wheel_ffb_test: passed\n", g_failed);
     return g_failed ? 1 : 0;
 }
