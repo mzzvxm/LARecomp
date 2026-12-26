@@ -1,2 +1,2 @@
-SQLite 3.51.0 (https://www.sqlite.org/2025/sqlite-amalgamation-3510000.zip, sha512 bf8e63c7ae5c58ff477e9c17e5aec4b6f910dfe8a681c44c4dad18011526b86a813cd305fb87b2715a542363e37570f78a06f2f1de479ebac005218fc2fab08d, official amalgamation).
+SQLite 3.55.0 (https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip, sha512 83846abd03192db2892025c32a94f7c72ebc5faed2047e70fe61d716302c93af105b558891678cca2ca2a9d30a8e295da1a36a27ca328f5fedf613372c63490b, official amalgamation).
 thirdparty/sqlite/sqlite3.c and sqlite3.h unmodified. Public domain; see LICENSES/sqlite_public_domain.txt.
