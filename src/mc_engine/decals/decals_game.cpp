@@ -8,6 +8,10 @@
 // loaded resource (sub_82370BE0), before anything draws it. The editor's icons work the
 // same way on the UI's streamed textures (sub_82213398 registers, sub_82213AA8 places).
 //
+// So a picture may change at any time: a loaded shape is rewritten where it is, and the
+// cars that wear it are asked to build their vinyl texture again (model + 608, the
+// game's own request).
+//
 // The tab. AmendShapesMenu adds a 23rd one to the shapes menu. The game would show group
 // 23 for it (its flat list of every name), so while it fills the icons (sub_8269CF68) that
 // entry points at our list, and the shape it sets (sub_82699E68) is put right after.
@@ -31,6 +35,7 @@
 
 #include "decal_image.h"
 #include "decal_library.h"
+#include "decals_window.h"
 #include "larecomp_guest.h"
 #include "larecomp_log.h"
 #include "mc_engine/hooks/hooks_internal.h"
@@ -74,6 +79,9 @@ constexpr uint32_t kLibStamps = 4 * 72;
 constexpr uint32_t kDescriptorBytes = 16;
 constexpr uint32_t kLoaded = 0x30000000;
 
+constexpr uint32_t kLayers = 2244;  // in the block
+constexpr uint32_t kLayerSlots = 288;
+
 constexpr uint32_t kSliderParent = 32;
 constexpr uint32_t kSliderCount = 56;
 constexpr uint32_t kGetPosition = 336;  // vtable
@@ -93,6 +101,25 @@ inline void Write16(uint8_t* base, uint32_t ea, uint16_t v) {
 }
 inline bool IsPtr(uint32_t ea) { return ea >= 0x10000u && ea < 0xFFFF0000u; }
 
+int64_t NowMs() {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+struct Changes {
+    std::mutex mutex;
+    std::vector<uint32_t> indices;
+};
+Changes& TheChanges() {
+    static Changes& c = larecomp::Leak<Changes>();
+    return c;
+}
+void PictureChanged(uint32_t index) {
+    Changes& c = TheChanges();
+    std::lock_guard<std::mutex> lock(c.mutex);
+    c.indices.push_back(index);
+}
+
 std::filesystem::path DataDir() { return rmr::client::UserDataRoot() / "decals"; }
 
 Library& TheLibrary() {
@@ -106,10 +133,19 @@ Library& TheLibrary() {
                     LARECOMP_APP_INFO("[decals] {}", text);
             });
         l.Load();
-        l.Scan();
         return l;
     }();
     return library;
+}
+
+// Where the game is told to look for pictures; the folder is made so it can be found.
+void Watch() {
+    std::error_code ec;
+    std::filesystem::create_directories(TheLibrary().pictures(), ec);
+    for (;;) {
+        MyDecalsChanged();
+        std::this_thread::sleep_for(std::chrono::seconds(2));
+    }
 }
 
 const SharedBytes& Placeholder() {
@@ -202,14 +238,88 @@ void WriteIcon(uint8_t* base, uint32_t entry, uint32_t index) {
     if (IsPtr(list)) WriteTexels(base, ReadGuestU32(base, list), true, TexOf(index));
 }
 
+// ------------------------------------------------------------ cars
+
+// When each index last got another picture, so a car knows whether its vinyl texture
+// is older. Game thread only.
+// g_models_mutex: cars are drawn from more than one thread.
+std::mutex g_models_mutex;
+uint32_t g_serial = 0;
+std::unordered_map<uint32_t, uint32_t>& g_changed_at =
+    larecomp::Leak<std::unordered_map<uint32_t, uint32_t>>();
+struct Seen {
+    uint32_t serial = 0;
+    int64_t next_ms = 0;
+};
+std::unordered_map<uint32_t, Seen>& g_models = larecomp::Leak<std::unordered_map<uint32_t, Seen>>();
+
 }  // namespace
+
+void ModelSeen(uint8_t* base, uint32_t model) {
+    if (!g_shapes_ready) return;
+    const int64_t now = NowMs();
+    std::lock_guard<std::mutex> lock(g_models_mutex);
+    Seen& seen = g_models[model];
+    if (now < seen.next_ms) return;
+    seen.next_ms = now + 1000;
+    const uint32_t paint = ReadGuestU32(base, model + 20);
+    const uint32_t config = IsPtr(paint) ? ReadGuestU32(base, paint + 132) : 0;
+    if (!IsPtr(config)) return;
+    uint32_t newest = 0;
+    for (uint32_t slot = 0; slot < kLayerSlots; ++slot) {
+        const uint32_t layer = config + 64 + kLayers + uint32_t(kLayerBytes) * slot;
+        const uint32_t shape = Read16(base, layer + 16);
+        if (!IsOurShape(shape) || base[layer + 19]) continue;
+        const uint32_t index = shape - kShapeBase;
+        if (const auto it = g_changed_at.find(index); it != g_changed_at.end())
+            newest = std::max(newest, it->second);
+    }
+    if (newest <= seen.serial) return;
+    // One build at a time (+604..+607 are its stages, sub_8235AC78). +606 is the vinyl
+    // editor's: it draws the surface again every frame, new pictures included, and a full
+    // build asked for under it takes the car away from it (sub_8236FCE8 reads 0x84). The
+    // surfaces it does not have open follow when it lets go.
+    if (ReadGuestU32(base, model + 604) || base[model + 608] || base[model + 6486]) return;
+    seen.serial = newest;
+    base[model + 608] = 1;
+}
 
 void Tick(uint8_t* base) {
     if (!g_shapes_ready) return;
+    static bool started = false;
+    if (!std::exchange(started, true)) std::thread(Watch).detach();
+    std::vector<uint32_t> changed;
+    {
+        Changes& c = TheChanges();
+        std::lock_guard<std::mutex> lock(c.mutex);
+        changed.swap(c.indices);
+    }
+    if (!changed.empty()) {
+        std::sort(changed.begin(), changed.end());
+        changed.erase(std::unique(changed.begin(), changed.end()), changed.end());
+        for (const uint32_t index : changed) {
+            const uint32_t descriptor = DescriptorOf(base, index);
+            if (descriptor && (ReadGuestU32(base, descriptor + 8) & kLoaded) == kLoaded)
+                WriteShape(base, descriptor, index);
+            if (const auto it = g_icon_of.find(index);
+                it != g_icon_of.end() && (ReadGuestU32(base, it->second + 8) & kLoaded) == kLoaded)
+                WriteIcon(base, it->second, index);
+        }
+        // After the pixels: a car that builds its texture again must find the new ones.
+        std::lock_guard<std::mutex> lock(g_models_mutex);
+        ++g_serial;
+        for (const uint32_t index : changed) g_changed_at[index] = g_serial;
+    }
     // A language switch builds the string table again.
     static uint32_t frame = 0;
     if (frame++ % 60 == 0) {
         mcla_menu::SetGameText(kTabKey, "CUSTOM");
+    }
+    static int64_t sweep = 0;
+    if (const int64_t now = NowMs(); now > sweep) {
+        sweep = now + 60000;
+        std::lock_guard<std::mutex> lock(g_models_mutex);
+        std::erase_if(g_models, [&](const auto& m) { return m.second.next_ms + 60000 < now; });
     }
 }
 
@@ -385,6 +495,16 @@ void MakeIcons(uint8_t* base, uint32_t manager) {
 
 }  // namespace
 
+// ------------------------------------------------------------ the window
+
+Library& MyDecals() { return TheLibrary(); }
+
+void MyDecalsChanged() {
+    std::vector<uint32_t> changed;
+    TheLibrary().Scan(&changed);
+    for (const uint32_t index : changed) PictureChanged(index);
+}
+
 }  // namespace larecomp::decals
 
 // ------------------------------------------------------------ hooks
@@ -502,5 +622,6 @@ extern "C" REX_FUNC(rex_sub_82699E68) {
 namespace larecomp::decals {
 bool AmendShapesMenu(std::string&) { return false; }
 void Tick(uint8_t*) {}
+void ModelSeen(uint8_t*, uint32_t) {}
 }  // namespace larecomp::decals
 #endif  // REXGLUE_HAS_XEO3_TARGET

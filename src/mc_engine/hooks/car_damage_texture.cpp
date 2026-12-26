@@ -10,6 +10,7 @@
 // draw takes far less, and a stuck one must not stop streaming.
 
 #include "car_damage_texture.h"
+#include "mc_engine/decals/decals.h"
 #include "car_damage_texture_hooks.h"
 
 #include <chrono>
@@ -95,6 +96,7 @@ REX_EXTERN(__imp__rex_sub_8235AC78);  // a car's part draws, the damage one amon
 extern "C" REX_FUNC(rex_sub_8235AC78) {
     const uint32_t previous = g_car;
     g_car = ctx.r3.u32;
+    larecomp::decals::ModelSeen(base, g_car);
     __imp__rex_sub_8235AC78(ctx, base);
     g_car = previous;
 }
