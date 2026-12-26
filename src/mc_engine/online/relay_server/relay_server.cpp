@@ -557,6 +557,7 @@ struct Peer {
   bool chat_seeded = false;
   int64_t chat_hold_ms = 0;  // nothing is sent before this: spreads a line to many players
   Bucket friends_budget;  // friends messages (protocol/friends_protocol.h)
+  Bucket vote_budget;     // votes to kick (protocol/vote_protocol.h)
 };
 
 // A register / heartbeat from an address that has not echoed a ping yet.
@@ -3481,6 +3482,10 @@ int main(int argc, char** argv) {
   uint32_t next_notice_id = static_cast<uint32_t>(std::time(nullptr));
   for (PlayerBan& ban : player_bans) ban.id = ++next_notice_id;
   const uint32_t address_notice_id = ++next_notice_id;
+  // The votes to kick of every room (vote_kick.h).
+  larecomp::vote::Book votes;
+  votes.Seed(static_cast<uint32_t>(std::time(nullptr)));
+  std::unordered_map<uint32_t, int64_t> voted_out_next;  // kick id -> next notice to its target
   // Observed game-traffic edges for the topology graph: key=(src_vip<<32|dst_vip),
   // value=last_seen_ms. Discovery (port 1001) is excluded -- only real per-peer
   // game data, so the graph shows star (bug) vs full mesh (ok).
@@ -4194,6 +4199,127 @@ int main(int argc, char** argv) {
   auto can_link = [&](const Peer& a, const Peer& b) {
     if (!small_rooms() || a.room == b.room) return true;
     return room_sizes().find(a.room)->second + room_sizes().find(b.room)->second <= 16;
+  };
+
+  // Votes to kick (vote_kick.h).
+  auto vote_players = [&](const std::vector<Peer*>* only, int64_t now) {
+    std::vector<larecomp::vote::Player> out;
+    auto add = [&](const Peer& p) {
+      out.push_back({who_of(p.addr, p.info, p.sid, now), p.virtual_ip, p.room, Safe(p.info.gamertag).c_str()});
+    };
+    if (only)
+      for (const Peer* p : *only) add(*p);
+    else
+      for (const auto& kv : peers) add(kv.second);
+    return out;
+  };
+
+  auto push_vote = [&](larecomp::vote::Vote& v, int64_t now) {
+    if (now < v.next_push_ms) return;
+    v.next_push_ms = now + (v.phase == larecomp::vote::Phase::kOpen ? 1000 : 400);
+    larecomp::vote::VoteTell body;
+    body.vote = v.id;
+    body.phase = static_cast<uint8_t>(v.phase);
+    body.yes = static_cast<uint8_t>(v.Count(1));
+    body.no = static_cast<uint8_t>(v.Count(-1));
+    body.needed = static_cast<uint8_t>(v.Needed());
+    body.eligible = static_cast<uint8_t>(v.voters.size());
+    body.left_ms = static_cast<uint16_t>(std::clamp<int64_t>(v.ends_ms - now, 0, 65535));
+    larecomp::vote::SetName(body.target, v.target.name);
+    larecomp::vote::SetName(body.caller, v.caller.name);
+    for (const auto& [sid, p] : peers) {
+      if (p.room != v.room && sid != v.target.who.sid) continue;
+      body.role = static_cast<uint8_t>(v.RoleOf(sid));
+      tell(body, p.addr);
+    }
+  };
+
+  auto vote_tick = [&](int64_t now) {
+    namespace vk = larecomp::vote;
+    if (votes.Idle()) return;
+    const auto events = votes.Tick(vote_players(nullptr, now), now);
+    for (vk::Vote& v : votes.votes()) {
+      if (std::find(events.decided.begin(), events.decided.end(), v.id) != events.decided.end())
+        LogInfo("VOTE %u room=%s kick gt=\"%s\" called by gt=\"%s\": %s, %d yes %d no of %zu\n", v.id,
+                VipStr(v.room).c_str(), v.target.name.c_str(), v.caller.name.c_str(),
+                v.phase == vk::Phase::kPassed ? "PASSED" : "failed", v.Count(1), v.Count(-1), v.voters.size());
+      push_vote(v, now);
+    }
+    for (const vk::RoomKick& k : votes.kicks()) {
+      // Leave now: said for as long as the kicked game is still in that room.
+      if (now >= k.from_ms + 3000) continue;
+      auto& next = voted_out_next[k.id];
+      if (now < next) continue;
+      next = now + 1000;
+      for (const uint64_t sid : k.targets) {
+        const auto it = peers.find(sid);
+        if (it != peers.end() && k.room && (it->second.room == k.room || k.active))
+          notice(k.active ? vk::Reason::kKeptOut : vk::Reason::kVotedOut, k.id, k.until_ms - now, it->second.addr);
+      }
+    }
+    std::erase_if(voted_out_next, [&](const auto& n) { return now > n.second + 10000; });
+  };
+
+  auto vote_message = [&](const uint8_t* body, size_t len, const sockaddr_in& src) {
+    namespace vk = larecomp::vote;
+    Peer* sp = peer_by_addr(src);  // only an address that echoed a ping
+    if (!sp || !len) return;
+    const int64_t now = NowMs();
+    if (!sp->vote_budget.Take(10, now)) return;
+    const auto members = room_members.find(sp->room);
+    if (members == room_members.end()) return;
+    switch (static_cast<vk::Ask>(body[0])) {
+      case vk::Ask::kRoster: {
+        vk::RosterAsk ask;
+        if (!vk::Read(body, len, ask)) return;
+        uint8_t out[sizeof(MsgHeader) + vk::kRosterBytesMax] = {};
+        MsgHeader h{};
+        h.magic = kMagic;
+        h.version = kProtocolVersion;
+        h.type = vk::kFromRelay;
+        vk::RosterHead head;
+        size_t at = sizeof(h) + sizeof(head);
+        for (const Peer* p : members->second) {
+          if (head.count >= vk::kRosterMax) break;
+          vk::RosterEntry e{};
+          e.vip = p->virtual_ip;
+          vk::SetName(e.name, Safe(p->info.gamertag).c_str());
+          e.flags = (p->info.is_host ? vk::kRosterHost : 0) | (p == sp ? vk::kRosterYou : 0);
+          std::memcpy(out + at, &e, sizeof(e));
+          at += sizeof(e);
+          ++head.count;
+        }
+        std::memcpy(out, &h, sizeof(h));
+        std::memcpy(out + sizeof(h), &head, sizeof(head));
+        send_to(out, static_cast<int>(at), src);
+        return;
+      }
+      case vk::Ask::kStart: {
+        vk::StartAsk ask;
+        if (!vk::Read(body, len, ask)) return;
+        const size_t before = votes.votes().size();
+        const auto room = vote_players(&members->second, now);
+        const auto started = votes.Start(who_of(sp->addr, sp->info, sp->sid, now), ask.target_vip, room, now);
+        vk::AnswerTell answer;
+        answer.nonce = ask.nonce;
+        answer.answer = static_cast<uint8_t>(started.answer);
+        answer.wait_sec = static_cast<uint16_t>(std::min<int64_t>((started.wait_ms + 999) / 1000, 65535));
+        tell(answer, src);
+        if (votes.votes().size() > before) {
+          const vk::Vote& v = votes.votes().back();
+          LogInfo("VOTE %u room=%s kick gt=\"%s\" called by gt=\"%s\"\n", v.id, VipStr(v.room).c_str(),
+                  v.target.name.c_str(), v.caller.name.c_str());
+          vote_tick(now);
+        }
+        return;
+      }
+      case vk::Ask::kCast: {
+        vk::CastAsk ask;
+        if (!vk::Read(body, len, ask)) return;
+        if (votes.Cast(sp->sid, ask.vote, ask.yes != 0, now)) vote_tick(now);
+        return;
+      }
+    }
   };
 
   // Lobby chat. A player's text is forwarded and dropped: never logged, never stored.
@@ -5255,6 +5381,11 @@ int main(int argc, char** argv) {
           continue;
         }
 
+        if (hdr->type == larecomp::vote::kFromGame) {
+          vote_message(rbuf + sizeof(MsgHeader), static_cast<size_t>(n) - sizeof(MsgHeader), src);
+          continue;
+        }
+
         if (hdr->type == larecomp::chat::kChatSend || hdr->type == larecomp::chat::kChatDeliverAck) {
           chat_message(hdr->type, rbuf + sizeof(MsgHeader), static_cast<size_t>(n) - sizeof(MsgHeader), src);
           continue;
@@ -5834,6 +5965,7 @@ int main(int argc, char** argv) {
     if (now - last_rooms >= RecomputeMs()) {
       last_rooms = now;
       recompute_rooms(now);
+      vote_tick(now);
     }
 
     // Periodic cumulative shadow summary at a bounded rate (aggregate counts
