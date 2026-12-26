@@ -32,6 +32,8 @@ struct Game {
   ident::KeyPair keys{};
   uint32_t vip = 0;
   bool acked = false;
+  bool old = false;  // from before the votes
+  int64_t roster_next = 0;
   std::map<uint32_t, int> heard;  // sender vip -> game packets
   std::vector<vk::RosterEntry> roster;
   std::vector<vk::AnswerTell> answers;
@@ -66,6 +68,8 @@ struct Game {
     m.session.props[0] = {0x1C415256u, larecomp::online_version::kGame};
     std::snprintf(m.session.gamertag, sizeof(m.session.gamertag), "%s", nick.c_str());
     Send(m, static_cast<uint8_t>(first ? MsgType::kRegister : MsgType::kHeartbeat));
+    const vk::HereAsk here;
+    if (!old) Ask(&here, sizeof(here));
   }
   void Ask(const void* body, size_t len) {
     uint8_t out[64];
@@ -74,6 +78,14 @@ struct Game {
     std::memcpy(out, &h, sizeof(h));
     std::memcpy(out + sizeof(h), body, len);
     send(s, reinterpret_cast<const char*>(out), static_cast<int>(sizeof(h) + len), 0);
+  }
+  // As often as a wait loop likes: the relay has a limit, so most of the calls send nothing.
+  void AskRoster() {
+    const int64_t now = NowMs();
+    if (now < roster_next && roster_next - now <= 250) return;
+    roster_next = now + 250;
+    const vk::RosterAsk ask;
+    Ask(&ask, sizeof(ask));
   }
   void Start(uint32_t target, uint32_t nonce) {
     vk::StartAsk a;
@@ -138,7 +150,7 @@ struct Game {
         ident::ChallengeMsg c;
         std::memcpy(&c, buf, sizeof(c));
         Prove(c);
-      } else if (h.type == vk::kFromRelay && len) {
+      } else if (h.type == vk::kFromRelay && len && !old) {
         vk::AnswerTell a;
         vk::VoteTell v;
         vk::NoticeTell t;
@@ -238,13 +250,12 @@ static void Votes(uint16_t port) {
   Check(joined, "six games join");
   if (!joined) return;
 
-  vk::RosterAsk who;
-  Check(Until(all, room, [&] { a.Ask(&who, sizeof(who)); return a.roster.size() == 4; }), "the list has the room only");
+  Check(Until(all, room, [&] { a.AskRoster(); return a.roster.size() == 4; }), "the list has the room only");
   int you = 0;
   for (const auto& e : a.roster) you += (e.flags & vk::kRosterYou) && e.vip == a.vip;
   Check(you == 1, "and says which one is me");
 
-  Until(all, {&x, &y}, [&] { x.Ask(&who, sizeof(who)); return x.roster.size() == 2; });
+  Until(all, {&x, &y}, [&] { x.AskRoster(); return x.roster.size() == 2; });
   x.Start(y.vip, 1);
   Until(all, {&x, &y}, [&] { return !x.answers.empty(); });
   Check(!x.answers.empty() && x.answers[0].answer == uint8_t(vk::Answer::kTooFew), "two players cannot vote");
@@ -282,7 +293,7 @@ static void Votes(uint16_t port) {
   x.Play(0, kDiscoveryPort);
   Until(all, {}, [&] { return a.heard.count(x.vip) != 0; });
   Check(a.heard.count(x.vip) && !a.heard.count(d.vip), "nor does its search for rooms reach them");
-  Check(Until(all, {&d, &x, &y}, [&] { d.Ask(&who, sizeof(who)); return d.roster.size() == 3; }), "another room takes it in");
+  Check(Until(all, {&d, &x, &y}, [&] { d.AskRoster(); return d.roster.size() == 3; }), "another room takes it in");
 
   // The same person with a new game and another address.
   Game again(port, 0xD2, "Dan", 4, 24);
@@ -303,6 +314,28 @@ static void Votes(uint16_t port) {
   for (Game* g : more) g->acked = false, g->heard.clear();
   Check(Until(more, {&a, &b, &c, &d}, [&] { return a.heard.count(d.vip) && d.heard.count(a.vip); }, 6000),
         "after fifteen minutes it may come back");
+}
+
+static void OldGames(uint16_t port) {
+  Game a(port, 0x2A1, "Lea", 51, 51), b(port, 0x2B1, "Max", 52, 52), c(port, 0x2C1, "Ned", 53, 53), d(port, 0x2D1, "Oda", 54, 54);
+  c.old = d.old = true;
+  const Games all{&a, &b, &c, &d};
+  bool joined = true;
+  for (Game* g : all) joined &= Join(*g);
+  Check(joined, "four games join, two of them old");
+  if (!joined) return;
+  const Games few{&a, &c, &d};
+  Check(Until(all, few, [&] { a.AskRoster(); return a.roster.size() == 3; }), "old games are listed");
+  a.Start(d.vip, 1);
+  Until(all, few, [&] { return !a.answers.empty(); });
+  Check(!a.answers.empty() && a.answers[0].answer == uint8_t(vk::Answer::kNoVoters), "one player alone among old games calls no vote");
+  Check(Until(all, all, [&] { a.AskRoster(); return a.roster.size() == 4; }), "another new game comes in");
+  a.Start(d.vip, 2);
+  Check(Until(all, all, [&] { return b.vote.has_value(); }) && b.vote->eligible == 2 && b.vote->needed == 2,
+        "the old game is not counted");
+  if (!b.vote) return;
+  b.Cast(b.vote->vote, true);
+  Check(Until(all, all, [&] { return b.vote->phase == uint8_t(vk::Phase::kPassed); }), "and the two others can pass it");
 }
 
 static void Owner(uint16_t port, const fs::path& data) {
@@ -433,6 +466,7 @@ int main() {
   for (int i = 0; i < 200 && !g_http_bound; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
   Check(g_http_bound, "the relay starts");
   Votes(port);
+  OldGames(port);
   Owner(port, root / "data");
   g_stop_requested = true;
   relay.join();

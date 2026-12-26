@@ -31,11 +31,13 @@ constexpr uint8_t kFromRelay = 53;
 
 constexpr size_t kNameSize = 16;  // NUL padded
 constexpr size_t kRosterMax = 40;
+constexpr int64_t kHereEveryMs = 10'000;
 
 enum class Ask : uint8_t {
     kRoster = 1,  // who is in my room
     kStart = 2,
     kCast = 3,
+    kHere = 4,  // this game has votes: said every kHereEveryMs, so the relay counts its player
 };
 
 enum class Tell : uint8_t {
@@ -52,6 +54,7 @@ enum class Answer : uint8_t {
     kCallerWait = 3,   // you called one a moment ago
     kTargetWait = 4,   // a vote against this player just failed
     kGone = 5,         // the player is not in your room
+    kNoVoters = 6,     // nobody else in the room has a game with votes
 };
 
 enum class Phase : uint8_t { kOpen = 0, kPassed = 1, kFailed = 2 };
@@ -75,6 +78,9 @@ enum class Reason : uint8_t {
 #pragma pack(push, 1)
 struct RosterAsk {
     uint8_t ask = uint8_t(Ask::kRoster);
+};
+struct HereAsk {
+    uint8_t ask = uint8_t(Ask::kHere);
 };
 struct StartAsk {
     uint8_t ask = uint8_t(Ask::kStart);
