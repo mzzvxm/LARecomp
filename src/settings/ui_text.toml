@@ -559,7 +559,7 @@ help = "Adjusts edge sharpening when a FidelityFX upscaler is active."
 
 [rows.PM_RxGpuDenoiser]
 native = "kDenoiserDynamics"
-help = "Defaults on when supported. DLSS Ray Reconstruction requires DLSS upscaling and defaults on when a compatible ray traced effect is active. AMD FSR Ray Regeneration requires Direct3D 12. Off uses LARecomp's denoisers."
+help = "DLSS Ray Reconstruction requires DLSS upscaling. It takes a lot of time on RTX 20 and 30 series cards: it starts off there, and on from the RTX 40 series while a compatible ray traced effect is active. AMD FSR Ray Regeneration requires Direct3D 12 and starts on where supported. Off uses LARecomp's denoisers."
 
 [rows.PM_RxGpuFrameGen]
 native = "kFrameGenerationDynamics"

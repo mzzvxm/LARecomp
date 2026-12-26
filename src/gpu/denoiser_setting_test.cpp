@@ -664,6 +664,29 @@ void EffectiveChecks() {
   Check(!rr::AnyAutoConsumerOn(rr::kAllConsumers), "the debug chooser's auto is ours today: no effect is trusted to it");
 }
 
+// Without a saved choice Ray Reconstruction starts ON from the RTX 40 series and OFF below it; a saved choice wins on every card.
+void CardDefaultChecks() {
+  const struct { const char* name; bool on; } cards[] = {
+      {"NVIDIA GeForce RTX 2060", false},      {"NVIDIA GeForce RTX 2080 Ti", false},        {"NVIDIA GeForce RTX 3050 6GB", false},
+      {"NVIDIA GeForce RTX 3060", false},      {"NVIDIA GeForce RTX 3090 Ti", false},        {"NVIDIA GeForce RTX 3060 Laptop GPU", false},
+      {"NVIDIA GeForce RTX 4050 Laptop GPU", true}, {"NVIDIA GeForce RTX 4090", true},       {"NVIDIA GeForce RTX4070", true},
+      {"NVIDIA GeForce RTX  4080 SUPER", true}, {"nvidia geforce rtx 5070", true},           {"NVIDIA GeForce RTX 6090", true},
+      {"NVIDIA RTX 2000 Ada Generation Laptop GPU", true}, {"NVIDIA RTX PRO 6000 Blackwell Workstation Edition", true},
+      {"NVIDIA RTX A4000", false},             {"NVIDIA RTX A2000 12GB", false},             {"Quadro RTX 4000", false},
+      {"Quadro RTX 8000", false},              {"NVIDIA TITAN RTX", false},                  {"NVIDIA RTX Graphics Device", false},
+      {"AMD Radeon RX 9070 XT", true},         {"Intel(R) Arc(TM) A770 Graphics", true}};
+  for (const auto& card : cards) {
+    const std::string name = card.name;
+    Check(dn::DefaultForAdapter(name) == card.on, "default: " + name);
+    const auto fresh = dn::ResolvePreference("row", std::nullopt, dn::DefaultForAdapter(name));
+    Check(fresh.uses_default && (fresh.setting == rr::Denoiser::kRr) == card.on, "no saved choice: " + name);
+    for (const bool saved : {true, false}) {
+      const auto chosen = dn::ResolvePreference("row", saved, dn::DefaultForAdapter(name));
+      Check(!chosen.uses_default && (chosen.setting == rr::Denoiser::kRr) == saved, std::string("saved ") + (saved ? "true" : "false") + ": " + name);
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // the text of the wiring
 // ---------------------------------------------------------------------------
@@ -950,7 +973,8 @@ void BuildChecks(const std::string& dir) {
   const std::string cpp = ReadFile(dir + "/denoiser_setting.cpp");
   Check(Has(cpp, "LiveText text(\"mcla_gpu_denoiser\");") &&
             Has(cpp, "ls::mcla_gpu_denoiser.GetLayer() >= rex::SettingLayer::kEnvironment") &&
-            Has(cpp, "ResolvePreference(debug_override ? Chooser().Get() : kChooserRow, PlayerPreference())") &&
+            Has(cpp, "ResolvePreference(debug_override ? Chooser().Get() : kChooserRow, PlayerPreference(), card_default)") &&
+            Has(cpp, "DefaultForAdapter(device->description().name)") &&
             Has(cpp, "toggle.GetLayer() == rex::SettingLayer::kDefault") && Has(cpp, "g_consumers.fetch_or(bit") &&
             Has(cpp, "g_consumers.fetch_and(~bit"),
         "the effective setting is the chooser (a LiveText) and the row's bool, and the board is atomic");
@@ -1004,6 +1028,7 @@ int main(int argc, char** argv) {
   GateChecks();
   RowChecks();
   PageWidthChecks(dir);
+  CardDefaultChecks();
   EffectiveChecks();
   DefaultChecks();
   MenuChecks(dir);
