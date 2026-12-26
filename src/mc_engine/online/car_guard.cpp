@@ -698,6 +698,18 @@ void CheckGarageIfOnline(GuestMemory* mem) {
   g_garage = std::move(found);
 }
 
+// Goal Attack or a tournament event is running: two flags of the object *(*(*0x8286F1D8 + 700) + 8).
+bool InTimedEvent(GuestMemory* mem) {
+  uint32_t object = GuestRead32(mem, 0x8286F1D8);
+  for (const uint32_t next : {700u, 8u}) {
+    if (!IsGuestPtr(object)) return false;
+    object = GuestRead32(mem, object + next);
+  }
+  if (!IsGuestPtr(object)) return false;
+  const uint8_t* bytes = mem->TranslateVirtual<const uint8_t*>(object);
+  return bytes[796] || bytes[797];
+}
+
 // Another player's car had to be fixed. Said once per car, and not more often than every half minute per player.
 void TellAboutTheirs(const std::string& player, const std::string& car, const Report& report) {
   struct Told {
@@ -776,6 +788,8 @@ void Tick() {
   }
   if (Clock::now() - road_since < std::chrono::seconds(3)) return;
   if (!larecomp::settings::online_car_guard_notice.Get()) return;
+
+  if (InTimedEvent(mem)) return;  // the clock runs: after it
 
   Pending p;
   if (TakeCurrentCarReport(mem, p)) {
