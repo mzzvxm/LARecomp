@@ -19,8 +19,9 @@ constexpr int kLayerRows = 10;
 // has, or -1 when it is not on screen.
 constexpr int BlankRowSlot(int layers, int asked) {
     const int64_t offset = int64_t(layers) - (int64_t(asked) - kFirstLayerSlot);
-    // The layer list never scrolls past the empty row: the last of its rows.
-    const int64_t furthest = layers >= kLayerRows ? layers + 1 - kLayerRows : 0;
+    // The list scrolls as far as the empty row. Allow one more: after a layer is
+    // deleted at the bottom of a long list, the movie may not have scrolled back.
+    const int64_t furthest = layers >= kLayerRows - 1 ? layers + 2 - kLayerRows : 0;
     const int64_t row = offset < 0 || offset > furthest ? layers : layers - offset;
     return row >= 0 && row < kLayerRows ? int(kFirstLayerSlot + row) : -1;
 }

@@ -31,6 +31,10 @@ int main() {
     Expect(10, 1, 33);
     Expect(16, 7, 33);
     Expect(16, 3, -1);
+    // A layer deleted with a long list at the bottom, the scroll not yet moved
+    // back: 11 layers to 10, and 10 to 9. The game's own slot is kept.
+    Expect(10, 2, Asked(10, 2));
+    Expect(9, 1, Asked(9, 1));
     // The shape list's scroll left in the movie. With one layer: what was slot 2
     // in the game, then slots before the table.
     Expect(1, 23, 25);
