@@ -2661,9 +2661,11 @@ class PauseRuleEnv final : public expr::Env {
             if (path == "live.frame_generation_choice_available")
                 return Value::Bool(selected == "fsr31" ? fsr.available : selected == "xess" ? xess_ready :
                                    selected == "dlss" && (dlss.supported || dlss.running));
+            if (path == "live.frame_generation_resting")
+                return Value::Bool(selected == "xess" && xess_ready && gpu::XessFgResting(xess));
             if (path == "live.frame_generation_applying")
                 return Value::Bool(selected == "fsr31" ? !fsr.failed && !fsr.no_room && fsr.available && !fsr.running :
-                                   selected == "xess" ? xess_ready && !xess.running :
+                                   selected == "xess" ? xess_ready && !xess.running && !gpu::XessFgResting(xess) :
                                    selected == "dlss" && !dlss.failed && !unsupported && !dlss.after_restart && !dlss.running);
         }
 #else
