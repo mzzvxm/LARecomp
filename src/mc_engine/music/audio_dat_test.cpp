@@ -222,6 +222,62 @@ int main() {
         Check(Whole(first, why), "fixups: whole");
     }
 
+    {
+        // Two music mods: the radio has the songs of both.
+        using Groups = std::vector<std::vector<uint32_t>>;
+        const auto list = [](const Groups& groups, uint8_t volume = 1) {
+            Bytes record = Rec(9, std::string(33, 'v'));
+            record.back() = volume;
+            for (const auto& group : groups) {
+                record.push_back(static_cast<uint8_t>(group.size()));
+                for (const uint32_t song : group)
+                    for (int shift = 24; shift >= 0; shift -= 8)
+                        record.push_back(static_cast<uint8_t>(song >> shift));
+            }
+            return record;
+        };
+        const char* const name = "MUSIC_0_MANAGER";
+        AudioDat base = Empty();
+        base.AddObject(name, list({{1}, {2}, {}, {}, {}, {}, {7}}));
+        AudioDat first = base, second = base;
+        first.ReplaceObject(name, list({{1, 10}, {2}, {}, {}, {}, {}, {7, 70}}, 5));
+        second.ReplaceObject(name, list({{1, 11}, {2}, {30}, {70}, {}, {}, {7}}));
+        AudioDat both = first;
+        auto result = both.Merge(&base, second);
+        Check(result.replaced == 1 && result.kept.empty(), "radio: counts");
+        Check(Is(both, name, list({{1, 10, 11}, {2}, {30}, {}, {}, {}, {7, 70}}, 5)),
+              "radio: the songs of both, none twice, the first mod's settings");
+        result = both.Merge(&base, second);
+        Check(result.replaced == 0 && result.kept.empty(), "radio: the same songs change nothing");
+        Check(Whole(both, why), "radio: whole");
+
+        // A song the first mod took off the radio is not a song the second adds.
+        AudioDat fewer = base;
+        fewer.ReplaceObject(name, list({{}, {2}, {}, {}, {}, {}, {7}}));
+        fewer.Merge(&base, second);
+        Check(Is(fewer, name, list({{11}, {2}, {30}, {70}, {}, {}, {7}})), "radio: a removal stays");
+
+        // A group counts its songs with one byte.
+        std::vector<uint32_t> many;
+        for (uint32_t i = 0; i < 254; ++i) many.push_back(1000 + i);
+        AudioDat full = base;
+        full.ReplaceObject(name, list({many, {2}, {}, {}, {}, {}, {7}}));
+        AudioDat last = full;
+        Check(last.Merge(&base, second).kept.empty() && last.Record(name)[42] == 255,
+              "radio: up to 255 songs in a group");
+        many.push_back(5000);
+        full.ReplaceObject(name, list({many, {2}, {}, {}, {}, {}, {7}}));
+        const Bytes before = full.Record(name);
+        Check(full.Merge(&base, second).kept.size() == 1 && full.Record(name) == before,
+              "radio: a full group is told and left alone");
+
+        // A record of that name that is no such list is any other record.
+        AudioDat odd = base;
+        odd.ReplaceObject(name, Rec(9, "short"));
+        Check(odd.Merge(&base, second).kept.size() == 1 && Is(odd, name, Rec(9, "short")),
+              "radio: a list that does not read is left alone");
+    }
+
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
