@@ -251,6 +251,19 @@ static void Votes(uint16_t port) {
   if (!joined) return;
 
   Check(Until(all, room, [&] { a.AskRoster(); return a.roster.size() == 4; }), "the list has the room only");
+  // One that only knocks: game data both ways for a moment, then it is still in reach of the room.
+  for (int i = 0; i < 5; ++i) {
+    x.Play(a.vip), a.Play(x.vip);
+    Until(all, room, [&] { return false; }, 60);
+  }
+  a.roster.clear();
+  Until(all, room, [&] { a.AskRoster(); return !a.roster.empty(); });
+  Check(a.heard.count(x.vip) && a.roster.size() == 4, "who only knocks is not of the room");
+  a.answers.clear();
+  a.Start(x.vip, 3);
+  Until(all, room, [&] { return !a.answers.empty(); });
+  Check(!a.answers.empty() && a.answers[0].answer == uint8_t(vk::Answer::kGone), "and cannot be voted on");
+  a.answers.clear();
   int you = 0;
   for (const auto& e : a.roster) you += (e.flags & vk::kRosterYou) && e.vip == a.vip;
   Check(you == 1, "and says which one is me");
@@ -276,6 +289,12 @@ static void Votes(uint16_t port) {
   x.Cast(id, true);
   Until(all, room, [&] { return false; }, 300);
   Check(a.vote && a.vote->yes == 1 && a.vote->no == 0, "neither the target nor a stranger counts");
+  // Somebody of another room knocks just as it passes, long enough after the first time for that to be forgotten.
+  Until(all, room, [&] { return false; }, 2000);
+  for (int i = 0; i < 3; ++i) {
+    x.Play(a.vip), a.Play(x.vip);
+    Until(all, {&a, &b, &c, &d}, [&] { return false; }, 60);
+  }
   b.Cast(id, true);
   Check(Until(all, room, [&] { return a.vote->phase == uint8_t(vk::Phase::kPassed) && d.Told(vk::Reason::kVotedOut); }),
         "more than half passes it and the target is told to leave");
@@ -304,6 +323,8 @@ static void Votes(uint16_t port) {
   Until(more, {&a, &b, &c, &again}, [&] { return false; }, 600);
   Check(!a.heard.count(again.vip) && again.heard.empty(), "but not the room");
 
+  a.roster.clear();
+  Until(more, {&a, &b, &c}, [&] { a.AskRoster(); return a.roster.size() == 3; });
   a.answers.clear();
   a.Start(c.vip, 8);
   Until(more, {&a, &b, &c}, [&] { return !a.answers.empty(); });
@@ -442,6 +463,7 @@ int main() {
   // The clock is moved forward to pass the waits; nobody times out meanwhile.
   g_test_session_timeout_ms.store(int64_t(1) << 40);
   g_test_link_ttl_ms.store(1500);
+  g_test_settled_ms.store(1000);
   TestLogCapture capture(root / "relay.log");
   uint16_t port = 0;
   for (int i = 0; i < 100 && !port; ++i) {
