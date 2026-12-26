@@ -15,7 +15,7 @@
   <a href="https://github.com/mzzvxm/LARecomp/releases"><b>Download</b></a> &nbsp;·&nbsp;
   <a href="https://github.com/mzzvxm/LARecomp/wiki">Wiki</a> &nbsp;·&nbsp;
   <a href="https://larecomp.com">Website</a> &nbsp;·&nbsp;
-  <a href="https://discord.gg/ARdmCzT8e4">Discord</a>
+  <a href="https://discord.gg/LARecomp">Discord</a>
 </p>
 
 ---
@@ -42,7 +42,7 @@ Get the launcher from the [latest release](https://github.com/mzzvxm/LARecomp/re
 
 The launcher is not signed, so Windows and macOS will warn you the first time. On Windows use **More info > Run anyway**. On Mac use **System Settings > Privacy & Security > Open Anyway**.
 
-Stuck? Try [Getting Started](https://github.com/mzzvxm/LARecomp/wiki/Getting-Started) and [Troubleshooting](https://github.com/mzzvxm/LARecomp/wiki/Troubleshooting), or ask on [Discord](https://discord.gg/ARdmCzT8e4).
+Stuck? Try [Getting Started](https://github.com/mzzvxm/LARecomp/wiki/Getting-Started) and [Troubleshooting](https://github.com/mzzvxm/LARecomp/wiki/Troubleshooting), or ask on [Discord](https://discord.gg/LARecomp).
 
 ## Reporting a bug
 
