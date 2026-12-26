@@ -33,12 +33,14 @@ struct Facts {
     bool wheel = false;           // the game reads it as a wheel
     bool keyboard_steers = false; // the steering keys hold the stick's axis: their ramp counts on the game's own curve
     bool replay = false;          // a replay is playing
+    bool wheel_pedals = false;    // the triggers are a wheel's pedals, already fitted to the game's own zones
 };
 
 // What applies to this update. The keyboard's throttle and brake are on or off, which a dead zone and a curve leave alone.
 inline Settings Resolve(Settings chosen, const Facts& facts) {
     if (!facts.player || facts.wheel || facts.replay) return {};
     if (facts.keyboard_steers) chosen.steering = Steering::kOriginal;
+    if (facts.wheel_pedals) chosen.trigger = Trigger::kOriginal;
     return chosen;
 }
 
