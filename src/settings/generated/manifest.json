@@ -11348,7 +11348,7 @@
   "type": "f64",
   "default": "0.05",
   "category": "MCLA/Wheel",
-  "help": "\"The game takes a dead zone off what it reads from its sticks and pedals, written for a thumb on a pad. A wheel is precise, so the wheel's output is lifted over it. This value is the steering's, where the game takes one (not on its wheel path); the pedals use the game's own value, read from the game, and keep 2.5% of rest play. 0 gives nothing back.\"",
+  "help": "\"The game takes a dead zone off what it reads from its sticks and pedals, written for a thumb on a pad. A wheel is precise, so the wheel's output is lifted over it. This value is the steering's, where the game takes one (not on its wheel path); the pedals use the game's own value, read from the game, and keep 5% of rest play. 0 gives nothing back.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
