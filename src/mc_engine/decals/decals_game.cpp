@@ -44,6 +44,7 @@
 #include "larecomp_log.h"
 #include "mc_engine/hooks/hooks_internal.h"
 #include "mc_engine/menus/menu_items.h"
+#include "mc_engine/online/friends/friends.h"
 #include "mc_engine/online/online_enabled.h"
 #include "mc_engine/online/rate_my_ride/rmr_client.h"
 #include "mc_engine/online/rate_my_ride/rmr_net.h"
@@ -65,6 +66,9 @@ REX_EXTERN(__imp__rex_sub_821E2748);  // streaming descriptor constructor
 REX_EXTERN(__imp__rex_sub_823C95B0);  // UI textures: find by name
 REX_EXTERN(__imp__rex_sub_823CA788);  // UI textures: insert
 REX_EXTERN(__imp__rex_sub_822A3998);  // (players, index) -> player
+REX_EXTERN(__imp__rex_sub_821E80F8);  // (players, index): there is one
+REX_EXTERN(__imp__rex_sub_822051A0);  // (gamer, 0) -> player index
+REX_EXTERN(__imp__rex_sub_82388580);  // (0) -> the local player's seat, +4 = profile
 REX_EXTERN(__imp__rex_sub_82393118);  // (block, surface, slot) -> layer
 REX_EXTERN(__imp__rex_sub_8268DA78);  // state: (name, create) data value {type, value}
 
@@ -319,6 +323,62 @@ struct Seen {
 };
 std::unordered_map<uint32_t, Seen>& g_models = larecomp::Leak<std::unordered_map<uint32_t, Seen>>();
 
+// ------------------------------------------------------------ the players around
+
+constexpr uint32_t kNetwork = 0x8286D800;
+constexpr uint32_t kGamers = 31;
+
+struct RoomPlayer {
+    uint64_t number = 0;
+    std::string name;
+    std::vector<uint32_t> decals;  // online indices on the car
+};
+std::vector<RoomPlayer>& g_room = larecomp::Leak<std::vector<RoomPlayer>>();
+
+// The game's own list of who is in the session: session + 12, 31 gamers; a gamer's
+// number is at +80 (sub_822734B0 opens the gamer card with it), the name at +92.
+void WalkRoom(const uint8_t* base) {
+    std::vector<RoomPlayer> room;
+    const uint32_t network = ReadGuestU32(base, kNetwork), players = ReadGuestU32(base, kPlayers);
+    const uint32_t seat = IsPtr(network) ? Call<uint32_t>(__imp__rex_sub_82388580, 0) : 0;
+    const uint32_t profiles = IsPtr(seat) ? ReadGuestU32(base, network + 4284) : 0;
+    const uint32_t session =
+        IsPtr(profiles) ? ReadGuestU32(base, profiles + 10832 * ReadGuestU32(base, seat + 4) + 208) : 0;
+    for (uint32_t i = 0; IsPtr(session) && IsPtr(players) && i < kGamers; ++i) {
+        const uint32_t gamer = ReadGuestU32(base, session + 12 + 4 * i);
+        if (!IsPtr(gamer) || !base[gamer + 279]) continue;
+        const uint32_t index = Call<uint32_t>(__imp__rex_sub_822051A0, gamer, 0);
+        if (index == 0 || index >= kGamers) continue;  // 0: this machine's player
+        if (!(Call<uint32_t>(__imp__rex_sub_821E80F8, players, index) & 0xFF)) continue;
+        const uint32_t player = Call<uint32_t>(__imp__rex_sub_822A3998, players, index);
+        const uint32_t vehicle = IsPtr(player) ? ReadGuestU32(base, player + 48) : 0;
+        const uint32_t config = IsPtr(vehicle) ? ReadGuestU32(base, vehicle + 132) : 0;
+        if (!IsPtr(config)) continue;
+        RoomPlayer p;
+        p.number = (uint64_t(ReadGuestU32(base, gamer + 80)) << 32) | ReadGuestU32(base, gamer + 84);
+        for (uint32_t c = 0; c < 16 && base[gamer + 92 + c]; ++c) p.name += char(base[gamer + 92 + c]);
+        for (uint32_t slot = 0; slot < kLayerSlots; ++slot) {
+            const uint32_t layer = config + 64 + kLayers + uint32_t(kLayerBytes) * slot;
+            const uint32_t shape = Read16(base, layer + 16);
+            if (!IsOurShape(shape) || base[layer + 19] || !IsOnlineIndex(shape - kShapeBase)) continue;
+            const uint32_t decal = shape - kShapeBase;
+            if (std::find(p.decals.begin(), p.decals.end(), decal) == p.decals.end()) p.decals.push_back(decal);
+        }
+        room.push_back(std::move(p));
+    }
+    if (!g_room.empty() && room.empty()) TheOnline().RoomLeft();
+    g_room = std::move(room);
+
+    if (larecomp::settings::decals_show.Get() != "friends") return;
+    if (std::none_of(g_room.begin(), g_room.end(), [](const RoomPlayer& p) { return !p.decals.empty(); }))
+        return;
+    const larecomp::friends::View view = larecomp::friends::GetView();
+    for (const RoomPlayer& p : g_room)
+        if (std::any_of(view.friends.begin(), view.friends.end(),
+                        [&](const larecomp::friends::Person& f) { return f.xuid == p.number; }))
+            for (const uint32_t decal : p.decals) TheOnline().Friend(decal);
+}
+
 // ------------------------------------------------------------ the car going out
 
 struct Export {
@@ -450,6 +510,7 @@ void Tick(uint8_t* base) {
     if (const int64_t now = NowMs(); now >= second) {
         second = now + 1000;
         TheOnline().SetOptions(CurrentOptions());
+        WalkRoom(base);
     }
 
     std::vector<uint32_t> changed;
