@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 //
-// One window for everything online (F6): the server browser, friends, the
+// One window for everything online (F6): the server browser, the room, friends, the
 // player's profile with the online identity, and the mods. Each of them is
 // still its own dialog; here they share the frame, the place on screen and the
 // tab strip, and only one is up at a time. UI thread only.
@@ -23,7 +23,7 @@
 
 namespace larecomp::hub {
 
-enum Tab { kServers, kFriends, kProfile, kMods, kTabCount };
+enum Tab { kServers, kRoom, kFriends, kProfile, kMods, kTabCount };
 
 struct Page {
     void (*open)() = nullptr;
@@ -101,7 +101,7 @@ inline void PlaceWindow(const ImGuiIO& io) {
 inline void TabStrip(Tab current) {
     State& s = Get();
     s.last = current;
-    const char* names[kTabCount] = {"Servers", "Friends", "My profile", "Mods"};
+    const char* names[kTabCount] = {"Servers", "Room", "Friends", "My profile", "Mods"};
     const bool pad = std::strcmp(mcla::ui::CloseKeyLabel("online window"), "ESC") != 0;
     const bool left = ImGui::IsKeyDown(ImGuiKey_GamepadL1), right = ImGui::IsKeyDown(ImGuiKey_GamepadR1);
     const auto now = std::chrono::steady_clock::now();

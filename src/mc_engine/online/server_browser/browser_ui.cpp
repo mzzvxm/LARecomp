@@ -3,6 +3,7 @@
 
 #include "../friends/friends.h"
 #include "../friends/friends_ui.h"
+#include "mc_engine/online/vote_kick/vote_kick.h"
 #include "mc_engine/ui/hub.h"
 
 #include <algorithm>
@@ -1121,7 +1122,8 @@ void ServerBrowserOpen() { g_open_asked.store(true); }
 bool ServerBrowserCapturesInput() {
     return g_open.load(std::memory_order_relaxed) || ModBrowserCapturesInput() || IdentityCapturesInput() ||
            FriendsCapturesInput() || VehicleRenameCapturesInput() || ChatCapturesInput() ||
-           larecomp::wheel::SetupIsOpen();
+           larecomp::wheel::SetupIsOpen() ||
+           vote_kick::RoomCapturesInput();
 }
 
 bool ServerBrowserWindowOpen() { return g_open.load(std::memory_order_relaxed); }
