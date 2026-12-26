@@ -34,6 +34,18 @@
 extern "C" bool SDLCALL TestIsVirtual(SDL_JoystickID) { return false; }
 
 namespace {
+std::mutex g_path_mutex;
+std::map<SDL_JoystickID, std::string> g_path;  // virtual joysticks have none of their own
+std::atomic<int> g_di_opens{0};
+}  // namespace
+
+extern "C" const char* SDLCALL TestPath(SDL_JoystickID id) {
+    std::lock_guard<std::mutex> l(g_path_mutex);
+    const auto it = g_path.find(id);
+    return it == g_path.end() ? nullptr : it->second.c_str();
+}
+
+namespace {
 std::mutex g_di_mutex;
 std::map<uint32_t, std::vector<int>> g_di;  // vid:pid the fake DirectInput reads, and its axes
 int g_failed = 0;
@@ -73,6 +85,7 @@ static std::vector<int> Read(uint32_t key) {
 }
 // Listed when the made-up DirectInput has the ids at all; live once it sends something.
 Pad* Open(uint16_t vid, uint16_t pid) {
+    ++g_di_opens;
     const uint32_t key = uint32_t(vid) << 16 | pid;
     return Read(key).empty() ? nullptr : new Pad{key};
 }
@@ -569,6 +582,78 @@ void SilentUntilTurned() {
     g_di.erase(0x11110003);
 }
 
+// A path as Windows names one collection of a HID device.
+void Path(SDL_JoystickID id, const char* instance, int collection) {
+    char b[160];
+    std::snprintf(b, sizeof b, "\\\\?\\HID#VID_0EB7&PID_0030&COL0%d#%s&0&000%d#{4d1e55b2}", collection, instance, collection - 1);
+    std::lock_guard<std::mutex> l(g_path_mutex);
+    g_path[id] = b;
+}
+
+// Two equal devices are two: what the second one sends is not taken for the first. One device's two collections are one.
+void EqualDevices() {
+    std::ofstream("wheel_profiles.ini") << "[0eb7:0030]\nsteer_axis = 0\n"
+                                           "throttle_other = 0eb7:1839 axis 0 rest -32768 full 32767\n";
+    larecomp::settings::wheel_mode.Set("wheel");
+    for (const bool one : {false, true}) {
+        Virtual first, second;
+        first.Plug(0x0eb7, 0x0030, "equal thing", SDL_JOYSTICK_TYPE_WHEEL, 4, 13, 1);
+        second.Plug(0x0eb7, 0x0030, "equal thing", SDL_JOYSTICK_TYPE_WHEEL, 4, 13, 1);
+        Path(first.id, "9&aaaa", 1);
+        Path(second.id, one ? "9&aaaa" : "9&bbbb", one ? 2 : 1);
+        Wait(3000);
+        second.Axis(0, 20000);
+        if (one) {
+            CHECK(Until([] { return Drive().lx > 11000; }));
+        } else {
+            Wait(1500);
+            CHECK(Drive().lx < 3000);
+        }
+        second.Unplug();
+        first.Unplug();
+        CHECK(Until([] { return !WheelPresent(); }));
+    }
+}
+
+// DirectInput sees a movement a moment before SDL does, and SDL sends nothing for a while, twice over (an H-shifter
+// in neutral, an idle button box): the wheel stays on SDL, and DirectInput is opened once.
+void StaysOnSdl() {
+    std::ofstream("wheel_profiles.ini") << "[1111:0004]\nsteer_axis = 0\n";
+    larecomp::settings::wheel_mode.Set("wheel");
+    const auto di = [](int v) {
+        std::lock_guard<std::mutex> l(g_di_mutex);
+        g_di[0x11110004] = {v, 0};
+    };
+    di(0);
+    const int before = g_di_opens;
+    Virtual base;
+    base.Plug(0x1111, 0x0004, "working base", SDL_JOYSTICK_TYPE_WHEEL, 2, 13, 1);
+    for (const int v : {9000, -9000}) {  // two quiet spells, SDL alone moving after each
+        base.Axis(0, 0);
+        Wait(3000);
+        base.Axis(0, v);
+        CHECK(Until([v] { return v > 0 ? Drive().lx > 3000 : Drive().lx < -3000; }));
+    }
+    CHECK(g_di_opens - before == 1);
+    for (const int v : {20000, -20000}) {
+        base.Axis(0, 0);
+        di(0);
+        Wait(3000);
+        di(v);
+        Wait(30);  // DirectInput first, as when the movement lands between the two reads
+        base.Axis(0, v);
+        CHECK(Until([v] { return v > 0 ? Drive().lx > 11000 : Drive().lx < -11000; }));
+    }
+    di(0);
+    base.Axis(0, 9000);  // SDL alone moves: still the one read
+    CHECK(Until([] { const int x = Drive().lx; return x > 3000 && x < 20000; }));
+    CHECK(g_di_opens - before == 1);
+    base.Unplug();
+    CHECK(Until([] { return !WheelPresent(); }));
+    std::lock_guard<std::mutex> l(g_di_mutex);
+    g_di.erase(0x11110004);
+}
+
 void ThroughDirectInput() {
     std::ofstream("wheel_profiles.ini") << "[1111:0001]\nsteer_axis = 0\n"
                                            "throttle_other = 1111:0002 axis 0 rest -32768 full 32767\n";
@@ -656,6 +741,8 @@ int main(int argc, char** argv) {
     ThreeDevices();
     ListedTwice();
     SilentUntilTurned();
+    StaysOnSdl();
+    EqualDevices();
     ThroughDirectInput();
     MappedDevice();
     CombinedByTheWheelsButtons(32767);
