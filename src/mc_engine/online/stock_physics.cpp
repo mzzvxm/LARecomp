@@ -22,6 +22,10 @@
 //   sub_82336128  mcCar::Update: r3 = car. With the byte at +116 set it goes through the two above again.
 //   sub_8239C698  the performance samples of a car name in r3: name hash, then three of {int mod, float performance,
 //                 float speed}; null for an unrated car.
+//
+// The object at +8 of the one at +700 of *0x8286F1D8 has a byte for each of the two events: +796 Goal Attack, +797 the
+// tournament. They are up from the menu's start to the end of the event, and sub_822D0438 goes by them when it decides at
+// the finish where a time is posted (sub_822CF208, sub_822CF3D8; nothing else gets to the post, sub_8229D2E0).
 #include "stock_physics.h"
 
 #include <atomic>
@@ -63,6 +67,9 @@ constexpr uint32_t kCarConfig = 132;
 constexpr uint32_t kCarApplyAgain = 116;   // byte
 constexpr uint32_t kSamplesAt = 4;
 constexpr uint32_t kVehicleNameMax = 32;
+constexpr uint32_t kEventsRoot = 0x8286F1D8;
+constexpr uint32_t kGoalAttack = 796;      // byte
+constexpr uint32_t kTournament = 797;      // byte
 
 struct GuestImage {
     GuestMemory* memory;
@@ -218,6 +225,19 @@ void Tick() {
                           g_state.types.size());
 }
 
+bool InTimedEvent() {
+    auto* memory = larecomp::guest::AddressSpace();
+    if (!memory) return false;
+    uint32_t object = GuestRead32(memory, kEventsRoot);
+    for (const uint32_t next : {700u, 8u}) {
+        if (!IsGuestPtr(object)) return false;
+        object = GuestRead32(memory, object + next);
+    }
+    if (!IsGuestPtr(object)) return false;
+    const uint8_t* bytes = memory->TranslateVirtual<uint8_t*>(object);
+    return bytes[kGoalAttack] || bytes[kTournament];
+}
+
 bool HeldBack(const std::string& vehicle) {
     if (!Online()) return false;
     std::lock_guard<std::mutex> lock(g_state.mutex);
@@ -353,5 +373,6 @@ extern "C" REX_FUNC(rex_sub_8239C698) {
 namespace larecomp::stock_physics {
 void Tick() {}
 bool HeldBack(const std::string&) { return false; }
+bool InTimedEvent() { return false; }
 }  // namespace larecomp::stock_physics
 #endif

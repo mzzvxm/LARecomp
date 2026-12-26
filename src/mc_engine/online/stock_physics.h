@@ -14,4 +14,7 @@ void Tick();
 // until the car was loaded once.
 bool HeldBack(const std::string& vehicle);
 
+// Whether the player is in Goal Attack or the tournament. Game thread.
+bool InTimedEvent();
+
 }  // namespace larecomp::stock_physics
