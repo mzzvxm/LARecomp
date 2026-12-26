@@ -133,8 +133,9 @@ public:
         for (const Wait& w : waits_) {
             if (now >= w.until_ms) continue;
             if (!w.against && SamePerson(w.who, caller)) return {Answer::kCallerWait, w.until_ms - now};
+            // The room, not only who was in it then: a player who came in later waits too.
             if (w.against && SamePerson(w.who, target->who) &&
-                std::any_of(w.people.begin(), w.people.end(), [&](const Who& p) { return SamePerson(p, caller); }))
+                std::any_of(room.begin(), room.end(), [&](const Player& p) { return Among(w.people, p.who); }))
                 return {Answer::kTargetWait, w.until_ms - now};
         }
         Vote v;
@@ -267,6 +268,10 @@ private:
         int64_t until_ms = 0;
         std::vector<Who> people;  // the room a wait against somebody is for
     };
+
+    static bool Among(const std::vector<Who>& people, const Who& who) {
+        return std::any_of(people.begin(), people.end(), [&](const Who& p) { return SamePerson(p, who); });
+    }
 
     // The room most of `sids` are in; on a tie the one they were in, then the lowest.
     static uint32_t MostlyIn(const std::vector<uint64_t>& sids, const std::unordered_map<uint64_t, uint32_t>& room_of,
