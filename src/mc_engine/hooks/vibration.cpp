@@ -10,8 +10,10 @@
 //
 // With controller_vibration off the hook in front of that call zeroes the speeds: the
 // drivers get a stop where the game asked for a rumble, and the game is told it worked.
-// A motor that is already running when the option goes off has nothing to stop it until
-// the game asks again, so the per-frame tick sends the stop itself.
+// The same while the window is in the background. A motor that is already running when
+// the option goes off or the focus goes has nothing to stop it until the game asks again,
+// so the per-frame tick sends the stop itself, and on the way back the level the game
+// last asked for (vibration_focus_core.h).
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "settings/larecomp_settings.h"
@@ -19,7 +21,7 @@
 #include <rex/hid/input_system.h>
 #include <rex/ppc/context.h>
 #include <rex/kernel/title_runtime.h>
-#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 
@@ -28,15 +30,21 @@
 #include "larecomp_log.h"
 #include "larecomp_guest.h"
 #include "../sdk_access.h"
+#include "exit_fast.h"
+#include "mc_engine/input/pad_motors_stop.h"
 #include "mc_engine/input/pad_diagnostics.h"
+#include "mc_engine/input/vibration_focus_core.h"
 
 namespace {
 
-constexpr uint32_t kUsers = 4;
+larecomp::vibration::FocusGate g_gate;
 
-// What each user's drivers were last told: the two motor speeds in one word, left in the high
-// half. Nonzero = a motor may be running.
-std::atomic<uint32_t> g_driven[kUsers];
+void Send(rex::hid::IInputSystem* input, uint32_t user, uint32_t level) {
+    const rex::hid::PadVibration motors{uint16_t(level >> 16), uint16_t(level & 0xFFFFu)};
+    if (const auto result = input->SetVibration(user, motors); !result) {
+        LARECOMP_APP_DEBUG("[Vibration] user {}: the input layer answered {}", user, result.error().message);
+    }
+}
 
 }  // namespace
 
@@ -46,34 +54,44 @@ void Hook_VibrationSet(PPCRegister& r3, PPCRegister& r5) {
     larecomp::pad_diagnostics::counters.RumbleRequest(r3.u32);
     uint8_t* base = larecomp::guest::Membase();
     if (!base || r5.u32 == 0) return;
-    if (!larecomp::settings::controller_vibration.Get()) {
-        std::memset(base + r5.u32, 0, 4);
+    const uint32_t asked = ReadGuestU32(base, r5.u32);
+    if (asked != 0) {
+        // The first rumble: from here on the ways out that skip the input system's teardown stop the motors themselves.
+        static const bool armed = [] {
+            larecomp::pad_motors::Arm();
+            return larecomp::exitfast::AddFlush("pad motors", &larecomp::pad_motors::Now);
+        }();
+        (void)armed;
     }
-    if (r3.u32 < kUsers) {
-        g_driven[r3.u32].store(ReadGuestU32(base, r5.u32), std::memory_order_relaxed);
+    if (g_gate.GameAsks(r3.u32, asked, larecomp::settings::controller_vibration.Get()) != asked) {
+        std::memset(base + r5.u32, 0, 4);  // the gate only ever answers the game's level or silence
     }
 }
 
-// What the game last asked the drivers to run for `user`: the two motor speeds in one word, left
-// in the high half (0 when the option is off, since the hook zeroes them first). The Xbox trigger
+// What the drivers were last told to run for `user`: the two motor speeds in one word, left
+// in the high half (0 when the option is off or the window is in the background). The Xbox trigger
 // rumble (impulse_triggers.cpp) sets the whole pad's state in one call and passes these along so
 // the motors the game asked for keep running. Any thread.
-uint32_t VibrationDriven(uint32_t user) {
-    return user < kUsers ? g_driven[user].load(std::memory_order_relaxed) : 0;
+uint32_t VibrationDriven(uint32_t user) { return g_gate.Driven(user); }
+
+// The window gained or lost the focus. UI thread.
+void VibrationFocus(bool focused) { g_gate.SetFocus(focused); }
+
+// The game is closing: the motors off for good, while the input system still stands.
+void StopVibration() {
+    if (auto* input = larecomp::sdk::Input()) {
+        g_gate.Stop([input](uint32_t user, uint32_t level) { Send(input, user, level); });
+    }
 }
 
-// Per frame, on the game's thread (Patch_DeltaTimePre): the option was turned off while a
-// motor was running.
+// Per frame, on the game's thread (Patch_DeltaTimePre).
 void TickVibration() {
-    if (larecomp::settings::controller_vibration.Get()) return;
     auto* input = larecomp::sdk::Input();
     if (!input) return;
-    for (uint32_t user = 0; user < kUsers; ++user) {
-        if (g_driven[user].exchange(0, std::memory_order_relaxed) == 0) continue;
-        const rex::hid::PadVibration stop{0, 0};
-        const auto result = input->SetVibration(user, stop);
-        LARECOMP_APP_INFO("[Vibration] off: motors of user {} stopped (input layer answered {})",
-                          user, result ? "ok" : result.error().message);
-    }
+    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+    g_gate.Tick(now, larecomp::settings::controller_vibration.Get(),
+                [input](uint32_t user, uint32_t level) { Send(input, user, level); });
 }
 #endif  // REXGLUE_HAS_XEO3_TARGET

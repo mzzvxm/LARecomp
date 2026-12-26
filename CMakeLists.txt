@@ -1400,6 +1400,10 @@ target_include_directories(larecomp_city_pack_rules_test PRIVATE src)
 add_executable(larecomp_graphics_support_test EXCLUDE_FROM_ALL src/gpu/graphics_support_test.cpp)
 target_include_directories(larecomp_graphics_support_test PRIVATE src/gpu)
 
+# Controller vibration across a switch out of the game and back, with a fake pad (src/mc_engine/input/vibration_focus_core.h):
+#   cmake --build <build dir> --target larecomp_vibration_focus_test, then run <build dir>/larecomp_vibration_focus_test (exit 0 = passed).
+add_executable(larecomp_vibration_focus_test EXCLUDE_FROM_ALL src/mc_engine/input/vibration_focus_test.cpp)
+
 # Which renderer each value of the SDK's gpu.driver means (src/gpu/renderer_choice.h: LARecomp's own, or the SDK's Xenia GPU), and the hidden
 # way back to the XENIA renderer (src/gpu/renderer_fallback.h: the debug row's picks, the box's words and its larecomp.toml write through the
 # profile store, the count of starts that never got going) have a check that needs no game:
