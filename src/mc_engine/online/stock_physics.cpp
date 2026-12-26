@@ -11,6 +11,10 @@
 // leaderboard without a session of others: Goal Attack and the tournament. The mod's are everywhere else, the career with
 // online on included. The model, the wheels and the rest of the mod are not touched.
 //
+// In an event the side is picked once, by whether online is on when it begins, and kept to its end: online can be switched
+// at any time (F4). An event begun offline keeps the mods' physics. A restart from the race menu is
+// still the same event.
+//
 // The performance samples are the game's all the time online is on: a room and the tournament look at the car's class before
 // the session or the event is there.
 //
@@ -28,8 +32,10 @@
 //                 float speed}; null for an unrated car.
 //
 // The object at +8 of the one at +700 of *0x8286F1D8 has a byte for each of the two events: +796 Goal Attack, +797 the
-// tournament. They are up from the menu's start to the end of the event, and sub_822D0438 goes by them when it decides at
-// the finish where a time is posted (sub_822CF208, sub_822CF3D8; nothing else gets to the post, sub_8229D2E0).
+// tournament. They are up from the menu's start until the player leaves the event, not until the finish: Return to Cruise
+// (sub_82665ED0), the garage (sub_82666408), abort (sub_82666230) and the other ways out of the race menu clear them, a
+// restart does not. sub_822D0438 goes by them when it decides at the finish where a time is posted (sub_822CF208,
+// sub_822CF3D8; nothing else gets to the post, sub_8229D2E0).
 #include "stock_physics.h"
 
 #include <atomic>
@@ -103,6 +109,10 @@ struct State {
 };
 State& g_state = larecomp::Leak<State>();
 
+// Whose physics the event being driven has, from its beginning to its end.
+enum class EventSide { kNone, kGame, kMods };
+std::atomic<EventSide> g_event{EventSide::kNone};
+
 std::atomic<bool> g_in_force{false};
 std::atomic<bool> g_online{false};
 std::atomic<uint32_t> g_epoch{1};
@@ -118,7 +128,7 @@ thread_local const Loading* t_loading = nullptr;
 
 bool OnlineNow() { return OnlineEnabled() || SystemLinkSessionUp(); }
 
-bool InForceNow() { return SystemLinkSessionUp() || (OnlineEnabled() && InTimedEvent()); }
+bool InForceNow() { return SystemLinkSessionUp() || g_event.load() == EventSide::kGame; }
 
 // Until the first frame the switches themselves are asked, so a car loaded before it is right too.
 bool Online() { return g_ticked.load() ? g_online.load() : OnlineNow(); }
@@ -221,6 +231,10 @@ bool SameSamples(const Samples& a, const Samples& b) {
 
 void Tick() {
     g_online.store(OnlineNow());
+    if (!InTimedEvent())
+        g_event.store(EventSide::kNone);
+    else if (g_event.load() == EventSide::kNone)
+        g_event.store(OnlineEnabled() ? EventSide::kGame : EventSide::kMods);
     const bool stock = InForceNow();
     const bool changed = g_in_force.exchange(stock) != stock;
     g_ticked.store(true);
