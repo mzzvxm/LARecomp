@@ -144,6 +144,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "gpu/renderer_fallback.h"  // the hidden way to the XENIA renderer; standard library only, so it is here in every build
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/choice_box.h"  // the two-button box that fits its labels (Windows; its code is in the gpu library)
+#include "gpu/graphics_support.h"  // a PC with neither Direct3D 12 nor Vulkan
 #include "gpu/gfx_preset_apply.h"  // the graphics presets at run time (the table and the rules: gpu/gfx_preset.h)
 #include "gpu/gpu.h"
 #include "gpu/native_window.h"
@@ -451,6 +452,7 @@ rex::Result<void> LarecompApp::OnConfigure(rex::SettingsRegistry& settings) {
   REX_TRY_VOID(larecomp::mods::LockWithoutMods(settings, larecomp::settings::play_without_mods));
   (void)larecomp::mods::ActiveSession();
   ApplyJoinServerLaunch(settings);
+  EndIfNoGraphics();
 #if defined(LARECOMP_MAC_NATIVE_ONLY)
   // The SDK will read the file and environment again after OnConfigure. Lock the
   // interactive renderer or headless driver so an unavailable saved driver cannot win that pass.
@@ -1312,6 +1314,30 @@ bool LarecompApp::RunBootBuild(rex::kernel::TitleRuntime& title) {
 
 // -----------------------------------------------------------------------------------------------------------------
 // The hidden fallback to the XENIA renderer (gpu/renderer_fallback.h): the compatibility renderer.
+
+// The compatibility renderer on a PC with neither Direct3D 12 nor Vulkan stops inside the SDK's start, which ends as a crash
+// report. Asked here, before the SDK makes it: one box that says why, and the game closes normally. The native renderer asks
+// the same at its own refusal (renderer.cpp Startup).
+void LarecompApp::EndIfNoGraphics() {
+#if defined(LARECOMP_HAS_GPU) && !defined(__APPLE__)
+  namespace support = mcla::gpu::support;
+  const auto choice = mcla::gpu::RendererChoiceOf(larecomp::cvar::GetFlagByName("gpu.driver"));
+  if (batch_ != BatchMode::kNone || choice == mcla::gpu::RendererChoice::kLarecomp ||
+      choice == mcla::gpu::RendererChoice::kNotSet) {
+    return;
+  }
+  const support::Facts facts = support::Probe();
+  if (!support::NothingCanRunTheGame(facts)) return;
+  const std::string text = support::NoGraphicsText(facts.card);
+  LARECOMP_APP_ERROR("[renderer] {}", text);
+  if (rex::platform::GetEnvironmentValue(larecomp::crash::kNoDialogEnv).value_or(std::string()).empty()) {
+    rex::ShowMessageBox(rex::MessageType::kError, text);
+  }
+  larecomp::exitfast::RunFlushes();
+  larecomp::exitfast::RunNote();
+  larecomp::exitfast::EndNow(0);
+#endif
+}
 
 // True when a command line option or an environment variable sets gpu.driver: they beat larecomp.toml, and a restart keeps the command
 // line, so a saved choice could not win (renderer_fallback.h WayFor).

@@ -1166,4 +1166,51 @@ int DeviceIndexFor(const std::string& name) {
   return chosen;
 }
 
+int HardwareDeviceCount(std::string& name) {
+  if (volkInitialize() != VK_SUCCESS || !vkGetInstanceProcAddr) {
+    return 0;
+  }
+  const auto create_instance =
+      reinterpret_cast<PFN_vkCreateInstance>(vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkCreateInstance"));
+  if (!create_instance) {
+    return -1;
+  }
+  VkApplicationInfo application = {};
+  application.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+  application.apiVersion = VK_API_VERSION_1_0;
+  VkInstanceCreateInfo info = {};
+  info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+  info.pApplicationInfo = &application;
+  VkInstance instance = VK_NULL_HANDLE;
+  const VkResult made = create_instance(&info, nullptr, &instance);
+  if (made != VK_SUCCESS || !instance) {
+    return made == VK_ERROR_INCOMPATIBLE_DRIVER ? 0 : -1;
+  }
+  const auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(
+      vkGetInstanceProcAddr(instance, "vkEnumeratePhysicalDevices"));
+  const auto get_properties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(
+      vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceProperties"));
+  const auto destroy_instance = reinterpret_cast<PFN_vkDestroyInstance>(
+      vkGetInstanceProcAddr(instance, "vkDestroyInstance"));
+  int hardware = -1;
+  uint32_t count = 0;
+  if (enumerate && get_properties && enumerate(instance, &count, nullptr) == VK_SUCCESS) {
+    std::vector<VkPhysicalDevice> devices(count);
+    if (!count || enumerate(instance, &count, devices.data()) >= VK_SUCCESS) {
+      hardware = 0;
+      for (uint32_t i = 0; i < count; ++i) {
+        VkPhysicalDeviceProperties properties = {};
+        get_properties(devices[i], &properties);
+        if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) continue;
+        if (name.empty()) name = properties.deviceName;
+        ++hardware;
+      }
+    }
+  }
+  if (destroy_instance) {
+    destroy_instance(instance, nullptr);
+  }
+  return hardware;
+}
+
 }  // namespace mcla::gpu::backend::vulkan

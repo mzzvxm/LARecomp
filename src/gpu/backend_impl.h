@@ -189,6 +189,9 @@ void EndSwapChainFactory(plume::RenderDevice* device, void* original, void* wrap
 // loader's order), asked before any Plume device exists: the device named `name`, else the first of
 // the best type (discrete, then integrated, virtual, CPU: Plume's own order). -1: none found.
 int DeviceIndexFor(const std::string& name);
+// How many Vulkan devices that are not the CPU this PC has, from a throwaway instance; `name` gets the first one's. 0 also
+// without a loader or a driver for it, -1 when the question could not be asked.
+int HardwareDeviceCount(std::string& name);
 }  // namespace vulkan
 #endif
 

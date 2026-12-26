@@ -124,6 +124,7 @@ class LarecompApp final : public rex::app::TitleApp, private rex::ui::IUIEventLi
   // The hidden fallback to the XENIA renderer, called the compatibility renderer wherever a player sees it (gpu/renderer_fallback.h).
   bool LaunchSetsRendererDriver() const;           // a command line option or an environment variable sets gpu.driver: a saved choice cannot win
   bool SwitchToCompatibilityRenderer();            // writes gpu.driver into larecomp.toml and starts the game again; false (with a box) if it could not
+  void EndIfNoGraphics();            // OnConfigure: the compatibility renderer chosen on a PC no renderer can use
   bool OfferCompatibilityRendererAfterCrashes();   // OnInit: arms the start watch; true when the player took the offer made after two unfinished starts
   // The way back from it (gpu/renderer_retry.h, mc_engine/ui/renderer_notice.h).
   std::filesystem::path ConfigFilePath() const;
