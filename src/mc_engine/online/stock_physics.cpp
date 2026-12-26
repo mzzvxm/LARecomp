@@ -35,7 +35,8 @@
 // tournament. They are up from the menu's start until the player leaves the event, not until the finish: Return to Cruise
 // (sub_82665ED0), the garage (sub_82666408), abort (sub_82666230) and the other ways out of the race menu clear them, a
 // restart does not. sub_822D0438 goes by them when it decides at the finish where a time is posted (sub_822CF208,
-// sub_822CF3D8; nothing else gets to the post, sub_8229D2E0).
+// sub_822CF3D8; nothing else gets to the post, sub_8229D2E0). At +800 is the race the last best time is known of, and at
+// +804 that time; a slower one is not posted.
 #include "stock_physics.h"
 
 #include <atomic>
@@ -82,6 +83,8 @@ constexpr uint32_t kCarManager = 0x82874374;  // +8 the local racer, +48 of it t
 constexpr uint32_t kEventsRoot = 0x8286F1D8;
 constexpr uint32_t kGoalAttack = 796;      // byte
 constexpr uint32_t kTournament = 797;      // byte
+constexpr uint32_t kStatsWorker = 24;      // the object sub_8229D2E0 gets
+constexpr uint32_t kBestTimeRace = 800;
 
 struct GuestImage {
     GuestMemory* memory;
@@ -380,7 +383,14 @@ extern "C" REX_FUNC(rex_sub_82336128) {
 // Posts a time: r3 = the stats worker in the object with the event bytes.
 extern "C" REX_FUNC(rex_sub_8229D2E0) {
     auto* memory = larecomp::guest::AddressSpace();
-    if (!memory || g_event.load() != EventSide::kMods || !larecomp::OnlineEnabled() || !PlayerCarModded(memory)) {
+    if (!memory || g_event.load() != EventSide::kMods || !PlayerCarModded(memory)) {
+        __imp__rex_sub_8229D2E0(ctx, base);
+        return;
+    }
+    // The best time known is this one now. The next finish asks the leaderboard again, so that a run on the game's physics
+    // is not measured against it.
+    GuestWrite32(memory, ctx.r3.u32 - kStatsWorker + kBestTimeRace, 0xFFFFFFFFu);
+    if (!larecomp::OnlineEnabled()) {
         __imp__rex_sub_8229D2E0(ctx, base);
         return;
     }
