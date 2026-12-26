@@ -157,6 +157,13 @@ Fields SignedCall(const std::string& host, uint16_t port, const std::string& op,
     return f;
 }
 
+// One of the official servers' names or addresses, as the host that is connected to.
+bool OfficialNameServer(const std::string& host) {
+    const std::string europe = larecomp::server_alias::EuropeName();
+    return larecomp::server_alias::IsOfficial(host) ||
+           (!europe.empty() && larecomp::server_alias::detail::SameText(host, europe));
+}
+
 }  // namespace
 
 Fields MasterCall(const std::string& host, uint16_t port, const std::string& op, const std::string& nick,
@@ -167,7 +174,7 @@ Fields MasterCall(const std::string& host, uint16_t port, const std::string& op,
     f.erase("master_time");
     f.erase("clock_off_sec");
     const int64_t master = f["status"] == "bad_clock" ? ParseServerTime(f["server_time"]) : 0;
-    if (!master) return f;
+    if (!master || (master > pc + kClockSkewSec && !OfficialNameServer(host))) return f;
     f = SignedCall(host, port, op, nick, keys, code, master, opt);
     f["master_time"] = std::to_string(master);
     f["clock_off_sec"] = std::to_string(pc - master);
