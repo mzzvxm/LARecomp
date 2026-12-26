@@ -1,6 +1,7 @@
 // A check that needs no wheel: when a wheel counts for the game and when it takes over (wheel_use_core.h).
 // Build: cmake --build <build dir> --target larecomp_wheel_use_test, then run it; exit 0 = passed.
 
+#include <cmath>
 #include <cstdio>
 
 #include "wheel_use_core.h"
@@ -206,8 +207,32 @@ void LateWheel() {
     CHECK(!GameLook().Again(0, true, true));
 }
 
+// The wheel turned slowly through the middle must reach the car as smoothly as it was turned, on both of the game's
+// reads: as a pad's stick, with a dead zone of 5% taken off, and as a wheel, with none.
+void ThroughTheMiddle() {
+    constexpr float kZone = 0.05f, kStep = 0.001f;
+    for (bool wheel_path : {false, true}) {
+        const float lift = SteeringLift(kZone, wheel_path);
+        auto car = [&](float x) {
+            const float v = Lift(x, 0.0005f, lift);
+            if (wheel_path) return v;
+            const float a = std::fabs(v) - kZone;
+            return a <= 0.0f ? 0.0f : std::copysign(a / (1.0f - kZone), v);
+        };
+        float last = car(-0.2f), largest = 0.0f;
+        for (int i = -199; i <= 200; ++i) {
+            const float now = car(i * kStep);
+            largest = std::fmax(largest, std::fabs(now - last));
+            last = now;
+        }
+        CHECK(largest < kStep * 1.6f);
+        CHECK(std::fabs(car(0.002f) - 0.002f) < 0.0005f && std::fabs(car(-0.002f) + 0.002f) < 0.0005f);
+    }
+}
+
 int main() {
     LateWheel();
+    ThroughTheMiddle();
     TestNoiseAndRest();
     TestLateFirstReport();
     TestTurnedAtStartAndSelfCentring();

@@ -20,6 +20,7 @@ struct PadIn {
     int16_t ly = 0;
     int16_t rx = 0;
     int16_t ry = 0;
+    bool game_reads_wheel = false;  // the game reads steering through its wheel path, with no dead zone
 };
 
 // Hooks up the wheel settings and starts the wheel thread. Called once at the start of

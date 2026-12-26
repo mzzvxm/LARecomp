@@ -159,4 +159,18 @@ private:
     int64_t moved_at_ = 0;
 };
 
+// The game takes a dead zone off what it reads as a pad's stick. It reads a wheel's steering through its own path,
+// which takes none (sub_822A2988: a pad type 4 with a force feedback device), and a lift there would leave nothing
+// between a little left and a little right of the middle.
+inline float SteeringLift(float dead_zone, bool game_reads_wheel) { return game_reads_wheel ? 0.0f : dead_zone; }
+
+// One analog axis as the guest is given it: nothing below the noise, and past it lifted over the game's dead zone.
+inline float Lift(float v, float noise, float dead_zone) {
+    const float a = v < 0.0f ? -v : v;
+    if (a <= noise) return 0.0f;
+    if (dead_zone <= 0.0f) return v;
+    const float o = dead_zone + (1.0f - dead_zone) * a;
+    return v < 0.0f ? -o : o;
+}
+
 }  // namespace larecomp::wheel::use
