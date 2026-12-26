@@ -87,6 +87,17 @@ class MultiplayerSettings final : public rex::SettingOwner {
     "it on other players' cars in big sessions, and a car of yours that got it kept it. Off leaves the save as it is.",
     rex::kDebugOnly);
 
+  REX_SETTING(std::string, decals_show, "everyone", "Whose player-made decals are downloaded and shown on other cars online: everyone, friends, or nobody. "
+    "Your own are always shown to you.", rex::Allowed("everyone", "friends", "nobody"));
+
+  REX_SETTING(bool, decals_keep, true, "Keep downloaded decals on this PC, so a car seen again shows them at once. "
+    "Off: they are deleted when you leave the room. They never become part of your own decals either way.");
+
+  REX_SETTING(i32, decals_cache_mb, 250, "The most space downloaded decals may take, in MB. The ones not seen for longest are deleted first.", rex::Range{50, 4000});
+
+  REX_SETTING(bool, decals_allow_saving, true, "Let other players save the decals of your car as their own. "
+    "Off: their game does not offer it.");
+
 };
 
 inline larecomp::StaticImmortal<MultiplayerSettings> g_multiplayer_storage;
@@ -109,5 +120,9 @@ constinit inline auto& server_browser_servers = g_multiplayer.server_browser_ser
 constinit inline auto& server_browser_show_icons = g_multiplayer.server_browser_show_icons;
 constinit inline auto& online_car_guard_notice = g_multiplayer.online_car_guard_notice;
 constinit inline auto& online_hardtop_repair = g_multiplayer.online_hardtop_repair;
+constinit inline auto& decals_show = g_multiplayer.decals_show;
+constinit inline auto& decals_keep = g_multiplayer.decals_keep;
+constinit inline auto& decals_cache_mb = g_multiplayer.decals_cache_mb;
+constinit inline auto& decals_allow_saving = g_multiplayer.decals_allow_saving;
 
 }  // namespace larecomp::settings

@@ -13734,7 +13734,47 @@
   ],
   "comments": [],
   "pp_depth": 0
+ }, "decals_show": {
+  "type": "std::string",
+  "default": "\"everyone\"",
+  "category": "MCLA/Multiplayer",
+  "help": "\"Whose player-made decals are downloaded and shown on other cars online: everyone, friends, or nobody. \"\n    \"Your own are always shown to you.\"",
+  "traits": [
+   "rex::Allowed(\"everyone\", \"friends\", \"nobody\")"
+  ],
+  "comments": [],
+  "pp_depth": 0
  },
+ "decals_keep": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Multiplayer",
+  "help": "\"Keep downloaded decals on this PC, so a car seen again shows them at once. \"\n    \"Off: they are deleted when you leave the room. They never become part of your own decals either way.\"",
+  "traits": [],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "decals_cache_mb": {
+  "type": "i32",
+  "default": "250",
+  "category": "MCLA/Multiplayer",
+  "help": "\"The most space downloaded decals may take, in MB. The ones not seen for longest are deleted first.\"",
+  "traits": [
+   "rex::Range{50, 4000}"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "decals_allow_saving": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Multiplayer",
+  "help": "\"Let other players save the decals of your car as their own. \"\n    \"Off: their game does not offer it.\"",
+  "traits": [],
+  "comments": [],
+  "pp_depth": 0
+ },
+
  "owned_cars_keep_all_generations": {
   "type": "bool",
   "default": "false",
