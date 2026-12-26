@@ -693,6 +693,8 @@ target_compile_features(larecomp_photo_folder_test PRIVATE cxx_std_20)
 add_executable(larecomp_session_address_test EXCLUDE_FROM_ALL src/mc_engine/online/session_address_test.cpp)
 add_executable(larecomp_room_leader_test EXCLUDE_FROM_ALL src/mc_engine/online/room_leader_test.cpp)
 target_compile_features(larecomp_room_leader_test PRIVATE cxx_std_20)
+add_executable(larecomp_join_answer_test EXCLUDE_FROM_ALL src/mc_engine/online/join_answer_test.cpp)
+target_compile_features(larecomp_join_answer_test PRIVATE cxx_std_20)
 add_executable(larecomp_chat_protocol_test EXCLUDE_FROM_ALL src/mc_engine/online/chat/chat_protocol_test.cpp)
 target_compile_features(larecomp_chat_protocol_test PRIVATE cxx_std_20)
 add_executable(larecomp_hud_track_test EXCLUDE_FROM_ALL

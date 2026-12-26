@@ -18,6 +18,7 @@
 #include "system_link.h"
 #include "session_address.h"
 #include "room_leader.h"
+#include "join_answer.h"
 
 #include <atomic>
 #include <cstring>
@@ -157,6 +158,47 @@ void Hook_InviteSendPrimitiveProbe(PPCRegister& r3, PPCRegister& r4, PPCRegister
     }
     LARECOMP_APP_INFO("[invite-probe] msg-send count={} target0_xuid=0x{:08X}{:08X}", count, xhi,
                       xlo);
+}
+
+// Why a join failed. The game shows one message for every refusal, so these
+// lines are the only record of the host's answer. On the joining side a failed
+// join with no answer line means the host never replied; on the hosting side a
+// request with no answer line means the host ignored it. No player is named.
+namespace {
+
+uint8_t JoinAnswerDetail(uint32_t data, uint32_t size) {
+    auto* rt = REX_RUNTIME();
+    auto* mem = rt ? larecomp::guest::AddressSpace(rt) : nullptr;
+    if (!mem || size == 0 || !IsGuestPtr(data)) return 0;
+    return static_cast<uint8_t>(GuestRead32(mem, data) >> 24);
+}
+
+void LogJoinAnswer(const char* what, uint32_t code, uint32_t data, uint32_t size) {
+    LARECOMP_APP_INFO("[online] {}: code={} ({})", what, code,
+                      larecomp::online::JoinAnswerName(code, JoinAnswerDetail(data, size)));
+}
+
+}  // namespace
+
+// Joining side: sub_824CDB10 has just read the answer. r11 = code, r5 = data
+// size, the data itself is on the stack. The answer arrives in one of two ways.
+void Hook_JoinAnswerReply(PPCRegister& r11, PPCRegister& r5, const PPCRegister& r1) {
+    LogJoinAnswer("host answered the join request", r11.u32, r1.u32 + 632, r5.u32);
+}
+void Hook_JoinAnswerClose(PPCRegister& r11, PPCRegister& r5, const PPCRegister& r1) {
+    LogJoinAnswer("host answered the join request", r11.u32, r1.u32 + 1688, r5.u32);
+}
+
+// Hosting side. A request that was read (sub_824889B8), a refusal
+// (sub_82486CD8: r5 = code, r6 = data, r7 = size) and an acceptance.
+void Hook_JoinRequestSeen() {
+    LARECOMP_APP_INFO("[online] join request received");
+}
+void Hook_JoinRefusalSent(PPCRegister& r5, PPCRegister& r6, PPCRegister& r7) {
+    LogJoinAnswer("join request answered", r5.u32, r6.u32, r7.u32);
+}
+void Hook_JoinAcceptSent() {
+    LogJoinAnswer("join request answered", 3, 0, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -689,6 +731,11 @@ void SystemLinkRoomLeaderTick() {
 
 bool Patch_BypassContentCheck(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5) { return false; }
 void Hook_DumpJoinBlob(PPCRegister& r4) {}
+void Hook_JoinAnswerReply(PPCRegister&, PPCRegister&, const PPCRegister&) {}
+void Hook_JoinAnswerClose(PPCRegister&, PPCRegister&, const PPCRegister&) {}
+void Hook_JoinRequestSeen() {}
+void Hook_JoinRefusalSent(PPCRegister&, PPCRegister&, PPCRegister&) {}
+void Hook_JoinAcceptSent() {}
 void Hook_InviteReceiveProbe(PPCRegister& r4, PPCRegister& r5) {}
 void Hook_InviteSendProbe(PPCRegister& r3, PPCRegister& r4) {}
 void Hook_InviteSendPrimitiveProbe(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5) {}
