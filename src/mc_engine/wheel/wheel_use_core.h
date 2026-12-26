@@ -159,6 +159,11 @@ private:
     int64_t moved_at_ = 0;
 };
 
+// Whether the game is told that the controller is a wheel. It reads a wheel through other paths than a pad: no dead
+// zone on the steering, another curve. So while the gamepad drives it is told it has a pad. Its force feedback set-up
+// asks the same question, and has to find the wheel whoever drives.
+inline bool GameSeesWheel(bool drives, bool setting_up_feedback) { return drives || setting_up_feedback; }
+
 // The game takes a dead zone off what it reads as a pad's stick. It reads a wheel's steering through its own path,
 // which takes none (sub_822A2988: a pad type 4 with a force feedback device), and a lift there would leave nothing
 // between a little left and a little right of the middle.
