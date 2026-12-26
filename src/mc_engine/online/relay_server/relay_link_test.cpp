@@ -1193,11 +1193,20 @@ int main(int argc, char** argv) {
     exe = fs::path(argv[0]).parent_path() / "larecomp_relay_server";
 #endif
   }
-  Packets();
-  JoinHints();
-  TwoRelays(exe);
-  SpokeAlone(exe);
-  HubAlone(exe);
+  // Built twice, so that each program stays well inside the time a test may take.
+#ifdef LARECOMP_RELAY_LINK_ALONE
+  constexpr bool kAlone = true;
+#else
+  constexpr bool kAlone = false;
+#endif
+  if (kAlone) {
+    SpokeAlone(exe);
+    HubAlone(exe);
+  } else {
+    Packets();
+    JoinHints();
+    TwoRelays(exe);
+  }
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }
