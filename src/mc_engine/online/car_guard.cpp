@@ -91,10 +91,11 @@
 //
 // Another player's car is told about in the chat box, with the player's name: a
 // message box has to be answered, and they are racing. The owner's game says so
-// itself as well, about a garage car it fixed or an engine swap that does not
-// count online (stock_physics.cpp), because what it sends is already clean and
-// nobody else can see it: a line of the player's own over the relay, which every
-// game shows as a note.
+// itself as well, about a garage car it fixed, because what it sends is already
+// clean and nobody else can see it: a line of the player's own over the relay,
+// which every game shows as a note. A car whose physics a mod changed is not one
+// of those: only its driver is told, once a run, that the change does not count
+// everywhere (stock_physics.cpp).
 //
 // The owner is told through one of the game's own message boxes,
 // "UnsupportedGamerChars" (tune/ui/net/dialog.sc.xml: title msg_ol_warning,
@@ -753,7 +754,7 @@ bool Racing(GuestMemory* mem) {
   return IsGuestPtr(race) && *mem->TranslateVirtual<const uint8_t*>(race + 3764) != 0;
 }
 
-// Tells the room what this game holds back or fixed of the car being driven, once per car, and again when players joined
+// Tells the room what this game fixed of the car being driven, once per car, and again when players joined
 // since. A few seconds after the last one came, so that their game is there to hear it.
 void TellAboutOurs(GuestMemory* mem) {
   static std::vector<std::string>& said = larecomp::Leak<std::vector<std::string>>();
@@ -785,8 +786,6 @@ void TellAboutOurs(GuestMemory* mem) {
       break;
     }
   }
-  if (larecomp::stock_physics::HeldBack(Lower(GuestCStr(mem, cfg + kCarVehicleName, 32))))
-    say.push_back("engine swap on a " + car + ". Nice try, it runs on stock physics online");
   if (say == said) {
     if (players <= said_to || now - said_at < std::chrono::seconds(60)) return;
   }
