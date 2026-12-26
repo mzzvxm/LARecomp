@@ -3,9 +3,9 @@
 // MCLA GPU renderer -- the motion blur of a car that was moving when the game was paused
 // ===========================================================================
 // The console keeps a moving car's streak in the pause menu and photo mode. Here the game cannot be asked for it: in a
-// paused game its per-vehicle matrices (cut_request.h) no longer describe any car (they are one common matrix for every
-// vehicle, a different one each frame), and the same already holds on the last frame before the menu flag shows. So the
-// renderer keeps each vehicle part's motion from the last frame of play and writes it into the paused blur draw.
+// paused game its per-vehicle matrices (cut_request.h) no longer describe the cars (mostly one common matrix for every
+// vehicle, another each frame), and the same already holds on the last frame before the menu flag shows. So the renderer
+// keeps each vehicle part's motion from the frame of play before that last one, and writes it into the paused blur draw.
 //
 // PARTS, NOT CARS. The game's stencil ID (1 to 23) belongs to a part of this frame (a body, a wheel), handed out in draw
 // order. A part is therefore found again by where it stands: the middle of its draws' world positions.
@@ -45,8 +45,8 @@ class PausedBlur {
   uint32_t ids() const { return ids_; }
 
   // A frame of play. `motion[k]` for bit k of `valid` takes a world point of part k in this frame to where it was a frame
-  // earlier; `step` is the game time between the two, in seconds. A frame whose parts all carry one common motion that is
-  // not standing still is the game's paused matrices: only the parts' places are followed.
+  // earlier; `step` is the game time between the two, in seconds (a frame with none is ignored). A frame's motion is kept
+  // only once another frame of play follows it: the last one before a menu holds the paused matrices.
   void Play(uint32_t valid, const temporal::Mat4* motion, double step);
 
   // A paused frame: writes the kept motion into the slots c(69 + 4 k) of `host_bank` (256 x 4 floats in host order, the
@@ -67,7 +67,8 @@ class PausedBlur {
   std::vector<double> places_[kIds][3];
   uint32_t ids_ = 0;
   bool done_ = false;
-  std::vector<Part> parts_;
+  std::vector<Part> parts_;   // what a pause shows: the motion of the frame before the newest, placed where the newest has it
+  std::vector<Part> newest_;  // the newest frame of play
 };
 
 }  // namespace mcla::gpu::paused_blur

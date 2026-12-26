@@ -128,25 +128,28 @@ void Play(PausedBlur& b, double dx, double step, const double* body = kBody) {
   b.Play(0b110, motion, step);
 }
 
-// The game's paused matrices: one common motion for every part.
-void Stale(PausedBlur& b) {
-  Draws(b, {{1, kBody}, {2, kOther}});
+// The last frame before the menu flag: the game's matrices there are already the paused ones (one common motion, and a
+// slot with something else).
+void Last(PausedBlur& b) {
+  const double third[3] = {-6.0, 0.0, -14.0};
+  Draws(b, {{1, kBody}, {2, kOther}, {3, third}});
   Mat4 motion[paused_blur::kIds] = {};
   motion[1] = motion[2] = Drive(0.7);
-  b.Play(0b110, motion, 1.0 / 30.0);
+  motion[3] = Wheel(third, 170.0, 9.0);
+  b.Play(0b1110, motion, 1.0 / 30.0);
 }
 
 void TestStreakIsKept() {
   PausedBlur b;
   Play(b, 0.5, 1.0 / 30.0);
-  Stale(b);  // the last frame before the menu flag
+  Last(b);
   Draws(b, {{1, kBody}, {2, kOther}});
   std::vector<float> first = Bank();
   Check(b.Paused(first.data()) == 2, "both parts are found again");
   // 0.5 m at 10 m ahead, 90 degree lens: 640 * 0.05 = 32 pixels, against the drive.
   double s[2];
   Streak(first, 1, kBody, s);
-  Near(s[0], -32.0, "the moving car keeps the streak of its last frame of play, not the paused matrices'");
+  Near(s[0], -32.0, "the moving car keeps the streak of the frame before the last, not the paused matrices'");
   Near(s[1], 0.0, "... along its movement");
   Near(Length(first, 2, kOther), 0.0, "a parked car: none");
   Near(Length(first, 0, kBody), 0.0, "the world's slot is not touched");
@@ -200,6 +203,7 @@ void TestStreakIsKept() {
 void TestShutter() {
   PausedBlur b;
   Play(b, 0.5 * 30.0 / 144.0, 1.0 / 144.0);  // the same speed at 144 fps
+  Last(b);
   Draws(b, {{1, kBody}});
   std::vector<float> bank = Bank();
   b.Paused(bank.data());
@@ -208,6 +212,7 @@ void TestShutter() {
   Near(s[0], -32.0, "at 144 fps the streak is a 30 fps frame's", 0.1);
 
   Play(b, 1.0, 1.0 / 15.0);  // and at 15 fps
+  Last(b);
   Draws(b, {{1, kBody}});
   bank = Bank();
   b.Paused(bank.data());
@@ -220,7 +225,7 @@ void TestFastCar() {
   PausedBlur b;
   const double before[3] = {-1.5, 0.0, -10.0};
   Play(b, 1.5, 1.0 / 30.0, before);
-  Stale(b);  // the body now stands at kBody, 1.5 m on
+  Last(b);  // the body now stands at kBody, 1.5 m on
   Draws(b, {{1, kBody}, {2, kOther}});
   std::vector<float> bank = Bank();
   Check(b.Paused(bank.data()) == 2, "a fast car is found where it went");
@@ -238,7 +243,7 @@ void TestWheel() {
   motion[1] = Wheel(before, 20.0, 0.5);
   motion[2] = temporal::Identity();
   b.Play(0b110, motion, 1.0 / 30.0);
-  Stale(b);
+  Last(b);
   Draws(b, {{1, kBody}, {2, kOther}});
   std::vector<float> bank = Bank();
   b.Paused(bank.data());
@@ -251,24 +256,31 @@ void TestOrder() {
   std::vector<float> bank = Bank();
   Check(b.Paused(bank.data()) == 0, "paused before any frame of play: nothing");
 
-  // parts that all stand still are not the paused matrices, and replace the moving frame
+  // one frame of play is not enough: it may be the one with the paused matrices
   Play(b, 0.5, 1.0 / 30.0);
+  Draws(b, {{1, kBody}});
+  bank = Bank();
+  Check(b.Paused(bank.data()) == 0, "a single frame of play: nothing");
+
   Play(b, 0.0, 1.0 / 30.0);
+  Last(b);
   Draws(b, {{1, kBody}, {2, kOther}});
   bank = Bank();
   b.Paused(bank.data());
   Near(Length(bank, 1, kBody), 0.0, "a car that stopped before the pause stays sharp");
 
-  // a frame with no game time (nothing ran) does not replace the motion
+  // a frame with no game time (nothing ran) is not a frame of play
   Play(b, 0.5, 1.0 / 30.0);
+  Last(b);
   Play(b, 0.0, 0.0);
   Draws(b, {{1, kBody}});
   bank = Bank();
   b.Paused(bank.data());
-  Near(Length(bank, 1, kBody), 32.0, "a frame without game time keeps the last motion");
+  Near(Length(bank, 1, kBody), 32.0, "a frame without game time changes nothing");
 
   // play goes on: the next pause takes the new motion
   Play(b, 0.25, 1.0 / 30.0);
+  Last(b);
   Draws(b, {{1, kBody}});
   bank = Bank();
   b.Paused(bank.data());
