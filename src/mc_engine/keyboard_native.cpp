@@ -771,6 +771,7 @@ struct NavKey {
     uint8_t sc;        // its scancode
     bool start;        // a Start key (title screen only)
     uint32_t value;    // what the entry currently holds: sc, or 0 = off
+    bool replay_off;       // a key Start takes from this button on the replay page (ReplayAcceptKeys, ReplayBackKeys)
     uint8_t photo_action;  // 0 none, 1..4 pan up/down/left/right, 5 zoom-in key, 6 zoom-out key
     bool photo_latch;  // held while photo mode or the map's pan suppressed this key; off until released
     bool map_pan;      // a letter that pans the full map (map_mouse_core.h: MapPanLetters): no menu key while the map listens
@@ -782,6 +783,9 @@ std::vector<uint8_t>& g_disarmed = larecomp::Leak<std::vector<uint8_t>>();  // s
 larecomp::prompts::PhotoKeyRouting g_photo_routing;
 std::atomic<bool> g_vinyl_edit{false};          // a vinyl is being edited: the menu direction keys are the left stick
 std::atomic<larecomp::prompts::VinylPage> g_vinyl_page{larecomp::prompts::VinylPage::None};
+
+std::atomic<bool> g_replay_viewer{false};        // the replay viewer is in front, no menu over it (ScreenContext, the nav keys)
+std::atomic<int16_t> g_replay_x{0};              // the menu's left and right as the stick there: SLOW reads it
 
 // Which of W, S, A and D pan the full map with the player's bindings: map_mouse_core.h has the rule.
 std::array<bool, 4> MapPanKeysNow() {
@@ -846,6 +850,7 @@ void UpdateNavEntries(uint8_t* b, uint64_t camera_clicks) {
     const bool open = MenuOpen(b) || g_pause_page;
     const bool photo_front = PhotoSnapShotInFront(b);
     const bool vinyl = g_vinyl_edit.load(std::memory_order_relaxed);
+    const bool replay = g_replay_viewer.load(std::memory_order_relaxed);
     if (open != g_menu_was_open) {
         MC_INFO("[kbnative] menu {}", open ? "opened" : "closed");  // an edge, a few a minute at most: the tests read it (a pause the game opened by itself shows here)
         // A menu opened or closed: keys held right now (the Esc/Enter that did it) must go
@@ -871,7 +876,7 @@ void UpdateNavEntries(uint8_t* b, uint64_t camera_clicks) {
             : k.photo_action <= 4 ? larecomp::prompts::PhotoNavKey::Pan
                                   : larecomp::prompts::PhotoNavKey::ZoomTrigger;
         if (larecomp::prompts::PhotoSuppressesNav(photo_front, kind, g_photo_routing) || (k.map_pan && MapScreenTakesInput()) ||
-            (vinyl && kind == larecomp::prompts::PhotoNavKey::Pan)) {
+            (vinyl && kind == larecomp::prompts::PhotoNavKey::Pan) || (replay && k.replay_off)) {
             if (KeyDown(b, k.sc)) k.photo_latch = true;
             live = false;
         } else if (k.photo_latch) {
@@ -918,13 +923,19 @@ void EnsureNavKeys(uint8_t* b) {
 
     int added = 0;
     const std::array<bool, 4> pans = MapPanKeysNow();
+    const std::string accept = larecomp::settings::kb_ui_accept.Get(), start = larecomp::settings::kb_ui_start.Get();
+    const std::vector<KeyRef> replay_accept = ParseKeyList(larecomp::prompts::ReplayAcceptKeys(accept, start));
+    const std::vector<KeyRef> replay_back = ParseKeyList(larecomp::prompts::ReplayBackKeys(larecomp::settings::kb_ui_back.Get(), start));
+    const auto has = [](const std::vector<KeyRef>& keys, const KeyRef& k) {
+        return std::any_of(keys.begin(), keys.end(), [&](const KeyRef& other) { return other.vk == k.vk; });
+    };
     for (const VirtualUiBind& v : kVirtualUiBinds) {
         const uint32_t out = UiOutputFor(b, mapper, v.button);
         const larecomp::kbm::MenuKeyDef& def = larecomp::kbm::kMenuKeys[int(v.key)];
         const uint32_t idx = ReadGuestU32(b, mapper);
         if (out && MapperAppend(b, mapper, kTypeKey, def.scancode, out)) {
             ++added;
-            g_nav_keys.push_back({idx, def.scancode, false, def.scancode, 0, false, false});
+            g_nav_keys.push_back({idx, def.scancode, false, def.scancode, false, 0, false, false});
         }
     }
     for (const UiBind& bind : kUiBinds) {
@@ -946,7 +957,8 @@ void EnsureNavKeys(uint8_t* b) {
                 bool map_pan = false;
                 for (size_t i = 0; i < pans.size(); ++i)
                     map_pan = map_pan || (pans[i] && photo >= 1 && photo <= 4 && k.vk == larecomp::mapmouse::kMapPanKeys[i]);
-                g_nav_keys.push_back({idx, sc, bind.button == kBtnStart, sc, photo, false, map_pan});
+                const bool replay_off = (bind.button == kBtnA && !has(replay_accept, k)) || (bind.button == kBtnB && !has(replay_back, k));
+                g_nav_keys.push_back({idx, sc, bind.button == kBtnStart, sc, replay_off, photo, false, map_pan});
                 if (larecomp::kbm::FindMouseKeyByScancode(sc))
                     MC_INFO("[kbnative] menu button 0x{:X} <- {} (scancode 0x{:02X})", bind.button, k.name, sc);
             }
@@ -1793,12 +1805,16 @@ const KeyCvar kKeyCvars[] = {
 };
 
 // The key a binding cvar draws as on a width x height glyph: the first key of its list that has a cap, else the first key (the blank cap), else "" (the art stays).
+std::string KeyOfList(const std::string& list, uint32_t width, uint32_t height) {
+    std::vector<std::string> names;
+    for (const KeyRef& key : ParseKeyList(list)) names.push_back(key.name);
+    return larecomp::prompts::PickKey(names, [&](const std::string& n) { return CapExists(n, width, height); });
+}
+
 std::string KeyOfCvar(std::string_view cvar, uint32_t width, uint32_t height) {
     for (const KeyCvar& k : kKeyCvars) {
         if (k.name != cvar) continue;
-        std::vector<std::string> names;
-        for (const KeyRef& key : ParseKeyList(k.value())) names.push_back(key.name);
-        return larecomp::prompts::PickKey(names, [&](const std::string& n) { return CapExists(n, width, height); });
+        return KeyOfList(k.value(), width, height);
     }
     return {};
 }
@@ -1814,6 +1830,14 @@ larecomp::prompts::Art DecideFor(const uint8_t* b, const GlyphTarget& g, larecom
                                                    larecomp::settings::kb_ui_down.Get(), larecomp::settings::kb_ui_right.Get());
     if (art.id == "stick_sides")
         return larecomp::prompts::VinylStickSidesArt(larecomp::settings::kb_ui_left.Get(), larecomp::settings::kb_ui_right.Get());
+    if (art.id == "replay_accept" || art.id == "replay_start" || art.id == "replay_back") {
+        const std::string start = larecomp::settings::kb_ui_start.Get(), accept = larecomp::settings::kb_ui_accept.Get();
+        const std::string list = art.id == "replay_accept" ? larecomp::prompts::ReplayAcceptKeys(accept, start)
+                                 : art.id == "replay_start" ? larecomp::prompts::ReplayMenuKeys(start, accept)
+                                                            : larecomp::prompts::ReplayBackKeys(larecomp::settings::kb_ui_back.Get(), start);
+        const std::string key = KeyOfList(list, g.width, g.height);
+        return key.empty() ? larecomp::prompts::Art{} : larecomp::prompts::Art{larecomp::prompts::ArtKind::KeyCap, key};
+    }
     if (art.id == "stick_press") return larecomp::prompts::VinylStickPressArt(larecomp::settings::kb_ui_ls.Get());
     return art;
 }
@@ -1891,6 +1915,7 @@ larecomp::prompts::UiSignals UiSignalsOf(const uint8_t* b) {
 // The menu's keys while a screen is up and before the game is entered, the map's while NAVSYSMOVIE is up, and the road's otherwise.
 // Uses what the last poll saw (PollPrompts reads it once per poll, before anything asks).
 larecomp::prompts::Context ScreenContext() {
+    if (g_replay_viewer.load(std::memory_order_relaxed)) return larecomp::prompts::Context::Replay;
     const auto ctx = larecomp::prompts::ContextForScreen(g_game_entered, g_ui_signals, g_ui_movie_name);
     if (ctx == larecomp::prompts::Context::Menu) {
         switch (g_vinyl_page.load(std::memory_order_relaxed)) {
@@ -1930,6 +1955,7 @@ void WarmArt(const uint8_t* b) {
     warm(Family::Keyboard, Context::VinylEdit);
     warm(Family::Keyboard, Context::VinylShapes);
     warm(Family::Keyboard, Context::VinylLayers);
+    warm(Family::Keyboard, Context::Replay);
     warm(Family::Keyboard, Context::Album);
     warm(Family::PlayStation, Context::Menu);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -1993,6 +2019,7 @@ void PollPrompts(uint8_t* b) {
     const larecomp::prompts::UiSignals ui = UiSignalsOf(b);
     const GuestMenuView menu = ReadGuestMenuView(b);
     g_pause_page = larecomp::prompts::PausePageUp(menu.paused, g_ui_movie_name);
+    g_replay_viewer.store(g_game_entered && !g_pause_page && !MenuOpen(b) && ReplayViewerInFront(b), std::memory_order_relaxed);
     g_menu_state.store(mcla::gpu::gbuffer::MenuStateOf(g_ui_movie_name, menu.paused, menu.photo), std::memory_order_relaxed);
     // The mouse has its own test for the car view: MenuScreenUp stays about movies, forms and boxes.
     larecomp::prompts::UiSignals pointer_ui = ui;
@@ -2506,6 +2533,18 @@ void PublishZoomKeys(const larecomp::kbm::KeySnapshot& keys, bool enabled) {
     MenuCam_NoteZoomKeys(held);
 }
 
+// On the replay page the menu's left and right are also the left stick, which SLOW reads.
+void PublishReplayKeys(const larecomp::kbm::KeySnapshot& keys, bool enabled) {
+    auto held = [&](const std::string& list) {
+        for (const KeyRef& key : ParseKeyList(list))
+            if (keys.Test(key.vk)) return true;
+        return false;
+    };
+    int x = 0;
+    if (enabled) x = int(held(larecomp::settings::kb_ui_right.Get())) - int(held(larecomp::settings::kb_ui_left.Get()));
+    g_replay_x.store(static_cast<int16_t>(x * 32767), std::memory_order_relaxed);
+}
+
 // The Look Back keys: while one is held the camera shows the game's own look back, without the angle the mouse left.
 void PublishLookBackKey(const larecomp::kbm::KeySnapshot& keys, bool enabled) {
     static uint32_t gen = 0;
@@ -2566,6 +2605,7 @@ void Hook_KeyboardFeed() {
                                ? VinylPageInFront(b)
                                : larecomp::prompts::VinylPage::None);
     PublishMapNavKeys(keys, keyboard && !overlay);
+    PublishReplayKeys(keys, keyboard && !overlay && g_replay_viewer.load(std::memory_order_relaxed));
     PublishAirPitch(keys, keyboard && !overlay && larecomp::settings::kb_air_lean.Get() && !g_steer_stopped.load(std::memory_order_relaxed));
     // The pad's extra buttons work with or without the native keyboard.
     FeedExtras(b, keys);
@@ -2829,12 +2869,13 @@ KeySteerScope::~KeySteerScope() {
     if (pitch && base_ && !larecomp::keyboard_steering::AllowKeyboardAxis(ReplayPlayback(base_))) pitch = 0;
     const int height = g_vinyl_height.load(std::memory_order_relaxed);
     const bool stick_press = g_vinyl_ls.load(std::memory_order_relaxed);
+    const int16_t slow = g_replay_x.load(std::memory_order_relaxed);
     if (!base_ || state_ == 0) return;
     const uint32_t u = user_ & 0xFF;
     if (u != 0 && u != 0xFF) return;
     if ((result_ & 0xFFFFFFFFull) != 0) return;  // no pad answered (a lost controller's "not connected", a failed call)
     uint8_t* p = base_ + state_ + 8;              // X_INPUT_STATE: be32 packet, be16 buttons, u8 LT, u8 RT, then be16 LX, LY, RX, RY
-    if (key == 0 && !drag && !zoom && !px && !py && !mx && !my && key_zoom == 0 && !pitch && !height && !stick_press) return;
+    if (key == 0 && !drag && !zoom && !px && !py && !mx && !my && key_zoom == 0 && !pitch && !height && !stick_press && !slow) return;
     if (zoom > 0 || key_zoom > 0) p[-1] = 255;  // RT: zoom in
     if (zoom < 0 || key_zoom < 0) p[-2] = 255;  // LT: zoom out
     if (px || py) {
@@ -2843,6 +2884,7 @@ KeySteerScope::~KeySteerScope() {
     }
     if (height) p[-3] |= height > 0 ? 0x01 : 0x02;  // d-pad up, down (the low byte of the buttons)
     if (stick_press) p[-3] |= 0x40;                 // the left stick pressed
+    if (slow) MergeStateAxis(p, slow);
     if (pitch) MergeStateAxis(p + 2, static_cast<int16_t>(pitch * 32767));
     if (mx || my) {  // the right stick pans the full map's view; the left one moves its cursor
         MergeStateAxis(p + 4, mx);

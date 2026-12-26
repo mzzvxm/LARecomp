@@ -956,6 +956,28 @@ void TestStickCapBoxes() {
     CHECK(StickCapBoxes(3, 128, 64).empty());
 }
 
+// The replay viewer reads Accept, Back and Start at once: no key is two of them there.
+void TestReplayPage() {
+    const std::string accept = "Return,Space", start = "Return,Escape", back = "Escape,Backspace";
+    // Space pauses and resumes, Enter and Esc open the menu (Esc is the one shown), Backspace advances the frame.
+    CHECK(ReplayAcceptKeys(accept, start) == "Space");
+    CHECK(ReplayBackKeys(back, start) == "Backspace");
+    CHECK(ReplayMenuKeys(start, accept) == "Escape");
+    CHECK(ReplayAcceptKeys("return, P", "Return") == "P");
+    CHECK(ReplayBackKeys("Backspace", start) == "Backspace");
+    // Nothing left: the player's own list stays.
+    CHECK(ReplayAcceptKeys("Return", start) == "Return");
+    CHECK(ReplayBackKeys("Escape", start) == "Escape");
+    const std::vector<std::pair<Slot, std::string>> none;
+    const auto art = [&](Context ctx, Slot slot) {
+        return Decide(Family::Keyboard, ctx, slot, none, [](const std::string&) { return false; }, [](const std::string&) { return true; },
+                      [](std::string_view) { return std::string("Return"); });
+    };
+    CHECK(art(Context::Replay, Slot::Start).id == "replay_start" && art(Context::Replay, Slot::B).id == "replay_back");
+    CHECK(art(Context::Replay, Slot::A).id == "replay_accept" && art(Context::Menu, Slot::Start).id == "Return");
+    CHECK(art(Context::Replay, Slot::StickCap).id == "stick_sides" && art(Context::Menu, Slot::StickCap).kind == ArtKind::Original);
+}
+
 void TestVinylStickAxes() {
     int16_t x = 0, y = 0;
     VinylStickAxes(false, false, false, false, 0.0f, x, y); CHECK(x == 0 && y == 0);
@@ -1241,6 +1263,7 @@ int main() {
     TestPhotoKeyRouting();
     TestVinylPages();
     TestStickCapBoxes();
+    TestReplayPage();
     TestVinylStickAxes();
     TestAirLean();
     TestFreshHold();

@@ -310,6 +310,14 @@ larecomp::prompts::VinylPage VinylPageInFront(const uint8_t* base) {
     return VinylPage::None;
 }
 
+// The replay viewer, with no message box on top of it.
+bool ReplayViewerInFront(const uint8_t* base) {
+    const uint32_t nav = Navigator(base);
+    if (!nav || R32(base, nav + kNavLayerCount)) return false;
+    const uint32_t state = FindState(base, nav + 4, "Replay");
+    return state && (R32(base, state + kStateFlags) & kStateActive);
+}
+
 bool PhotoCaptureInProgress(const uint8_t* base) {
     const uint32_t state = g_album_ui_state.load(std::memory_order_relaxed);
     if (!state) return false;
