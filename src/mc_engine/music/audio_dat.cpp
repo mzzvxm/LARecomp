@@ -97,6 +97,12 @@ std::vector<uint8_t> JoinSongLists(const std::vector<uint8_t>& shipped,
 bool AudioDat::Parse(const std::vector<uint8_t>& blob, std::string& error) {
     const size_t n = blob.size();
     auto need = [&](size_t at, size_t bytes) { return at + bytes <= n; };
+    // Sizes no real file comes near are refused: the disc's largest, sounds.dat, is 1.5 MB with 14,683 objects
+    // and 52 KB of strings.
+    if (n > (16u << 20)) {
+        error = "the file is too large";
+        return false;
+    }
 
     if (!need(0, 8)) {
         error = "file is too short to hold a header";
@@ -134,6 +140,16 @@ bool AudioDat::Parse(const std::vector<uint8_t>& blob, std::string& error) {
     }
     str_bytes_.assign(blob.begin() + str_base, blob.begin() + str_end);
     p = str_end;
+    size_t string_bytes = 0;
+    for (const uint32_t offset : str_offsets_) {
+        if (offset >= str_bytes_.size()) continue;
+        const auto begin = str_bytes_.begin() + offset;
+        string_bytes += static_cast<size_t>(std::find(begin, str_bytes_.end(), uint8_t{0}) - begin) + 1;
+        if (string_bytes > (4u << 20)) {
+            error = "its strings add up to too much";
+            return false;
+        }
+    }
 
     if (!need(p, 8)) {
         error = "no object index";
@@ -142,6 +158,11 @@ bool AudioDat::Parse(const std::vector<uint8_t>& blob, std::string& error) {
     const uint32_t obj_count = LoadBE32(blob.data() + p);
     name_blob_size_ = LoadBE32(blob.data() + p + 4);
     p += 8;
+    if (obj_count > 100000) {
+        error = "too many objects";
+        return false;
+    }
+    uint64_t object_bytes = 0;
 
     objects_.clear();
     objects_.reserve(obj_count);
@@ -161,6 +182,11 @@ bool AudioDat::Parse(const std::vector<uint8_t>& blob, std::string& error) {
         object.offset = LoadBE32(blob.data() + p);
         object.size = LoadBE32(blob.data() + p + 4);
         p += 8;
+        if (static_cast<uint64_t>(object.offset) + object.size <= payload_.size()) object_bytes += object.size;
+        if (object_bytes > 2ull * payload_.size()) {
+            error = "its objects cover the same bytes over and over";
+            return false;
+        }
         objects_.push_back(std::move(object));
     }
 
@@ -179,6 +205,12 @@ bool AudioDat::Parse(const std::vector<uint8_t>& blob, std::string& error) {
             (*list)[i] = LoadBE32(blob.data() + p + 4 + 4 * i);
         }
         p += 4 + 4ull * count;
+        std::vector<uint32_t> sorted = *list;
+        std::sort(sorted.begin(), sorted.end());
+        if (std::adjacent_find(sorted.begin(), sorted.end()) != sorted.end()) {
+            error = "a fixup place is listed twice";
+            return false;
+        }
     }
 
     if (p != n) {
