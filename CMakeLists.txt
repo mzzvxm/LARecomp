@@ -467,6 +467,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/chat/chat.cpp
     src/mc_engine/online/vote_kick/vote_kick.cpp
     src/mc_engine/online/vote_kick/gamer_list_button.cpp
+    src/mc_engine/online/cosmetic_repair.cpp
     src/mc_engine/online/xbox_live.cpp
     src/mc_engine/online/friends/friends.cpp
     src/mc_engine/online/friends/friends_ui.cpp
