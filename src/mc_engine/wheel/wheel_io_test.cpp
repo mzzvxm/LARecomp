@@ -615,6 +615,39 @@ void EqualDevices() {
     }
 }
 
+// DirectInput is opened by the ids alone, so with two equal devices it may be reading the other one: the first stays
+// on SDL, whether the second was there from the start or was plugged in after DirectInput was opened.
+void EqualThroughDirectInput() {
+    std::ofstream("wheel_profiles.ini") << "[0eb7:0030]\nsteer_axis = 0\n";
+    larecomp::settings::wheel_mode.Set("wheel");
+    const auto di = [](int v) {
+        std::lock_guard<std::mutex> l(g_di_mutex);
+        g_di[0x0eb70030] = {v, 0};
+    };
+    for (const bool later : {false, true}) {
+        di(0);
+        const int before = g_di_opens;
+        Virtual first, second;
+        first.Plug(0x0eb7, 0x0030, "equal thing", SDL_JOYSTICK_TYPE_WHEEL, 4, 13, 1);
+        Path(first.id, "9&aaaa", 1);
+        if (later) Wait(3000);
+        second.Plug(0x0eb7, 0x0030, "equal thing", SDL_JOYSTICK_TYPE_WHEEL, 4, 13, 1);
+        Path(second.id, "9&bbbb", 1);
+        Wait(later ? 500 : 3000);
+        second.Axis(0, 20000);
+        di(20000);
+        Wait(1500);
+        CHECK(Drive().lx < 3000);
+        CHECK(later ? g_di_opens - before > 0 : g_di_opens == before);
+        di(0);
+        second.Unplug();
+        first.Unplug();
+        CHECK(Until([] { return !WheelPresent(); }));
+    }
+    std::lock_guard<std::mutex> l(g_di_mutex);
+    g_di.erase(0x0eb70030);
+}
+
 // DirectInput sees a movement a moment before SDL does, and SDL sends nothing for a while, twice over (an H-shifter
 // in neutral, an idle button box): the wheel stays on SDL, and DirectInput is opened once.
 void StaysOnSdl() {
@@ -743,6 +776,7 @@ int main(int argc, char** argv) {
     SilentUntilTurned();
     StaysOnSdl();
     EqualDevices();
+    EqualThroughDirectInput();
     ThroughDirectInput();
     MappedDevice();
     CombinedByTheWheelsButtons(32767);
