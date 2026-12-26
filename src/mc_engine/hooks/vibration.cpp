@@ -74,6 +74,9 @@ void Hook_VibrationSet(PPCRegister& r3, PPCRegister& r5) {
 // the motors the game asked for keep running. Any thread.
 uint32_t VibrationDriven(uint32_t user) { return g_gate.Driven(user); }
 
+// How often the window has come back to the front. Any thread.
+uint32_t VibrationReturns() { return g_gate.Returns(); }
+
 // The window gained or lost the focus. UI thread.
 void VibrationFocus(bool focused) { g_gate.SetFocus(focused); }
 

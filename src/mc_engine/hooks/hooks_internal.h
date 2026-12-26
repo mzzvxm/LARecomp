@@ -175,6 +175,8 @@ void TickVibration();
 // The two motor speeds the drivers were last told to run for `user` (left in the high half; 0 with the option
 // off or the window in the background). Any thread.
 uint32_t VibrationDriven(uint32_t user);
+// How often the window has come back to the front (vibration.cpp). Any thread.
+uint32_t VibrationReturns();
 
 // world_tuning.cpp
 void ApplyAmbientDensityTuning();
