@@ -52,7 +52,27 @@ ffx_replace(backend "(bool)shaderFloat18Int8Features.shaderFloat16"
 # Keep a host-visible device-local heap when unified memory has no other candidate.
 ffx_replace(backend "if (requestedProperties == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT"
                     "if (bestCandidate != UINT32_MAX && requestedProperties == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT")
+# RADV's uncached copies of its memory types come last, where the backend's search would take them.
+ffx_replace(backend "uint32_t bestCandidate = UINT32_MAX;"
+                    "memRequirements.memoryTypeBits = FfxLinuxCachedMemoryTypes(memProperties, memRequirements.memoryTypeBits, requestedProperties);\n    uint32_t bestCandidate = UINT32_MAX;")
+# Size the descriptor pool by what one set can bind, not by the backend's whole resource table. The
+# sets themselves are counted above it: FFX_MAX_PASS_COUNT pipelines per context, 40 sets each.
+set(sets "backendContext->maxEffectContexts * FFX_MAX_RESOURCE_COUNT * FFX_MAX_PASS_COUNT")
+# A set's buffers to read and to write share one descriptor type.
+ffx_replace(backend "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ${sets}"
+                    "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, backendContext->maxEffectContexts * (FFX_MAX_NUM_SRVS + FFX_MAX_NUM_UAVS) * FFX_MAX_PASS_COUNT")
+ffx_replace(backend "${sets} * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME }"
+                    "backendContext->maxEffectContexts * FFX_MAX_NUM_SRVS * FFX_MAX_PASS_COUNT * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME }")
 file(CONFIGURE OUTPUT "${ffx_backend}/ffx_vk.cpp" CONTENT "${backend}" @ONLY)
+# The patched search alone, for ffx_memory_types_check.cpp.
+string(FIND "${backend}" "uint32_t findMemoryTypeIndex(" begin)
+string(FIND "${backend}" "VkBufferUsageFlags ffxGetVKBufferUsageFlagsFromResourceUsage(" end REVERSE)
+if(begin EQUAL -1 OR NOT end GREATER begin)
+    message(FATAL_ERROR "FidelityFX: expected the backend's memory type search")
+endif()
+math(EXPR length "${end} - ${begin}")
+string(SUBSTRING "${backend}" ${begin} ${length} search)
+file(CONFIGURE OUTPUT "${ffx_output}/ffx_find_memory_type.inc" CONTENT "${search}" @ONLY)
 
 # Use the portable unsigned 64-bit literal suffix for the provider ID.
 foreach(path IN ITEMS upscalers/fsr3/internal/ffx_provider_fsr3upscale.cpp
@@ -88,6 +108,12 @@ target_link_libraries(larecomp_ffx_vk PRIVATE ${CMAKE_DL_LIBS})
 set_target_properties(larecomp_ffx_vk PROPERTIES CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 add_dependencies(larecomp_ffx_vk larecomp_ffx_linux_shaders)
+add_executable(larecomp_ffx_memory_types_check "${CMAKE_CURRENT_LIST_DIR}/ffx_memory_types_check.cpp")
+target_include_directories(larecomp_ffx_memory_types_check PRIVATE "${CMAKE_CURRENT_LIST_DIR}"
+    "${ffx_output}" "${LARECOMP_FFX_VULKAN_HEADERS}")
+target_compile_features(larecomp_ffx_memory_types_check PRIVATE cxx_std_20)
+add_custom_command(TARGET larecomp_ffx_memory_types_check POST_BUILD COMMAND larecomp_ffx_memory_types_check)
+add_dependencies(larecomp_ffx_vk larecomp_ffx_memory_types_check)
 function(larecomp_ffx_check_lookups effect dir accessor prefix key_count key_shift)
     set(target "larecomp_ffx_${effect}_lookup_check")
     set(cases "")
