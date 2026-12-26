@@ -172,6 +172,7 @@ struct Device {
     use::Use use;             // whether the player has used this wheel (wheel_use_core.h)
     bool setup_done = false;  // its setup was finished this session
     use::PedalZero pedal_zero[2];  // throttle, brake
+    bool pedal_heard[2] = {};      // the pedal's axis on this device has sent something
     bool in_use = false;
     bool at_start = false;    // found while the game was starting
     bool ffb_opened = false;
@@ -1177,6 +1178,19 @@ float Pedal(Device& d, int slot, int axis, bool invert) {
                              larecomp::settings::wheel_pedal_autorange.Get(), d.seen[size_t(axis)]);
 }
 
+// Whether a pedal's axis has sent anything yet, on the wheel or on a device of its own. Until it has, what it reads is
+// no rest of its own.
+bool PedalHeard(Device& d, int slot, int axis) {
+    const multi::OtherAxis& other = d.prof.other.pedal[size_t(slot)];
+    if (other.Set()) {
+        const Extra* x = FindExtra(d, other.dev);
+        return x && other.axis >= 0 && other.axis < multi::kAxes && x->state.heard[size_t(other.axis)];
+    }
+    if (axis < 0 || axis >= d.naxes) return false;
+    if (std::abs(Ax(d, axis)) > multi::kUnread) d.pedal_heard[slot] = true;
+    return d.pedal_heard[slot];
+}
+
 // Adds what the profile takes from other devices. A device that is not connected adds nothing.
 void ReadOthers(Device& d, WheelFrame& f) {
     const multi::Others& o = d.prof.other;
@@ -1268,8 +1282,8 @@ WheelFrame ReadFrame(Device& d) {
     }
     ReadOthers(d, f);
     if (!d.prof.combined_pedals) {
-        f.throttle = d.pedal_zero[0].Apply(f.throttle);
-        f.brake = d.pedal_zero[1].Apply(f.brake);
+        if (PedalHeard(d, 0, d.throttle)) f.throttle = d.pedal_zero[0].Apply(f.throttle);
+        if (PedalHeard(d, 1, d.brake)) f.brake = d.pedal_zero[1].Apply(f.brake);
     }
     return f;
 }
