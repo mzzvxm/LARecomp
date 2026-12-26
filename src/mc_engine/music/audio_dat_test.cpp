@@ -97,6 +97,22 @@ bool Whole(const AudioDat& dat, std::string& why) {
     return true;
 }
 
+// The dwords a fixup list names, in order: list 0 is A, 1 is B.
+std::vector<uint32_t> Fixed(const AudioDat& dat, int list) {
+    const Bytes blob = dat.Serialize();
+    size_t at = 8 + size_t{Load32(blob, 4)};
+    at += 4 + Load32(blob, at);
+    const uint32_t count = Load32(blob, at);
+    at += 8;
+    for (uint32_t i = 0; i < count; ++i) at += 9 + size_t{blob[at]};
+    for (int skip = 0; skip < list; ++skip) at += 4 + 4 * size_t{Load32(blob, at)};
+    std::vector<uint32_t> out;
+    const uint32_t fixups = Load32(blob, at);
+    for (uint32_t i = 0; i < fixups; ++i)
+        out.push_back(Load32(blob, 8 + size_t{Load32(blob, at + 4 + 4 * size_t{i})} - 8));
+    return out;
+}
+
 }  // namespace
 
 int main() {
@@ -173,6 +189,37 @@ int main() {
         const auto result = first.Merge(&stock, second);
         Check(result.added == 0 && result.kept.size() == 1 && first.object_count() == 4 &&
                   Is(first, "VP_NEW", Rec(2, "a")), "a name differing by case is the same name");
+    }
+
+    {
+        // sounds.dat: a record's fixups and the strings they need come along.
+        const auto leaf = [](AudioDat& dat, const char* name, char mark, const char* bank) {
+            dat.AddString(bank);
+            const uint32_t at = dat.AddObject(name, Rec(12, std::string(4, mark) + "BBBB"));
+            dat.AddFixupA(at + 9);
+            dat.AddFixupB(at + 13);
+        };
+        AudioDat base = Empty();
+        leaf(base, "OLD", 'o', "MUSIC\\OLD");
+        AudioDat first = base, second = base;
+        leaf(first, "FIRST", 'f', "MUSIC\\FIRST");
+        second.AddObject("PLAIN", Rec(6, "no fixups at all"));
+        leaf(second, "SECOND", 's', "MUSIC\\SECOND");
+        const uint32_t moved = second.ReplaceObject("OLD", Rec(12, "nnnnBBBB"));
+        second.AddFixupA(moved + 9);
+        second.AddFixupB(moved + 13);
+
+        const auto result = first.Merge(&base, second);
+        Check(result.added == 2 && result.replaced == 1, "fixups: counts");
+        const std::vector<uint32_t> a = Fixed(first, 0), b = Fixed(first, 1);
+        Check(a == std::vector<uint32_t>{0x6F6F6F6F, 0x66666666, 0x6E6E6E6E, 0x73737373},
+              "fixups: A points at each record's own dword");
+        Check(b == std::vector<uint32_t>(4, 0x42424242), "fixups: B too");
+        const Bytes blob = first.Serialize();
+        const std::string text(blob.begin(), blob.end());
+        Check(text.find("MUSIC\\SECOND") != std::string::npos, "fixups: the string came along");
+        Check(text.find("MUSIC\\OLD") == text.rfind("MUSIC\\OLD"), "fixups: no string twice");
+        Check(Whole(first, why), "fixups: whole");
     }
 
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
