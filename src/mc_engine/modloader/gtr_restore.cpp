@@ -152,6 +152,8 @@ void StoreBE32(uint8_t* p, uint32_t value) {
     for (int i = 0; i < 4; ++i) p[i] = static_cast<uint8_t>(value >> (24 - 8 * i));
 }
 
+constexpr const char* kTuneDonor = "resources/vehicle/vp_aud_r8_08/vp_aud_r8_08.xct";
+
 struct Made {
     std::string path;
     Bytes data;
@@ -395,7 +397,7 @@ bool Maker::Garage() {
 
 bool Maker::Tune() {
     Rsc5Resource tune;
-    const std::string donor = "resources/vehicle/vp_aud_r8_08/vp_aud_r8_08.xct";
+    const std::string donor = kTuneDonor;
     if (!Resource(donor, tune)) return false;
     if (tune.data.size() != kTuneSize) return Fail(donor, "not the expected tune");
     for (const Word& word : kTuneWords) StoreBE32(tune.data.data() + word.offset, word.value);
@@ -562,6 +564,22 @@ void Prepare(const std::filesystem::path& game_root, const std::filesystem::path
     LARECOMP_APP_INFO("[gtr] Nissan GT-R (R35) restored: {} file(s) held in memory",
                       g_files.size());
 }
+
+bool StockTune(const Rpf3Reader& stock, std::string_view car, std::vector<uint8_t>& out) {
+    if (car != kCar) return false;
+    Rpf3Entry entry;
+    Bytes file;
+    Rsc5Resource tune;
+    std::string error;
+    if (!stock.Find(kTuneDonor, entry) || !stock.ReadFile(entry, file) || !ReadRsc5File(file, tune, error) ||
+        tune.data.size() != kTuneSize)
+        return false;
+    for (const Word& word : kTuneWords) StoreBE32(tune.data.data() + word.offset, word.value);
+    out = std::move(tune.data);
+    return true;
+}
+
+std::string_view StockSamples() { return kSamples; }
 
 }  // namespace mc::modloader::gtr
 

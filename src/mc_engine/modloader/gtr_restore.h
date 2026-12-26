@@ -8,7 +8,14 @@
 // the restoration changes (gtr_restore_data.inc).
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
+#include <string_view>
+#include <vector>
+
+namespace mc::modloader {
+class Rpf3Reader;
+}
 
 namespace mc::modloader::gtr {
 
@@ -18,5 +25,10 @@ namespace mc::modloader::gtr {
 // `mod_archive` is this start's mod archive, empty when no mod built one; its
 // copies are the ones built on. Call once, before guest code runs.
 void Prepare(const std::filesystem::path& game_root, const std::filesystem::path& mod_archive);
+
+// The physics file and the performance samples of the restored car, whether or not a mod brings another one: what the car
+// counts with online. StockTune makes it from the game's archive, unpacked; false for any other car.
+bool StockTune(const Rpf3Reader& stock, std::string_view car, std::vector<uint8_t>& out);
+std::string_view StockSamples();
 
 }  // namespace mc::modloader::gtr
