@@ -28,6 +28,8 @@ class InputKeyboardMenusSettings final : public rex::SettingOwner {
 
   REX_SETTING(std::string, kb_ui_left, "Left,A", "Menus: left");
 
+  REX_SETTING(std::string, kb_ui_ls, "M", "Menus: press the left stick (the vinyl editor's MARK/UNMARK)");
+
   REX_SETTING(std::string, kb_ui_lt, "PageUp", "Menus: LT");
 
   REX_SETTING(std::string, kb_ui_rb, "E", "Menus: RB (next tab)");
@@ -61,6 +63,7 @@ constinit inline auto& kb_ui_back = g_input_keyboard_menus.kb_ui_back;
 constinit inline auto& kb_ui_down = g_input_keyboard_menus.kb_ui_down;
 constinit inline auto& kb_ui_lb = g_input_keyboard_menus.kb_ui_lb;
 constinit inline auto& kb_ui_left = g_input_keyboard_menus.kb_ui_left;
+constinit inline auto& kb_ui_ls = g_input_keyboard_menus.kb_ui_ls;
 constinit inline auto& kb_ui_lt = g_input_keyboard_menus.kb_ui_lt;
 constinit inline auto& kb_ui_rb = g_input_keyboard_menus.kb_ui_rb;
 constinit inline auto& kb_ui_right = g_input_keyboard_menus.kb_ui_right;
