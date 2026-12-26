@@ -109,6 +109,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "mc_engine/online/server_alias.h"
 #include "mc_engine/online/chat/chat.h"
 #include "mc_engine/online/friends/friends.h"
+#include "mc_engine/online/vote_kick/vote_kick.h"
 #include "mc_engine/online/online_version.h"
 #include "mc_engine/online/server_browser/browser_ui.h"
 #include "mc_engine/online/server_browser/join_server_core.h"
@@ -1306,6 +1307,7 @@ bool LarecompApp::RunBootBuild(rex::kernel::TitleRuntime& title) {
   larecomp::StartServerBrowser(GetUI(), &GetInput());
   larecomp::StartIdentity(GetUI());
   larecomp::StartFriendsWindow(GetUI());
+  larecomp::vote_kick::StartVoteKick(GetUI());
   larecomp::StartVehicleRename(GetUI());
   larecomp::StartWheelSetupWindow(GetUI());
   InitMapMouse();
