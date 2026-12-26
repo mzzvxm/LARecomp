@@ -6,6 +6,8 @@
 // (ui.bind.chat) opens the box, Enter sends, Esc closes; a click on a name
 // mutes that player until the game is closed. Nothing is written to disk.
 
+#include <string>
+
 namespace rex::ui {
 class IUISystem;
 }  // namespace rex::ui
@@ -20,5 +22,9 @@ void ChatKeyPressed();
 
 // The box is open, so the game's keyboard and mouse are not its own. Any thread.
 bool ChatCapturesInput();
+
+// A note in this player's own chat, about something this game noticed. Nothing is sent. Shown once the session is up,
+// or dropped if that takes long. Any thread.
+void ChatNote(std::string text);
 
 }  // namespace larecomp
