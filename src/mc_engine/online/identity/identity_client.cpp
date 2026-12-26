@@ -15,6 +15,7 @@
 #include "../rate_my_ride/rmr_net.h"
 #include "../relay_info.h"
 #include "../protocol/identity_protocol.h"
+#include "identity_notice.h"
 #include "identity_schedule.h"
 #include "identity_store.h"
 
@@ -42,6 +43,7 @@ using Fields = net::Fields;
 std::mutex& g_mtx = larecomp::Leak<std::mutex>();
 std::condition_variable& g_cv = larecomp::Leak<std::condition_variable>();
 Status& g_status = larecomp::Leak<Status>();
+std::vector<const char*>& g_notice = larecomp::Leak<std::vector<const char*>>();
 bool g_started = false;
 bool g_kick = false;
 bool g_admission_lost = false;
@@ -54,7 +56,10 @@ uint16_t g_master_port = 0;
 uint8_t g_master_key[32] = {};
 
 void Publish(const Status& s) {
+    std::vector<const char*> notice;
+    if (s.check != Check::kWorking) notice = NameNoticeLines(s.check, s.master_status, KeyStored());
     std::lock_guard<std::mutex> lk(g_mtx);
+    if (s.check != Check::kWorking) g_notice = std::move(notice);
     const uint64_t gen = g_status.generation + 1;
     g_status = s;
     g_status.generation = gen;
@@ -238,6 +243,11 @@ void StartClient() {
     if (g_started) return;
     g_started = true;
     std::thread(Worker).detach();
+}
+
+std::vector<const char*> CurrentNameNotice() {
+    std::lock_guard<std::mutex> lk(g_mtx);
+    return g_notice;
 }
 
 Status GetStatus() {
