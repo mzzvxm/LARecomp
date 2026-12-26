@@ -54,8 +54,9 @@ class WheelSettings final : public rex::SettingOwner {
   REX_SETTING(bool, wheel_ffb_log, false, "Log every force-feedback command the game sends while wheel_fake is on: effect id, type, "
     "duration and parameters. Capped so a long race cannot fill the log.", rex::kDebugOnly);
 
-  REX_SETTING(bool, wheel_ffb_panic, false, "Emergency stop for the wheel's force feedback: switching it on stops every force and "
-    "disarms until wheel_ffb_rearm is switched on.");
+  REX_SETTING(bool, wheel_ffb_panic, false, "Emergency stop for the wheel's force feedback: switching it on stops all force until the game is started "
+    "again (or until wheel_ffb_rearm is switched on, with this off). It is not kept: every start begins with it off. "
+    "To play without force feedback, switch wheel_ffb off.");
 
   REX_SETTING(bool, wheel_ffb_rearm, false, "Switch on to arm force feedback again after an emergency stop, or to check the wheel's direction again when it could not be told. "
     "Switch it off again before the next time.");
