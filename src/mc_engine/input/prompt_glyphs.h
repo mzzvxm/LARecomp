@@ -23,6 +23,8 @@
 // like the Xbox ring and arrow.
 //
 
+#include <cctype>
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <initializer_list>
@@ -86,7 +88,7 @@ inline bool SlotFromName(std::string_view name, Slot* out) {
 
 // VinylEdit: a menu where the direction keys are the left stick. VinylShapes and VinylLayers: the vinyl editor's shape list and layer
 // list, menus whose stick pictures carry keys. Album: the menu's keys, with arrow caps on the direction pad pictures.
-enum class Context : uint8_t { Menu, Drive, Map, VinylEdit, Album, VinylShapes, VinylLayers };
+enum class Context : uint8_t { Menu, Drive, Map, VinylEdit, Album, VinylShapes, VinylLayers, Replay };
 
 // The keyboard's prompts show the key of the menu while a menu (a pause menu, a garage, a message box) is open, and before the game is entered (the title and the sign-in:
 // the mapper that answers there is the menu's); on the road they show the driving key. The pad is the same in both.
@@ -335,6 +337,35 @@ inline Art VinylStickSidesArt(const std::string& left, const std::string& right)
 // The layer list marks a layer with a press of the stick.
 inline Art VinylStickPressArt(const std::string& press) { return StickKeysArt({&press}); }
 
+// The replay viewer reads Accept (pause and resume), Back (frame advance) and Start (menu) at once, with no menu up, so a
+// key two of them share would do both. There Start keeps all its keys, Enter and Esc, and Accept and Back give theirs up:
+// Space pauses, Backspace advances. A list without the keys of another, or the whole list when nothing would be left.
+inline std::string KeysWithout(std::string_view list, std::string_view taken) {
+  auto next = [](std::string_view& rest) {
+    const size_t comma = rest.find(',');
+    std::string_view item = rest.substr(0, comma);
+    rest.remove_prefix(comma == std::string_view::npos ? rest.size() : comma + 1);
+    while (!item.empty() && item.front() == ' ') item.remove_prefix(1);
+    while (!item.empty() && item.back() == ' ') item.remove_suffix(1);
+    return item;
+  };
+  auto same = [](std::string_view a, std::string_view b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](unsigned char x, unsigned char y) { return std::tolower(x) == std::tolower(y); });
+  };
+  std::string out;
+  for (std::string_view rest = list; !rest.empty();) {
+    const std::string_view key = next(rest);
+    bool used = key.empty();
+    for (std::string_view other = taken; !used && !other.empty();) used = same(key, next(other));
+    if (!used) out += (out.empty() ? "" : ",") + std::string(key);
+  }
+  return out.empty() ? std::string(list) : out;
+}
+inline std::string ReplayAcceptKeys(std::string_view accept, std::string_view start) { return KeysWithout(accept, start); }
+inline std::string ReplayBackKeys(std::string_view back, std::string_view start) { return KeysWithout(back, start); }
+// The key in the MENU picture: Esc rather than Enter, as it opens the menu everywhere else.
+inline std::string ReplayMenuKeys(std::string_view start, std::string_view accept) { return KeysWithout(start, accept); }
+
 // What `family` shows in `slot` in `ctx`. `key_of(cvar)` = the key a binding cvar gives ("" = none).
 template <class HasBitmap, class HasFile, class KeyOf>
 Art Decide(Family family, Context ctx, Slot slot, const std::vector<std::pair<Slot, std::string>>& overrides, HasBitmap&& has_bitmap, HasFile&& has_file, KeyOf&& key_of) {
@@ -350,6 +381,8 @@ Art Decide(Family family, Context ctx, Slot slot, const std::vector<std::pair<Sl
         // The side view of a stick: the vinyl editor's pages, and the one beside PAN on the map. The painter fills in its
         // keys (VinylStickCapArt, VinylStickSidesArt, VinylStickPressArt).
         if (slot == Slot::StickCap) {
+          // The replay viewer's SLOW reads the stick.
+          if (ctx == Context::Replay) return Art{ArtKind::File, "stick_sides"};
           if (ctx == Context::VinylShapes) return Art{ArtKind::File, "stick_sides"};
           if (ctx == Context::VinylLayers) return Art{ArtKind::File, "stick_press"};
           return ctx == Context::VinylEdit || ctx == Context::Map ? Art{ArtKind::File, "stick_keys"} : Art{};
@@ -367,6 +400,10 @@ Art Decide(Family family, Context ctx, Slot slot, const std::vector<std::pair<Sl
         }
         return {ArtKind::File, id};
       }
+      // The pictures whose key differs on the replay page: the painter fills them in (ReplayAcceptKeys and the others).
+      if (ctx == Context::Replay && slot == Slot::A) return Art{ArtKind::KeyCap, "replay_accept"};
+      if (ctx == Context::Replay && slot == Slot::Start) return Art{ArtKind::KeyCap, "replay_start"};
+      if (ctx == Context::Replay && slot == Slot::B) return Art{ArtKind::KeyCap, "replay_back"};
       for (std::string_view cvar : KeyCvars(slot, ctx)) {
         if (cvar.empty()) continue;
         const std::string key = key_of(cvar);

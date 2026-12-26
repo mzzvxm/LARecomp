@@ -113,6 +113,7 @@ bool PhotoSnapShotInFront(const uint8_t* base);          // photo_album.cpp
 bool PhotoSnapShotActive(const uint8_t* base);           // photo_album.cpp
 bool GarageSpinInFront(const uint8_t* base);             // photo_album.cpp
 larecomp::prompts::VinylPage VinylPageInFront(const uint8_t* base);  // photo_album.cpp
+bool ReplayViewerInFront(const uint8_t* base);  // photo_album.cpp
 std::string PhotoExportDirUtf8();                        // photo_export.cpp
 // The folder as the game's boxes name it ("Pictures/LARecomp").
 std::string PhotoExportShownDirUtf8(const std::string& folder_utf8);
