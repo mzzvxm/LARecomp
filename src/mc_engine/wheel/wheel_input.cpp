@@ -2066,6 +2066,8 @@ uint16_t ShifterBits(Shared& sh, const WheelFrame& f, bool manual, Clock::time_p
 
 }  // namespace
 
+bool WheelDrives() { return S().driving.load(std::memory_order_relaxed); }
+
 bool PedalsFromWheel() { return S().pedals_given.load(std::memory_order_relaxed); }
 
 bool ApplyToState(PadIn& pad, bool manual_transmission) {
