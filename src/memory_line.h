@@ -1,7 +1,7 @@
 // One line in the log with the game's memory and the PC's, so a log from a player whose game ran out of memory says what grew.
 //
 // Written at the start, when a career has loaded into the world, on opening and closing the garage, every five minutes, and
-// whenever the game has grown by 1 GiB since the last line. The freeze watchdog's thread asks once a second (render_phases.cpp).
+// whenever the game has grown by 1 GiB since the last line. A thread of its own asks once a second (render_phases.cpp).
 // The first video memory failure writes the same figures (gpu/device.cpp).
 //
 // Linux reads /proc/self/status, /proc/meminfo and the control group's limit (a Flatpak or a Steam container can have its own);
