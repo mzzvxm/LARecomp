@@ -22,7 +22,72 @@ double Distance(const double a[3], const double b[3]) {
   return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 }
 
+// The view (world to camera, row vectors) inside a view-projection given by its x, y and w columns. The projection's own
+// scales are divided out. False when the columns do not hold three axes.
+bool ViewOf(const double x[4], const double y[4], const double w[4], temporal::Mat4* view) {
+  const double sx = std::hypot(x[0], x[1], x[2]);
+  const double sy = std::hypot(y[0], y[1], y[2]);
+  if (!(sx > 1e-6) || !(sy > 1e-6)) {
+    return false;
+  }
+  *view = temporal::Identity();
+  for (int r = 0; r < 4; ++r) {
+    view->m[r][0] = x[r] / sx;
+    view->m[r][1] = y[r] / sy;
+    view->m[r][2] = -w[r];  // w is the distance ahead: the camera looks along minus its third axis
+  }
+  for (int a = 0; a < 3; ++a) {
+    for (int b = a; b < 3; ++b) {
+      double dot = 0.0;
+      for (int r = 0; r < 3; ++r) {
+        dot += view->m[r][a] * view->m[r][b];
+      }
+      if (!(std::fabs(dot - (a == b ? 1.0 : 0.0)) <= 0.01)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 }  // namespace
+
+bool CameraMotion(const float* host_bank, double step, temporal::Mat4* out) {
+  const double hw = 0.5 * double(host_bank[62 * 4 + 0]);
+  const double hh = 0.5 * double(host_bank[62 * 4 + 1]);
+  if (!(hw >= 8.0 && hh >= 8.0)) {
+    return false;
+  }
+  double now[3][4];
+  double before[3][4];
+  for (int r = 0; r < 4; ++r) {
+    const float* a = host_bank + (8 + r) * 4;
+    const float* b = host_bank + (kFirstRegister + r) * 4;
+    now[0][r] = a[0];
+    now[1][r] = a[1];
+    now[2][r] = a[3];
+    // c69 is the view-projection times the pixel matrix: x = hw (x + w), y = hh (w - y).
+    before[0][r] = double(b[0]) / hw - double(b[3]);
+    before[1][r] = double(b[3]) - double(b[1]) / hh;
+    before[2][r] = b[3];
+  }
+  temporal::Mat4 view_now;
+  temporal::Mat4 view_before;
+  temporal::Mat4 place_now;
+  temporal::Mat4 place_before;
+  if (!ViewOf(now[0], now[1], now[2], &view_now) || !ViewOf(before[0], before[1], before[2], &view_before) ||
+      !temporal::Inverse(view_now, &place_now) || !temporal::Inverse(view_before, &place_before)) {
+    return false;
+  }
+  const temporal::Mat4 moved = temporal::Mul(view_before, place_now);
+  const double cosine = 0.5 * (moved.m[0][0] + moved.m[1][1] + moved.m[2][2] - 1.0);
+  if (!temporal::Finite(moved) || !(Distance(place_now.m[3], place_before.m[3]) <= kTopSpeed * step) ||
+      !(cosine >= kCutCosine)) {
+    return false;
+  }
+  *out = moved;
+  return true;
+}
 
 void PausedBlur::NoteDraw(uint32_t ids, const double at[3]) {
   if (done_) {
@@ -62,7 +127,7 @@ bool PausedBlur::Centre(Places& places, uint32_t ids, uint32_t k, double out[3])
   return true;
 }
 
-void PausedBlur::Play(uint32_t valid, const temporal::Mat4* motion, double step) {
+void PausedBlur::Play(uint32_t valid, const temporal::Mat4* motion, const temporal::Mat4* camera, double step) {
   if (!(step > 0.0)) {
     return;
   }
@@ -79,12 +144,18 @@ void PausedBlur::Play(uint32_t valid, const temporal::Mat4* motion, double step)
   older_.ids = newest_.ids;
   older_.valid = newest_.valid;
   older_.step = newest_.step;
+  older_.camera_held = newest_.camera_held;
+  older_.camera = newest_.camera;
   std::copy(newest_.motion, newest_.motion + kIds, older_.motion);
   swap(newest_.places, places_);
   newest_.held = true;
   newest_.ids = ids_;
   newest_.valid = valid;
   newest_.step = step;
+  newest_.camera_held = camera != nullptr;
+  if (camera) {
+    newest_.camera = *camera;
+  }
   std::copy(motion, motion + kIds, newest_.motion);
   done_ = true;
 }
@@ -103,10 +174,11 @@ void PausedBlur::Settle() {
     parts_.clear();
     for (uint32_t k = 1; k < kIds; ++k) {
       Part part;
-      if (!(older_.valid & (1u << k)) || !Centre(older_.places, older_.ids, k, part.at)) {
+      if (!older_.camera_held || !(older_.valid & (1u << k)) || !Centre(older_.places, older_.ids, k, part.at)) {
         continue;
       }
       part.motion = older_.motion[k];
+      part.seen = temporal::Mul(older_.motion[k], older_.camera);
       part.step = older_.step;
       std::copy(part.at, part.at + 3, part.from);
       double before[3];
@@ -196,7 +268,7 @@ uint32_t PausedBlur::Paused(float* host_bank) {
       there.m[3][c] = part.from[c] - at[pair.id][c];
       back.m[3][c] = at[pair.id][c] - part.from[c];
     }
-    const temporal::Mat4 moved = temporal::Mul(temporal::Mul(there, part.motion), back);
+    const temporal::Mat4 moved = temporal::Mul(temporal::Mul(there, part.seen), back);
     temporal::Mat4 scaled = temporal::Identity();
     for (int r = 0; r < 4; ++r) {
       for (int c = 0; c < 4; ++c) {
