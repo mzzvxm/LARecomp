@@ -73,6 +73,15 @@ int main() {
     CHECK(in.Take(5, "e", 1000 + kRefillMs) == Intake::Result::kForward);
     CHECK(in.Take(6, "\n", 2000) == Intake::Result::kBad);
 
+    // A car notice becomes a note about its sender; nothing else does.
+    const std::string notice = std::string(kCarNotice) + "engine swap on a 98 240SX";
+    CHECK(ValidText(notice));
+    CHECK(CarNoticeNote("bot01", notice) == "bot01: engine swap on a 98 240SX");
+    CHECK(CarNoticeNote("bot01", "engine swap").empty());
+    CHECK(CarNoticeNote("bot01", " " + notice).empty());
+    CHECK(CarNoticeNote("bot01", kCarNotice).empty());
+    CHECK(CarNoticeNote("", notice).empty());
+
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
