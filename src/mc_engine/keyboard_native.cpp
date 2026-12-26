@@ -850,10 +850,11 @@ bool KeyDown(const uint8_t* b, uint8_t sc) { return b[kKeysPending + sc] != 0; }
 //    CONTINUE must not reopen it.
 void UpdateNavEntries(uint8_t* b, uint64_t camera_clicks) {
     if (g_nav_mapper == 0 || g_nav_keys.empty()) return;
-    const bool open = MenuOpen(b) || g_pause_page;
+    // The replay viewer's own controls are a form: it is not a menu, and Start opens one from there.
+    const bool replay = g_replay_viewer.load(std::memory_order_relaxed);
+    const bool open = (MenuOpen(b) && !replay) || g_pause_page;
     const bool photo_front = PhotoSnapShotInFront(b);
     const bool vinyl = g_vinyl_edit.load(std::memory_order_relaxed);
-    const bool replay = g_replay_viewer.load(std::memory_order_relaxed);
     if (open != g_menu_was_open) {
         MC_INFO("[kbnative] menu {}", open ? "opened" : "closed");  // an edge, a few a minute at most: the tests read it (a pause the game opened by itself shows here)
         // A menu opened or closed: keys held right now (the Esc/Enter that did it) must go
@@ -2024,17 +2025,19 @@ void PollPrompts(uint8_t* b) {
     const larecomp::prompts::UiSignals ui = UiSignalsOf(b);
     const GuestMenuView menu = ReadGuestMenuView(b);
     g_pause_page = larecomp::prompts::PausePageUp(menu.paused, g_ui_movie_name);
-    g_replay_viewer.store(g_game_entered && !g_pause_page && !MenuOpen(b) && ReplayViewerInFront(b), std::memory_order_relaxed);
+    // Not by the form count: the viewer's controls are a form. Its statechart state is inactive while a menu is over it.
+    const bool replay = g_game_entered && !g_pause_page && ReplayViewerInFront(b);
+    g_replay_viewer.store(replay, std::memory_order_relaxed);
     g_menu_state.store(mcla::gpu::gbuffer::MenuStateOf(g_ui_movie_name, menu.paused, menu.photo), std::memory_order_relaxed);
     // The mouse has its own test for the car view: MenuScreenUp stays about movies, forms and boxes.
     larecomp::prompts::UiSignals pointer_ui = ui;
     pointer_ui.view = false;
     // A form alone over the running road is still driving: the mouse keeps the camera there.
-    const bool road_message = larecomp::prompts::RoadMessageUp(g_game_entered, ui, menu.paused, g_ui_movie_name);
+    const bool road_message = !replay && larecomp::prompts::RoadMessageUp(g_game_entered, ui, menu.paused, g_ui_movie_name);
     g_screen_menu.store(!road_message && larecomp::prompts::ContextForScreen(g_game_entered, pointer_ui, g_ui_movie_name) != larecomp::prompts::Context::Drive, std::memory_order_relaxed);
-    g_steer_stopped.store(larecomp::prompts::ScreenStopsSteering(g_game_entered, pointer_ui, menu.paused, g_ui_movie_name), std::memory_order_relaxed);
+    g_steer_stopped.store(replay || larecomp::prompts::ScreenStopsSteering(g_game_entered, pointer_ui, menu.paused, g_ui_movie_name), std::memory_order_relaxed);
     g_road_message.store(road_message, std::memory_order_relaxed);
-    g_road_box.store(larecomp::prompts::RoadBoxUp(g_game_entered, ui, menu.paused, g_ui_movie_name), std::memory_order_relaxed);
+    g_road_box.store(!replay && larecomp::prompts::RoadBoxUp(g_game_entered, ui, menu.paused, g_ui_movie_name), std::memory_order_relaxed);
     g_screen_phone.store(g_ui_movie_name.compare(0, 8, "SIDEKICK") == 0, std::memory_order_relaxed);
     g_screen_garage.store((ui.movie && g_ui_movie_name == "GARAGEMOVIE") || ui.view, std::memory_order_relaxed);
     g_entered_flag.store(g_game_entered, std::memory_order_relaxed);
