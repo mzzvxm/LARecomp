@@ -876,8 +876,9 @@ void Tick() {
     return;
   }
   if (const uint32_t cfg = TakeModdedCar(mem)) {
-    Show(mem, "Not exactly factory spec, huh? Rooms, Goal Attack and tournaments run your " + CarNameOr(mem, cfg) +
-                  " on stock physics. Everywhere else it's all yours.", Report{});
+    // Fits kCachedTextMax with the longest name (33).
+    Show(mem, "Sneaky! Your " + CarNameOr(mem, cfg) +
+                  " runs stock physics in rooms, Goal Attack and tournaments. Elsewhere, your way.", Report{});
   }
 }
 
