@@ -420,10 +420,10 @@ void Scan() {
 
 bool HasPads() { return !g_kept.empty(); }
 
-void Apply(uint16_t left, uint16_t right, uint32_t game_motors) {
+void Apply(uint16_t left, uint16_t right, uint32_t game_motors, bool rewrite) {
     const bool release = left == 0 && right == 0;
     for (Kept& kept : g_kept) {
-        if (release && !kept.shaking) continue;
+        if (release && !kept.shaking && !rewrite) continue;
         const HRESULT hr = Vibrate(kept.pad.Get(), game_motors, left, right);
         if (SUCCEEDED(hr)) {
             kept.shaking = !release;
@@ -436,7 +436,7 @@ void Apply(uint16_t left, uint16_t right, uint32_t game_motors) {
 }
 
 void CloseAll(uint32_t game_motors) {
-    Apply(0, 0, game_motors);
+    Apply(0, 0, game_motors, false);
     g_kept.clear();
     g_skipped.clear();
     g_listed = -1;

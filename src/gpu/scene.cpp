@@ -2692,8 +2692,13 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
                                   d.vs->texture_fetch_mask, ps_fetch_mask, shared);
   }
   Lap(Stage::kTextures);
-  if (larecomp::settings::mcla_gpu_motion_blur_log.Get()) {
-    blur_log_ids_ |= temporal::StencilIdsWritten(d.state);
+  if (const uint32_t ids = temporal::StencilIdsWritten(d.state) & ~1u;  // a vehicle's part, and where it stands
+      ids && paused_blur::Keeps(larecomp::settings::mcla_gpu_pause_car_blur_keep.Get(),
+                                larecomp::settings::disable_motion_blur.Get())) {
+    double at[3];
+    if (car_frame_rules::WorldTranslation(banks.vs.data(), at)) {
+      paused_blur_.NoteDraw(ids, at);
+    }
   }
   if (cutout_colour && uint32_t(d.viewport.viewport.width) * uint32_t(d.viewport.viewport.height) > cutout_width_ * cutout_height_) {
     cutout_width_ = uint32_t(d.viewport.viewport.width);
@@ -2710,12 +2715,15 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
   }
   if (r.ps_identity == temporal::kAnchorPs && r.vs_identity == temporal::kAnchorVs) {
     const bool held = still_vehicles_pending_;
+    NotePlayMotion(banks);
+    paused_blur_written_ = 0;
     if (cut_blur_pending_ || still_vehicles_pending_) {
       NeutralizeAnchorBlur(banks, d);
     }
     if (larecomp::settings::mcla_gpu_motion_blur_log.Get()) {
       LogAnchorBlur(d, held);
     }
+    paused_blur_.EndFrame();
   }
   // The variant pack's features that read constants after the shared block (the sun shadow collector's soft lookup 16 bytes, the car paint's
   // self-reflection and the chrome's 112, the UI sharpening 16 ...): one span with the shared constants and the blocks, each where the chain
@@ -3125,6 +3133,10 @@ void Scene::NeutralizeAnchorBlur(const ConstantBanks::Banks& banks, PreparedDraw
     }
     return;
   }
+  if (still_vehicles && paused_blur::Keeps(larecomp::settings::mcla_gpu_pause_car_blur_keep.Get(),
+                                           larecomp::settings::disable_motion_blur.Get())) {
+    paused_blur_written_ = paused_blur_.Paused(host);
+  }
   UploadSpan span = upload_->Allocate(slot_, guest::kConstantBankBytes, kConstantAlignment);
   if (!span) {
     return;  // the draw keeps the constants UploadConstants gave it
@@ -3133,8 +3145,26 @@ void Scene::NeutralizeAnchorBlur(const ConstantBanks::Banks& banks, PreparedDraw
   d.ps_constants = span;
 }
 
+// A frame of play (no menu, or an online session, where a menu stops nothing): each vehicle part's motion is kept for a pause.
+void Scene::NotePlayMotion(const ConstantBanks::Banks& banks) {
+  const view_context::Context context = view_context::Current();
+  if (!view_context::HasStamp() || !(context.step > 0.0f) || paused_blur_frame_ == frame_serial_ ||
+      cut::VehiclesStandStill(context.menu != gbuffer::MenuState::kNone, context.session)) {
+    return;
+  }
+  paused_blur_frame_ = frame_serial_;
+  if (!paused_blur::Keeps(larecomp::settings::mcla_gpu_pause_car_blur_keep.Get(),
+                          larecomp::settings::disable_motion_blur.Get())) {
+    paused_blur_.Forget();
+    return;
+  }
+  temporal::VehicleMotion motion;
+  temporal::ReadVehicleMotion(banks.ps.data(), paused_blur_.ids(), &motion);
+  paused_blur_.Play(motion.valid, motion.world, double(context.step));
+}
+
 void Scene::LogAnchorBlur(const PreparedDraw& d, bool held) {
-  const uint32_t ids = std::exchange(blur_log_ids_, 0u);
+  const uint32_t ids = paused_blur_.ids();
   float host[256 * 4];
   std::memcpy(host, d.ps_constants.cpu, sizeof(host));
   double vehicle = 0.0;
@@ -3149,8 +3179,9 @@ void Scene::LogAnchorBlur(const PreparedDraw& d, bool held) {
       vehicle = length;
     }
   }
-  REXLOG_INFO("[gpu] motion blur: frame {} menu {} held {} vehicles {} streak {:.4f} world {:.4f}", frame_serial_,
-              view_context::MenuName(view_context::Current().menu), held ? 1 : 0, vehicles, vehicle, cut::BlurStreakPixels(host, 0));
+  REXLOG_INFO("[gpu] motion blur: frame {} menu {} held {} vehicles {} streak {:.4f} world {:.4f} kept {}", frame_serial_,
+              view_context::MenuName(view_context::Current().menu), held ? 1 : 0, vehicles, vehicle, cut::BlurStreakPixels(host, 0),
+              paused_blur_written_);
 }
 
 void Scene::ApplyFetch(const FetchMemo& m, uint32_t slot, SharedConstants& sc) {

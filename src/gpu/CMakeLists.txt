@@ -26,6 +26,7 @@ add_library(larecomp_gpu OBJECT
     car_rt_ao.cpp
     city_hit_probe.cpp
     city_hit_scene.cpp
+    graphics_support.cpp
     city_rt_scene.cpp
     city_rt_shadow.cpp
     rt_lights.cpp
@@ -51,6 +52,7 @@ add_library(larecomp_gpu OBJECT
     choice_box.cpp
     constants.cpp
     cut_request.cpp
+    paused_blur.cpp
     cpu_timing.cpp
     cycles.cpp
     denoiser_setting.cpp
@@ -478,6 +480,11 @@ if(WIN32)
     add_executable(larecomp_rtao_temporal_warp_test EXCLUDE_FROM_ALL rtao_temporal_warp_test.cpp)
     target_compile_definitions(larecomp_rtao_temporal_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
     target_link_libraries(larecomp_rtao_temporal_warp_test PRIVATE d3d12 dxgi)
+    # The trail a driving car leaves in the accumulation over frames (hlsl/ao_temporal_ps.hlsl, the text itself, the occlusion's, the contact shadows' and the bounce light's forms) at 30 to 240 frames a
+    # second, over a road behind a box the size of a car, with the noise a still car is left with.
+    add_executable(larecomp_ao_trail_warp_test EXCLUDE_FROM_ALL ao_trail_warp_test.cpp)
+    target_compile_definitions(larecomp_ao_trail_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
+    target_link_libraries(larecomp_ao_trail_warp_test PRIVATE d3d12 dxgi)
     add_executable(larecomp_car_shadow_map_damage_warp_test EXCLUDE_FROM_ALL car_shadow_map_damage_warp_test.cpp)
     target_compile_definitions(larecomp_car_shadow_map_damage_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
     target_link_libraries(larecomp_car_shadow_map_damage_warp_test PRIVATE d3d12 dxgi)
@@ -1296,6 +1303,10 @@ add_executable(larecomp_env_fallback_test EXCLUDE_FROM_ALL env_fallback_test.cpp
 #   cmake --build <dir> --target larecomp_cut_request_test, then run src/gpu/larecomp_cut_request_test (exit 0 = passed).
 add_executable(larecomp_cut_request_test EXCLUDE_FROM_ALL cut_request_test.cpp cut_request.cpp)
 target_include_directories(larecomp_cut_request_test PRIVATE ${CMAKE_SOURCE_DIR}/src)  # settings/immortal.h (vol_lamp_list.h, cut_request.cpp)
+# The paused car's motion blur (paused_blur.h) likewise:
+#   cmake --build <dir> --target larecomp_paused_blur_test, then run src/gpu/larecomp_paused_blur_test (exit 0 = passed).
+add_executable(larecomp_paused_blur_test EXCLUDE_FROM_ALL paused_blur_test.cpp paused_blur.cpp cut_request.cpp)
+target_include_directories(larecomp_paused_blur_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
 # The rear view mirror's draw class (mirror_draws.h: the rectangle the guest publishes and the viewport rule) likewise:
 #   cmake --build <dir> --target larecomp_mirror_draws_test, then run src/gpu/larecomp_mirror_draws_test (exit 0 = passed).
 add_executable(larecomp_mirror_draws_test EXCLUDE_FROM_ALL mirror_draws_test.cpp)

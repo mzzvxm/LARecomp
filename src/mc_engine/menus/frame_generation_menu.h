@@ -37,7 +37,7 @@
 // "AMD FSR RAY REGENERATION" (24, the denoiser row on a Radeon: upscaling_menu.cpp) and whose widest value is 17
 // ("PERFORMANCE (50%)", the mode row's longest, and "FSR 3.1 (NO ROOM)" here): 41, the page's limit. The labels here:
 // "FRAME GENERATION" (16), "FRAME GEN (APPLYING)" (20), "FRAME GEN (RESTART)" (19), "FRAME GEN MULTIPLIER"
-// (20), "FRAME GEN FPS LIMIT" (19) and "FPS LIMIT (FRAME GEN)" (21), all under the page's widest. The values:
+// (20), "FRAME GEN (NOT IN MENUS)" (24, XeSS installed and idle in a menu), "FRAME GEN FPS LIMIT" (19) and "FPS LIMIT (FRAME GEN)" (21), all under the page's widest. The values:
 // "OFF", "FSR 3.1" (7), "FSR 3.1 (NO ROOM)" (17), "FSR 3.1 (FAILED)" (16), "DLSS" (4), "DLSS (FAILED)"
 // (13), "DLSS (N/A)" (10), "2X" to "4X", "HALF DISPLAY 116" (16), "1/4 DISPLAY 58" (14),
 // "120 (480 SHOWN)" (15) and "UNCAPPED" (8). "(APPLYING)" used to be the FSR 3.1 value's word (18 characters, one over

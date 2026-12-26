@@ -8,6 +8,7 @@
 //
 
 #include "../../guest_words.h"
+#include "../input/camera_prompt_core.h"
 
 #include <atomic>
 #include <cstdint>
@@ -111,7 +112,8 @@ void PhotoStillTick(PPCContext& ctx, uint8_t* base);     // once a frame
 bool PhotoSnapShotInFront(const uint8_t* base);          // photo_album.cpp
 bool PhotoSnapShotActive(const uint8_t* base);           // photo_album.cpp
 bool GarageSpinInFront(const uint8_t* base);             // photo_album.cpp
-bool VinylEditInFront(const uint8_t* base);              // photo_album.cpp
+larecomp::prompts::VinylPage VinylPageInFront(const uint8_t* base);  // photo_album.cpp
+bool ReplayViewerInFront(const uint8_t* base);  // photo_album.cpp
 std::string PhotoExportDirUtf8();                        // photo_export.cpp
 // The folder as the game's boxes name it ("Pictures/LARecomp").
 std::string PhotoExportShownDirUtf8(const std::string& folder_utf8);
@@ -170,9 +172,11 @@ void ApplyStickDeadzones(uint8_t* base, uint32_t state);
 
 // vibration.cpp
 void TickVibration();
-// The two motor speeds the game last asked for `user` (left in the high half; 0 with the option
-// off). Any thread.
+// The two motor speeds the drivers were last told to run for `user` (left in the high half; 0 with the option
+// off or the window in the background). Any thread.
 uint32_t VibrationDriven(uint32_t user);
+// How often the window has come back to the front (vibration.cpp). Any thread.
+uint32_t VibrationReturns();
 
 // world_tuning.cpp
 void ApplyAmbientDensityTuning();

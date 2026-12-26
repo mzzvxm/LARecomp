@@ -513,16 +513,19 @@ void CheckImageSizes() {
         if (in.occlusion && !in.bounce && p.h > 1080) {
           Check(as::Bytes(f).Total() < as::BytesBefore(f).Total(), what + ": less video memory than before");
         }
-        // The numbers of the audit: the occlusion on ultra alone holds 131.5 MiB at 4K and 58.4 at 1440p, the High class (contact ultra) as well.
+        // The numbers of the audit: the occlusion on ultra alone held 131.5 MiB at 4K and 58.4 at 1440p, the High class (contact ultra) as well, when the history had two channels. It has four
+        // now (the fourth carries a moving car's stamp): 4 bytes a pixel more in each of its two images.
+        const double more = 2 * as::ImageBytes(f.render[0], f.render[1], as::kBytesRG16) / mib;                                         // at the picture's size
+        const double more_now = 2 * as::ImageBytes(as::Half(f.render[0]), as::Half(f.render[1]), as::kBytesRG16) / mib;                 // at half of it
         if (in.occlusion && !in.bounce && p.h == 2160) {
-          Check(Near(as::BytesBefore(f).Total() / mib, 131.5, 0.1), what + ": before 131.5 MiB");
-          const double want = in.contact ? 80.3 : 32.9;
+          Check(Near(as::BytesBefore(f).Total() / mib, 131.5 + more, 0.1), what + ": before 131.5 MiB and the history's channels");
+          const double want = (in.contact ? 80.3 : 32.9) + more_now;
           Check(Near(as::Bytes(f).Total() / mib, want, 0.1), what + ": now " + std::to_string(want) + " MiB");
         }
         if (in.occlusion && !in.bounce && p.h == 1440) {
-          const double want = in.contact ? 35.7 : 14.6;
-          Check(Near(as::BytesBefore(f).Total() / mib, 58.4, 0.1) && Near(as::Bytes(f).Total() / mib, want, 0.1),
-                what + ": 1440p 58.4 MiB before, " + std::to_string(want) + " now");
+          const double want = (in.contact ? 35.7 : 14.6) + more_now;
+          Check(Near(as::BytesBefore(f).Total() / mib, 58.4 + more, 0.1) && Near(as::Bytes(f).Total() / mib, want, 0.1),
+                what + ": 1440p 58.4 MiB and the history's channels before, " + std::to_string(want) + " now");
         }
       }
     }

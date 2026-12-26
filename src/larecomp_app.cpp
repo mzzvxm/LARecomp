@@ -2,6 +2,7 @@
 // Not compiled yet: each `CHECK:` is a question only the build or a run can answer.
 
 #include "larecomp_app.h"
+#include "title_exit_rules.h"
 
 // The generated image of the game (generated/larecomp_init.cpp). Declared here as that file does instead of including the
 // whole generated surface (larecomp_init.h pulls in every recompiled function's declaration).
@@ -37,6 +38,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include <rex/platform/process.h>
 #include <rex/ui/dialog.h>
 #include <rex/xam/achievement_manager.h>
+#include <rex/xam/content_manager.h>
 #include <rex/xam/title_channel.h>
 
 #include "settings/cli_rules.h"
@@ -93,6 +95,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "mc_engine/ui/overlay_support.h"
 #include "mc_engine/ui_events.h"
 #include "os/thread_qos.h"
+#include "mc_engine/modloader/dlc_content.h"
 #include "mc_engine/modloader/modloader.h"
 #include "mc_engine/modloader/mod_session_active.h"
 #include "mc_engine/online/identity/identity_store.h"
@@ -141,6 +144,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "gpu/renderer_fallback.h"  // the hidden way to the XENIA renderer; standard library only, so it is here in every build
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/choice_box.h"  // the two-button box that fits its labels (Windows; its code is in the gpu library)
+#include "gpu/graphics_support.h"  // a PC with neither Direct3D 12 nor Vulkan
 #include "gpu/gfx_preset_apply.h"  // the graphics presets at run time (the table and the rules: gpu/gfx_preset.h)
 #include "gpu/gpu.h"
 #include "gpu/native_window.h"
@@ -383,6 +387,7 @@ rex::CLIArgList LarecompApp::PrepareCommandLine(const rex::CLIArgList& args) {
   std::vector<larecomp::cli::Option> options;
   options.reserve(args.GetOptions().size());
   for (const rex::CLIOption& option : args.GetOptions()) {
+    if (option.name == larecomp::titleexit::kFlagName) restarted_by_game_ = true;
     options.push_back({option.name, option.value});
   }
   std::vector<std::string_view> actions;
@@ -447,6 +452,7 @@ rex::Result<void> LarecompApp::OnConfigure(rex::SettingsRegistry& settings) {
   REX_TRY_VOID(larecomp::mods::LockWithoutMods(settings, larecomp::settings::play_without_mods));
   (void)larecomp::mods::ActiveSession();
   ApplyJoinServerLaunch(settings);
+  EndIfNoGraphics();
 #if defined(LARECOMP_MAC_NATIVE_ONLY)
   // The SDK will read the file and environment again after OnConfigure. Lock the
   // interactive renderer or headless driver so an unavailable saved driver cannot win that pass.
@@ -817,7 +823,7 @@ rex::Result<void> LarecompApp::OnInit() {
     for (const auto& n : notes) LARECOMP_APP_WARN("Game data: {}", n);
   }
 
-  larecomp::PrepareProfileChoice(rex::GetPathSettings().user_root.Get());
+  larecomp::PrepareProfileChoice(rex::GetPathSettings().user_root.Get(), restarted_by_game_);
   larecomp::identity::SetUserDataRoot(rex::GetPathSettings().user_root.Get());
   larecomp::impulse::EarlyInit();  // before anything starts this executable's SDK joystick layer
   larecomp::wheel::EarlyInit();    // the wheel settings and the wheel thread
@@ -881,7 +887,6 @@ rex::Result<void> LarecompApp::OnInit() {
   // MF: publish the device facts now; asynchronous providers can finish during setup.
   const auto machine_paths = CurrentPaths();
   machine_facts_.Tick(&machine_paths);
-  exit_listener_ = {};  // set in OnTitleLaunch
   BeginSetupStep();
   return rex::Ok();
 }
@@ -1104,7 +1109,7 @@ bool LarecompApp::RunSetupFrame() {
     case SetupStep::kSaveOffer:
       if (!step_started_) {
         step_started_ = true;
-        if (larecomp::SaveAlreadyPresent(CurrentPaths().user_root) ||
+        if (restarted_by_game_ || larecomp::SaveAlreadyPresent(CurrentPaths().user_root) ||
             !larecomp::ShowSaveImportWizard(ui, CurrentPaths(), [this] { step_done_ = true; })) {
           step_done_ = true;  // skipping is fine: the game creates a new save on its own
         }
@@ -1208,8 +1213,11 @@ rex::Result<void> LarecompApp::OnTitleLaunch(rex::kernel::TitleRuntime& title) {
   // The F3 overlay's "Guest: FPS": nothing in the SDK counts guest frames without a command processor, so the swap hook
   // supplies them (nocp_app.h GuestFrameStats; IGraphicsSystem::GetFrameStats counts the same swaps through WaitForFrame).
 
-  // OnTitleExit: kRelaunch (XamLoaderLaunchTitle) and the player's choice are handled by the base class.
-  exit_listener_ = title.OnTitleExit([this](rex::kernel::TitleExitReason reason) { (void)reason; });
+  // No OnTitleExit listener here: TitleRuntime holds one, TitleApp registers it just before this call, and it brings the event to
+  // LarecompApp::OnTitleExit. A second registration replaces it, and the game's own request to start again went nowhere.
+
+  // After the SDK has installed what the DLC folder holds, before the boot build and the game read the content.
+  mc::modloader::HideUnplayableContent(title.GetContentManager(), rex::GetPathSettings().user_root.Get());
 
   if (!RunBootBuild(title)) {
     // RunBootBuild ends this way only when the player closed the window or pressed QUIT on the dialog that said why the build
@@ -1306,6 +1314,30 @@ bool LarecompApp::RunBootBuild(rex::kernel::TitleRuntime& title) {
 
 // -----------------------------------------------------------------------------------------------------------------
 // The hidden fallback to the XENIA renderer (gpu/renderer_fallback.h): the compatibility renderer.
+
+// The compatibility renderer on a PC with neither Direct3D 12 nor Vulkan stops inside the SDK's start, which ends as a crash
+// report. Asked here, before the SDK makes it: one box that says why, and the game closes normally. The native renderer asks
+// the same at its own refusal (renderer.cpp Startup).
+void LarecompApp::EndIfNoGraphics() {
+#if defined(LARECOMP_HAS_GPU) && !defined(__APPLE__)
+  namespace support = mcla::gpu::support;
+  const auto choice = mcla::gpu::RendererChoiceOf(larecomp::cvar::GetFlagByName("gpu.driver"));
+  if (batch_ != BatchMode::kNone || choice == mcla::gpu::RendererChoice::kLarecomp ||
+      choice == mcla::gpu::RendererChoice::kNotSet) {
+    return;
+  }
+  const support::Facts facts = support::Probe();
+  if (!support::NothingCanRunTheGame(facts)) return;
+  const std::string text = support::NoGraphicsText(facts.card);
+  LARECOMP_APP_ERROR("[renderer] {}", text);
+  if (rex::platform::GetEnvironmentValue(larecomp::crash::kNoDialogEnv).value_or(std::string()).empty()) {
+    rex::ShowMessageBox(rex::MessageType::kError, text);
+  }
+  larecomp::exitfast::RunFlushes();
+  larecomp::exitfast::RunNote();
+  larecomp::exitfast::EndNow(0);
+#endif
+}
 
 // True when a command line option or an environment variable sets gpu.driver: they beat larecomp.toml, and a restart keeps the command
 // line, so a saved choice could not win (renderer_fallback.h WayFor).
@@ -1478,9 +1510,57 @@ bool LarecompApp::ShowRendererNotice() {
 }
 
 // -----------------------------------------------------------------------------------------------------------------
-// The title ended by itself. The base class asks the player to restart or exit (or shuts down when headless) and handles
-// kRelaunch (XamLoaderLaunchTitle's sidecar): LARecomp has nothing to add yet.
-void LarecompApp::OnTitleExit(rex::kernel::TitleExitReason reason) { TitleApp::OnTitleExit(reason); }
+// The title ended by itself (title_exit_rules.h). The game is started again as a new process, the way RESTART GAME does it: it keeps
+// the whole command line and works under the launcher, from an AppImage and on the Mac. The SDK's own answers are not used: its
+// restart passes on only the SDK's options, and its "Restart" button loads the title a second time in this process, which this app
+// has never done. The launch data the game left is already on disk; the next boot reads it.
+void LarecompApp::OnTitleExit(rex::kernel::TitleExitReason reason) {
+  namespace te = larecomp::titleexit;
+  rex::ui::IUISystem& ui = GetUI();
+  const bool asked = reason == rex::kernel::TitleExitReason::kRelaunch;
+  const te::Action action = te::Decide(asked, rex::app::IsShutdownRequested(), ui.HasWindow(), restarted_by_game_);
+  LARECOMP_APP_INFO("[title] the game ended by itself (reason {}), restarted by it before: {}", static_cast<int>(reason),
+                    restarted_by_game_);
+  // No more frames come from a game that has ended: a prompt waiting for the player is not a freeze.
+  if (action != te::Action::kClose) StopFreezeWatchdog();
+  const auto tell_and_close = [&ui](const char* text) {
+    if (!ui.HasWindow()) {
+      rex::app::RequestShutdown(1);
+      return;
+    }
+    ui.ShowPrompt({.title = "LARecomp", .body = text, .buttons = {"OK"}},
+                  [](const rex::ui::PromptResult&) { rex::app::RequestShutdown(1); });
+  };
+  const auto restart = [&ui, tell_and_close](bool by_game) {
+    mcla::RequestGameRestart(
+        ui, [tell_and_close] { tell_and_close("The game could not be started again. Start it again yourself."); }, by_game);
+  };
+  switch (action) {
+    case te::Action::kRestart:
+      restart(true);
+      break;
+    case te::Action::kRefuse:
+      LARECOMP_APP_ERROR("[title] the game asked to start again twice in a row: not starting it again");
+      tell_and_close(
+          "The game asked to restart again right after restarting, so it was not restarted. Start it again yourself. If this keeps "
+          "happening, remove the add-on or mod content you installed last.");
+      break;
+    case te::Action::kAsk:
+      ui.ShowPrompt({.title = "LARecomp", .body = "The game has closed by itself.", .buttons = {"Restart", "Exit"}},
+                    [restart](const rex::ui::PromptResult& result) {
+                      if (result.canceled) return;
+                      if (result.button == 0) {
+                        restart(false);
+                      } else {
+                        rex::app::RequestShutdown(0);
+                      }
+                    });
+      break;
+    case te::Action::kClose:
+      TitleApp::OnTitleExit(reason);
+      break;
+  }
+}
 
 // A normal window close: SDL's close event reaches the listeners first (here), then the SDK's close handler asks for a
 // shutdown (RequestShutdown(0)), the main loop ends and App::Shutdown stops the title (TitleApp::OnStop) and calls OnShutdown.
@@ -1508,6 +1588,7 @@ void LarecompApp::OnUIEvent(const rex::ui::UIEvent& event) {
       GetUI().PostTask([this] {
         const bool focused = GetUI().IsFocused();
         mcla::display::OnFocusChanged(focused);  // FULLSCREEN (exclusive) gives the display its mode back
+        VibrationFocus(focused);  // motors off in the background, the game's last level on return
         larecomp::uievents::DispatchFocus(focused);
       });
       break;
@@ -1602,6 +1683,7 @@ void LarecompApp::FinishWindowCloseWork() {
   StopFreezeWatchdog();
   larecomp::RequestBootBuildCancel();
   const auto started = std::chrono::steady_clock::now();
+  StopVibration();  // first: the waits below take seconds
   PauseMenuSavePendingSettings();  // a pause-menu change that the close interrupted (the QUIT and RESTART routes wrote it already: nothing happens)
   MclaWaitForSaves();  // a career save in flight finishes (10 s limit inside)
   LogAudioDropoutSummary();

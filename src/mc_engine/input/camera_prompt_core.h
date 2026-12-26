@@ -49,6 +49,15 @@ struct CameraHeightHold {
   }
 };
 
+// The pages of the garage's vinyl editor the keyboard does more on than in another menu: a layer or a group being
+// edited, the shape list, and the layer list.
+enum class VinylPage : uint8_t { None, Edit, Shapes, Layers };
+
+// Where the page keys and the wheel hold the d-pad, which raises and lowers the camera.
+inline bool VinylCameraHeld(VinylPage page) { return page == VinylPage::Edit || page == VinylPage::Shapes; }
+// The layer list marks a layer with a press of the left stick, which no menu key is.
+inline bool VinylStickPressed(VinylPage page, bool key_held) { return page == VinylPage::Layers && key_held; }
+
 // The vinyl editor moves, sizes, turns and skews a vinyl with the left stick only (the d-pad there raises
 // and lowers the camera), so the keys that move around the menus are that stick while a vinyl is edited.
 // A new press pushes the stick part of the way, for placing a vinyl exactly, and it reaches the end while

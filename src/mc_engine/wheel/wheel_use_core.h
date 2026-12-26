@@ -204,6 +204,72 @@ private:
     float low_ = 1.0f;
 };
 
+// An H-shifter's R. The game has no press that selects reverse: from a standstill the brake drives backwards, and while
+// the car backs the gas brakes. So with the lever in R, from the moment the car has (nearly) stood still, the two are
+// exchanged: gas drives backwards, the brake brakes.
+//
+// In R the brake is taken off the gas before it is sent, so that with both pedals down the brake wins.
+//
+// The lever taken out of R while the car still backs leaves the game where its brake input drives on backwards. Until
+// the car goes forwards, or stands with the brake pedal up, the car is braked through the gas input while it backs, by
+// whichever pedal is pressed harder. While it stands the brake pedal is taken off the gas and reaches the game as
+// nothing. So a press meant to stop the car does not start it backwards again, also when the car rocks back after
+// stopping. Where the car never backed in R, both pedals are the game's own as soon as the lever leaves it.
+//
+// Which way the car moves is taken from the car itself. The gear the game shows is no guide: it reads 1st while the car
+// rolls backwards with neither pedal down.
+class LeverReverse {
+public:
+    static constexpr float kStill = 1.0f;  // m/s
+
+    // forward: the car's speed along its own length, m/s, below 0 while it backs. fresh: it is current.
+    void Apply(bool lever_r, bool fresh, float forward, float* throttle, float* brake) {
+        if (!fresh) return;
+        const bool still = forward >= -kStill && forward <= kStill;
+        if (!lever_r) {
+            Leave(forward, throttle, brake);
+            return;
+        }
+        if (forward <= kStill) on_ = true;
+        if (!on_) return;
+        if (forward < -kBacked) backed_ = true;
+        const float gas = *throttle, stop = *brake;
+        if (still) {
+            // Standing: what the brake pedal sends would drive the car one way or the other, so it sends nothing.
+            *throttle = 0.0f;
+            *brake = Less(gas, stop);
+        } else if (forward < 0.0f) {
+            *throttle = stop;
+            *brake = Less(gas, stop);
+        } else {
+            *throttle = 0.0f;  // rolling forwards: the brake brakes, the gas waits for it to stop
+        }
+    }
+
+private:
+    static constexpr float kLetGo = 0.02f;
+    static constexpr float kBacked = 0.5f;  // m/s backwards in R that counts as having reversed
+
+    static float Less(float gas, float brake) { return gas > brake ? gas - brake : 0.0f; }
+
+    void Leave(float forward, float* throttle, float* brake) {
+        if (!on_) return;
+        if (forward < -kStill) {
+            backed_ = true;
+            *throttle = *throttle > *brake ? *throttle : *brake;
+            *brake = 0.0f;
+        } else if (!backed_ || forward > kStill || *brake <= kLetGo) {
+            on_ = backed_ = false;
+        } else {
+            *throttle = Less(*throttle, *brake);
+            *brake = 0.0f;
+        }
+    }
+
+    bool on_ = false;      // the pedals have been exchanged, and the game's own have not come back yet
+    bool backed_ = false;  // and the car has driven backwards since
+};
+
 // One analog axis as the guest is given it: nothing below the noise, and past it lifted over the game's dead zone.
 inline float Lift(float v, float noise, float dead_zone) {
     const float a = v < 0.0f ? -v : v;

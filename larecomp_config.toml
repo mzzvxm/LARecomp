@@ -26070,6 +26070,30 @@ name = "Hook_DumpJoinBlob"
 registers = ["r4"]
 after_instruction = false
 
+# The host's answer to a join request, logged on both sides (system_link.cpp).
+[[midasm_hook]]
+address = 0x824CDBF0
+name = "Hook_JoinAnswerReply"
+registers = ["r11", "r5", "r1"]
+
+[[midasm_hook]]
+address = 0x824CDD14
+name = "Hook_JoinAnswerClose"
+registers = ["r11", "r5", "r1"]
+
+[[midasm_hook]]
+address = 0x82488B0C
+name = "Hook_JoinRequestSeen"
+
+[[midasm_hook]]
+address = 0x82486CD8
+name = "Hook_JoinRefusalSent"
+registers = ["r5", "r6", "r7"]
+
+[[midasm_hook]]
+address = 0x82487BE4
+name = "Hook_JoinAcceptSent"
+
 # Online ligado/desligado sem reiniciar (system_link.cpp). Os dois pontos ficam
 # logo depois das duas chamadas a XNetGetEthernetLinkStatus (sub_8244A680) em
 # sub_82500F98, o estado do hardware de rede: r3 = status do link. Um 0 no

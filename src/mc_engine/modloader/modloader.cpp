@@ -70,6 +70,7 @@
 #include "texture.h"
 #include "xcompress.h"
 #include "mc_engine/core/boot_progress.h"
+#include "mc_engine/music/archive_split.h"
 #include "mc_engine/music/custom_music.h"
 #include "larecomp_guest.h"
 
@@ -87,17 +88,14 @@ struct ModOrigin {
 
 constexpr const char* kModArchiveName = "xarchive_mods.rpf";
 constexpr const char* kSourceArchiveName = "xarchive_cache.rpf";
-// An RPF3 file offset has only 21 sector bits. Keep each music archive well
-// below that limit, including its TOC and alignment padding.
-constexpr uint64_t kMusicArchivePayloadLimit = 3ull * 1024 * 1024 * 1024;
 constexpr size_t kMaxMusicArchives = 12;
 // Every archive is another device on the one mount point "a:/archive/", and the
 // game crashes with a guest read of 0x7 right after the list is mounted once
 // there are nine of them (measured 24/10: 5 music + audlo, cache and mods boots,
-// 6 does not). Music is split only because one RPF3 cannot hold more than ~4 GB,
-// so it is capped at four archives, which leaves a slot free for a DLC or
-// another archive. Slots past it are only ever cleaned up.
-constexpr size_t kMusicArchiveCap = 4;
+// 6 does not). Music is split only because of how far into one archive the game
+// can open a file (music/archive_split.h), and the split is capped at four
+// archives, which leaves a slot free for a DLC or another archive. Slots past
+// them are only ever cleaned up.
 
 std::string MusicArchiveName(size_t index) {
     return "xarchive_music_" + std::string(index < 10 ? "0" : "") +
@@ -6938,8 +6936,7 @@ void BuildModArchivesEnabled() {
     // Banks fill one archive up to the payload limit and only then open the
     // next, so a normal library is a single archive.
     std::vector<Rpf3Writer> music_writers(kMaxMusicArchives);
-    std::array<uint64_t, kMaxMusicArchives> music_shard_bytes{};
-    size_t music_current = 0;
+    mc::music::ArchiveSplit music_split;
     const std::filesystem::path cache_dir = models_dir / ".cache";
 
     // Rpf3Writer::Write refuses an archive that names the same path twice, and
@@ -7087,20 +7084,16 @@ void BuildModArchivesEnabled() {
                 // The metadata and other mods stay in xarchive_mods.rpf. Banks
                 // are split into independent archives, then all are mounted
                 // before the metadata archive.
-                const uint64_t accounted = (size + 2047ull) & ~2047ull;
-                if (music_shard_bytes[music_current] + accounted > kMusicArchivePayloadLimit &&
-                    music_shard_bytes[music_current] > 0) {
-                    if (music_current + 1 == kMusicArchiveCap) {
-                        LARECOMP_APP_ERROR("[music] more than {} music archives are required; "
-                                           "custom music will not be mounted", kMusicArchiveCap);
-                        boot::EndPhase();
-                        return;
-                    }
-                    ++music_current;
+                // The radio only lists what the same split had room for.
+                const int shard = music_split.Fit(size);
+                if (shard < 0) {
+                    LARECOMP_APP_WARN("[music] {}: no music archive has room for it, left out",
+                                      file.archive_path);
+                    continue;
                 }
-                destination = &music_writers[music_current];
+                music_split.Take(shard, size);
+                destination = &music_writers[static_cast<size_t>(shard)];
                 destination->SetOrigins(RawOrigins(file));
-                music_shard_bytes[music_current] += accounted;
             }
             destination->AddFromFile(file.archive_path, file.source, size,
                                      static_cast<uint32_t>(size), 0);

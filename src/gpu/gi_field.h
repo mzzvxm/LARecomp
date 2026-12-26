@@ -260,7 +260,7 @@ class GiField {
   double last_time_s_ = 0.0;
   bool have_time_ = false;
   uint32_t off_frames_ = 0;
-  uint32_t idle_frames_ = 0;               // frames the world has had no field for (usable_ false)
+  gi_field::IdleRelease idle_;             // a field the world has not used for a while, and whether it was given back for that
   uint64_t last_none_log_ = 0;
   float safe_range_kept_ = 0.0f;           // the safe range of the last frame that was usable: the fade out of an idle field keeps it
   gi::Level shown_level_ = gi::Level::kOff;  // ... and its level

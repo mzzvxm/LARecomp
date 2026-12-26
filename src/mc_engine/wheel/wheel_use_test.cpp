@@ -250,6 +250,86 @@ void PedalsThatRestOff() {
     CHECK(later.Apply(0.0f) == 0.0f && later.Apply(0.2f) == 0.2f);  // a press is not taken for the rest
 }
 
+void LeverInReverse() {
+    LeverReverse lever;
+    float gas = 0.0f, brake = 0.0f;
+    const auto feed = [&](bool r, bool fresh, float forward, float g, float b) {
+        gas = g, brake = b;
+        lever.Apply(r, fresh, forward, &gas, &brake);
+    };
+    feed(true, true, 15.0f, 0.5f, 0.0f);  // R taken at speed: nothing changes until the car has stood
+    CHECK(gas == 0.5f && brake == 0.0f);
+    feed(true, true, 0.3f, 0.7f, 0.0f);  // standing: the gas goes to the input that reverses
+    CHECK(gas == 0.0f && brake == 0.7f);
+    feed(true, true, -0.3f, 0.0f, 1.0f);  // standing on the brake drives nowhere
+    CHECK(gas == 0.0f && brake == 0.0f);
+    feed(true, true, 0.0f, 0.8f, 0.25f);  // both pedals: the brake is taken off the gas
+    CHECK(gas == 0.0f && brake == 0.8f - 0.25f);
+    feed(true, true, 0.0f, 0.8f, 1.0f);  // and holds the car when it is pressed harder
+    CHECK(gas == 0.0f && brake == 0.0f);
+    feed(true, true, -4.0f, 0.8f, 0.25f);  // backing on both: the drive is less by the brake
+    CHECK(gas == 0.25f && brake == 0.8f - 0.25f);
+    feed(true, true, -4.0f, 0.7f, 0.0f);  // backing
+    CHECK(gas == 0.0f && brake == 0.7f);
+    feed(true, true, -4.0f, 0.0f, 0.9f);  // braking while backing
+    CHECK(gas == 0.9f && brake == 0.0f);
+    feed(true, true, 3.0f, 0.8f, 0.6f);  // pushed forwards: the brake brakes, the gas waits
+    CHECK(gas == 0.0f && brake == 0.6f);
+    feed(true, false, -4.0f, 0.7f, 0.1f);  // the car is not known: as they are
+    CHECK(gas == 0.7f && brake == 0.1f);
+
+    feed(false, true, -4.0f, 0.0f, 0.9f);  // out of R while still backing: the brake still brakes
+    CHECK(gas == 0.9f && brake == 0.0f);
+    feed(false, true, -3.0f, 0.6f, 0.2f);  // and so does the gas, or whichever is pressed harder
+    CHECK(gas == 0.6f && brake == 0.0f);
+    feed(false, true, -3.0f, 0.0f, 0.0f);  // feet off, then the brake again
+    feed(false, true, -3.0f, 0.0f, 0.9f);
+    CHECK(gas == 0.9f && brake == 0.0f);
+    feed(true, true, -3.0f, 0.7f, 0.0f);  // the lever pushed back into R: gas backs again
+    CHECK(gas == 0.0f && brake == 0.7f);
+    feed(false, true, -3.0f, 0.0f, 0.8f);
+    CHECK(gas == 0.8f && brake == 0.0f);
+    feed(false, true, -0.5f, 0.0f, 0.8f);  // stopped with the brake still down: it does not start backing again
+    CHECK(gas == 0.0f && brake == 0.0f);
+    feed(false, true, -2.0f, 0.0f, 0.8f);  // rocks back with the pedal still down: braked, not driven backwards
+    CHECK(gas == 0.8f && brake == 0.0f);
+    feed(false, true, 0.0f, 0.5f, 0.8f);  // both pedals down on the spot: the brake holds
+    CHECK(gas == 0.0f && brake == 0.0f);
+    feed(false, true, 0.0f, 0.8f, 0.25f);  // more gas than brake: the difference drives forwards
+    CHECK(gas == 0.8f - 0.25f && brake == 0.0f);
+    feed(false, true, 0.0f, 0.0f, 0.0f);  // let go while standing
+    feed(false, true, 0.0f, 0.0f, 0.8f);  // and the brake is the game's own again
+    CHECK(gas == 0.0f && brake == 0.8f);
+
+    feed(true, true, 0.0f, 0.0f, 0.0f);
+    feed(false, true, -3.0f, 0.0f, 0.0f);  // rolling back with both feet off: still watched
+    feed(false, true, -3.0f, 0.0f, 0.9f);
+    CHECK(gas == 0.9f && brake == 0.0f);
+    feed(false, true, 0.0f, 0.0f, 0.9f);  // stopped from that: held back too
+    CHECK(gas == 0.0f && brake == 0.0f);
+    feed(false, true, 6.0f, 0.0f, 0.9f);  // spun round and going forwards: the brake is the brake
+    CHECK(gas == 0.0f && brake == 0.9f);
+    feed(false, true, -4.0f, 0.0f, 0.9f);  // reversing by the brake alone, without the lever: untouched
+    CHECK(gas == 0.0f && brake == 0.9f);
+
+    feed(true, true, 0.0f, 0.0f, 1.0f);  // rowed through R on the spot with the brake held
+    CHECK(gas == 0.0f && brake == 0.0f);
+    feed(false, true, 0.0f, 0.0f, 1.0f);  // the car never backed: the brake is the brake at once
+    CHECK(gas == 0.0f && brake == 1.0f);
+    feed(true, true, -0.3f, 0.8f, 1.0f);  // the same with both pedals down, and a car not quite at rest
+    CHECK(gas == 0.0f && brake == 0.0f);
+    feed(false, true, -0.3f, 0.8f, 1.0f);
+    CHECK(gas == 0.8f && brake == 1.0f);
+
+    feed(true, true, -0.7f, 0.6f, 0.0f);  // a slow crawl backwards in R counts as having reversed
+    feed(false, true, -0.7f, 0.0f, 1.0f);
+    CHECK(gas == 0.0f && brake == 0.0f);
+    feed(false, true, 0.0f, 0.0f, 0.0f);
+    feed(true, true, 0.0f, 0.0f, 1.0f);  // and is forgotten once the pedals were given back
+    feed(false, true, 0.0f, 0.0f, 1.0f);
+    CHECK(gas == 0.0f && brake == 1.0f);
+}
+
 void ThroughTheMiddle() {
     constexpr float kZone = 0.05f, kStep = 0.001f;
     for (bool wheel_path : {false, true}) {
@@ -276,6 +356,7 @@ int main() {
     ThroughTheMiddle();
     Pedals();
     PedalsThatRestOff();
+    LeverInReverse();
     // The gamepad keeps its own path, and force feedback still finds the wheel.
     CHECK(GameSeesWheel(true, false) && GameSeesWheel(false, true) && !GameSeesWheel(false, false));
     TestNoiseAndRest();

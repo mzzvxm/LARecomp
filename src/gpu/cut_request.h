@@ -119,7 +119,8 @@ inline constexpr uint32_t kBlurSlots = 24;
 // THE PAUSED CAR. While the game is paused the world's slot c69 stays the same from frame to frame, but the game goes on making the
 // vehicles' slots, and their previous pose is not their current one: it differs along the car's heading by an amount that changes
 // from frame to frame (up to a few guest pixels on an uneven frame), so a car that does not move is smeared on single frames. In a
-// menu that stops the game the vehicles therefore get no motion. Not in an online session, where a menu does not stop the cars.
+// menu that stops the game the vehicles therefore get no motion from the game; a car that was moving gets the streak it had
+// before the pause (paused_blur.h). Not in an online session, where a menu does not stop the cars.
 constexpr bool VehiclesStandStill(bool menu_open, bool online_session) { return menu_open && !online_session; }
 // The first vehicle slot: slot 0 is the world's.
 inline constexpr uint32_t kFirstVehicleSlot = 1;

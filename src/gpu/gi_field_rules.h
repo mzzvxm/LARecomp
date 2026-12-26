@@ -817,6 +817,41 @@ inline constexpr float kSphereRadiusSpacings = 0.16f;
 inline constexpr float kViewMaxDistanceM = 200.0f;
 
 // ---------------------------------------------------------------------------
+// giving back a field that idles
+// ---------------------------------------------------------------------------
+
+// A field the world has had no use for in this many frames (the pause menu, the garage) is given back: a minute at 60.
+inline constexpr uint32_t kReleaseAfterIdleFrames = 3600;
+
+// A field that was given back for idling stays unmade until the world can use it again or another layout is asked for.
+// Without this it is made again at the next retry and given back in the same frame, for as long as the player idles.
+struct IdleRelease {
+  uint32_t idle_frames = 0;                    // frames in a row the field stood without a use
+  gi::Layout given_back = gi::Layout::kNone;   // the layout that was given back for idling; kNone: none was
+
+  // The setting is off: switching it on again makes the field ahead of its use, as at the start.
+  constexpr void Reset() { *this = IdleRelease{}; }
+
+  // Every frame with the setting on, before the field is made. True: it is not to be made.
+  constexpr bool Holds(gi::Layout wanted, bool usable) {
+    if (given_back != gi::Layout::kNone && (usable || wanted != given_back)) {
+      Reset();
+    }
+    return given_back != gi::Layout::kNone;
+  }
+
+  // Every frame with the field made. True: give it back now.
+  constexpr bool GiveBack(gi::Layout wanted, bool usable) {
+    idle_frames = usable ? 0u : idle_frames + 1u;
+    if (idle_frames < kReleaseAfterIdleFrames) {
+      return false;
+    }
+    given_back = wanted;
+    return true;
+  }
+};
+
+// ---------------------------------------------------------------------------
 // the static checks (what the design promises, evaluated at compile time: the functions above are constant expressions)
 // ---------------------------------------------------------------------------
 

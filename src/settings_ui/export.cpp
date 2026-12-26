@@ -271,7 +271,6 @@ Table Row(const ItemDef& item, const Table& settings, const Table& text, const T
     case ItemKind::kBool: kind = "bool"; break;
     case ItemKind::kStrCycle: kind = "choice"; break;
     case ItemKind::kDblCycle: kind = "number"; break;
-    case ItemKind::kCarbonBit: kind = "carbon"; break;
     case ItemKind::kAction: kind = "action"; break;
     case ItemKind::kColor: kind = "color"; break;
     case ItemKind::kSubmenu: kind = "link"; break;
@@ -284,7 +283,7 @@ Table Row(const ItemDef& item, const Table& settings, const Table& text, const T
     } else if (item.cvar) {
         row.insert("setting", item.cvar);
     }
-    if (item.kind == ItemKind::kAction || item.kind == ItemKind::kCarbonBit || item.kind == ItemKind::kSubmenu) {
+    if (item.kind == ItemKind::kAction || item.kind == ItemKind::kSubmenu) {
         row.insert("surfaces", Array{"game"});
     }
     if (item.inverted) row.insert("inverted", true);

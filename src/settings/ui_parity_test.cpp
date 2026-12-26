@@ -473,6 +473,9 @@ void MetalFxRows(const RuleBook& rules) {
     f.Label("PM_RxGpuFrameGen", "metalfx", "", "MetalFX");
     Check(std::find(fg_ids.begin(), fg_ids.end(), "fsr31") == fg_ids.end(), "METALFX FG", "no FSR choice on Mac");
     f.State("PM_RxGpuFrameGen", true, " (APPLYING)", "FRAME GEN");
+    f.B("live.frame_generation_resting", true);
+    f.State("PM_RxGpuFrameGen", true, " (NOT IN MENUS)", "FRAME GEN");
+    f.B("live.frame_generation_resting", false);
     f.State("PM_RxGpuFrameGenFps", true);
     f.native_metalfx_fg->running = true;
     f.State("PM_RxGpuFrameGen", true);
@@ -627,6 +630,16 @@ void FrameGenerationAndLatency(Fixture& f) {
                 f.N("live.frame_generation_half_display", 0);
                 f.Label("PM_RxGpuFrameGenFps", "-1", "", "USE FPS LIMIT", -1);
             }
+    // An installed generator that is not generating rests in menus, whatever else says it is being set up.
+    f.S("mcla_gpu_frame_generation", "off");
+    f.B("live.frame_generation_resting", true);
+    for (bool applying : flags) {
+        f.B("live.frame_generation_applying", applying);
+        f.State("PM_RxGpuFrameGen", true, " (NOT IN MENUS)", "FRAME GEN");
+    }
+    f.B("live.frame_generation_applying", false);
+    f.B("live.frame_generation_resting", false);
+    f.State("PM_RxGpuFrameGen", true);
 }
 
 void MetalFxLauncherFrameGeneration(const RuleBook& rules) {

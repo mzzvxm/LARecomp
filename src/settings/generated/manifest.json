@@ -5222,7 +5222,18 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"In a menu that stops the game (pause, map, photo mode, offline) the vehicles get no motion blur: the game's own matrices for them change from frame to frame there and smear a car that stands still. Off, for A/B pictures: the game's own matrices. Live.\"",
+  "help": "\"In a menu that stops the game (pause, map, photo mode, offline) the vehicles get nothing from the game's own matrices: those change from frame to frame there and smear a car that stands still. Off, for A/B pictures: the game's own matrices. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_pause_car_blur_keep": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/GPU",
+  "help": "\"In a menu that stops the game a car that was moving keeps the motion blur of its last frame of play, at the length of a 30 fps frame, with MOTION BLUR on. Off, for A/B pictures: paused cars are sharp. Needs mcla_gpu_pause_car_blur_fix. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -6732,6 +6743,15 @@
   "default": "\"Tab\"",
   "category": "MCLA/Input/Keyboard - menus",
   "help": "\"Menus: the Back/Select button (GPS, map). Start has no key here on purpose.\"",
+  "traits": [],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "kb_ui_ls": {
+  "type": "std::string",
+  "default": "\"M\"",
+  "category": "MCLA/Input/Keyboard - menus",
+  "help": "\"Menus: press the left stick (the vinyl editor's MARK/UNMARK)\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0
@@ -12780,6 +12800,17 @@
   "default": "false",
   "category": "MCLA/Diagnostics",
   "help": "\"Log mean and p95 elapsed time per frame for game updates, graphics submission and recomp hooks. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_debug_title_restart": {
+  "type": "i32",
+  "default": "0",
+  "category": "MCLA/Diagnostics",
+  "help": "\"Debug: this many seconds after the title screen's first update, ask the game to restart itself \"\n    \"the way it does for added content, to check that it starts again. 0 = never.\"",
   "traits": [
    "rex::kDebugOnly"
   ],

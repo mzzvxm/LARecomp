@@ -33,6 +33,11 @@ struct XessFgAvailability {
   XessFgReason probe = XessFgReason::kUnknown;
 };
 
+// XeSS's `running` means "generating now": its present proxy stops generating on a frame with no depth and motion vectors, which
+// every frame of a menu is. An installed proxy (it has a multiplier) that is not running rests; one not installed yet is still
+// being set up.
+constexpr bool XessFgResting(XessFgAvailability status) { return !status.running && status.multiplier != 0; }
+
 constexpr XessFgReason XessCapability(XessFgAvailability status) {
   return status.capability == XessFgReason::kUnknown ? status.reason : status.capability;
 }

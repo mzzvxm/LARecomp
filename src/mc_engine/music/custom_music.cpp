@@ -1,4 +1,5 @@
 #include "mc_engine/music/custom_music.h"
+#include "mc_engine/music/archive_split.h"
 #include "mc_engine/music/music_sources.h"
 #include "settings/immortal.h"
 
@@ -841,7 +842,8 @@ std::vector<GeneratedFile> Build(const fs::path& exe_dir, const fs::path& game_r
         return {};
     }
     std::vector<uint32_t> added[kGenreCount];
-    int spilled = 0, refused = 0, failed = 0;
+    int spilled = 0, refused = 0, failed = 0, no_room = 0;
+    ArchiveSplit archives;
 
     // Tracks are built against a budget nobody is going to hit, and the slot
     // table is then written to fit the tallest header that actually turned up.
@@ -940,6 +942,7 @@ std::vector<GeneratedFile> Build(const fs::path& exe_dir, const fs::path& game_r
             if (cached_header == 0 || cached_header > budget_ceiling) reusable = false;
         }
 
+        uint32_t song_header = cached_header;
         if (!reusable) {
             std::vector<uint8_t> mp3;
             if (!ReadFile(song.audio, mp3)) {
@@ -968,9 +971,22 @@ std::vector<GeneratedFile> Build(const fs::path& exe_dir, const fs::path& game_r
                 static_cast<double>(info.samples) / info.sample_rate, info.sample_rate,
                 info.channels, info.packets, static_cast<double>(bank.size()) / (1024.0 * 1024.0),
                 info.header_end);
-            needed_header = std::max(needed_header, info.block_size);
-        } else {
-            needed_header = std::max(needed_header, cached_header);
+            song_header = info.block_size;
+        }
+
+        // A bank no music archive has room for is left off the radio. It stays
+        // cached, so the next start does not build it again.
+        const uintmax_t bank_bytes = fs::file_size(bank_path, ec);
+        const int archive = ec ? -1 : archives.Fit(bank_bytes);
+        if (archive < 0) {
+            if (ec) {
+                LARECOMP_APP_ERROR("[music] cannot read {}", PathUtf8(bank_path));
+                ++failed;
+            } else {
+                fresh[song.bank] = stamp;
+                ++no_room;
+            }
+            continue;
         }
 
         if (!AddSong(game, sounds, song)) {
@@ -980,6 +996,8 @@ std::vector<GeneratedFile> Build(const fs::path& exe_dir, const fs::path& game_r
             continue;
         }
 
+        archives.Take(archive, bank_bytes);
+        needed_header = std::max(needed_header, song_header);
         added[group].push_back(modloader::RageHash(song.name));
         ++group_count[group];
 
@@ -989,6 +1007,12 @@ std::vector<GeneratedFile> Build(const fs::path& exe_dir, const fs::path& game_r
                               song.display.empty() ? DefaultDisplay(song.title) : song.display);
         g_claimed.push_back(Lower(PathUtf8(song.audio)));
         g_cues.push_back(modloader::RageHash("SND_" + song.name));
+    }
+
+    if (no_room > 0) {
+        LARECOMP_APP_ERROR("[music] the {} music archives are full -- {} track(s) left out and "
+                           "NOT on the radio",
+                           kArchiveCap, no_room);
     }
 
     if (files.empty()) {

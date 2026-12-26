@@ -29,7 +29,8 @@ namespace larecomp {
 // format, would open there whenever kernel.user_name is empty): when a choice is
 // due and user_name is empty, it is seeded with the newest save so that prompt
 // never opens, and a first run with no save and no name is asked by the picker.
-void PrepareProfileChoice(const std::filesystem::path& user_data_root);
+// continue_last: the game restarted itself; it keeps the save chosen a moment ago (the .profile marker) and does not ask.
+void PrepareProfileChoice(const std::filesystem::path& user_data_root, bool continue_last = false);
 
 // Shows the picker and returns at once. True means it is up and `on_finished`
 // will run (on the UI thread, from the dialog's own draw) once the player has

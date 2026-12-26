@@ -100,6 +100,14 @@ static const float kPlaneShare = 0.012f;
 static const float kPlaneFloor = 0.02f;
 static const float kDepthShare = 0.08f;
 static const float kClampMargin = 0.08f;
+// THE ROAD A MOVING CAR HAS JUST LEFT. A car darkens the road round it, and the road keeps that in its history after the car has gone: a trail. A road pixel that has a moving vehicle near it is
+// stamped, the stamp travels with its history for some frames, and only a stamped pixel's history is treated differently: every other pixel is as it was. Flag bit 31 turns all of it off.
+static const float kCarReach = 1.2f;       // metres round a road point that are searched for a vehicle: how far a car's occlusion goes on the road
+static const float kCarFound = 2.0f;       // ... and how far from the point the vehicle's surface found there may be
+static const float kCarStep = 0.02f;       // metres in one frame: a vehicle that moves less on its own is standing
+static const float kCarFrames = 16.0f;     // how long the stamp lasts
+static const float kCarMargin = 0.02f;     // how much darker than this frame a stamped pixel's history may stay
+static const float kStamped = 1.5f;        // the history's w from here up is a stamp (1 + the frames left), below it the variance (at most 1) or nothing
 static const float kConfidenceLow = 0.15f;
 static const float kConfidenceHigh = 0.75f;
 // A vehicle's stencil ID is the stencil byte >> 2: 1 to 23 (the UI's draws use 24 and up).
@@ -325,6 +333,50 @@ float4 main(float4 position : SV_Position) : SV_Target {
 
 #else  // !AO_GI
 
+// Whether a vehicle that moves by itself is near the road point `pc`: points round it on its plane, a little above, are looked up on the screen, and what is seen there is asked whether it is a
+// vehicle, close by, whose own motion differs from the camera's (the vehicle table). A car that stands, or that is only seen by a moving camera, is not.
+bool AoMovingCarNear(float3 pc, float3 normal, float2 size, uint depth_slot) {
+  const uint table = g_push.slots.x;
+  if (table == kNoSlot || g_push.slots2.w == kNoSlot) {
+    return false;
+  }
+  const float3 across = normalize(cross(normal, abs(normal.z) < 0.9f ? float3(0.0f, 0.0f, 1.0f) : float3(1.0f, 0.0f, 0.0f)));
+  const float3 along = cross(normal, across);
+  [loop]
+  for (uint i = 0u; i < 16u; ++i) {
+    const float angle = (float(i) + (i < 8u ? 0.0f : 0.5f)) * (6.2831853f / 8.0f);
+    const float reach = i < 8u ? 0.5f * kCarReach : kCarReach;
+    const float3 s = pc + (across * cos(angle) + along * sin(angle)) * reach + normal * (i < 8u ? 0.25f : 0.5f);
+    if (s.z < 0.1f) {
+      continue;
+    }
+    const float2 uv = float2(0.5f + 0.5f * s.x / (s.z * g_push.lens.x), 0.5f - 0.5f * s.y / (s.z * g_push.lens.y));
+    const int2 q = int2(floor(uv * size - AoCurrentGridOffset()));
+    if (q.x < 0 || q.y < 0 || q.x >= int(size.x) || q.y >= int(size.y)) {
+      continue;
+    }
+    const float td = AoLoadLinear(depth_slot, q);
+    if (!AoIsVehicle(td)) {
+      continue;
+    }
+    const float3 pv = AoViewPos(float2(q) + 0.5f, size, td);
+    if (dot(pv - pc, pv - pc) > kCarFound * kCarFound) {
+      continue;
+    }
+    const uint id = AoVehicleId(q, td);
+    if (id == 0u || g_textures[BindlessTexture2DIndex(table)].Load(int3(3, int(id), 0)).x <= 0.5f) {
+      continue;
+    }
+    const float4 h = float4(pv, 1.0f);
+    const float3 was = float3(dot(g_textures[BindlessTexture2DIndex(table)].Load(int3(0, int(id), 0)), h), dot(g_textures[BindlessTexture2DIndex(table)].Load(int3(1, int(id), 0)), h),
+                              dot(g_textures[BindlessTexture2DIndex(table)].Load(int3(2, int(id), 0)), h));
+    if (distance(was, AoToHistory(pv)) > kCarStep) {
+      return true;
+    }
+  }
+  return false;
+}
+
 float4 main(float4 position : SV_Position) : SV_Target {
   const int2 pixel = int2(position.xy);
   const float2 size = g_push.sizes.zw;
@@ -379,6 +431,8 @@ float4 main(float4 position : SV_Position) : SV_Target {
   float age_sum = 0.0f;
   float variance_sum = 0.0f;
   float weight = 0.0f;
+  float stamp = 0.0f;       // the frames left of the stamp of the history texel that weighs most
+  float stamp_weight = 0.0f;
   const float2 previous_offset = fused && AoRotatingGrid() ? AoGridOffset((g_push.slots2.z >> 29) & 3u) : float2(0.0f, 0.0f);
   if (!no_history && pe.z > 0.05f) {
     const float2 uv = float2(0.5f + 0.5f * pe.x / (pe.z * tan_half.x),
@@ -407,7 +461,11 @@ float4 main(float4 position : SV_Position) : SV_Target {
         w *= (i == 0 ? 1.0f - f.x : f.x) * (j == 0 ? 1.0f - f.y : f.y);
         sum += texel.x * w;
         age_sum += float(age) * w;
-        variance_sum += texel.w * w;
+        variance_sum += (texel.w < kStamped ? texel.w : 0.25f) * w;  // a stamped texel kept no variance: take it as high
+        if (w > stamp_weight) {
+          stamp_weight = w;
+          stamp = texel.w < kStamped ? 0.0f : texel.w - 1.0f;
+        }
         weight += w;
       }
     }
@@ -418,6 +476,13 @@ float4 main(float4 position : SV_Position) : SV_Target {
     return float4(confidence, depth_out, 0.0f, 0.0f);
   }
 
+  // The stamp (above): the road only, never a vehicle, the ray traced filter or the contact shadows' image.
+  if (trace || vehicle != 0u || AoContactHistory() || (g_push.slots2.z & (1u << 31)) != 0u) {
+    stamp = 0.0f;
+  } else {
+    stamp = AoMovingCarNear(pc, normal, size, depth_slot) ? kCarFrames : max(stamp - 1.0f, 0.0f);
+  }
+
   if (fused) {
     // One plane-aware 3x3 gather supplies both the disocclusion blur and the clamp.
     const float inv_sigma = 1.0f / (kPlaneShare * tc + kPlaneFloor);
@@ -426,6 +491,8 @@ float4 main(float4 position : SV_Position) : SV_Target {
     float hi = sampled ? current : 0.0f;
     float fresh_sum = 0.0f;
     float fresh_weight = 0.0f;
+    float near_sum = 0.0f;  // the same pixels' plain average
+    float near_count = 0.0f;
     if (sampled || confidence < kConfidenceHigh) {
       [unroll]
       for (int j = -1; j <= 1; ++j) {
@@ -447,6 +514,8 @@ float4 main(float4 position : SV_Position) : SV_Target {
           }
           lo = min(lo, v.x);
           hi = max(hi, v.x);
+          near_sum += v.x;
+          near_count += 1.0f;
           if (confidence < 1.0f) {
             const float w = exp2(kAoNegHalfLog2e * (off_plane * off_plane + float(i*i + j*j)));
             fresh_sum += v.x * w;
@@ -468,29 +537,41 @@ float4 main(float4 position : SV_Position) : SV_Target {
     // One-ray samples are binary. Use a wider clip than GTAO so a quiet, dark
     // mean is not clamped toward white each time the neighbourhood misses.
     const float margin = trace ? 0.25f : kClampMargin;
-    const float clipped = clamp(history, lo - margin, hi + margin);
+    float clipped = clamp(history, lo - margin, hi + margin);
+    // Where a moving car has just been, a history darker than both this pixel and the average round it is brought up to the darker of the two.
+    if (stamp > 0.0f && near_count > 0.0f) {
+      clipped = max(clipped, min(current, near_sum / near_count) - kCarMargin);
+    }
     const float stable_age = abs(clipped - history) > margin ? 0.0f : old_age * confidence;
     const uint age = AoNextAge(stable_age, uint(g_push.lens.z));
     const float keep = 1.0f - rcp(max(float(age), 1.0f));
     const float delta = fresh - clipped;
     const float variance = lerp(delta * delta, old_variance, keep);
-    return float4(saturate(NgNumberOr(lerp(fresh, clipped, keep), 1.0f)), depth_out,
-                  float(AoHistoryState(age, vehicle)), variance);
+    // A stamped pixel that starts its history again takes the average round it, not its one sample: the road behind a car starts again often, and one sample each time sparkles.
+    const float shown = stamp > 0.0f && stable_age == 0.0f && near_count > 0.0f ? near_sum / near_count : fresh;
+    return float4(saturate(NgNumberOr(lerp(shown, clipped, keep), 1.0f)), depth_out,
+                  float(AoHistoryState(age, vehicle)), stamp > 0.0f ? 1.0f + stamp : variance);
   }
 
   // The anti-ghost clamp: the history may not be farther from this frame's neighbourhood than a
   // margin.
   float lo = current;
   float hi = current;
+  float near_sum = 0.0f;
   for (int dy = -1; dy <= 1; ++dy) {
     for (int dx = -1; dx <= 1; ++dx) {
       const int2 q = clamp(pixel + int2(dx, dy), int2(0, 0), isize - 1);
       const float v = g_textures[BindlessTexture2DIndex(visibility_slot)].Load(int3(q, 0)).x;
       lo = min(lo, v);
       hi = max(hi, v);
+      near_sum += v;
     }
   }
   history = clamp(history, lo - kClampMargin, hi + kClampMargin);
+  // Where a moving car has just been, as in the fused blur above. This form is the occlusion's while the bounce light runs.
+  if (stamp > 0.0f) {
+    history = max(history, min(current, near_sum / 9.0f) - kCarMargin);
+  }
 
   // Where the history does not hold, the wide blur of this frame instead of its own value (not on the contact shadows' image: AoContactHistory).
   float fresh = current;
@@ -499,7 +580,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     fresh = lerp(wide, current, confidence);
   }
   const float result = lerp(fresh, history, confidence * g_push.extra.w);
-  return float4(saturate(NgNumberOr(result, 1.0f)), depth_out, 0.0f, 0.0f);   // the next frame's history: a number (nan_guard.hlsli), a NaN is no occlusion
+  return float4(saturate(NgNumberOr(result, 1.0f)), depth_out, 0.0f, stamp > 0.0f ? 1.0f + stamp : 0.0f);   // the next frame's history: a number (nan_guard.hlsli), a NaN is no occlusion
 }
 
 #endif  // AO_GI
