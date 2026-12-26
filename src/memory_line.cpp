@@ -74,7 +74,7 @@ Reading Read() {
 }
 
 void Tick(bool in_world, bool in_garage) {
-  static Schedule schedule;  // one caller: the freeze watchdog's thread
+  static Schedule schedule;  // one caller: the line's thread (render_phases.cpp)
   const Reading r = Read();
   if (r.empty()) return;
   const auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch());
