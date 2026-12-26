@@ -3344,6 +3344,8 @@ int main(int argc, char** argv) {
 #endif
   std::unordered_set<uint64_t> seen_flows;             // FLOW-DIAG: unique (src,dst,port) logged once
   int64_t last_sweep = NowMs();
+  bool bans_changed = false;
+  int64_t bans_save_ms = 0;  // no try before this, after one that failed
   uint64_t rx_packets = 0, relayed = 0, send_fails = 0;
   uint64_t bytes_in = 0, bytes_out = 0;  // relayed payload bytes, whole run
   uint64_t drops_unknown_src = 0, drops_unknown_dst = 0;
@@ -5606,7 +5608,6 @@ int main(int argc, char** argv) {
         std::lock_guard<std::mutex> lk(g_mtx);
         cmds.swap(g_cmds);
       }
-      bool bans_changed = false;
       for (const auto& cm : cmds) {
         if (cm.type == 3) {
           cm.said->set_value(say(cm.text, cm.room, now));
@@ -5615,8 +5616,12 @@ int main(int argc, char** argv) {
         ApplyAdminCommand(cm, now, peers, banned_ips, kick_until, remove_peer);
         if (cm.type == 1 || cm.type == 2) bans_changed = true;
       }
-      if (bans_changed && !SaveBansFile(BansPath(), banned_ips))
-        LogInfo("ERROR cannot save relay bans file %s\n", BansPath().c_str());
+      if (bans_changed && now >= bans_save_ms) {
+        // On Windows a program reading the file is enough to refuse the write.
+        bans_changed = !SaveBansFile(BansPath(), banned_ips);
+        bans_save_ms = bans_changed ? now + 1000 : 0;
+        if (bans_changed) LogInfo("ERROR cannot save relay bans file %s, trying again\n", BansPath().c_str());
+      }
     }
 
     // Rooms follow the game traffic; refresh a few times a second.
