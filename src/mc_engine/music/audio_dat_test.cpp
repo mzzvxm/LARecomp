@@ -1,9 +1,13 @@
-// Check of AudioDat::Merge, no game needed.
+// Check of AudioDat::Merge, no game needed. With arguments it merges real files
+// instead, the first mod's records staying where two mods changed the same one:
+// <stock or -> <out> <first> <second> [more].
 #include "mc_engine/music/audio_dat.h"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -113,9 +117,41 @@ std::vector<uint32_t> Fixed(const AudioDat& dat, int list) {
     return out;
 }
 
+bool Read(const char* path, AudioDat& dat) {
+    std::ifstream input(path, std::ios::binary);
+    std::string error = "cannot open";
+    const Bytes blob{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    if (input && dat.Parse(blob, error)) return true;
+    std::printf("%s: %s\n", path, error.c_str());
+    return false;
+}
+
+int MergeFiles(int argc, char** argv) {
+    AudioDat stock, result;
+    const bool have_stock = std::strcmp(argv[1], "-") != 0;
+    if ((have_stock && !Read(argv[1], stock)) || !Read(argv[3], result)) return 1;
+    for (int i = 4; i < argc; ++i) {
+        AudioDat other;
+        if (!Read(argv[i], other)) return 1;
+        const AudioDat::MergeResult merged = result.Merge(have_stock ? &stock : nullptr, other);
+        std::printf("%s: %zu added, %zu changed, %zu kept\n", argv[i], merged.added,
+                    merged.replaced, merged.kept.size());
+        for (const std::string& name : merged.kept) std::printf("  kept %s\n", name.c_str());
+    }
+    std::string why;
+    const bool whole = Whole(result, why);
+    std::printf("%zu objects, %s\n", result.object_count(), whole ? "whole" : why.c_str());
+    const Bytes blob = result.Serialize();
+    std::ofstream output(argv[2], std::ios::binary | std::ios::trunc);
+    output.write(reinterpret_cast<const char*>(blob.data()),
+                 static_cast<std::streamsize>(blob.size()));
+    return whole && output.flush() ? 0 : 1;
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc >= 5) return MergeFiles(argc, argv);
     std::string why;
 
     AudioDat stock = Empty();
