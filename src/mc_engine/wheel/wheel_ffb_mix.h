@@ -4,7 +4,7 @@
 // wheel_ffb_test.cpp can play them. wheel_ffb.cpp keeps the mirror and sends the result.
 //
 // The game's own shapes (from its code): the pull against the front tyres is a constant with no end that it
-// rewrites in steps of a fifth of full scale; the road is a square wave with no end, 100 ms a period; a hit is
+// rewrites in steps of a fifth of full scale (it has the value in hundredths and rounds it down); the road is a square wave with no end, 100 ms a period; a hit is
 // a constant and a square wave of 150 ms; centring and damping are a spring and a damper.
 //
 
@@ -76,9 +76,7 @@ struct Cond {
 
 // Each force part is -1..1 of the wheel's full force, before strength.
 struct Mix {
-    float steady = 0.0f;  // constants with no end: eased before they are sent (StepFilter, Smooth)
-    bool steady_on = false;
-    float half_step = 0.0f;  // half of one of the game's steps, at this boost
+    float steady = 0.0f;  // constants with no end: eased before they are sent (Smooth)
     float jolt = 0.0f;    // constants of a hit
     float rumble = 0.0f;  // the periodic effects, held to kRoadRumble and kHitRumble
     bool periodic = false;
@@ -92,28 +90,8 @@ struct Mix {
 inline constexpr float kRoadRumble = 0.15f;
 inline constexpr float kHitRumble = 0.40f;
 
-// The game gives that pull in steps of a fifth, and goes back and forth between two of them many times a second
-// in a corner. So the force follows a change at once, all but half a step of it, and creeps over the rest: between
-// two neighbouring steps it stays put in the middle, and a value that holds is reached in about a second.
-inline constexpr float kGameStep = 25.4f / 127.0f;
-inline constexpr float kCreepSeconds = 0.4f;
-
-class StepFilter {
-public:
-    float Feed(float in, float half_step, float dt) {
-        // Nothing is taken at once: a push that was there for a moment must not linger.
-        out_ = in == 0.0f ? 0.0f : std::clamp(out_, in - half_step, in + half_step);
-        out_ += (in - out_) * (1.0f - std::exp(-dt / kCreepSeconds));
-        return out_;
-    }
-    void Reset() { out_ = 0.0f; }
-
-private:
-    float out_ = 0.0f;
-};
-
-// The game's steps come with no ramp. This much of a low pass takes the edge off them: a step is two thirds
-// there after 40 ms and nine tenths after 90.
+// The pull changes once a frame. This much of a low pass joins the frames up: a change is two thirds there after
+// 40 ms and nine tenths after 90.
 inline constexpr float kSmoothSeconds = 0.04f;
 
 inline float Smooth(float level, float target, float dt) {
@@ -131,18 +109,25 @@ inline float Wave(int type, float ph) {
     }
 }
 
+inline constexpr int kNoPull = 1000;
+
+// The same pull in the units of the effect struct's force: the game turns it over on the way there.
+inline float PullForce(int pull) { return -static_cast<float>(std::clamp(pull, -100, 100)) / 100.0f; }
+
 struct MixIn {
     int64_t now_ms = 0;
     float speed_ms = 0.0f;
     int boost = 100;         // wheel_ffb_boost, %
     int centring = 40;       // wheel_ffb_centering, %
     bool car_driven = true;  // the game is working out the forces of a car being driven, this moment
+    int pull = kNoPull;      // the pull against the tyres as the game worked it out, -100..100, before it rounds it
 };
 
 // What the game has running, with our centring when the game runs no spring of its own.
 inline Mix GatherMix(Mirror& mirror, const MixIn& in) {
     Mix m;
     float steady = 0.0f, jolt = 0.0f, road = 0.0f, hit = 0.0f;
+    bool pulling = false;
     const float boost = std::clamp(in.boost, 100, 500) / 100.0f;
     for (auto& kv : mirror) {
         Fx& fx = kv.second;
@@ -163,7 +148,7 @@ inline Mix GatherMix(Mirror& mirror, const MixIn& in) {
         switch (type) {
             case 1:  // constant: [11] magnitude, +-127 full scale; positive pushes towards positive steering
                 (endless ? steady : jolt) += static_cast<float>(fx.w[11]) / 127.0f;
-                m.steady_on = m.steady_on || endless;
+                pulling = pulling || endless;
                 break;
             case 3: case 4: case 5: case 6: case 7: {  // periodic: [11] magnitude, [12] offset, [14] period ms
                 const float period = fx.w[14] > 0 ? static_cast<float>(fx.w[14]) : 100.0f;
@@ -189,8 +174,11 @@ inline Mix GatherMix(Mirror& mirror, const MixIn& in) {
                 break;
         }
     }
+    // The game's endless constant is that pull rounded down to a fifth: nothing until a fifth, then all of it at once,
+    // which is felt as a notch in the middle and as a push that flickers in a corner. Where the value before the
+    // rounding is known, it is played instead, for as long as the game has the effect running.
+    if (pulling && in.pull != kNoPull) steady = PullForce(in.pull);
     m.steady = std::clamp(steady * boost, -1.0f, 1.0f);
-    m.half_step = 0.5f * kGameStep * boost;
     m.jolt = std::clamp(jolt * boost, -1.0f, 1.0f);
     m.rumble = std::clamp(std::clamp(road * boost, -kRoadRumble, kRoadRumble) +
                               std::clamp(hit * boost, -kHitRumble, kHitRumble),

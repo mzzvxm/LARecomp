@@ -115,6 +115,7 @@ std::atomic<bool> g_exit_asked{false};     // the process is ending: no force ma
 std::atomic<bool> g_exit_stopped{false};   // the wheel thread did it
 std::atomic<bool> g_device_open{false};    // a real force-feedback device is open (not log only), set by the wheel thread
 std::atomic<int64_t> g_driven_ms{-1};       // NoteCarDriven; -1: never, and then no force is held back for it
+std::atomic<int> g_pull{kNoPull};           // NoteCarDriven
 std::atomic<Report> g_report{Report::kNotStarted};  // what the setup's test page says; outlives the device
 
 void SetReport(Report r) { g_report.store(r, std::memory_order_release); }
@@ -138,7 +139,6 @@ struct Engine {
     // Output
     float level = 0.0f;            // slewed constant force, -1..1, before sign and strength
     float steady = 0.0f;           // the game's endless constants, smoothed
-    StepFilter steps;              // ahead of the smoothing
     int last_sent = 0;
     int last_nat[6] = {0, 0, 0, 0, 0, 0};   // spring offset / coef / sat, damper coef / sat / unused (device units)
     Clock::time_point last_send{};
@@ -885,7 +885,10 @@ void PostOperation(int32_t id, bool start) {
     Push(c);
 }
 
-void NoteCarDriven() { g_driven_ms.store(Millis(Clock::now()), std::memory_order_relaxed); }
+void NoteCarDriven(int pull) {
+    g_pull.store(std::clamp(pull, -100, 100), std::memory_order_relaxed);
+    g_driven_ms.store(Millis(Clock::now()), std::memory_order_relaxed);
+}
 
 void PostReset() {
     Cmd c;
@@ -1109,6 +1112,7 @@ void Tick(const TickIn& in) {
     mi.centring = larecomp::settings::wheel_ffb_centering.Get();
     const int64_t driven = g_driven_ms.load(std::memory_order_relaxed);
     mi.car_driven = driven < 0 || mi.now_ms - driven < 250;  // it comes every frame
+    mi.pull = g_pull.load(std::memory_order_relaxed);
     Mix mix = GatherMix(e.mirror, mi);
     if (mix.unsupported != 0 && !e.warned_unsupported) {
         e.warned_unsupported = true;
@@ -1143,8 +1147,7 @@ void Tick(const TickIn& in) {
             LARECOMP_APP_INFO("[wheel] selftest t={:4d} ms  {:<18} wheel {:+.3f}", int(t), step, in.pos_raw);
         }
     }
-    if (!mix.steady_on) e.steps.Reset();
-    e.steady = Smooth(e.steady, mix.steady_on ? e.steps.Feed(mix.steady, mix.half_step, dt) : 0.0f, dt);
+    e.steady = Smooth(e.steady, mix.steady, dt);
 
     // What can go wrong with the game's pushes: too strong too soon, and the wrong way round.
     bool cut = false;
