@@ -978,6 +978,23 @@ void TestReplayPage() {
     CHECK(art(Context::Replay, Slot::StickCap).id == "stick_sides" && art(Context::Menu, Slot::StickCap).kind == ArtKind::Original);
 }
 
+// A hint over the road names the driving key; its accept and back stay the menu's.
+void TestRoadMessage() {
+    UiSignals form, box, screen;
+    form.form = true;
+    box.layer = true;
+    screen.form = screen.movie = true;
+    CHECK(RoadMessageUp(true, form, false, "") && RoadMessageUp(true, box, false, "HUDMOVIE"));
+    CHECK(!RoadMessageUp(true, form, false, "SIDEKICKMOVIE"));
+    CHECK(!RoadMessageUp(true, form, true, "") && !RoadMessageUp(false, form, false, ""));
+    CHECK(!RoadMessageUp(true, screen, false, "") && !RoadMessageUp(true, UiSignals{}, false, ""));
+    CHECK(KeyCvars(Slot::Back, Context::RoadMessage)[0] == "kb_drive_map");
+    const auto first = [](Context ctx, Slot slot) { return std::string(KeyCvars(slot, ctx)[0]); };
+    CHECK(first(Context::RoadMessage, Slot::Y) == first(Context::Drive, Slot::Y) && first(Context::RoadMessage, Slot::Y) != "kb_ui_y");
+    CHECK(first(Context::RoadMessage, Slot::A) == "kb_ui_accept" && first(Context::RoadMessage, Slot::B) == "kb_ui_back");
+    CHECK(first(Context::Menu, Slot::Y) == "kb_ui_y");
+}
+
 void TestVinylStickAxes() {
     int16_t x = 0, y = 0;
     VinylStickAxes(false, false, false, false, 0.0f, x, y); CHECK(x == 0 && y == 0);
@@ -1264,6 +1281,7 @@ int main() {
     TestVinylPages();
     TestStickCapBoxes();
     TestReplayPage();
+    TestRoadMessage();
     TestVinylStickAxes();
     TestAirLean();
     TestFreshHold();
