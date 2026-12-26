@@ -7,6 +7,9 @@
 // vehicle, another each frame), and the same already holds on the last frame before the menu flag shows. So the renderer
 // keeps each vehicle part's motion from the frame of play before that last one, and writes it into the paused blur draw.
 //
+// NOTHING IS WORKED OUT WHILE DRIVING. A frame of play only puts the places and matrices of the last two frames aside; the
+// first paused frame finds where each part stands and which motion is its own.
+//
 // PARTS, NOT CARS. The game's stencil ID (1 to 23) belongs to a part of this frame (a body, a wheel), handed out in draw
 // order. A part is therefore found again by where it stands: the middle of its draws' world positions.
 //
@@ -32,6 +35,8 @@ inline constexpr double kMaxStretch = 8.0;
 inline constexpr double kMatchMetres = 1.0;
 // The most draws of one part that are collected.
 inline constexpr size_t kMaxDraws = 512;
+// Faster than any car (540 km/h): a part that moved more than this in the frame read was respawned or teleported.
+inline constexpr double kTopSpeed = 150.0;
 
 // Whether a paused frame keeps the streak: with the player's MOTION BLUR on, and not switched off for comparison.
 constexpr bool Keeps(bool keep_setting, bool motion_blur_disabled) { return keep_setting && !motion_blur_disabled; }
@@ -48,27 +53,45 @@ class PausedBlur {
   // earlier; `step` is the game time between the two, in seconds (a frame with none is ignored). A frame's motion is kept
   // only once another frame of play follows it: the last one before a menu holds the paused matrices.
   void Play(uint32_t valid, const temporal::Mat4* motion, double step);
+  // Drops what was kept (the streak is switched off).
+  void Forget();
 
   // A paused frame: writes the kept motion into the slots c(69 + 4 k) of `host_bank` (256 x 4 floats in host order, the
   // slots already this frame's view-projection, as NeutralizeMotionBlur leaves them) for every part of this frame that is
   // found again. The others are not touched. Returns how many were written.
-  uint32_t Paused(float* host_bank) const;
+  uint32_t Paused(float* host_bank);
+  // How many part middles have been worked out: none by a frame of play.
+  uint64_t middles() const { return middles_; }
 
  private:
+  using Places = std::vector<double>[kIds][3];
+  // A frame of play put aside until a pause asks for it.
+  struct Frame {
+    bool held = false;
+    uint32_t ids = 0;
+    uint32_t valid = 0;
+    double step = 0.0;
+    temporal::Mat4 motion[kIds];
+    Places places;
+  };
   struct Part {
     double at[3] = {};     // where it stands now
     double from[3] = {};   // where it stood when the motion was read
     temporal::Mat4 motion;
     double step = 0.0;
   };
-  // The middle (component-wise median) of the places of part k's draws. False when it had none.
-  bool Centre(uint32_t k, double out[3]) const;
+  // The middle (component-wise median) of the places of part k's draws. False when it had none. Reorders them.
+  bool Centre(Places& places, uint32_t ids, uint32_t k, double out[3]);
+  // The first paused frame after play: parts_ from the two frames put aside, which are then done with.
+  void Settle();
 
-  std::vector<double> places_[kIds][3];
+  Places places_;
   uint32_t ids_ = 0;
   bool done_ = false;
-  std::vector<Part> parts_;   // what a pause shows: the motion of the frame before the newest, placed where the newest has it
-  std::vector<Part> newest_;  // the newest frame of play
+  Frame older_;
+  Frame newest_;
+  std::vector<Part> parts_;  // what a pause shows: the motion of the frame before the newest, placed where the newest has it
+  uint64_t middles_ = 0;
 };
 
 }  // namespace mcla::gpu::paused_blur

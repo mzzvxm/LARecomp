@@ -2683,7 +2683,9 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
                                   d.vs->texture_fetch_mask, ps_fetch_mask, shared);
   }
   Lap(Stage::kTextures);
-  if (const uint32_t ids = temporal::StencilIdsWritten(d.state) & ~1u) {  // a vehicle's part, and where it stands
+  if (const uint32_t ids = temporal::StencilIdsWritten(d.state) & ~1u;  // a vehicle's part, and where it stands
+      ids && paused_blur::Keeps(larecomp::settings::mcla_gpu_pause_car_blur_keep.Get(),
+                                larecomp::settings::disable_motion_blur.Get())) {
     double at[3];
     if (car_frame_rules::WorldTranslation(banks.vs.data(), at)) {
       paused_blur_.NoteDraw(ids, at);
@@ -3139,6 +3141,11 @@ void Scene::NotePlayMotion(const ConstantBanks::Banks& banks) {
     return;
   }
   paused_blur_frame_ = frame_serial_;
+  if (!paused_blur::Keeps(larecomp::settings::mcla_gpu_pause_car_blur_keep.Get(),
+                          larecomp::settings::disable_motion_blur.Get())) {
+    paused_blur_.Forget();
+    return;
+  }
   temporal::VehicleMotion motion;
   temporal::ReadVehicleMotion(banks.ps.data(), paused_blur_.ids(), &motion);
   paused_blur_.Play(motion.valid, motion.world, double(context.step));

@@ -5,6 +5,7 @@
 //
 // The compile by hand: clang++ -std=c++23 paused_blur_test.cpp paused_blur.cpp cut_request.cpp -I.. -o paused_blur_test.exe
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -287,7 +288,101 @@ void TestOrder() {
   Near(Length(bank, 1, kBody), 16.0, "a later pause takes the later motion");
 }
 
+// One frame of play between two menus (pause menu to photo mode): that frame holds the paused matrices.
+void TestOneFrameBetweenMenus() {
+  PausedBlur b;
+  Play(b, 0.5, 1.0 / 30.0);
+  Last(b);
+  Draws(b, {{1, kBody}, {2, kOther}});
+  std::vector<float> bank = Bank();
+  b.Paused(bank.data());
+  Last(b);
+  Draws(b, {{1, kBody}, {2, kOther}});
+  bank = Bank();
+  b.Paused(bank.data());
+  Near(Length(bank, 1, kBody), 32.0, "one frame of play between two menus: the first pause's streak, not that frame's");
+
+  PausedBlur fresh;
+  Last(fresh);
+  Draws(fresh, {{1, kBody}});
+  bank = Bank();
+  fresh.Paused(bank.data());
+  Last(fresh);
+  Draws(fresh, {{1, kBody}});
+  bank = Bank();
+  Check(fresh.Paused(bank.data()) == 0, "... and with nothing kept before, none");
+}
+
+// A respawn or a teleport in the frame read is no streak; the fastest car's frame is.
+void TestTeleport() {
+  PausedBlur b;
+  Play(b, 26.0, 1.0 / 30.0);
+  Last(b);
+  Draws(b, {{1, kBody}, {2, kOther}});
+  std::vector<float> bank = Bank();
+  Check(b.Paused(bank.data()) == 1, "a part that jumped 26 m in a frame takes no motion, the others keep theirs");
+  Near(Length(bank, 1, kBody), 0.0, "... and it stays sharp");
+
+  const double before[3] = {-3.3, 0.0, -10.0};
+  Play(b, 3.3, 1.0 / 30.0, before);  // 99 m/s
+  Last(b);
+  Draws(b, {{1, kBody}, {2, kOther}});
+  bank = Bank();
+  Check(b.Paused(bank.data()) == 2, "357 km/h is a car");
+
+  Play(b, 1.0, 1.0 / 240.0);  // 1 m in a 240 fps frame: 240 m/s
+  Last(b);
+  Draws(b, {{1, kBody}, {2, kOther}});
+  bank = Bank();
+  Check(b.Paused(bank.data()) == 1, "the limit is a speed: a short frame allows less distance");
+}
+
+// Driving costs the render thread no part middles, and a pause works them out for two frames once.
+void TestCost() {
+  PausedBlur b;
+  double places[paused_blur::kIds][3] = {};
+  Mat4 motion[paused_blur::kIds] = {};
+  for (uint32_t k = 1; k < paused_blur::kIds; ++k) {
+    places[k][0] = 3.0 * k;
+    places[k][2] = -20.0;
+    motion[k] = Drive(0.5);
+  }
+  std::chrono::nanoseconds in_play{0};
+  constexpr int kFrames = 100;
+  for (int frame = 0; frame < kFrames; ++frame) {
+    b.EndFrame();
+    for (size_t draw = 0; draw < paused_blur::kMaxDraws; ++draw) {
+      for (uint32_t k = 1; k < paused_blur::kIds; ++k) b.NoteDraw(1u << k, places[k]);
+    }
+    const auto start = std::chrono::steady_clock::now();
+    b.Play(0xfffffe, motion, 1.0 / 60.0);
+    in_play += std::chrono::steady_clock::now() - start;
+  }
+  Check(b.middles() == 0, "100 frames of play work out no part middles");
+  std::printf("Play with 23 parts of %zu draws each: %lld ns a frame\n", paused_blur::kMaxDraws,
+              static_cast<long long>(in_play.count() / kFrames));
+
+  std::vector<float> bank = Bank();
+  b.EndFrame();
+  for (uint32_t k = 1; k < paused_blur::kIds; ++k) b.NoteDraw(1u << k, places[k]);
+  Check(b.Paused(bank.data()) == 23, "23 parts found");
+  Check(b.middles() == 69, "the first paused frame: 23 middles for each of two kept frames and 23 for its own");
+  b.Paused(bank.data());
+  Check(b.middles() == 92, "a later paused frame: its own 23");
+}
+
 void TestOption() {
+  PausedBlur b;
+  Play(b, 0.5, 1.0 / 30.0);
+  Last(b);
+  Draws(b, {{1, kBody}});
+  std::vector<float> bank = Bank();
+  Check(b.Paused(bank.data()) == 1, "a pause keeps the streak");
+  b.Forget();
+  Draws(b, {{1, kBody}});
+  bank = Bank();
+  Check(b.Paused(bank.data()) == 0, "switched off during play: nothing is left over");
+
   Check(paused_blur::Keeps(true, false), "MOTION BLUR on: the streak is kept");
   Check(!paused_blur::Keeps(true, true), "MOTION BLUR off: none");
   Check(!paused_blur::Keeps(false, false), "the comparison switch off: none");
@@ -301,6 +396,9 @@ int main() {
   TestFastCar();
   TestWheel();
   TestOrder();
+  TestOneFrameBetweenMenus();
+  TestTeleport();
+  TestCost();
   TestOption();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
