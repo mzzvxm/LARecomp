@@ -82,6 +82,7 @@
 #include "guest_timing.h"
 #include "frame_pacing_rules.h"
 #include "state_watch.h"
+#include "traffic_trace.h"
 #include "mc_engine/camera/camera_trace.h"
 #include "../cinematic/capture_mode.h"
 #include "mc_engine/core/logging.h"
@@ -306,6 +307,7 @@ extern "C" REX_FUNC(rex_sub_821BDA90) {
     const uint32_t recorder = ReadGuestU32(base, kRecorderPtr);
     const bool playing = recorder && (base[recorder + kRecorderMode] & kPlaying);
     mc::pacing::g_replay_step.store(mc::pacing::ReplayStepFrom(playing, ctx.f1.f64), std::memory_order_relaxed);
+    mc::traffic_trace::Jitter();
     const int64_t now = PlanFrame(Qpc());
     mc::camtrace::NoteGameClock(now);
     mc::state_watch::PollLocalCar(base, ctx.r13.u32);
@@ -354,6 +356,7 @@ extern "C" REX_FUNC(rex_sub_82305B38) {
     mcla::gpu::latency::XellHandOver();
 #endif
     __imp__rex_sub_82305B38(ctx, base);
+    mc::traffic_trace::OnHandOver(base, ctx.r13.u32);
 }
 
 #else  // REXGLUE_HAS_XEO3_TARGET
