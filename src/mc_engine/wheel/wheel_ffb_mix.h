@@ -50,8 +50,12 @@ inline void StartEffect(Mirror& mirror, int32_t id, int64_t now_ms) {
     if (it == mirror.end()) return;
     Fx& fx = it->second;
     // After a jump or a pause the game starts again everything it stopped, its last hit included, without writing it.
-    // A new hit is written first. So a hit that was stopped and not written since stays over.
-    if (fx.stopped && fx.w[4] >= 0) return;
+    // A new hit is written first, unless its numbers are the last one's: then it is only started. So the first bare
+    // start of a stopped hit is that replay and is left out, and the next one plays.
+    if (fx.stopped && fx.w[4] >= 0) {
+        fx.stopped = false;
+        return;
+    }
     fx.stopped = false;
     fx.started = true;
     fx.start = now_ms;
