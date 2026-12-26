@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "vote_kick.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
 #include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <imgui.h>
 
@@ -31,6 +37,8 @@
 namespace larecomp::vote_kick {
 namespace {
 
+constexpr int64_t kResendMs = 500;
+constexpr int64_t kVoteStaleMs = 3000;    // the relay repeats an open vote every second
 constexpr int64_t kKeptOutEveryMs = 15000;
 
 int64_t NowMs() {
@@ -41,6 +49,7 @@ int64_t NowMs() {
 // What the receive thread leaves for the UI thread.
 struct Incoming {
     std::mutex mutex;
+    std::optional<vote::VoteTell> vote;
     std::deque<vote::NoticeTell> notices;
 };
 Incoming& In() {
@@ -50,6 +59,11 @@ Incoming& In() {
 
 std::atomic<uint32_t> g_leave{0};  // the game's own number for why it leaves, 0 = stay
 
+template <class T>
+void Send(const T& ask) {
+    rex::xam::SendTitleMessage(vote::kFromGame, &ask, sizeof(ask));
+}
+
 std::string Wait(uint32_t seconds) {
     if (seconds < 90) return std::to_string(seconds) + " s";
     const uint32_t minutes = (seconds + 59) / 60;
@@ -58,20 +72,50 @@ std::string Wait(uint32_t seconds) {
     return std::to_string((minutes + 24 * 60 - 1) / (24 * 60)) + " days";
 }
 
-// What the relay says, on the UI thread, every frame.
+// The one state of the votes, on the UI thread: the panel's dialog runs it every frame.
 class Votes {
  public:
+    vote::VoteTell now{};
+    int64_t vote_at = 0;  // when `now` arrived, 0 = none
+    int choice = 0;       // 1 yes, -1 no, for vote `now`
+
+    bool Showing() const { return vote_at && NowMs() - vote_at < kVoteStaleMs; }
+    bool Open() const { return Showing() && now.phase == uint8_t(vote::Phase::kOpen); }
+    bool CanVote() const { return Open() && now.role == uint8_t(vote::Role::kVoter) && !choice; }
+    int64_t LeftMs() const { return std::max<int64_t>(0, int64_t(now.left_ms) - (NowMs() - vote_at)); }
+
+    void Cast(bool yes) {
+        if (!CanVote()) return;
+        choice = yes ? 1 : -1;
+        cast_next_ = 0;
+    }
+
     void Tick() {
-        Receive(NowMs());
+        const int64_t t = NowMs();
+        Receive(t);
+        if (choice && Open() && now.role == uint8_t(vote::Role::kVoter) && t >= cast_next_) {
+            cast_next_ = t + kResendMs;
+            vote::CastAsk ask;
+            ask.vote = now.vote;
+            ask.yes = choice > 0;
+            Send(ask);
+        }
     }
 
  private:
     void Receive(int64_t t) {
+        std::optional<vote::VoteTell> vote;
         std::deque<vote::NoticeTell> notices;
         {
             Incoming& in = In();
             std::lock_guard<std::mutex> lock(in.mutex);
+            vote.swap(in.vote);
             notices.swap(in.notices);
+        }
+        if (vote) {
+            if (!vote_at || vote->vote != now.vote) choice = 0;
+            now = *vote;
+            vote_at = t;
         }
         for (const vote::NoticeTell& n : notices) Notice(n, t);
     }
@@ -107,6 +151,7 @@ class Votes {
         if (leave) g_leave.store(leave);
     }
 
+    int64_t cast_next_ = 0;
     std::map<std::pair<uint32_t, uint8_t>, int64_t> noticed_;
 };
 
@@ -115,16 +160,88 @@ Votes& State() {
     return *votes;
 }
 
-// Draws nothing: it is what runs on the UI thread every frame.
-class NoticePump final : public mcla::ui::PanelDialog {
+// The vote itself, over the game: it takes no focus and no mouse.
+class VotePanel final : public mcla::ui::PanelDialog {
  protected:
-    void OnDraw(ImGuiIO&) override { State().Tick(); }
+    void OnDraw(ImGuiIO& io) override {
+        Votes& votes = State();
+        votes.Tick();
+        if (!votes.Showing()) return;
+        ReadChoice(io, votes);
+
+        const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.8f, 2.0f);
+        ImGui::PushFont(nullptr, 20.0f * scale);
+        const float width = 400.0f * scale;
+        ImGui::SetNextWindowPos(ImVec2(16.0f, io.DisplaySize.y * 0.22f));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f), ImVec2(width, io.DisplaySize.y));
+        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav |
+                                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                       ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing |
+                                       ImGuiWindowFlags_AlwaysAutoResize;
+        if (mcla::ui::BeginPanel("##larecomp_vote", "VOTE", mcla::ui::PanelIcon::kAlert, flags, {}, 22.0f * scale))
+            Body(votes);
+        mcla::ui::EndPanel();
+        ImGui::PopFont();
+    }
+
+ private:
+    static void Body(const Votes& votes) {
+        const vote::VoteTell& v = votes.now;
+        const std::string target = vote::CleanName(v.target);
+        ImGui::TextDisabled("%s called a vote", vote::CleanName(v.caller).c_str());
+        if (v.phase == uint8_t(vote::Phase::kPassed)) {
+            ImGui::TextColored(mcla::ui::kColorGood, "VOTE PASSED");
+            ImGui::TextWrapped("%s", (v.role == uint8_t(vote::Role::kTarget) ? "You are being kicked."
+                                                                             : target + " is being kicked.").c_str());
+            return;
+        }
+        if (v.phase == uint8_t(vote::Phase::kFailed)) {
+            ImGui::TextColored(mcla::ui::kColorBad, "VOTE FAILED");
+            ImGui::TextWrapped("Not enough players voted yes.");
+            return;
+        }
+        ImGui::TextWrapped("%s", ("Kick player: " + target + "?").c_str());
+        ImGui::Separator();
+        const int mine = votes.choice ? votes.choice
+                         : v.role == uint8_t(vote::Role::kSaidYes) ? 1
+                         : v.role == uint8_t(vote::Role::kSaidNo)  ? -1
+                                                                  : 0;
+        Side("F1", "YES", v.yes, mcla::ui::kColorGood, mine > 0);
+        Side("F2", "NO", v.no, mcla::ui::kColorBad, mine < 0);
+        ImGui::ProgressBar(std::min(1.0f, float(votes.LeftMs()) / 15000.0f), ImVec2(-1.0f, 4.0f), "");
+        if (v.role == uint8_t(vote::Role::kTarget))
+            ImGui::TextDisabled("This vote is about you.");
+        else if (v.role == uint8_t(vote::Role::kWatcher))
+            ImGui::TextDisabled("You joined after the vote began.");
+        else
+            ImGui::TextDisabled("%d yes needed", int(v.needed));
+    }
+
+    static void Side(const char* key, const char* word, int count, const ImVec4& color, bool mine) {
+        ImGui::TextDisabled("%s", key);
+        ImGui::SameLine(0.0f, ImGui::GetFontSize() * 0.7f);
+        ImGui::TextColored(color, "%s", word);
+        if (mine) {
+            ImGui::SameLine();
+            ImGui::TextUnformatted("(your vote)");
+        }
+        char number[8];
+        std::snprintf(number, sizeof(number), "%d", count);
+        ImGui::SameLine(ImGui::GetContentRegionMax().x - ImGui::CalcTextSize(number).x);
+        ImGui::TextUnformatted(number);
+    }
+
+    static void ReadChoice(const ImGuiIO& io, Votes& votes) {
+        if (!votes.CanVote() || io.WantTextInput) return;
+        if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) votes.Cast(true);
+        if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) votes.Cast(false);
+    }
 };
 
 }  // namespace
 
 void StartVoteKick(rex::ui::IUISystem& ui) {
-    ui.AddDialog(std::make_unique<NoticePump>());
+    ui.AddDialog(std::make_unique<VotePanel>());
 }
 
 void OnTitleMessage(const uint8_t* body, size_t len) {
@@ -132,6 +249,11 @@ void OnTitleMessage(const uint8_t* body, size_t len) {
     Incoming& in = In();
     std::lock_guard<std::mutex> lock(in.mutex);
     switch (vote::Tell(body[0])) {
+        case vote::Tell::kVote: {
+            vote::VoteTell vote;
+            if (vote::Read(body, len, vote)) in.vote = vote;
+            return;
+        }
         case vote::Tell::kNotice: {
             vote::NoticeTell notice;
             if (vote::Read(body, len, notice) && in.notices.size() < 8) in.notices.push_back(notice);
@@ -155,5 +277,7 @@ void GuestTick() {
     LARECOMP_APP_INFO("[vote] leaving the room (reason {})", reason);
     larecomp::guest::Call<uint32_t>(fn, manager, reason);
 }
+
+bool TakesVoteKeys() { return State().Open() && State().now.role <= uint8_t(vote::Role::kSaidNo); }
 
 }  // namespace larecomp::vote_kick

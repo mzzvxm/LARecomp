@@ -170,6 +170,13 @@ namespace ls = larecomp::settings;
 
 namespace {
 
+#if defined(LARECOMP_HAS_GPU)
+// F2 is also the "no" of a vote to kick, and then it is only that.
+void TextureDumpKeyPressed() {
+  if (!larecomp::vote_kick::TakesVoteKeys()) mcla::gpu::RequestTextureDump();
+}
+#endif
+
 constexpr rex::CLIAction kActions[] = {
     REX_CLI_ACTION(build_shader_packs, "Builds the shader packs from the game files and exits (the launcher's setup)."),
     REX_CLI_ACTION(precache_pipelines, "Fills the graphics driver's pipeline cache from the packs and exits."),
@@ -943,7 +950,7 @@ void LarecompApp::StartOverlays() {
 #if defined(LARECOMP_HAS_GPU)
   // The keys of the Plume renderer (they do nothing without it): F2 texture dump, F10 raw frame trace, F11 RenderDoc capture.
   if (mcla::native_gfx::nocp::WantNoCommandProcessor() && mcla::gpu::Enabled()) {
-    overlays.push_back({"gpu_texture_dump", {rex::VirtualKey::kF2}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&mcla::gpu::RequestTextureDump>)});
+    overlays.push_back({"gpu_texture_dump", {rex::VirtualKey::kF2}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&TextureDumpKeyPressed>)});
     overlays.push_back({"gpu_trace_next", {rex::VirtualKey::kF10}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&mcla::gpu::RequestFrameTrace>)});
     overlays.push_back({"gpu_renderdoc_capture", {rex::VirtualKey::kF11}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&mcla::gpu::RequestRenderDocCapture>)});
 #if defined(LARECOMP_DEV_TOOLS)
