@@ -118,6 +118,16 @@ void TestSteeringStopped() {
   CHECK(ContextForScreen(true, box, "") == Context::Menu);
   CHECK(!ScreenStopsSteering(true, box, false, ""));
   CHECK(!ScreenStopsSteering(true, box, false, "HUDMOVIE"));
+  // The first message of a new career is a form with no movie, over a game that runs.
+  const UiSignals message{.form = true}, message_and_box{.form = true, .layer = true};
+  CHECK(ContextForScreen(true, message, "") == Context::Menu);
+  CHECK(!ScreenStopsSteering(true, message, false, ""));
+  CHECK(!ScreenStopsSteering(true, message_and_box, false, "HUDMOVIE"));
+  CHECK(ScreenStopsSteering(true, message, true, ""));
+  CHECK(ScreenStopsSteering(false, message, false, ""));
+  // A form of a screen with a movie (the full map) or over the garage's car view is that screen's.
+  CHECK(ScreenStopsSteering(true, UiSignals{.form = true, .movie = true}, false, "NAVSYSMOVIE"));
+  CHECK(ScreenStopsSteering(true, UiSignals{.form = true, .view = true}, false, ""));
   // A box over a game that is paused asks its question with the menu's keys alone.
   CHECK(ScreenStopsSteering(true, box, true, ""));
   CHECK(ScreenStopsSteering(true, over_pause, true, "PAUSEMOVIE"));
