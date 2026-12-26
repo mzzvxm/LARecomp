@@ -700,24 +700,47 @@ constexpr uint32_t kSetLanguageFn = 0x82218A38;  // (mgr, langIndex)
 constexpr uint32_t kLanguageSingletonFn = 0x82387B90;  // () -> singleton
 constexpr uint32_t kSetLanguageStateFn  = 0x8238C070;  // (singleton, langIndex)
 
-constexpr const char* kLangVals[]  = {"auto", "en", "es", "fr", "de", "it", "pt"};
+constexpr const char* kLangVals[]  = {"auto", "en", "es", "fr", "de", "it", "pt", "ko"};
 constexpr const char* kLangNames[] = {"AUTO", "ENGLISH", "ESPANOL", "FRANCAIS",
-                                      "DEUTSCH", "ITALIANO", "PORTUGUES"};
+                                      "DEUTSCH", "ITALIANO", "PORTUGUES", "KOREAN"};
 // Index into the .strtbl language table, parallel to kLangVals. -1 = auto:
 // whatever the mapper gives for the `user_language` the SDK and the player have.
-// 5 (pt) is not a mapper result: the mapper only gives 0..4, so pt is set by
-// rewriting the string table's index (Hook_StringTableLanguage).
-constexpr int kLangIndex[] = {-1, 0, 1, 2, 3, 4, 5};
+// 5 (pt) and 9 (ko) are not mapper results: the mapper only gives 0..4, so pt
+// and ko are set by rewriting the string table's index (Hook_StringTableLanguage).
+constexpr int kLangIndex[] = {-1, 0, 1, 2, 3, 4, 5, 9};
 // The XLanguage id that makes the mapper give that index (region 0xFFFF).
-// 0 = `user_language` is left alone: auto, and pt (no XLanguage gives 5).
-constexpr uint32_t kLangXLanguage[] = {0, 1, 5, 4, 3, 6, 0};
+// 0 = `user_language` is left alone: auto, pt, and ko.
+constexpr uint32_t kLangXLanguage[] = {0, 1, 5, 4, 3, 6, 0, 0};
 constexpr int kNumLangs = int(sizeof(kLangVals) / sizeof(kLangVals[0]));
-// pt: its block in the .strtbl language table, and its place in the lists above.
+// pt and ko: their blocks in the .strtbl language table, and their places in the lists above.
 constexpr int kPtIndex = 5;
 constexpr int kPtPos = 6;
+constexpr int kKoIndex = 9;
+constexpr int kKoPos = 7;
 static_assert(kLangIndex[kPtPos] == kPtIndex);
+static_assert(kLangIndex[kKoPos] == kKoIndex);
 
 int AutoLanguageIndex();
+
+// Cutscene subtitles (subtitle.txt / subtitle4x3.txt) load seven language columns
+// into mcUIManager + 10736 (0=en, 1=es, 2=fr, 3=de, 4=it, 5=pt, 6=jp) and render
+// whichever slot is stored at mcUIManager + 12192. Japanese (6) is unused on the
+// disc, so Korean mods place Korean cutscene subtitles in column 6 while leaving
+// English (0) untouched.
+constexpr uint32_t kCutsceneSubLangOffset = 12192;
+void SyncCutsceneSubtitleLanguage(int lang_idx) {
+    const uint32_t ui_mgr = ReadGuestBE32(kVHSMGlobal);
+    if (!ui_mgr) return;
+    const uint32_t cur = ReadGuestBE32(ui_mgr + kCutsceneSubLangOffset);
+    if (lang_idx == kKoIndex) {
+        if (cur != 6) WriteGuestBE32(ui_mgr + kCutsceneSubLangOffset, 6);
+    } else if (cur == 6) {
+        const uint32_t fallback = (lang_idx >= 0 && lang_idx <= 4)
+                                      ? uint32_t(lang_idx)
+                                      : uint32_t(AutoLanguageIndex());
+        WriteGuestBE32(ui_mgr + kCutsceneSubLangOffset, fallback);
+    }
+}
 
 // Reload the string table in place.
 //
@@ -748,12 +771,13 @@ bool ApplyLanguageNow(int idx) {
     // singleton goes back to auto's index and only the string table reads block 5.
     // CHECK: the settings-changed byte it sets (singleton+0x3E050, the one the
     // profile code sets after a change) may make the game write its profile.
-    const int state_idx = idx == kPtIndex ? AutoLanguageIndex() : idx;
+    const int state_idx = (idx == kPtIndex || idx == kKoIndex) ? AutoLanguageIndex() : idx;
     if (const uint32_t singleton = CallGuestFn1(kLanguageSingletonFn, 0))
         CallGuestFn2(kSetLanguageStateFn, singleton, uint32_t(state_idx));
 
     MC_INFO("[language] reloading string table as index {}", idx);
     CallGuestFn2(kSetLanguageFn, mgr, uint32_t(idx));
+    SyncCutsceneSubtitleLanguage(idx);
 
     // The display cache at mgr+16 survives the reload untouched, so the
     // entries we injected there are still live -- but re-assert them anyway,
@@ -830,10 +854,9 @@ constexpr StringTableFile kStringTableFiles[] = {
     {"ui/mc4stringtable_tms.strtbl", true},
 };
 
-// Whether the pt block of one .strtbl has text, from its header. False, with the reason,
-// for a file that cannot be read, has no pt slot or offset, whose block is zero length
-// (it starts where the next language's does, as on the disc) or holds no strings.
-bool PtBlockHasText(const std::filesystem::path& file, std::string& why) {
+// Whether the `lang_index` block of one .strtbl has text, from its header.
+bool LangBlockHasText(const std::filesystem::path& file, int lang_index, const char* lang_code,
+                      std::string& why) {
     std::ifstream in(file, std::ios::binary);
     if (!in) {
         why = "cannot be read";
@@ -851,40 +874,38 @@ bool PtBlockHasText(const std::filesystem::path& file, std::string& why) {
     };
 
     uint32_t n = 0, start = 0, next = 0, count = 0;
-    if (!u32_at(0, n) || n <= uint32_t(kPtIndex) || n > 64 || !u32_at(4 + 4 * kPtIndex, start)) {
-        why = "has no pt slot in its header";
+    if (!u32_at(0, n) || n <= uint32_t(lang_index) || n > 64 || !u32_at(4 + 4 * lang_index, start)) {
+        why = std::string("has no ") + lang_code + " slot in its header";
         return false;
     }
     if (start == 0) {
-        why = "has no pt block (its offset is 0)";
+        why = std::string("has no ") + lang_code + " block (its offset is 0)";
         return false;
     }
     // The next language's offset ends the block; the last language's block ends with the file.
     uint64_t end = size;
-    if (n > uint32_t(kPtIndex) + 1 && u32_at(4 + 4 * (kPtIndex + 1), next) && next != 0) end = next;
+    if (n > uint32_t(lang_index) + 1 && u32_at(4 + 4 * (lang_index + 1), next) && next != 0) end = next;
     if (start >= end || end > size) {
-        why = "has an empty pt block (it ends where it starts)";
+        why = std::string("has an empty ") + lang_code + " block (it ends where it starts)";
         return false;
     }
     if (!u32_at(start, count) || count == 0 || start + 4 > end) {
-        why = "has a pt block with no strings";
+        why = std::string("has a ") + lang_code + " block with no strings";
         return false;
     }
     return true;
 }
 
-// 1: every table the game loads has Portuguese text; 0: not; -1: not decided yet.
+// 1: every table the game loads has mod text for the language; 0: not; -1: not decided yet.
 std::atomic<int> g_pt_state{-1};
+std::atomic<int> g_ko_state{-1};
 
-// Whether pt is usable. Only reads what DecidePortuguese found, so it is safe under the cvar
-// lock; before the decision it is false.
 bool PortugueseAvailable() { return g_pt_state.load(std::memory_order_relaxed) == 1; }
+bool KoreanAvailable() { return g_ko_state.load(std::memory_order_relaxed) == 1; }
 
-// Decides once, at the first SetLanguage call (the boot load). The mod archive is built before
-// the guest starts, so the files the mods ship are known by then; OnPreSetup, where the language
-// is set up, is too early. `wanted`: the `language` setting is pt, so a "no" is worth a warning.
-void DecidePortuguese(bool wanted) {
-    if (g_pt_state.load(std::memory_order_relaxed) >= 0) return;
+void DecideModLanguage(std::atomic<int>& state, int lang_index, const char* lang_code,
+                       const char* lang_label, bool wanted) {
+    if (state.load(std::memory_order_relaxed) >= 0) return;
 
     int filled = 0;
     std::string why;
@@ -893,14 +914,15 @@ void DecidePortuguese(bool wanted) {
         if (file.empty()) {
             if (!table.on_disc) continue;
             why = filled == 0
-                      ? std::string("no mod ships string tables with Portuguese text (a mod's "
-                                    "files/ui/mc4stringtable*.strtbl with the pt block filled)")
+                      ? std::string("no mod ships string tables with ") + lang_label +
+                            " text (a mod's files/ui/mc4stringtable*.strtbl with the " +
+                            lang_code + " block filled)"
                       : std::string(table.path) + " is not shipped by the mod, and the disc's "
-                                                  "has no Portuguese text";
+                                                  "has no " + lang_label + " text";
             break;
         }
         std::string problem;
-        if (!PtBlockHasText(file, problem)) {
+        if (!LangBlockHasText(file, lang_index, lang_code, problem)) {
             why = std::string(table.path) + " from the mod " + problem;
             break;
         }
@@ -908,14 +930,23 @@ void DecidePortuguese(bool wanted) {
     }
 
     const bool ok = why.empty();
-    g_pt_state.store(ok ? 1 : 0, std::memory_order_relaxed);
+    state.store(ok ? 1 : 0, std::memory_order_relaxed);
     if (ok)
-        MC_INFO("[language] Portuguese is available: {} string table(s) from mods have pt text", filled);
+        MC_INFO("[language] {} is available: {} string table(s) from mods have {} text",
+                lang_label, filled, lang_code);
     else if (wanted)
-        MC_WARN("[language] language = pt, but {}: using auto (string table {}); the setting is kept "
-                "for when the mod is installed", why, AutoLanguageIndex());
+        MC_WARN("[language] language = {}, but {}: using auto (string table {}); the setting is kept "
+                "for when the mod is installed", lang_code, why, AutoLanguageIndex());
     else
-        MC_DEBUG("[language] Portuguese is not offered: {}", why);
+        MC_DEBUG("[language] {} is not offered: {}", lang_label, why);
+}
+
+void DecidePortuguese(bool wanted) {
+    DecideModLanguage(g_pt_state, kPtIndex, "pt", "Portuguese", wanted);
+}
+
+void DecideKorean(bool wanted) {
+    DecideModLanguage(g_ko_state, kKoIndex, "ko", "Korean", wanted);
 }
 
 // ── Allocate a new vhsmState via the engine factory ───────────────────
@@ -1553,9 +1584,13 @@ void LanOnlineTick() {
 // the cvar itself is left as it is.
 int LanguageIndexFromCvar() {
     std::string v = CvarGet("language");
-    for (int i = 0; i < kNumLangs; ++i)
-        if (v == kLangVals[i])
-            return kLangIndex[i] == kPtIndex && !PortugueseAvailable() ? -1 : kLangIndex[i];
+    for (int i = 0; i < kNumLangs; ++i) {
+        if (v == kLangVals[i]) {
+            if (kLangIndex[i] == kPtIndex && !PortugueseAvailable()) return -1;
+            if (kLangIndex[i] == kKoIndex && !KoreanAvailable()) return -1;
+            return kLangIndex[i];
+        }
+    }
     return -1;
 }
 
@@ -2538,6 +2573,7 @@ class PauseRuleEnv final : public expr::Env {
         }
 #endif
         if (path == "install.portuguese_text") return Value::Bool(PortugueseAvailable());
+        if (path == "install.korean_text") return Value::Bool(KoreanAvailable());
 #if defined(LARECOMP_HAS_GPU)
         namespace gpu = mcla::gpu;
         namespace gc = gpu::gpu_class;
@@ -4484,9 +4520,9 @@ void InitLanguageSetting() {
                 g_auto_xlanguage, AutoLanguageIndex());
         return;
     }
-    if (kLangXLanguage[pos] == 0) {  // pt: no XLanguage gives string table 5
-        MC_INFO("[language] pt: user_language {} stays as it is; the text comes from the string "
-                "tables of a mod, checked when the game starts", g_auto_xlanguage);
+    if (kLangXLanguage[pos] == 0) {  // pt/ko: no XLanguage gives block 5 or 9
+        MC_INFO("[language] {}: user_language {} stays as it is; the text comes from the string "
+                "tables of a mod, checked when the game starts", choice, g_auto_xlanguage);
         return;
     }
 
@@ -4514,12 +4550,14 @@ void InitLanguageSetting() {
 // are known by then.
 bool Hook_StringTableLanguage(PPCRegister& r3, PPCRegister& r4) {
     (void)r3;
-    DecidePortuguese(CvarGet("language") == kLangVals[kPtPos]);
+    const std::string wanted = CvarGet("language");
+    DecidePortuguese(wanted == kLangVals[kPtPos]);
+    DecideKorean(wanted == kLangVals[kKoPos]);
     const int idx = LanguageIndexFromCvar();
     if (idx >= 0 && uint32_t(idx) != uint32_t(r4.u64)) {
-        if (idx == kPtIndex) {
-            MC_INFO("[language] pt: string table block {} instead of the game's {}", idx,
-                    uint32_t(r4.u64));
+        if (idx == kPtIndex || idx == kKoIndex) {
+            MC_INFO("[language] {}: string table block {} instead of the game's {}",
+                    idx == kKoIndex ? "ko" : "pt", idx, uint32_t(r4.u64));
         } else {
             // CHECK: not expected; a run with language set to de/fr/es/it must not log this.
             MC_WARN("[language] the game asked for string table {}, the language cvar says {}: "
@@ -5672,6 +5710,7 @@ void UpscalerInterestTick() {
 }
 
 void PauseMenuFormsTick() {
+    SyncCutsceneSubtitleLanguage(ResolveLanguageIndex());
     UpscalerInterestTick();
     KeyboardPageTick();
     HdrTestPatternTick();

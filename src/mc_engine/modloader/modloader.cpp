@@ -5585,27 +5585,40 @@ void FillModTablePortuguese(const std::filesystem::path& cache_dir, const std::s
     }
     merge::Bytes filled;
     std::string error;
-    if (!merge::FillEmptyPortuguese(table, filled, error)) {
-        if (!error.empty())
-            LARECOMP_APP_WARN("[mods] {}/files/{}: {}", mod_name, key, error);
+    bool changed = false;
+    if (merge::FillEmptyPortuguese(table, filled, error)) {
+        table = std::move(filled);
+        changed = true;
+        LARECOMP_APP_INFO("[mods] {}: {} has no Portuguese text, the English text stands in",
+                          mod_name, key);
+    } else if (!error.empty()) {
+        LARECOMP_APP_WARN("[mods] {}/files/{}: {}", mod_name, key, error);
         return;
     }
+    if (merge::FillEmptyKorean(table, filled, error)) {
+        table = std::move(filled);
+        changed = true;
+        LARECOMP_APP_INFO("[mods] {}: {} has no Korean text, the English text stands in",
+                          mod_name, key);
+    } else if (!error.empty()) {
+        LARECOMP_APP_WARN("[mods] {}/files/{}: {}", mod_name, key, error);
+        return;
+    }
+    if (!changed) return;
 
     const std::filesystem::path folder = cache_dir / "strtbl";
     const std::filesystem::path copy = folder / std::filesystem::path(key).filename();
     std::error_code ec;
     std::filesystem::create_directories(folder, ec);
     std::ofstream output(copy, std::ios::binary | std::ios::trunc);
-    output.write(reinterpret_cast<const char*>(filled.data()),
-                 static_cast<std::streamsize>(filled.size()));
+    output.write(reinterpret_cast<const char*>(table.data()),
+                 static_cast<std::streamsize>(table.size()));
     output.close();
     if (!output) {
         LARECOMP_APP_WARN("[mods] {}/files/{}: cannot write {}", mod_name, key, copy.string());
         return;
     }
     source = copy;
-    LARECOMP_APP_INFO("[mods] {}: {} has no Portuguese text, the English text stands in",
-                      mod_name, key);
 }
 
 using RimRenames = std::map<std::string, std::map<std::string, std::string>>;

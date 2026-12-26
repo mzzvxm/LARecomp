@@ -323,10 +323,11 @@ void Display(Fixture& f) {
                 !fullscreen && fixed ? (size ? " (1280X800)" : " (FIXED)") : restart ? " (RESTART)" : "";
             f.State("PM_RxResolution", !borderless && !fixed, suffix, {}, restart);
         }
-    for (bool hdr : flags) for (bool wide : flags) for (bool portuguese : flags) {
+    for (bool hdr : flags) for (bool wide : flags) for (bool portuguese : flags) for (bool korean : flags) {
         f.B("live.hdr_active", hdr);
         f.B("live.ultrawide_active", wide);
         f.B("install.portuguese_text", portuguese);
+        f.B("install.korean_text", korean);
         f.N("features.hdr.auto_paper_white_nits", 240);
         f.N("features.hdr.auto_peak_nits", 1000);
         for (auto row : {"PM_RxGpuHdrWhite", "PM_RxGpuHdrPeak", "PM_RxGpuHdrHighlights", "PM_RxGpuHdrTest"})
@@ -336,7 +337,8 @@ void Display(Fixture& f) {
         f.Decodes("PM_RxGpuHdrWhite", "240");
         f.Decodes("PM_RxGpuHdrPeak", "1000");
         f.State("PM_RxHudWidth", wide, wide ? "" : " (16X9: NO EFFECT)");
-        Check(f.Row("PM_RxLanguage").Choices().size() == (portuguese ? 7u : 6u), "LANGUAGE", "count");
+        Check(f.Row("PM_RxLanguage").Choices().size() == size_t(6u + (portuguese ? 1u : 0u) + (korean ? 1u : 0u)),
+              "LANGUAGE", "count");
     }
     for (bool forced : flags) for (const auto driver : {"larecomp", "d3d12", "vulkan"}) {
         f.B("live.renderer_forced", forced);

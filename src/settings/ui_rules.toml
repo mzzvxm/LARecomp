@@ -460,6 +460,7 @@ values = [
   { id = "de", label = "DEUTSCH" },
   { id = "it", label = "ITALIANO" },
   { id = "pt", label = "PORTUGUES", when = "install.portuguese_text" },
+  { id = "ko", label = "KOREAN", when = "install.korean_text" },
 ]
 
 [rows.PM_RxHudWidth]

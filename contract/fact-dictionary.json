@@ -99,6 +99,7 @@
     "cpu.level": { "type": "string", "l0": true, "source": "cpu_guard.cpp (x86-64 level)" },
     "build.rt_gi_update_built": { "type": "bool", "l0": false, "source": "gpu.h RtGiUpdateBuilt (a build fact)", "used_by": "RT Bounce Light" },
     "install.portuguese_text": { "type": "bool", "l0": false, "source": "PortugueseAvailable() (the mods' string tables)", "used_by": "Language" },
+    "install.korean_text": { "type": "bool", "l0": false, "source": "KoreanAvailable() (the mods' string tables)", "used_by": "Language" },
     "install.fidelityfx_files": { "type": "bool", "l0": false, "source": "the install manifest's file probes", "used_by": "frame generation, upscaler listing" },
     "install.dlss_files": { "type": "bool", "l0": false, "source": "the install manifest's DLSS runtime file probe (Streamline on Windows and NGX on Linux)" },
     "install.streamline_files": { "type": "bool", "l0": false, "source": "compatibility alias for install.dlss_files" },

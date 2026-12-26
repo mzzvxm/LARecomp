@@ -73,6 +73,7 @@ struct Facts {
   bool hdr_output = false, real_weather = true, mouse_look = true;
   bool wheel_ffb = false, frame_pacing_wake = true;
   std::optional<bool> portuguese_text;
+  std::optional<bool> korean_text;
   std::optional<std::string> city_pack, city_hit, shader_pack;
   std::filesystem::path game_folder, config_file, user_root, saves_root, cache_root, logs;
   std::filesystem::path game_data_root, mod_root, strings_replace;
