@@ -131,11 +131,12 @@ inline Context ContextForScreen(bool game_entered, const UiSignals& ui, std::str
   return ui.any() ? Context::Menu : Context::Drive;
 }
 
-// Does a screen stop the steering keys? Everything that makes the context the menu's or the map's does, but for one thing: a message box on its own
-// while the game runs. The tutorial hints are such boxes: they sit in a corner and are answered while the car is driven on. This is about steering
-// only: the mouse goes by the context, so that a box can still be clicked.
+// Does a screen stop the steering keys? Everything that makes the context the menu's or the map's does, but for two things that come over the road while
+// the game runs: a message box and a form with no screen movie of its own (the first message of a new career is one). The tutorial hints are
+// such messages: they are answered while the car is driven on. This is about steering only: the mouse goes by the context, so that a box can
+// still be clicked.
 inline bool ScreenStopsSteering(bool game_entered, UiSignals ui, bool paused, std::string_view movie_name) {
-  if (game_entered && !paused) ui.layer = false;
+  if (game_entered && !paused) ui.layer = ui.form = false;
   return ContextForScreen(game_entered, ui, movie_name) != Context::Drive;
 }
 
