@@ -83,6 +83,7 @@
 #include "menu_world.h"
 #include "mirror_draws.h"
 #include "msaa_level.h"
+#include "paused_blur.h"
 #include "pipelines.h"
 #include "thread_load.h"
 #include "records.h"
@@ -778,8 +779,12 @@ class Scene {
   // had its blur constants made neutral yet.
   bool anchor_cut_ = false;
   bool cut_blur_pending_ = false;
-  uint32_t blur_log_ids_ = 0;  // the stencil vehicle IDs written since the last anchor, while the log is on
-  bool still_vehicles_pending_ = false;  // this anchor's draw takes no vehicle motion (the game is paused)
+  bool still_vehicles_pending_ = false;  // this anchor's draw takes no vehicle motion of the game's (the game is paused)
+  // ... and the streak it had before the pause instead (paused_blur.h). The frame it last saw play in.
+  paused_blur::PausedBlur paused_blur_;
+  uint64_t paused_blur_frame_ = 0;
+  uint32_t paused_blur_written_ = 0;  // the parts given their streak at the last anchor
+  void NotePlayMotion(const ConstantBanks::Banks& banks);
   uint32_t cut_frames_ = 0;
   uint32_t cut_blur_refused_ = 0;
   // SceneBias's value for the frame it was worked out in.

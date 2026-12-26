@@ -5191,7 +5191,18 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"In a menu that stops the game (pause, map, photo mode, offline) the vehicles get no motion blur: the game's own matrices for them change from frame to frame there and smear a car that stands still. Off, for A/B pictures: the game's own matrices. Live.\"",
+  "help": "\"In a menu that stops the game (pause, map, photo mode, offline) the vehicles get nothing from the game's own matrices: those change from frame to frame there and smear a car that stands still. Off, for A/B pictures: the game's own matrices. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_pause_car_blur_keep": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/GPU",
+  "help": "\"In a menu that stops the game a car that was moving keeps the motion blur of its last frame of play, at the length of a 30 fps frame, with MOTION BLUR on. Off, for A/B pictures: paused cars are sharp. Needs mcla_gpu_pause_car_blur_fix. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
