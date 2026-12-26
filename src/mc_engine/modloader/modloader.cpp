@@ -66,6 +66,7 @@
 #include "rpf3.h"
 #include "rsc5.h"
 #include "rsc5_placement.h"
+#include "stock_cars.h"
 #include "../hooks/tire_choice.h"
 #include "texture.h"
 #include "xcompress.h"
@@ -4498,6 +4499,8 @@ CachedStep::FailureReport ReadWarning(const std::string& mod_name, const std::st
 size_t BuildVehicleMods(const std::vector<VehicleMod>& vehicles, const Rpf3Reader& archive,
                         const std::filesystem::path& cache_dir, bool passthrough,
                         Rpf3Writer& writer) {
+    // The note a built car keeps of its donor; every other note is a driver alias, named after a car.
+    constexpr const char* kDonorNote = "=donor";
     const bool use_cache = UseBuildCache(passthrough);
     const BuildCacheKey build_key = use_cache ? ModBuildKey(archive) : BuildCacheKey{};
     size_t from_cache = 0;
@@ -4530,6 +4533,10 @@ size_t BuildVehicleMods(const std::vector<VehicleMod>& vehicles, const Rpf3Reade
         if (step.Take(cached)) {
             built += cached.count;
             for (const auto& [from, to] : cached.notes) {
+                if (from == kDonorNote) {
+                    NoteCarDonor(vehicle.car, to);
+                    continue;
+                }
                 std::lock_guard<std::mutex> lock(g_driver_alias_mutex);
                 g_driver_alias[from] = to;
             }
@@ -4615,6 +4622,8 @@ size_t BuildVehicleMods(const std::vector<VehicleMod>& vehicles, const Rpf3Reade
             // have to be placed by ONE transform or they arrive at different
             // sizes. Cutting the body out here left the rest of the model
             // behind before anything could ask for it.
+            NoteCarDonor(vehicle.car, plan.donor);
+            step.Note(kDonorNote, plan.donor);
             const size_t car_files =
                 BuildDonorCar(vehicle, plan, std::move(mesh), archive, writer);
             built += car_files;
