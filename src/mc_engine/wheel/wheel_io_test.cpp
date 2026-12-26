@@ -810,6 +810,14 @@ void LeverInR(Virtual& wheel, Virtual& shifter) {
     shifter.Button(7, false);
     CHECK(Until([&] { return drive(-1, 2.0f).rt == 255 && drive(-1, 2.0f).lt == 0; }));
     wheel.Axis(1, -32768);
+    wheel.Axis(2, 32767);  // the brake, the lever in 1st or nowhere and the car still backing: it goes on braking
+    CHECK(Until([&] { return drive(-1, 2.0f).rt == 255 && drive(-1, 2.0f).lt == 0; }));
+    CHECK(drive(-1, 0.0f).rt == 0 && drive(-1, 0.0f).lt == 0);  // stopped: not away backwards again
+    wheel.Axis(2, -32768);
+    CHECK(Until([&] { return drive(1, 0.0f).lt == 0; }));
+    wheel.Axis(2, 32767);
+    CHECK(Until([&] { return drive(1, 0.0f).lt == 255; }));
+    wheel.Axis(2, -32768);
     larecomp::settings::wheel_mode.Set("auto");
 }
 
