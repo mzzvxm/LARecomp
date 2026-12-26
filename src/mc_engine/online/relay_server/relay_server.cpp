@@ -1093,6 +1093,8 @@ struct SayResult {
   int players = 0;
   int in_sessions = 0;
 };
+constexpr int kKickMinutesDefault = 5;
+constexpr int kKickMinutesMax = 7 * 24 * 60;
 
 struct AdminCmd {
   int type;         // 0 = kick (drop + short cooldown), 1 = ban (block ip), 2 = unban, 3 = say
@@ -1100,9 +1102,10 @@ struct AdminCmd {
   std::string text;  // say: the line, already checked
   uint32_t room = 0;  // say: the room, or 0 for every room
   std::shared_ptr<std::promise<SayResult>> said;  // say: the answer for the panel
-  // One player instead of an address: 5 = ban the one of the session `sid`,
-  // 6 = lift the ban numbered `id`.
+  // One player instead of an address: 4 = kick for `minutes`, 5 = ban, both of
+  // the session `sid`; 6 = lift the kick or ban numbered `id`.
   uint64_t sid = 0;
+  int minutes = 0;
   uint32_t id = 0;
 };
 
@@ -2775,23 +2778,27 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
     } else if (path == "/api/kick" || path == "/api/ban" || path == "/api/unban") {
       in_addr ia{};
       std::string ips = QueryParam(query, "ip");
-      // One player: ban by session (sid=), unban by number (id=).
-      const std::string who = path == "/api/kick" ? "" : QueryParam(query, path == "/api/unban" ? "id" : "sid");
+      // One player: kick / ban by session (sid=, min=), unban by number (id=).
+      const std::string who = QueryParam(query, path == "/api/unban" ? "id" : "sid");
       if (!who.empty()) {
+        const std::string min = QueryParam(query, "min");
         AdminCmd cmd{};
+        int minutes = kKickMinutesDefault;
         uint64_t number = 0;
         auto parse = [](const std::string& text, auto& out, int base) {
           const auto got = std::from_chars(text.data(), text.data() + text.size(), out, base);
           return got.ec == std::errc() && got.ptr == text.data() + text.size();
         };
         const bool unban = path == "/api/unban";
-        if (!parse(who, number, unban ? 10 : 16) || (unban && number > 0xFFFFFFFFu)) {
-          reply("400 Bad Request", "text/plain", "bad player");
+        if (!parse(who, number, unban ? 10 : 16) || (unban && number > 0xFFFFFFFFu) ||
+            (!min.empty() && (!parse(min, minutes, 10) || minutes < 1 || minutes > kKickMinutesMax))) {
+          reply("400 Bad Request", "text/plain", "bad player or time");
           return false;
         }
-        cmd.type = unban ? 6 : 5;
+        cmd.type = path == "/api/kick" ? 4 : unban ? 6 : 5;
         cmd.sid = unban ? 0 : number;
         cmd.id = unban ? static_cast<uint32_t>(number) : 0;
+        cmd.minutes = minutes;
         {
           std::lock_guard<std::mutex> lk(g_mtx);
           g_cmds.push_back(cmd);
@@ -3462,6 +3469,14 @@ int main(int argc, char** argv) {
     LogInfo("WARNING cannot read relay bans file %s\n", BansPath().c_str());
   if (!banned_ips.empty() || !player_bans.empty())
     LogInfo("bans: %zu loaded from %s\n", banned_ips.size() + player_bans.size(), BansPath().c_str());
+  // Players the owner sent away for a while.
+  struct PlayerKick {
+    uint32_t id = 0;
+    larecomp::vote::Who who;
+    int64_t until_ms = 0;
+    std::string nick;  // as typed, for the panel
+  };
+  std::vector<PlayerKick> player_kicks;
   // A game shows a notice once per number, so a new run must not repeat them.
   uint32_t next_notice_id = static_cast<uint32_t>(std::time(nullptr));
   for (PlayerBan& ban : player_bans) ban.id = ++next_notice_id;
@@ -3917,6 +3932,11 @@ int main(int argc, char** argv) {
       notice(larecomp::vote::Reason::kRelayBan, ban.id, 0, src);
       return true;
     }
+    for (const PlayerKick& kick : player_kicks) {
+      if (now >= kick.until_ms || !larecomp::vote::SamePerson(kick.who, who)) continue;
+      notice(larecomp::vote::Reason::kRelayKick, kick.id, kick.until_ms - now, src);
+      return true;
+    }
     return false;
   };
 
@@ -3926,7 +3946,7 @@ int main(int argc, char** argv) {
   auto accept_register = [&](const sockaddr_in& src, const SessionInfo& s, bool is_register,
                              bool proven) {
     if (!version_allowed(src, s, NowMs())) return;
-    if (!player_bans.empty()) {
+    if (!player_bans.empty() || !player_kicks.empty()) {
       if (shut_out(who_of(src, s, s.session_id, NowMs()), src, NowMs())) {
         const auto known = peers.find(s.session_id);
         if (known != peers.end() && KeyOf(known->second.addr) == KeyOf(src))
@@ -5767,13 +5787,14 @@ int main(int argc, char** argv) {
         }
         if (cm.type == 6) {
           bans_changed |= std::erase_if(player_bans, [&](const PlayerBan& b) { return b.id == cm.id; }) != 0;
+          std::erase_if(player_kicks, [&](const PlayerKick& k) { return k.id == cm.id; });
           continue;
         }
         const auto it = peers.find(cm.sid);
         if (it == peers.end()) continue;
         const Peer& p = it->second;
         const auto who = who_of(p.addr, p.info, p.sid, now);
-        if (who.has_key) {
+        if (cm.type == 5 && who.has_key) {
           PlayerBan ban;
           ban.id = ++next_notice_id;
           std::copy(who.key.begin(), who.key.end(), ban.key.begin());
@@ -5781,17 +5802,20 @@ int main(int argc, char** argv) {
           ban.nick = Safe(p.info.gamertag).c_str();
           player_bans.push_back(std::move(ban));
           bans_changed = true;
-        } else {  // no identity to ban on this relay: the address
+        } else if (cm.type == 5) {  // no identity to ban on this relay: the address
           banned_ips.insert(who.ip);
           notice(larecomp::vote::Reason::kRelayBan, address_notice_id, 0, p.addr);
           bans_changed = true;
+        } else {
+          player_kicks.push_back({++next_notice_id, who, now + int64_t(cm.minutes) * 60'000, Safe(p.info.gamertag).c_str()});
         }
-        LogAdminAction(true, Ipv4NetToText(who.ip));
+        LogAdminAction(cm.type == 5, Ipv4NetToText(who.ip));
       }
-      // Whoever is connected and was just banned, or has just proved to be
+      std::erase_if(player_kicks, [&](const PlayerKick& k) { return now >= k.until_ms; });
+      // Whoever is connected and was just sent away, or has just proved to be
       // somebody who was, goes now and not at the next heartbeat.
       if ((!cmds.empty() || now - last_sweep >= 1000) &&
-          (!player_bans.empty() || !cmds.empty())) {
+          (!player_bans.empty() || !player_kicks.empty() || !cmds.empty())) {
         std::vector<uint64_t> gone;
         for (const auto& [sid, p] : peers)
           if (banned_ips.count(p.addr.sin_addr.s_addr) || shut_out(who_of(p.addr, p.info, sid, now), p.addr, now))
