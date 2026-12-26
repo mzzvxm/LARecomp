@@ -164,6 +164,23 @@ private:
 // between a little left and a little right of the middle.
 inline float SteeringLift(float dead_zone, bool game_reads_wheel) { return game_reads_wheel ? 0.0f : dead_zone; }
 
+// The pedals. The game takes a dead zone off them on both paths, `game_zone` of the travel (a fifth, kept in data that
+// is read each time), and its pad path takes a twentieth off a trigger before that. A pedal needs only enough for one
+// that does not quite come back: past that, the game's value rises evenly from nothing to full. The vehicle's own
+// pedal curve follows, as it does for a trigger.
+inline constexpr float kPedalRest = 0.025f;                        // of the pedal's travel
+inline constexpr float kTriggerReadZone = 0.05f;                   // the pad path's first zone, at the read
+inline constexpr float kWheelPathByte = 63000.0f / (256.0f * 255.0f);  // the wheel path reads trigger x 256 / 63000
+
+// `v`: the pedal, 0..1. The result is what the guest's trigger has to be.
+inline float PedalLift(float v, float game_zone, bool game_reads_wheel) {
+    if (v <= kPedalRest) return 0.0f;
+    if (v >= 1.0f) return 1.0f;
+    if (!(game_zone >= 0.0f && game_zone <= 0.6f)) game_zone = 0.2f;
+    const float after = game_zone + (1.0f - game_zone) * (v - kPedalRest) / (1.0f - kPedalRest);
+    return game_reads_wheel ? after * kWheelPathByte : kTriggerReadZone + (1.0f - kTriggerReadZone) * after;
+}
+
 // One analog axis as the guest is given it: nothing below the noise, and past it lifted over the game's dead zone.
 inline float Lift(float v, float noise, float dead_zone) {
     const float a = v < 0.0f ? -v : v;
