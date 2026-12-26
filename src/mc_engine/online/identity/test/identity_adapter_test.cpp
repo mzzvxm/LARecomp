@@ -39,6 +39,8 @@
 #if __has_include("../identity_core.h")
 #include "../identity_core.h"
 #include "../identity_net.h"
+#include "../identity_notice.h"
+#include "../../server_alias.h"
 #include "../../friends/friends_list.h"
 #endif
 #include "../../protocol/identity_protocol.h"
@@ -783,8 +785,17 @@ void WrongClock(const fs::path& tmp) {
     in.port = relay.port();
     in.nick = "Clock";
     in.keys = &keys;
+    // The loopback master is an official name server, or is not.
+    namespace alias = larecomp::server_alias;
+    const auto official = [](bool on) {
+        if (on)
+            alias::SetPairForTests("official.invalid", "127.0.0.1");
+        else
+            alias::SetPairForTests(alias::kName, alias::kBuiltInAddress);
+    };
     // One game whose clock is changed under it: nothing learned from the last answer may be used for the next one.
     const int64_t minutes = 179 * 60;
+    official(true);
     for (const int64_t off : {minutes, -minutes, int64_t(0), 2 * 24 * 3600 + minutes, -minutes}) {
         hooks.have = false;
         hooks.notes.clear();
@@ -799,6 +810,35 @@ void WrongClock(const fs::path& tmp) {
         CheckEq(std::to_string(master.posts() - posts), off ? "2" : "1", (what + "one retry, only when refused").c_str());
         Check((hooks.notes.find("min off") != std::string::npos) == (off != 0), (what + "the log says so").c_str());
     }
+
+    // A name server that is not official: an earlier time is taken from it, a later one is not.
+    official(false);
+    for (const int64_t off : {minutes, -minutes}) {
+        hooks.have = false;
+        in.options.clock_offset_sec = off;
+        const int posts = master.posts();
+        idn::Status s;
+        idn::net::Cycle(s, in, hooks, nullptr);
+        const bool ahead = off > 0;
+        const std::string what = std::string("another name server, clock ") + (ahead ? "ahead: " : "behind: ");
+        Check(s.check == (ahead ? idn::Check::kVerified : idn::Check::kFailed), (what + s.detail).c_str());
+        CheckEq(s.master_status, ahead ? "ok" : "bad_clock", (what + "the master's last answer").c_str());
+        CheckEq(std::to_string(master.posts() - posts), ahead ? "2" : "1", (what + "asked").c_str());
+        std::string lines;
+        for (const char* line : idn::NameNoticeLines(s.check, s.master_status, true)) lines += line;
+        Check(ahead ? lines.empty() : lines.find("Set the clock of this PC") != std::string::npos,
+              (what + "the screen says what to do").c_str());
+    }
+    // The second official name, which the relay's own address can be.
+    alias::SetPairForTests("official.invalid", "127.0.0.9");
+    alias::SetEuropeForTests("127.0.0.1");
+    {
+        idn::net::Options behind;
+        behind.clock_offset_sec = -minutes;
+        const auto reply = idn::net::MasterCall("127.0.0.1", master.port(), "cancel", "Clock", keys, "", behind);
+        CheckEq(reply.at("status"), "nothing_pending", "a later time is taken from the second official name");
+    }
+    official(true);
 
     // Recover and cancel are signed the same way.
     idn::net::Options wrong;
@@ -832,6 +872,14 @@ void WrongClock(const fs::path& tmp) {
         Check(s.check == idn::Check::kFailed && !hooks.have, ("nonsense is not a ticket: " + answer).c_str());
         CheckEq(std::to_string(master.posts() - posts), std::to_string(asked), ("asked: " + answer).c_str());
     }
+    // A later time from a name server that is not official is not asked about again.
+    official(false);
+    master.SetAnswer("status=bad_clock\nserver_time=" + later + "\n");
+    hooks.have = false;
+    const int posts = master.posts();
+    idn::Status s;
+    idn::net::Cycle(s, in, hooks, nullptr);
+    CheckEq(std::to_string(master.posts() - posts), "1", "a later time from another name server");
 }
 
 void Client(const fs::path& tmp) {
