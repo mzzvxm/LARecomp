@@ -1341,7 +1341,7 @@ class GPUSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, mcla_gpu_pause_car_blur_fix, true, "In a menu that stops the game (pause, map, photo mode, offline) the vehicles get nothing from the game's own matrices: those change from frame to frame there and smear a car that stands still. Off, for A/B pictures: the game's own matrices. Live.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_pause_car_blur_keep, true, "In a menu that stops the game a car that was moving keeps the motion blur of its last frame of play, at the length of a 30 fps frame, with MOTION BLUR on. Off, for A/B pictures: paused cars are sharp. Needs mcla_gpu_pause_car_blur_fix. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_pause_car_blur_keep, false, "In a menu that stops the game each part of a car keeps the motion blur play last drew for it, as the camera saw it and at the length of a 30 fps frame, with MOTION BLUR on, so a car the camera was following stays sharp. Off by default, so paused cars are sharp: a part can lose its streak and get it back from one frame to the next. Needs mcla_gpu_pause_car_blur_fix. Live.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_pause_vehicle_vectors, false, "Diagnostic: in the pause menu's world, the garage and the map, take the game's own per-vehicle motion for a "
     "vehicle's pixels in the temporal upscalers' motion vectors, as in the game view. Off (the default): a vehicle "

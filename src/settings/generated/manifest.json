@@ -5231,9 +5231,9 @@
  },
  "mcla_gpu_pause_car_blur_keep": {
   "type": "bool",
-  "default": "true",
+  "default": "false",
   "category": "MCLA/GPU",
-  "help": "\"In a menu that stops the game a car that was moving keeps the motion blur of its last frame of play, at the length of a 30 fps frame, with MOTION BLUR on. Off, for A/B pictures: paused cars are sharp. Needs mcla_gpu_pause_car_blur_fix. Live.\"",
+  "help": "\"In a menu that stops the game each part of a car keeps the motion blur play last drew for it, as the camera saw it and at the length of a 30 fps frame, with MOTION BLUR on, so a car the camera was following stays sharp. Off by default, so paused cars are sharp: a part can lose its streak and get it back from one frame to the next. Needs mcla_gpu_pause_car_blur_fix. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -8596,10 +8596,9 @@
   "help": "\"Disable Motion Blur completely.\"",
   "traits": [],
   "comments": [
-   "// Live: Patch_DisableMotionBlur reads this at the two sites that load the blur's enable flag, on",
-   "// every pass through them (nothing keeps a copy), and the pause menu's MOTION BLUR row flips it",
-   "// without a restart. It was tagged kRequiresRestart, which made the F4 panel and the launcher show",
-   "// it as a restart setting."
+   "// Live with our renderer: it reads this at every frame's motion blur draw and takes every streak out while the blur is off",
+   "// (cut::BlurFirstSlot), so the switch holds from the next frame on, both ways. The game's own blur stays set up. With the",
+   "// Xenia renderer it is read once, when the game sets its picture effects up (Patch_DisableMotionBlur)."
   ],
   "pp_depth": 0
  },

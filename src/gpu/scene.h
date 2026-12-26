@@ -583,8 +583,8 @@ class Scene {
   // The scene camera's cuts (cut_request.h): the anchor draw's camera is looked up among the cuts the game asked for. A hit tells the
   // temporal system and the occlusion (their histories start again) and marks the anchor's own draw for NeutralizeAnchorBlur.
   void NoteAnchorCut(const ConstantBanks::Banks& banks);
-  // The anchor draw of a requested cut: its motion blur's previous-frame matrices (c69 to c164) become this frame's own, in a copy of
-  // the pixel constants that only this draw reads.
+  // The anchor draw of a requested cut, of a menu's still vehicles, or of any frame while MOTION BLUR is off (cut::BlurFirstSlot): its
+  // motion blur's previous-frame matrices (c69 to c164) become this frame's own, in a copy of the pixel constants that only this draw reads.
   void NeutralizeAnchorBlur(const ConstantBanks::Banks& banks, PreparedDraw& d);
   // mcla_gpu_motion_blur_log: the streaks of the matrices the anchor's draw is given.
   void LogAnchorBlur(const PreparedDraw& d, bool held);

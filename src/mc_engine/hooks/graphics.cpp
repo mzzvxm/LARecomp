@@ -157,7 +157,13 @@ bool Patch_EdramLimit(PPCRegister& r3, PPCRegister& r30, PPCRegister& r11) {
 }
 
 // The same hook works for both Motion Blur instructions!
+// They are in the game's one-time set-up of its picture effects, so this cannot follow the switch while the game runs. The NATIVE
+// renderer therefore lets the game set its blur up and takes the streaks out of each frame itself while MOTION BLUR is off
+// (gpu/cut_request.h BlurFirstSlot). Only the Xenia renderer uses the game's set-up, read at the start.
 bool Patch_DisableMotionBlur(PPCRegister& r3) {
+#if defined(LARECOMP_HAS_GPU)
+    if (mcla::gpu::Enabled()) return false;
+#endif
     if (larecomp::settings::disable_motion_blur.Get()) {
         r3.u64 = 0; // li r3, 0
         return true;
