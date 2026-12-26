@@ -31,6 +31,10 @@ class DebugSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, mcla_dbg_capture_at, "0,30", "Title DDS capture times in whole seconds after the title is ready. "
       "Separate times with commas. Read at start.", rex::kDebugOnly, rex::kRequiresRestart);
 
+  REX_SETTING(i32, mcla_test_achievement, 0, "Achievement test: the id (18 to 78) of an achievement to hand to the game as earned, "
+    "a few seconds after the player is in the game. It is written to the achievement file like any other; 0 does nothing.",
+    rex::kDebugOnly, rex::Range{0, 255});
+
   REX_SETTING(std::string, mcla_test_crash, "", "Crash test for the crash logger: MODE or MODE:SECONDS (5 seconds by default), a few "
     "seconds after the game has started. segv writes to address 0x10 on a worker thread; guest "
     "reads the guest's null page (the runtime logs 'Unhandled guest access violation' first, as for "
@@ -56,6 +60,7 @@ inline constexpr DebugSettings& g_debug = g_debug_storage.value;
 constinit inline auto& lzx_stats = g_debug.lzx_stats;
 constinit inline auto& mcla_gfx_probe = g_debug.mcla_gfx_probe;
 constinit inline auto& mcla_gfx_probe_frames = g_debug.mcla_gfx_probe_frames;
+constinit inline auto& mcla_test_achievement = g_debug.mcla_test_achievement;
 constinit inline auto& mcla_dbg_capture_at = g_debug.mcla_dbg_capture_at;
 constinit inline auto& mcla_dbg_capture_pass = g_debug.mcla_dbg_capture_pass;
 constinit inline auto& mcla_pin_driver_helper = g_debug.mcla_pin_driver_helper;

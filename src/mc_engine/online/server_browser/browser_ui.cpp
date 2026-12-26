@@ -1,3 +1,4 @@
+#include "mc_engine/wheel/wheel_setup_view.h"
 #include "browser_ui.h"
 
 #include "../friends/friends.h"
@@ -33,6 +34,8 @@
 #include "../online_version.h"
 #include "../relay_info.h"
 #include "../server_alias.h"
+#include "../server_auto.h"
+#include "../server_auto_game.h"
 #include "../system_link.h"
 #include "browser_client.h"
 #include "browser_join.h"
@@ -236,6 +239,11 @@ public:
 protected:
     void OnDraw(ImGuiIO& io) override {
         if (g_open_asked.exchange(false) && !g_open.load()) hub::Show(hub::kServers);
+        if (!shown_at_start_ && larecomp::cvar::GetFlagByName("server_browser_open_at_start") == "true" &&
+            br::WorldReady()) {
+            shown_at_start_ = true;
+            hub::Show(hub::kServers);
+        }
         if (pending_.valid() && !g_open.load() && Clock::now() < pending_until_ &&
             SystemLinkOnlineConnected() && br::WorldReady() && !pending_opened_) {
             pending_opened_ = true;
@@ -278,6 +286,7 @@ protected:
             // Flattened: the pad walks from the list into the details and back.
             const ImGuiChildFlags pane = ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened;
             ImGui::BeginChild("##left", ImVec2(left_w, body_h), ImGuiChildFlags_NavFlattened);
+            DrawAuto();
             ImGui::BeginChild("##servers", ImVec2(0, -ImGui::GetFrameHeightWithSpacing()), pane);
             DrawServerList();
             ImGui::EndChild();
@@ -559,11 +568,21 @@ private:
         } else {
             under = s.queried ? "Not answering" : "Asking...";
         }
-        if (s.address == CurrentRelay()) under = "You are here - " + under;
+        if (s.address == CurrentRelay())
+            under = (larecomp::server_auto::Auto() ? "Auto - you are here - " : "You are here - ") + under;
         draw->AddText(ImVec2(x, low.y + 7.0f + line), ImGui::GetColorU32(tint), under.c_str());
         draw->PopClipRect();
         if (s.answered) Ping(ImVec2(ping_x, low.y + (row_h - line) * 0.5f), s.ping_ms);
         ImGui::PopID();
+    }
+
+    // The choice between the two official servers, above the list.
+    void DrawAuto() {
+        larecomp::server_auto::BrowserShown();
+        bool on = larecomp::server_auto::Auto();
+        if (ImGui::Checkbox("Automatic (closest)", &on)) larecomp::server_auto::SetAuto(on);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Play on the closer of the two official servers, US or Europe.\nPicking a server yourself turns this off.");
     }
 
     void DrawAddServer() {
@@ -780,7 +799,13 @@ private:
 
     // The server the join has to move to first, empty when the game is on it.
     std::string RelayFor(const br::ServerView& s) {
-        if (s.address == CurrentRelay() && !larecomp::cvar::GetFlagByName("mcla_online_server").empty()) return {};
+        if (s.address == CurrentRelay() && !larecomp::cvar::GetFlagByName("mcla_online_server").empty()) {
+            // Going online may first move to the other official server, so the room's is still named.
+            std::string host;
+            uint16_t port = 0;
+            br::SplitHostPort(s.address, host, port);
+            if (SystemLinkOnlineConnected() || !larecomp::server_auto::OfficialSide(host, port)) return {};
+        }
         return s.address;
     }
 
@@ -872,7 +897,7 @@ private:
             const float frac = p.total ? float(double(p.done) / double(p.total)) : 1.0f;
             const std::string label = br::FormatBytes(p.done) + " / " + br::FormatBytes(p.total);
             ImGui::ProgressBar(frac, ImVec2(480, 0), label.c_str());
-            ImGui::TextDisabled("%s", p.current.c_str());
+            ImGui::TextDisabled("%s", p.waiting && !p.finished ? "The server is busy, waiting for it..." : p.current.c_str());
             if (p.finished && p.failed) {
                 ImGui::TextColored(mcla::ui::kColorBad, "Download failed: %s", p.error.c_str());
                 if (ImGui::Button("Close")) {
@@ -1060,6 +1085,7 @@ private:
     Pending pending_;
     Clock::time_point pending_until_{};
     bool pending_opened_ = false;
+    bool shown_at_start_ = false;
     Clock::time_point failed_since_{};
 };
 
@@ -1084,7 +1110,8 @@ void ServerBrowserOpen() { g_open_asked.store(true); }
 
 bool ServerBrowserCapturesInput() {
     return g_open.load(std::memory_order_relaxed) || ModBrowserCapturesInput() || IdentityCapturesInput() ||
-           FriendsCapturesInput() || VehicleRenameCapturesInput() || ChatCapturesInput();
+           FriendsCapturesInput() || VehicleRenameCapturesInput() || ChatCapturesInput() ||
+           larecomp::wheel::SetupIsOpen();
 }
 
 bool ServerBrowserWindowOpen() { return g_open.load(std::memory_order_relaxed); }

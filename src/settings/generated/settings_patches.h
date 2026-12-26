@@ -128,6 +128,8 @@ class PatchesSettings final : public rex::SettingOwner {
     "takes more than 77 vehicles. Off = the game's own 77-slot table: past 77 vehicles it "
     "overwrites other profile data, and a large roster crashes the boot.", rex::kDebugOnly, rex::kRequiresRestart);
 
+  REX_SETTING(bool, race_camera_return, true, "When a race start camera has stopped and stays on after GO, end it and give the camera back to the game.", rex::kDebugOnly);
+
   REX_SETTING(bool, warp_transition_fix, true, "Finish a cinematic warp (pause menu -> garage from far away) whose camera "
     "flight ended between two frames. Without it the game can sit on the garage "
     "facade forever: the warper only notices the flight's end by predicting it one "
@@ -204,6 +206,7 @@ constinit inline auto& tire_offset_targets = g_patches.tire_offset_targets;
 constinit inline auto& unlock_ride_height = g_patches.unlock_ride_height;
 constinit inline auto& unlock_wheel_fit = g_patches.unlock_wheel_fit;
 constinit inline auto& vehicle_records_relocate = g_patches.vehicle_records_relocate;
+constinit inline auto& race_camera_return = g_patches.race_camera_return;
 constinit inline auto& warp_transition_fix = g_patches.warp_transition_fix;
 constinit inline auto& car_mesh_fixes = g_patches.car_mesh_fixes;
 constinit inline auto& restore_gtr_r35 = g_patches.restore_gtr_r35;

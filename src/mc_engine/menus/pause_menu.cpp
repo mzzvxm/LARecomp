@@ -1,5 +1,7 @@
+#include "mc_engine/wheel/wheel_setup_view.h"
 #include "mc_engine/online/server_alias.h"
 #include "mc_engine/online/server_alias_game.h"
+#include "mc_engine/online/server_auto_game.h"
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "mc_engine/core/restart.h"
@@ -44,6 +46,7 @@
 #include "mc_engine/modloader/modloader.h"
 #include "mc_engine/online/online_toast.h"
 #include "mc_engine/online/online_preflight.h"
+#include "mc_engine/online/name_resolver_game.h"
 #include "mc_engine/online/online_switch_check.h"
 #include "mc_engine/online/relay_info.h"
 #include "mc_engine/online/server_browser/browser_ui.h"
@@ -103,6 +106,8 @@
 #include "gpu/local_shadow_rules.h"
 #include "gpu/volumetrics_strength.h"
 #include "gpu/renderer_choice.h"
+#include "gpu/renderer_retry.h"
+#include "larecomp_version.h"
 #include "gpu/shadow_filter.h"
 #include "gpu/side_views.h"
 #include "gpu/vram_warning.h"
@@ -1023,6 +1028,12 @@ bool IsDeferredCvar(std::string_view name) {
     return false;
 }
 
+// A renderer picked on the RENDERER row is the player's own: a new build does not try the normal one over it (renderer_retry.h).
+void NoteRendererPicked(const std::filesystem::path& path, const larecomp::HeldCvars& saved) {
+    for (const auto& [name, value] : saved)
+        if (name == "gpu.driver") mcla::gpu::retry::Picked(path, value, larecomp::kBuildCommit);
+}
+
 // The held values on their own: only these lines of the toml change, the live
 // cvars are not written (a settings save, SaveSettingsNow, does both).
 void WriteDeferredCvars(const std::filesystem::path& path) {
@@ -1032,10 +1043,11 @@ void WriteDeferredCvars(const std::filesystem::path& path) {
         pending = g_deferred;
     }
     if (pending.empty()) return;
-    if (larecomp::SaveHeldCvarsToConfig(path, pending))
+    if (larecomp::SaveHeldCvarsToConfig(path, pending)) {
+        NoteRendererPicked(path, pending);
         MC_INFO("[pause-menu] {} restart-only setting(s) written to {}; they apply on the next launch",
                 pending.size(), path.string());
-    else
+    } else
         MC_ERROR("[pause-menu] could not write the restart-only settings to {}", path.string());
 }
 
@@ -1246,9 +1258,10 @@ bool SaveSettingsAtPath(const std::filesystem::path& path, bool exclude_keyboard
     // registers (the emulated GPU's, in the Plume mode), stay as they are.
     const bool saved = larecomp::SaveCvarsToConfig(path, held,
         larecomp::keyboard_menu::KeyboardSettingExclusion(exclude_keyboard));
-    if (saved)
+    if (saved) {
+        NoteRendererPicked(path, held);
         MC_INFO("[pause-menu] settings saved to {}", path.string());
-    else
+    } else
         MC_ERROR("[pause-menu] could not save the settings to {}", path.string());
     return saved;
 }
@@ -1481,12 +1494,46 @@ void LanOnlineToggle() {
     g_lan_save_asked.store(true, std::memory_order_relaxed);
 }
 
+// The SYSTEM LINK menu's server browser row says which server is in use: "SERVER: AUTO (US)".
+void UpdateServerRow() {
+    const uint32_t lan = g_lan_state.load(std::memory_order_relaxed);
+    if (!lan || !g_lan_browser.load(std::memory_order_relaxed)) return;
+    static int64_t next_ms = 0;   // guest thread only
+    static std::string drawn;     // guest thread only
+    if (SteadyMs() < next_ms) return;
+    next_ms = SteadyMs() + 500;
+    if (g_lan_active.load(std::memory_order_relaxed)) larecomp::server_auto::MenuShown();
+    const std::string where = larecomp::server_auto::Label();
+    if (where.empty()) return;
+    const std::string label = "SERVER: " + where;
+    if (label == drawn) return;
+    drawn = label;
+    EnsureStringTableText(mcla_menu::kLanBrowserKey, label.c_str());
+    RefreshLanPopup();
+}
+
+// A on QUICK CRUISE or QUICK MATCH: with nobody else on this official server, the search runs on the other
+// one if somebody is there. The game goes on into the row while the server changes under it.
+void QuickMatchElsewhere(uint32_t child) {
+    const uint32_t name_at = child ? ReadGuestBE32(child + 20) : 0;
+    const uint8_t* base = GetMembase();
+    if (!name_at || !base) return;
+    const std::string_view name(reinterpret_cast<const char*>(base + name_at));
+    MC_INFO("[online] A on menu state '{}'", name);
+    if (name != "LAN.s0" && name != "LAN.s1") return;
+    const std::optional<std::string> to = larecomp::server_auto::QuickMatch();
+    if (to && SystemLinkRelayRequest(*to, true))
+        MC_INFO("[online] nobody to play with here: searching on {}", *to);
+}
+
 // Front-end tick (Hook_FrontEndTick). The box moves on its own -- the switch
 // takes a net update or two, and the SDK can give up on the server -- so while
 // the SYSTEM LINK menu is up the pop-up is redrawn whenever its box is stale.
 // At most twice a second, in case a refill does not come back.
 void LanOnlineTick() {
     CompleteOnlineSwitchCheck();
+    larecomp::server_auto::GameTick();
+    UpdateServerRow();
     if (g_lan_save_asked.exchange(false)) {
         g_settings_saved.store(false, std::memory_order_relaxed);
         SaveMenuSettingsIfDirty();
@@ -1637,6 +1684,11 @@ constexpr double kRbNitroStartVals[] = {-1.0, 100.0, 500.0, 1000.0, 2000.0, 4000
 
 constexpr double kStickDeadzoneVals[] = {0.0, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0};
 
+const char* const kSteeringResponseVals[] = {"original", "smooth", "linear"};
+const char* const kSteeringResponseNames[] = {"ORIGINAL", "SMOOTH", "LINEAR"};
+const char* const kTriggerResponseVals[] = {"original", "linear"};
+const char* const kTriggerResponseNames[] = {"ORIGINAL", "LINEAR"};
+
 constexpr double kImpulseStrengthVals[] = {25.0, 50.0, 75.0, 100.0};
 
 // DUALSENSE THROTTLE / BRAKE STRENGTH: 1 (LIGHT), 2 ... 7, 8 (FIRM) (pause_parity_rows.h).
@@ -1671,7 +1723,7 @@ const char* const kToneMapperNames[] = {"GAME", "GT7", "ACES", "AGX"};
 #endif
 
 const ItemDef kVideoItems[] = {
-    // The window mode and output resolution are live. Gamescope sets the size on Linux, where RESOLUTION is grey.
+    // The window mode and output resolution are live. RESOLUTION is grey on Linux once gamescope has refused a size.
     Str("PM_RxDisplayMode", "fullscreen", "DISPLAY MODE: ", nullptr, nullptr, 0),
 #if defined(LARECOMP_HAS_GPU)
     // Xenia's vsync only controls guest vblank, so it has a separate row under DEBUG > RENDERING.
@@ -1728,7 +1780,7 @@ const ItemDef kRecompItems[] = {
 };
 
 // CONTROLLER: everything about the pad, in three runs: the game's vibration, the trigger effects
-// (DualSense, then Xbox), then the sticks, and last the prompts' button set. The page is listed
+// (DualSense, then Xbox), then the sticks and how the car answers them, and last the prompts' button set. The page is listed
 // whether or not a pad is connected (nothing here asks): a keyboard player can set it up before
 // plugging one in, and every row is read live by the code it belongs to, so it takes hold when a pad
 // appears. A row for a pad that is not the one in use does nothing to the others (DUALSENSE rows
@@ -1738,7 +1790,7 @@ const ItemDef kRecompItems[] = {
 // value "PLAYSTATION" (11, BUTTON LAYOUT): 38 together, under the 41 a page can take; no row has a suffix.
 // CHECK: on the SETTINGS tab, CONTROLLER is a new button between GAMEPLAY and INTERFACE (7 buttons
 // with QUIT now, one more than before): the cursor reaches every button including QUIT, nothing is cut
-// off the bottom of the tab's panel, and A opens a page of 10 rows in the order above with the line
+// off the bottom of the tab's panel, and A opens a page of 13 rows in the order above with the line
 // "Vibration, triggers, sticks and buttons." under it (not cut at the right edge). RECOMP SETTINGS has
 // three rows (HIDE MOUSE POINTER, MOUSE IN MENUS, ORIGINAL INTRO SPEED); INTERFACE > UI has the three colour rows and
 // SPEED UNITS, the colour swatches still lined up with their rows.
@@ -1747,6 +1799,8 @@ const ItemDef kRecompItems[] = {
 // and steps as usual.
 const ItemDef kControllerItems[] = {
     Action("PM_RxKeyboardPage", mcla_menu::kActionKeyboardPage),
+    // Listed with or without a wheel: the window says when none is found.
+    Action("PM_RxWheelSetup", mcla_menu::kActionWheelSetup),
     // Live: the game's rumble stops reaching the controller, and one that runs stops.
     Bool("PM_RxVibration",   "controller_vibration",     "VIBRATION: "),
     // Live. A DualSense only: a spring on R2 and a brake on L2 while a car is driven.
@@ -1773,6 +1827,11 @@ const ItemDef kControllerItems[] = {
          kStickDeadzoneVals, 7, "%.0f%%", "", "OFF"),
     Dbl ("PM_RxDeadzoneR",   "right_stick_deadzone",     "RIGHT STICK DEAD ZONE: ",
          kStickDeadzoneVals, 7, "%.0f%%", "", "OFF"),
+    // Live, a controller only, in the car (input/pad_response.cpp): how soon the car answers the stick and the triggers.
+    Str ("PM_RxSteerResponse", "steering_response",      "STEERING RESPONSE: ",
+         kSteeringResponseVals, kSteeringResponseNames, 3),
+    Str ("PM_RxTrigResponse",  "trigger_response",       "TRIGGER RESPONSE: ",
+         kTriggerResponseVals, kTriggerResponseNames, 2),
     // Which buttons the prompts show (hooks/ui.cpp): AUTO follows the pad in use. It moved here from
     // the UI page; the keyboard glyph set is for players with no pad, so the row is not pad-only.
     Str ("PM_RxButtonLayout", "button_prompts",          "BUTTON LAYOUT: ",
@@ -3261,7 +3320,7 @@ void ItemSetValueIndex(const ItemDef& it, int i) {
 // built:
 // Display has up to 18 rows. Short status labels keep the page within its 41-column limit.
 // Image Quality, Lighting and Shadows, Reflections and World Detail use the same limit.
-// The CONTROLLER page (kControllerItems, 8 rows, no suffixes): labels at most 21 ("XBOX TRIGGER
+// The CONTROLLER page (kControllerItems, 12 rows, no suffixes): labels at most 21 ("XBOX TRIGGER
 // STRENGTH", "RIGHT STICK DEAD ZONE"), values at most 11 ("PLAYSTATION"): 32. RECOMP SETTINGS has two
 // rows now: 33 ("ORIGINAL INTRO SPEED (NEXT START)") and 3.
 //
@@ -3289,6 +3348,7 @@ std::string ItemRowLabel(const ItemDef& it) {
         case kActionDebugTelemetry:
             return mcla_menu::DebugActionLabel(ActionId(it.nvals));
         case mcla_menu::kActionKeyboardPage: return "KEYBOARD AND MOUSE";
+        case mcla_menu::kActionWheelSetup: return "STEERING WHEEL SETUP";
         case mcla_menu::kActionResetChaseCamera:
         case mcla_menu::kActionResetCockpitCamera: return "RESET";
         }
@@ -3418,6 +3478,9 @@ void ApplyItem(const ItemDef& it, int dir) {
             break;
         case mcla_menu::kActionKeyboardPage:
             break; // Opened with the form in MenuFormAccept.
+        case mcla_menu::kActionWheelSetup:
+            larecomp::wheel::OpenSetup();
+            break;
         case mcla_menu::kActionResetChaseCamera:
             ResetPageSettings(kCamChaseItems, int(std::size(kCamChaseItems)));
             break;
@@ -4225,6 +4288,9 @@ void EnsureControllerButtonRow(uint32_t list) {
 }
 
 }  // anonymous namespace
+
+bool SystemLinkSavedChoice() { return HeldValue(kOnlineEnableCvar) == "true"; }
+void SystemLinkKeepChoice(bool on) { SetDeferred(kOnlineEnableCvar, on ? "true" : "false"); }
 
 std::vector<larecomp::settings_ui::Menu> larecomp::settings_ui::AllSettingsMenus() {
     std::vector<Menu> menus;
@@ -5376,6 +5442,7 @@ bool Hook_LanAccept(PPCRegister& r30, PPCRegister& r28) {
     const int32_t row = selected_fn ? int32_t(CallGuestFn1(selected_fn, menu)) : -1;
     const uint32_t child =
         (row >= 0 && child_fn) ? CallGuestFn2(child_fn, menu, uint32_t(row)) : 0;
+    QuickMatchElsewhere(child);
     const uint32_t browser = (menu == lan ? g_lan_browser : g_live_browser).load(std::memory_order_relaxed);
     if (browser && child == browser) {
         MC_INFO("[online] SERVER BROWSER from the {} menu", menu == lan ? "SYSTEM LINK" : "XBOX LIVE");

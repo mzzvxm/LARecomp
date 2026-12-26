@@ -834,6 +834,27 @@ bool WaitFrameGenerationFence(plume::RenderCommandFence* fence, uint64_t timeout
 }
 #endif
 
+bool SharesNativeQueue(const plume::RenderCommandQueue* render_queue,
+                       const plume::RenderCommandQueue* present_queue) {
+  const auto* render = static_cast<const plume::VulkanCommandQueue*>(render_queue);
+  const auto* present = static_cast<const plume::VulkanCommandQueue*>(present_queue);
+  return render && present && render->queue == present->queue;
+}
+
+void ShareNativeQueue(plume::RenderCommandQueue* render_queue,
+                      plume::RenderCommandQueue* present_queue) {
+  auto* render = static_cast<plume::VulkanCommandQueue*>(render_queue);
+  auto* present = static_cast<plume::VulkanCommandQueue*>(present_queue);
+  if (!render || !present || render->queue == present->queue ||
+      render->familyIndex != present->familyIndex) {
+    return;
+  }
+  present->queue->virtualQueues.erase(present);
+  present->queue = render->queue;
+  present->queueIndex = render->queueIndex;
+  present->queue->virtualQueues.insert(present);
+}
+
 AcquireResult TryAcquireImage(plume::RenderSwapChain* swap_chain,
                               plume::RenderCommandSemaphore* signal, uint32_t* image) {
   const auto* chain = static_cast<const plume::VulkanSwapChain*>(swap_chain);

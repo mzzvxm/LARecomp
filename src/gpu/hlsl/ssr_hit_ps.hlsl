@@ -34,7 +34,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // the apply's own gates: the class, the smoothness, the ramp, the normal
   const SsrSurface surface = SsrSurfaceAt(p, false);
   const float gain = SsrClassGain(surface.cls, surface.flags);
-  const float smoothness = SsrWetSmooth(surface.cls, surface.smoothness, SsrF(SSR_W_WET));
+  const float smoothness = SsrWetSmooth(surface.cls, surface.flags, surface.smoothness, SsrF(SSR_W_WET));
   if (!(gain > 0.0f) || smoothness < SsrF(SSR_W_MIN_SMOOTH) || !(SsrSmoothRamp(smoothness, SsrF(SSR_W_MIN_SMOOTH)) > 0.0f)) {
     return float4(0.0f, 0.0f, 0.0f, 0.0f);
   }

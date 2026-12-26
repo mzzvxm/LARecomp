@@ -145,7 +145,7 @@ bool CameraFromGuestBank(const uint8_t* ps_bank, CameraPose* out) {
   return true;
 }
 
-bool NeutralizeMotionBlur(float* host_bank) {
+bool NeutralizeMotionBlur(float* host_bank, uint32_t first_slot) {
   const float width = host_bank[62 * 4 + 0];
   const float height = host_bank[62 * 4 + 1];
   if (!(width >= 16.0f && width <= 16384.0f && height >= 16.0f && height <= 16384.0f)) {
@@ -170,12 +170,39 @@ bool NeutralizeMotionBlur(float* host_bank) {
     out[r][2] = float(m[r][2]);
     out[r][3] = float(m[r][3]);
   }
-  for (uint32_t k = 0; k < kBlurSlots; ++k) {
+  for (uint32_t k = first_slot; k < kBlurSlots; ++k) {
     for (uint32_t r = 0; r < 4; ++r) {
       std::memcpy(host_bank + (kBlurFirstRegister + 4 * k + r) * 4, out[r], sizeof(out[r]));
     }
   }
   return true;
+}
+
+double BlurStreakPixels(const float* host_bank, uint32_t slot) {
+  const double width = host_bank[62 * 4 + 0];
+  const double height = host_bank[62 * 4 + 1];
+  double longest = 0.0;
+  for (const double side : {-2.0, 0.0, 2.0}) {
+    double point[4] = {0.0, 0.0, 0.0, 1.0};
+    for (int c = 0; c < 3; ++c) {
+      point[c] = double(host_bank[15 * 4 + c]) - 6.0 * double(host_bank[14 * 4 + c]) + side * double(host_bank[12 * 4 + c]);
+    }
+    double now[4] = {};
+    double before[4] = {};
+    for (int c = 0; c < 4; ++c) {
+      for (int r = 0; r < 4; ++r) {
+        now[c] += point[r] * double(host_bank[(8 + r) * 4 + c]);
+        before[c] += point[r] * double(host_bank[(kBlurFirstRegister + 4 * slot + r) * 4 + c]);
+      }
+    }
+    const double x = width * 0.5 * (now[0] / now[3] + 1.0);
+    const double y = height * 0.5 * (1.0 - now[1] / now[3]);
+    const double length = std::hypot(before[0] / before[3] - x, before[1] / before[3] - y);
+    if (!(length <= longest)) {  // a NaN is kept: an unusable slot must not read as still
+      longest = length;
+    }
+  }
+  return longest;
 }
 
 }  // namespace mcla::gpu::cut

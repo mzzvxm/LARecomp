@@ -23,7 +23,9 @@
 // sub_82256058) adds (int)(dt * 1000) each frame, which drops the fraction of every
 // frame: 16 ms for a 16.67 ms frame at 60 FPS (4% slow), 6 ms for 6.94 ms at 144 (14%),
 // 2 ms for 2.78 ms at 360 (28%). The fraction is carried to the next frame instead, so
-// the clock counts real time at any frame rate.
+// the clock counts real time at any frame rate. The fraction belongs to the clock's value
+// (timer_carry.h): when the game sets the clock, at the start of a race and of its replay,
+// the fraction is dropped, so the race's timed events fall in the same updates in both.
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include <rex/kernel/title_runtime.h>
@@ -33,6 +35,7 @@
 #include "hooks.h"
 #include "hooks_internal.h"
 #include "larecomp_guest.h"
+#include "timer_carry.h"
 
 namespace {
 
@@ -109,18 +112,11 @@ void MCLAAudioClockAccum(PPCRegister& r9, PPCRegister& r29, PPCRegister& f0) {
 
 // Before `fctiwz f13,f0` in sub_82256220: f0 is the frame time in milliseconds, which the
 // conversion would cut to a whole number. Hands it the whole part of this frame's time and
-// what was left over by the frames before, and keeps the rest for the next one. Only
-// reached on frames the clock runs.
-void MCLAGameClockCarry(PPCRegister& f0) {
-    static double carry = 0.0;
-    const double ms = f0.f64 + carry;
-    if (!std::isfinite(ms) || std::fabs(ms) > 1.0e9) {
-        carry = 0.0;
-        return;
-    }
-    const double whole = std::trunc(ms);
-    carry = ms - whole;
-    f0.f64 = whole;
+// what was left over by the frames before, and keeps the rest for the next one. r11 is the
+// clock before the add. Only reached on frames the clock runs.
+void MCLAGameClockCarry(PPCRegister& r11, PPCRegister& f0) {
+    static mc::WholeMsCarry carry;
+    f0.f64 = carry.Take(r11.s32, f0.f64);
 }
 
 #else  // REXGLUE_HAS_XEO3_TARGET
@@ -131,5 +127,5 @@ void MCLAGameClockCarry(PPCRegister& f0) {
 void MCLATimeAccumTotal(PPCRegister& r3, PPCRegister& f0) {}
 void MCLATimeAccumGame(PPCRegister& r3, PPCRegister& f0) {}
 void MCLAAudioClockAccum(PPCRegister& r9, PPCRegister& r29, PPCRegister& f0) {}
-void MCLAGameClockCarry(PPCRegister& f0) {}
+void MCLAGameClockCarry(PPCRegister& r11, PPCRegister& f0) {}
 #endif  // REXGLUE_HAS_XEO3_TARGET

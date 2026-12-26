@@ -59,6 +59,7 @@
 #include <rex/ppc/context.h>
 #include <rex/kernel/title_runtime.h>
 #include <rex/kernel/guest_memory.h>
+#include <rex/memory/mapped_ptr.h>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -676,7 +677,7 @@ static void LogExposureSample() {
     const uint32_t phys = static_cast<uint32_t>(larecomp::settings::mcla_exposure_log_addr.Get()) & 0x1FFFFFFFu;
     static constexpr uint32_t kAliases[] = {0xE0000000u, 0xC0000000u, 0xA0000000u};
     for (uint32_t alias : kAliases) {
-        const uint8_t* p = base + (alias | phys);
+        const uint8_t* p = rex::memory::GuestPtr(base, alias | phys);
         if (!HostRangeCommitted(p, 4)) continue;
         uint32_t le = 0;
         std::memcpy(&le, p, 4);

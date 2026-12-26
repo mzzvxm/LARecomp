@@ -390,23 +390,26 @@ class SuspendGuard {
   int index_;
 };
 
-// Main first, then by id: the order of the rows, and of the capture, so that a budget never leaves the main thread out.
+// The order of the rows, and of the capture, so that a budget leaves out what matters least: the marked thread, the game's own threads ("... XThread ..."), the rest, and
+// the renderer's thread last: it is the busiest one, and a capture of it that does not finish ends the capture of everything after it.
+inline int CaptureRank(const ThreadRow& row) {
+  if (row.main) return 0;
+  if (std::strstr(row.name, "XThread")) return 1;
+  return std::strcmp(row.name, "larecomp gpu render") == 0 ? 3 : 2;
+}
+
 inline void OrderRows(Report& report) {
   for (int i = 1; i < report.rows_used; ++i) {
     ThreadRow moved = report.rows[i];
+    const int rank = CaptureRank(moved);
     int j = i;
-    while (j > 0 && report.rows[j - 1].tid > moved.tid) {
+    while (j > 0) {
+      const int before = CaptureRank(report.rows[j - 1]);
+      if (before < rank || (before == rank && report.rows[j - 1].tid < moved.tid)) break;
       report.rows[j] = report.rows[j - 1];
       --j;
     }
     report.rows[j] = moved;
-  }
-  for (int i = 1; i < report.rows_used; ++i) {
-    if (!report.rows[i].main) continue;
-    ThreadRow main_row = report.rows[i];
-    for (int j = i; j > 0; --j) report.rows[j] = report.rows[j - 1];
-    report.rows[0] = main_row;
-    break;
   }
 }
 

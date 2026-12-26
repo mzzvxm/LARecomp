@@ -14,6 +14,7 @@
 #include "hooks_internal.h"
 #include "larecomp_log.h"
 #include "larecomp_guest.h"
+#include "police_sound_guard.h"
 
 // Mid-function hook for the places where the game looks a vehicle up again and uses
 // the answer without testing it (the MCLA_SkipMissingVehicle entries in
@@ -21,6 +22,21 @@
 // loop's next-car path instead of reading through a null pointer.
 bool MCLA_SkipMissingVehicle(PPCRegister& vehicle) {
     return vehicle.u32 == 0;
+}
+
+// Mid-function hook in sub_826FDA48, the sound a pursuit plays from its lead police
+// car. True when the car has nothing to play it from: the game then goes past the
+// sound call, as its other police car sounds do. See hooks/police_sound_guard.h.
+bool MCLA_SkipPoliceSoundWithoutCar(PPCRegister& instance, PPCRegister& car) {
+    const auto* base = larecomp::guest::Membase();
+    if (!mcla::hooks::PoliceCarHasNoSoundSource(base, instance.u32)) return false;
+    static std::atomic<bool> logged{false};
+    if (base && !logged.exchange(true)) {
+        LARECOMP_APP_WARN("[police-sound] the pursuit's lead car has no sound source, so its sound is skipped "
+                          "(car 0x{:08X}, instance 0x{:08X}, alive {}, state {}; logged once)",
+                          car.u32, instance.u32, base[car.u32 + 872], ReadGuestU32(base, car.u32 + 656));
+    }
+    return true;
 }
 
 // Traffic (va_) vehicles turned into player cars: chassis-bound substitution.
@@ -317,6 +333,7 @@ void MCLATireSlipSmoothing(PPCRegister& f0) {
 
 bool Patch_PhysicsCollision() { return false; }
 bool MCLA_SkipMissingVehicle(PPCRegister&) { return false; }
+bool MCLA_SkipPoliceSoundWithoutCar(PPCRegister&, PPCRegister&) { return false; }
 void Patch_RideHeightFit(PPCRegister& f30) {}
 bool Patch_WheelFitBypass() { return false; }
 void Patch_BypassVehicleDLC(PPCRegister& r30) {}

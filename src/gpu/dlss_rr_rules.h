@@ -593,6 +593,7 @@ struct Plan {
 // Auto uses RR only for admitted effects. The explicit RR choice accepts any effect with a raw mode. Ours uses the built-in denoiser.
 // Screen-space reflections, ray-traced car and city reflections, and per-pixel bounce lighting have raw modes.
 // The city fallback hands its single ray per pixel to Ray Reconstruction in the same raw frame as screen-space reflections.
+// The reflections' raw mode (both) is a debug switch that is off by default (mcla_gpu_dlss_rr_ssr): they are consumers only with it on.
 // The per-pixel bounce pass sends its single-sample diffuse radiance and hit distance directly to Ray Reconstruction.
 // The effects report their state through denoiser::NoteConsumer (ssr.cpp for kSsr and kCityRtReflections, car_selfrefl.cpp, and gi_apply.cpp for kRtGi).
 // The game requests the plugin on GeForce RTX when the setting allows RR (D3D12, or Vulkan with DLSS saved).

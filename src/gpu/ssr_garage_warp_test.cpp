@@ -1,5 +1,5 @@
 // Which reflection receivers in the garage take the environment probe for the rays that found nothing (hlsl/ssr_common.hlsli
-// SsrEnvStandsIn), run as compiled HLSL. A car's paint and rims take only what the screen shows; the floor keeps the probe.
+// SsrEnvStandsIn), run as compiled HLSL. A car's paint and rims take only what the screen shows; the floor takes nothing at all.
 #include "warp_shader_harness.h"
 
 namespace {
@@ -26,7 +26,7 @@ struct Case {
 };
 constexpr Case cases[] = {
     {"garage car paint", {0, 1}, {0, 35}},   {"garage rim", {1, 1}, {0, 35}},
-    {"garage floor", {2, 1}, {1, 100}},      {"garage glass", {3, 1}, {1, 70}},
+    {"garage floor", {2, 1}, {1, 0}},        {"garage glass", {3, 1}, {1, 70}},
     {"car paint outdoors", {0, 0}, {1, 0}},  {"rim outdoors", {1, 0}, {1, 0}},
     {"road outdoors", {4, 0}, {1, 100}},     {"glass outdoors", {3, 0}, {1, 70}},
 };

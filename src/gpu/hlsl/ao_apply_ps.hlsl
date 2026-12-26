@@ -498,8 +498,11 @@ float4 main(float4 position : SV_Position) : SV_Target {
   float tr = 0.0f;
   float tt = 0.0f;
   float tb = 0.0f;
+  bool character = false;  // a character's light wraps past the sun's edge (ao_common.hlsli)
   if (normal_slot != 0u) {
-    normal = GbOctDecode(g_textures[BindlessTexture2DIndex(normal_slot)].Load(int3(pixel, 0)).xy);
+    const float2 texel = g_textures[BindlessTexture2DIndex(normal_slot)].Load(int3(pixel, 0)).xy;
+    normal = GbOctDecode(texel);
+    character = GbNormalSkin(texel);
   } else {
     tl = LinearAt(pixel + int2(-1, 0), last);
     tr = LinearAt(pixel + int2(1, 0), last);
@@ -526,6 +529,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
 #endif
         skin = GbRt3Class(material) == GB_CLASS_SKIN;
       }
+      character = skin;
       normal = AoGbChooseNormal(false, AoGbOnBorder(pixel.x, pixel.y, last.x + 1, last.y + 1), rt1, pc,
                                 float3(x.x, y.x, z.x), float3(x.y, y.y, z.y), float3(x.z, y.z, z.z), normal, info.z, skin);
     }
@@ -563,7 +567,9 @@ float4 main(float4 position : SV_Position) : SV_Target {
     if (MaskOn() || CarSunOn()) {
       sun_vis_used = CarAwareSunVisibility(sun_vis_used, PixelIsVehicle(pixel), pc);
     }
-    const float sun_lit = sun * sun_vis_used;
+    // The sun's part of the pixel's light: N.L, or a character's wrapped one, so that its shadow takes all the game gave.
+    const float contact_cosine = character ? GbSkinSunCosine(dot(normal, g_push.light.xyz)) : n_dot_l;
+    const float sun_lit = g_push.extra.x * contact_cosine * sun_vis_used;
     sun_share = (ambient + sun_lit) > 1e-6f ? sun_lit / (ambient + sun_lit) : 0.0f;
     const float contact_fade = 1.0f - smoothstep(g_push.lens.z, g_push.lens.w, tc);
     const float contact_weight = g_push.extra.w * sun_share * contact_fade;
@@ -610,7 +616,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     } else {
       contact_factor = 1.0f - saturate(contact_weight * (1.0f - cs));
     }
-    const float3 share_rgb = SunShareRgb(ambient, g_push.extra.x, n_dot_l * sun_vis_used, lamps);
+    const float3 share_rgb = SunShareRgb(ambient, g_push.extra.x, contact_cosine * sun_vis_used, lamps);
     contact_loss = g_push.extra.w * contact_fade * (1.0f - cs);
     contact_factor3 = 1.0f - saturate(contact_loss * share_rgb);
   }

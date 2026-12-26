@@ -56,9 +56,10 @@
 //
 // Fix: after the game's own update, a state 19 / 20 transition that was running and
 // is not anymore has ended. Do what the missed frame would have done -- clear the
-// interlock, set +276 and state 29 -- and then finalize the way the handler would
-// have: sub_8221B790 when TRANSITION_COMPLETE already came (+300 cleared), or the
-// handler itself when it never did. A transition that never starts at all is given
+// interlock, set +276 and state 29 -- and then run the handler, which finalizes. It
+// gives up the warp's camera only for a warp that holds its own (params+7).
+// sub_8221B790 finalizes a warp the handler does not take. A transition that never
+// starts at all is given
 // its duration plus a few seconds before the same is done.
 //
 // Before the flight the warper loads the place with the camera held up (states 0 to 17
@@ -79,6 +80,8 @@
 #include "mc_engine/core/logging.h"
 #include "mc_engine/hooks/warper_wait.h"
 #include "mc_engine/menus/pause_menu.h"
+#include "replay_check.h"
+#include "replay_check_rules.h"
 
 REX_EXTERN(__imp__rex_sub_8221BE98);  // mcWarper::Update
 REX_EXTERN(__imp__rex_sub_8221B790);  // mcWarper finalize
@@ -110,6 +113,7 @@ constexpr uint32_t kCineScriptPtr     = 0x8286D8F0;
 constexpr uint32_t kCineGpsInterlock  = 293;
 
 constexpr uint32_t kWarperParams      = 68;
+constexpr uint32_t kWarperTimer       = 260;
 constexpr uint32_t kWarperEventId     = 256;
 constexpr uint32_t kWarperDone        = 276;
 constexpr uint32_t kWarperState       = 288;
@@ -156,20 +160,26 @@ void FinishMissedWarp(PPCContext& ctx, uint8_t* base, uint32_t warper, uint32_t 
         MC_WARN("[warper] '{}' ended between frames: last seen at {:.3f}s of {:.3f}s with dt {:.4f} "
                 "-- finishing the warp the game missed ({})",
                 TransitionName(base, transition), g_watch.last_time, dur, g_watch.last_dt,
-                pending ? "TRANSITION_COMPLETE not seen" : "after TRANSITION_COMPLETE");
+                pending ? "TRANSITION_COMPLETE not seen" : "nothing pending");
 
     // What states 19 and 20 do when their check fires.
     if (const uint32_t cine = ReadGuestU32(base, kCineScriptPtr)) base[cine + kCineGpsInterlock] = 0;
     base[warper + kWarperDone] = 1;
     WriteGuestU32(base, warper + kWarperState, kStateIdle);
 
-    // What TRANSITION_COMPLETE then does with +276 set.
-    if (pending == transition) {
-        ctx.r3.u64 = warper;
-        ctx.r4.u64 = ReadGuestU32(base, warper + kWarperEventId);
-        ctx.r5.u64 = transition;
-        __imp__rex_sub_8221B8C8(ctx, base);
-    } else {
+    // Then the game's TRANSITION_COMPLETE handler, as after a normal end, also when +300 is
+    // already clear. It releases the pending slot if +300 still matches, gives up the warp's
+    // camera only for a warp that holds its own (params+7), finalizes because +276 is now
+    // set, and marks +273.
+    const uint32_t params = ReadGuestU32(base, warper + kWarperParams);
+    ctx.r3.u64 = warper;
+    ctx.r4.u64 = ReadGuestU32(base, warper + kWarperEventId);
+    ctx.r5.u64 = transition;
+    __imp__rex_sub_8221B8C8(ctx, base);
+    // The handler leaves a warp it does not know alone, and that one is still ours to
+    // finalize. Finalizing clears +276 and may start the next queued warp, which must
+    // not be finalized here.
+    if (base[warper + kWarperDone] && params && ReadGuestU32(base, warper + kWarperParams) == params) {
         ctx.r3.u64 = warper;
         __imp__rex_sub_8221B790(ctx, base);
     }
@@ -474,6 +484,12 @@ void WatchStuckMap(PPCContext& ctx, uint8_t* base, uint32_t warper, float dt) {
 extern "C" REX_FUNC(rex_sub_8221BE98) {
     const uint32_t warper = ctx.r3.u32;
     const float dt = static_cast<float>(ctx.f1.f64);
+    if (warper && mc::replay_check::TakeStart()) {
+        const float timer = mc::replay_check::WarpTimerAtStart(ReadGuestU32(base, warper + kWarperState), ReadGuestF32(base, warper + kWarperTimer));
+        uint32_t bits;
+        std::memcpy(&bits, &timer, sizeof(bits));
+        WriteGuestU32(base, warper + kWarperTimer, bits);
+    }
     uint32_t hidden = 0;
     if (warper && larecomp::settings::warp_transition_test_miss.Get() &&
         IsWaitState(ReadGuestU32(base, warper + kWarperState))) {

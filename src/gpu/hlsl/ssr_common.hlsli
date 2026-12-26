@@ -106,6 +106,7 @@ float SsrHitThickness(float depth, float relative, float support) {
 #define SSR_TEMPORAL_FIRST_RESOLVE 1u   // bit 0 of the high half of SSR_W_VEH_TABLE: the first version's resolve (the trace's centre pixel alone, the clip takes the history to the box whole), for mcla_gpu_ssr_resolve false
 #define SSR_TEMPORAL_UPSCALER 2u        // bit 1: a temporal upscaler (FSR, DLSS) resolves this frame itself, so the clip has no floor by default
 #define SSR_TEMPORAL_SPARKLE_RESOLVE 4u // bit 2: retain positive history on slow reflections under temporal upscaling
+#define SSR_TEMPORAL_SURFACE_HISTORY 8u // bit 3: read the history at the receiver's own place where the reflected image gives none
 #define SSR_W_TEMPORAL_GARAGE 7         // temporal: garage material slot | stationary camera << 16
 #define SSR_W_STENCIL 11          // trace: the high 16 bits of SSR_W_LIN0: the depth target's stencil plane (0xFFFF none)
 #define SSR_W_ROAD_VIEW_APPLY 3   // apply: the same word as SSR_W_ROAD_VIEW, for the debug view that draws the road view (the apply reads no Hi-Z)
@@ -180,11 +181,10 @@ float SsrClassGain(uint cls, uint flags) {
 
 // Garage paint and bright trim take a restrained screen term over their own
 // environment and self-reflections. Other vehicle materials retain their own shading.
+// The garage floor takes none: the game draws it dull, and so faint a term over so rough
+// a floor never shows the car, only a pale haze that breaks up into dots around it.
 float SsrReceiverGain(uint cls, uint flags, uint frame) {
   if ((frame & SSR_FRAME_GARAGE) != 0u) {
-    if (cls == uint(GB_CLASS_GARAGE_FLOOR)) {
-      return (flags & uint(GB_FLAG_SSR)) != 0u ? 1.0f : 0.0f;
-    }
     if ((flags & uint(GB_FLAG_VEHICLE)) != 0u && (cls == uint(GB_CLASS_PAINT) || cls == uint(GB_CLASS_CHROME))) {
       return 0.35f;
     }
@@ -194,8 +194,7 @@ float SsrReceiverGain(uint cls, uint flags, uint frame) {
 
 // Whether the environment probe may stand in for the share of a receiver's rays that found nothing on screen. Not on the
 // garage's car: its paint and rims already shade with an environment of their own and nothing is subtracted for it, so the
-// probe was added on top and showed as blurred patches across the spokes. The garage floor keeps it: the game gives that
-// floor no reflection, and most of the one seen there is the probe's light around what the rays do find. Glass keeps it too.
+// probe was added on top and showed as blurred patches across the spokes. Glass keeps it.
 bool SsrEnvStandsIn(uint cls, uint frame) {
   return (frame & SSR_FRAME_GARAGE) == 0u || (cls != uint(GB_CLASS_PAINT) && cls != uint(GB_CLASS_CHROME));
 }
@@ -206,7 +205,10 @@ uint SsrStubClass(float world_up) {
 }
 
 // What rain does to a road's and a sidewalk's smoothness: the wetness (0 dry .. 1 pouring) pulls it up to the wet number, never down.
-float SsrWetSmooth(uint cls, float smoothness, float wet) {
+float SsrWetSmooth(uint cls, uint flags, float smoothness, float wet) {
+  if ((flags & uint(GB_FLAG_SSR)) == 0u) {
+    return smoothness;   // a covered road (the game's interior entry): the rain does not reach it
+  }
   if (cls == uint(GB_CLASS_ROAD) || cls == uint(GB_CLASS_WET_ROAD)) {
     return lerp(smoothness, max(smoothness, kSsrWetRoadSmooth), saturate(wet));
   }

@@ -68,6 +68,15 @@ class AppSettings final : public rex::SettingOwner {
               "of starting. Read at start. Debug only: use it as a launch argument; it is never saved.",
               rex::kInitOnly, rex::kDebugOnly);
 
+  REX_SETTING(bool, mcla_renderer_notice_preview, false,
+              "Development: show the compatibility renderer's pop-up over the running game, to look at it.",
+              rex::kInitOnly, rex::kDebugOnly);
+
+  REX_SETTING(rex::i32, mcla_lzx_damage_stream, 0,
+              "A test of the pop-up for a damaged game file: spoil the compressed data of the stream with this number, counted from the "
+              "start of the game, or from when this is set while it runs. Zero disables the test.",
+              rex::kDebugOnly, rex::Range{0, 1000000});
+
   REX_SETTING(std::string, mcla_gpu_crash_diag, "auto",
               "GPU crash diagnostics: auto enables detailed capture for the launch after a GPU device loss. "
               "On always captures and off keeps only the basic loss report. Microsoft measured a 2-5% cost "
@@ -202,6 +211,8 @@ constinit inline auto& steering_trace = g_app.steering_trace;
 constinit inline auto& steering_precision = g_app.steering_precision;
 constinit inline auto& mcla_gpu_force_refusal = g_app.mcla_gpu_force_refusal;
 constinit inline auto& mcla_gpu_crash_diag = g_app.mcla_gpu_crash_diag;
+constinit inline auto& mcla_lzx_damage_stream = g_app.mcla_lzx_damage_stream;
+constinit inline auto& mcla_renderer_notice_preview = g_app.mcla_renderer_notice_preview;
 constinit inline auto& mcla_gpu_force_device_removal = g_app.mcla_gpu_force_device_removal;
 constinit inline auto& mcla_gpu_force_device_removal_frame = g_app.mcla_gpu_force_device_removal_frame;
 constinit inline auto& mcla_gpu_force_swap_chain_loss = g_app.mcla_gpu_force_swap_chain_loss;

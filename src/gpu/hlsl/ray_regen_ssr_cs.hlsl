@@ -94,7 +94,7 @@ void main(uint3 id : SV_DispatchThreadID) {
   const uint pick = SsrPickInBlock(SsrLinearAt(t0), SsrLinearAt(t1), SsrLinearAt(t2), SsrLinearAt(t3), z_block);
   const int2 texel = pick == 0u ? t0 : (pick == 1u ? t1 : (pick == 2u ? t2 : t3));
   const SsrSurface surface = SsrSurfaceAt(texel, false);
-  const float smoothness = SsrWetSmooth(surface.cls, surface.smoothness, SsrF(SSR_W_WET));
+  const float smoothness = SsrWetSmooth(surface.cls, surface.flags, surface.smoothness, SsrF(SSR_W_WET));
   const bool pbr = SsrPbr();   // PBR level 1C: the shared model's roughness and reflection weight (ssr_common.hlsli SsrRoughness, SsrFresnel); mcla_gpu_pbr 0 the first version's
   const float roughness = SsrRoughness(smoothness, pbr);
 

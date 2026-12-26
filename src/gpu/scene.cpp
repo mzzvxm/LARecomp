@@ -2686,6 +2686,9 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
                                   d.vs->texture_fetch_mask, ps_fetch_mask, shared);
   }
   Lap(Stage::kTextures);
+  if (larecomp::settings::mcla_gpu_motion_blur_log.Get()) {
+    blur_log_ids_ |= temporal::StencilIdsWritten(d.state);
+  }
   if (cutout_colour && uint32_t(d.viewport.viewport.width) * uint32_t(d.viewport.viewport.height) > cutout_width_ * cutout_height_) {
     cutout_width_ = uint32_t(d.viewport.viewport.width);
     cutout_height_ = uint32_t(d.viewport.viewport.height);
@@ -2699,8 +2702,14 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
   if (!UploadConstants(r.device, r.ps_identity, banks, shared, d)) {
     return Skip::kUpload;
   }
-  if (cut_blur_pending_ && r.ps_identity == temporal::kAnchorPs && r.vs_identity == temporal::kAnchorVs) {
-    NeutralizeAnchorBlur(banks, d);
+  if (r.ps_identity == temporal::kAnchorPs && r.vs_identity == temporal::kAnchorVs) {
+    const bool held = still_vehicles_pending_;
+    if (cut_blur_pending_ || still_vehicles_pending_) {
+      NeutralizeAnchorBlur(banks, d);
+    }
+    if (larecomp::settings::mcla_gpu_motion_blur_log.Get()) {
+      LogAnchorBlur(d, held);
+    }
   }
   // The variant pack's features that read constants after the shared block (the sun shadow collector's soft lookup 16 bytes, the car paint's
   // self-reflection and the chrome's 112, the UI sharpening 16 ...): one span with the shared constants and the blocks, each where the chain
@@ -3058,6 +3067,11 @@ void Scene::NoteAnchorCut(const ConstantBanks::Banks& banks) {
   anchor_cut_ = std::exchange(preset_cut_, false);
   if (anchor_cut_ && temporal_ && temporal_->active()) temporal_->NoteRequestedCut();
   cut_blur_pending_ = false;
+  // A menu that stops the game: the vehicles get no motion blur (cut_request.h, THE PAUSED CAR). The frame's menu state is the
+  // game thread's stamp of this frame (view_context.h); a frame without one has no menu.
+  const view_context::Context context = view_context::Current();
+  still_vehicles_pending_ = larecomp::settings::mcla_gpu_pause_car_blur_fix.Get() &&
+                            cut::VehiclesStandStill(context.menu != gbuffer::MenuState::kNone, context.session);
   if (!cut::Global().Pending()) {
     return;  // the usual frame: one atomic load
   }
@@ -3090,17 +3104,18 @@ void Scene::NoteAnchorCut(const ConstantBanks::Banks& banks) {
 }
 
 void Scene::NeutralizeAnchorBlur(const ConstantBanks::Banks& banks, PreparedDraw& d) {
-  cut_blur_pending_ = false;
-  if (!larecomp::settings::mcla_cam_cut_blur_fix.Get()) {
+  const bool cut_frame = std::exchange(cut_blur_pending_, false) && larecomp::settings::mcla_cam_cut_blur_fix.Get();
+  const bool still_vehicles = std::exchange(still_vehicles_pending_, false);
+  if (!cut_frame && !still_vehicles) {
     return;
   }
   static_assert(sizeof(float) * 256 * 4 == guest::kConstantBankBytes, "the pixel bank is 256 registers of 4 floats");
   alignas(16) float host[256 * 4];
   SwapBankToHost(banks.ps.data(), reinterpret_cast<uint8_t*>(host));
-  if (!cut::NeutralizeMotionBlur(host)) {
+  if (!cut::NeutralizeMotionBlur(host, cut_frame ? 0 : cut::kFirstVehicleSlot)) {
     if (cut_blur_refused_++ < 4) {
-      REXLOG_WARN("[gpu] cut: the anchor's view-projection or frame size (c8 to c11, c62) is not usable: the motion blur keeps the game's "
-                  "own matrices on this cut");
+      REXLOG_WARN("[gpu] the anchor's view-projection or frame size (c8 to c11, c62) is not usable: the motion blur keeps the game's "
+                  "own matrices on this frame");
     }
     return;
   }
@@ -3110,6 +3125,26 @@ void Scene::NeutralizeAnchorBlur(const ConstantBanks::Banks& banks, PreparedDraw
   }
   std::memcpy(span.cpu, host, guest::kConstantBankBytes);
   d.ps_constants = span;
+}
+
+void Scene::LogAnchorBlur(const PreparedDraw& d, bool held) {
+  const uint32_t ids = std::exchange(blur_log_ids_, 0u);
+  float host[256 * 4];
+  std::memcpy(host, d.ps_constants.cpu, sizeof(host));
+  double vehicle = 0.0;
+  uint32_t vehicles = 0;
+  for (uint32_t k = cut::kFirstVehicleSlot; k < cut::kBlurSlots; ++k) {
+    if (!(ids & (1u << k))) {
+      continue;
+    }
+    ++vehicles;
+    const double length = cut::BlurStreakPixels(host, k);
+    if (!(length <= vehicle)) {
+      vehicle = length;
+    }
+  }
+  REXLOG_INFO("[gpu] motion blur: frame {} menu {} held {} vehicles {} streak {:.4f} world {:.4f}", frame_serial_,
+              view_context::MenuName(view_context::Current().menu), held ? 1 : 0, vehicles, vehicle, cut::BlurStreakPixels(host, 0));
 }
 
 void Scene::ApplyFetch(const FetchMemo& m, uint32_t slot, SharedConstants& sc) {

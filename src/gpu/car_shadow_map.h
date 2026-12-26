@@ -21,7 +21,8 @@
 // pass redraws the car's rigid draws (car_frame.h Part::kBody) from the sun: the draw's own host vertex view (the byte-swapped
 // copy its main-view draw read), POSITION only, one push block of 64 bytes a draw (the model -> map clip matrix), the draw's
 // own topology, index view, count and base vertex, no pixel shader, slope scaled depth bias in the pipeline. THE SKINNED DRIVER IS
-// LEFT OUT (car_frame.h Part::kSkinned: its blend is per vertex, and the shadow of a head is the game's cascade's business).
+// LEFT OUT (car_frame.h Part::kSkinned: its blend is per vertex, and the shadow of a head is the game's cascade's business). THE CLEAR
+// GLASS IS LEFT OUT TOO (car_shadow_map_rules.h CastsSunShadow): the sun comes in through the windows.
 // The pipelines (one per position format and stride: the census saw float3 at strides 12, 24, 28, 32 and 36) are made ahead on
 // the host builder thread where the setting is on at the start, and in the background otherwise or for a stride nobody listed
 // (HostPrecache::AddLive); a frame whose draws need a pipeline that is not made yet records no map (View().valid is false), it

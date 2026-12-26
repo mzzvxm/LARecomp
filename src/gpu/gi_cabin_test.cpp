@@ -10,7 +10,7 @@
 // over 1, monotone in the camera's weight and in the roof); the BOX (the term is the share inside, 1 outside, a smooth blend over the edge, per axis); the SURFACES the term is for (a vehicle's part that is
 // not paint, chrome, glass, emissive or no data: the driver, the dash, the wheel, the seats; never the exterior, another car, a pedestrian or the road); the ROWS and the push block's last word; and then it
 // compiles the .hlsli ITSELF as C++ (through a shim of the HLSL types) and compares each of its functions with the twin on random inputs, and every #define of it with the C++ value, and reads the shader, the
-// host, the settings, the debug row, the documentation and the CMake line for the wiring.
+// host, the settings, the debug row and the CMake line for the wiring.
 
 #include <algorithm>
 #include <array>
@@ -439,7 +439,7 @@ void TextChecks(const std::string& dir) {
   Check(Has(pixel_rules, "inline constexpr uint32_t kRowsOffsetBytes = 464;") && Has(ReadFile(dir + "/gi_apply_rules.h"), "static_assert(kBufferBytes == 464 && kBufferBytes <= kBufferAlloc"),
         "the apply's 9 rows still end at byte 464 and the per-pixel pass's rows still start there (its buffer is its own: the cabin's rows are the apply's buffer's last two)");
 
-  // the setting, its debug row and the documentation
+  // the setting and its debug row
   const std::string settings = ReadFile(dir + "/../settings/generated/settings_gpu.h");
   const std::string define = std::string("REX_") + "SETTING(";  // (split: tools/check_settings_exposure.py takes this text for a definition)
   const size_t at_setting = At(settings, define + "bool, mcla_gpu_gi_cabin, true,");

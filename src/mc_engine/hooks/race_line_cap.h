@@ -1,47 +1,43 @@
 #pragma once
 //
-// The pure part of the Race Line rate cap (hooks/race_line.cpp): the clock the cap counts and one planner's schedule. Nothing here
-// knows the game or the SDK (the standard library, and capture_core.h's tick constant), so race_line_test.cpp compiles it alone.
+// The pure part of the Race Line rate cap (hooks/race_line.cpp): one planner's schedule. Nothing here knows the game or the SDK
+// (the standard library only), so race_line_test.cpp compiles it alone.
 //
-// The cap lets a planner's job run 30 times a second (race_line_max_hz) of the GAME's time. Time passes in the game by what its
-// update's step says: the measured frame time in normal play (the steady clock is the same thing to within the hitch clamp), but
-// exactly the fixed step per update whenever one is set (a take, or mcla_fixed_step_fps alone for the dev tests), whatever the
-// frame took in wall time. A cap on the steady clock under a fixed step gives a different rate: at a step of 1/30 s and 240 wall
-// frames a second the game runs 8 times faster than the wall clock, so "30 a second" was one job per 8 updates.
+// The cap lets a planner's job run 30 times a second (race_line_max_hz) of the GAME's time: the schedule adds up the steps of the
+// updates that ask for the job. It never looks at the host's clock, because the job is part of the simulation. A replay stores the
+// player's controls and the step of every update and simulates the other racers again; a job that runs in another update than it did
+// in the race steers its racer differently, and the game ends the replay at the first difference.
 //
+#include <algorithm>
 #include <cstdint>
-
-#include "../cinematic/capture_core.h"  // kGameTickSeconds
 
 namespace race_line {
 
-// The cap's clock in nanoseconds: `updates` (the updates the game has run) times `step_ticks` (the fixed step in the game's ticks)
-// under a fixed step, else the steady clock `steady_ns`. The two are different clocks: a change from one to the other is a step of
-// this clock, which RateSchedule::Due answers by starting its schedule again.
-inline int64_t CapClockNs(uint64_t step_ticks, uint64_t updates, int64_t steady_ns) {
-    if (step_ticks == 0) return steady_ns;
-    return static_cast<int64_t>(static_cast<double>(updates) * static_cast<double>(step_ticks) * (mc::cinematic::capture::kGameTickSeconds * 1e9));
+// An update's step in nanoseconds. A step that is not a positive number moves nothing; one over a second (longer than any interval)
+// counts as a second.
+inline int64_t StepNs(float seconds) {
+    if (!(seconds > 0.0f)) return 0;
+    return static_cast<int64_t>(static_cast<double>(std::min(seconds, 1.0f)) * 1e9);
 }
 
-// One planner's schedule on that clock (the caller holds the lock that guards it).
+// One planner's schedule (the caller holds the lock that guards it). A new one is what the planner has after the game resets it:
+// its state then depends only on the updates since, not on an earlier race or on another pass of the same replay.
 struct RateSchedule {
-    int64_t next_due_ns = 0;
-    int64_t last_now_ns = 0;  // the clock at the last call: a clock that stepped back (a take ended, a fixed step was switched off or on) restarts the schedule
+    bool started = false;
+    int64_t wait_ns = 0;  // game time left until the next job is due
 
-    // The planner's first call: it runs, and the next one is due an interval later.
-    void Start(int64_t now_ns, int64_t interval_ns) {
-        next_due_ns = now_ns + interval_ns;
-        last_now_ns = now_ns;
-    }
-
-    // Every later call: true when the job runs now. `same_layout`: the planner's layout is the one the last job saw (a changed layout
-    // always runs the job).
-    bool Due(bool same_layout, int64_t now_ns, int64_t interval_ns) {
-        const bool clock_back = now_ns < last_now_ns;
-        last_now_ns = now_ns;
-        if (same_layout && !clock_back && now_ns < next_due_ns) return false;
-        // keep the long-run rate: the next slot follows the last one, unless the planner fell far behind (or the layout or the clock forced this run)
-        next_due_ns = (!same_layout || clock_back || now_ns - next_due_ns > interval_ns) ? now_ns + interval_ns : next_due_ns + interval_ns;
+    // An update asks for the job: true when it runs now. `same_layout`: the planner's layout is the one the last job saw (a changed
+    // layout always runs the job, and so does the first call).
+    bool Due(bool same_layout, int64_t step_ns, int64_t interval_ns) {
+        if (!started) {
+            started = true;
+            wait_ns = interval_ns;
+            return true;
+        }
+        wait_ns -= step_ns;
+        if (same_layout && wait_ns > 0) return false;
+        // keep the long-run rate: the next slot follows the last one, unless the planner fell far behind or the layout forced this run
+        wait_ns = (!same_layout || wait_ns < -interval_ns) ? interval_ns : wait_ns + interval_ns;
         return true;
     }
 };

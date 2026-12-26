@@ -39,6 +39,11 @@ void KeepNumeric() {
 }  // namespace
 
 void StartForGame(Resolver resolve) {
+    if (const std::string pair = larecomp::cvar::GetFlagByName("mcla_online_test_pair"); !pair.empty()) {
+        const size_t comma = pair.find(',');
+        if (comma != std::string::npos && UseTestServers(pair.substr(0, comma), pair.substr(comma + 1)))
+            REXLOG_INFO("[online] test servers {} in place of the official ones", pair);
+    }
     const int delay_ms = UseTestPairFromEnvironment();
     if (delay_ms >= 0 && !resolve) {
         resolve = [delay_ms](const std::string& name) {

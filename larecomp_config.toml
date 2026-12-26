@@ -25357,11 +25357,12 @@ registers = ["r9", "r29", "f0"]
 # whole milliseconds at [obj+0xEA4] every frame it runs, dropping the fraction (16 ms for a
 # 16.67 ms frame at 60 FPS: 4% slow; 14% at 144, 28% at 360). 0x822562E8 is the `fctiwz`; f0
 # holds the frame time in milliseconds. The hook hands it the whole part of this frame plus
-# the fractions the earlier frames left, and keeps the rest.
+# the fractions the earlier frames left, and keeps the rest. r11 holds the clock before the add:
+# a value the hook did not leave there was set by the game, and the kept fraction is dropped.
 [[midasm_hook]]
 name = "MCLAGameClockCarry"
 address = 0x822562E8
-registers = ["f0"]
+registers = ["r11", "f0"]
 
 [[midasm_hook]]
 address = 0x82419AA0
@@ -25829,6 +25830,14 @@ after_instruction = false
 address = 0x822E6908
 name = "Patch_RearViewPhaseEnd"
 registers = ["r30"]
+after_instruction = false
+
+# The entry of sub_822E5B60, where the game's frame applies the queued change to the phase mask (r3 = the renderer). While the world is off (the photo album and other
+# screens with pictures of their own) the mirror's bit is kept out of the mask: any bit beside the screens' own makes the city update switch the world back on.
+[[midasm_hook]]
+address = 0x822E5B60
+name = "Patch_WorldOffPhases"
+registers = ["r3"]
 after_instruction = false
 
 # 0x8236066C: the `cmplwi cr6,r11,0` after `lbz r11,594(r30)` in mcCarModel's draw (sub_82360518),
@@ -26359,6 +26368,13 @@ address = 0x826686B8
 name = "Hook_PMLodTrafficClick"
 registers = ["r3", "r31"]
 jump_address_on_true = 0x82668704
+
+# In sub_822C0320, right after `bl sub_822AFA30` has returned the player camera's field of view and before it is stored at r1+80:
+# *(r31 + 880) is that camera. Patch_FOVScale needs the class of its active state, and for a move between states what it moves between.
+[[midasm_hook]]
+address = 0x822C0580
+name = "Patch_CameraStateClass"
+registers = ["r31"]
 
 # FOV Scale — hook after FOV is loaded into f1 in the main camera update (sub_822C0320)
 # r24 = camera rig index (1 = POV/cockpit, 2 = static, other = chase/3rd person)
@@ -27316,6 +27332,18 @@ name = "MCLA_SkipMissingVehicle"
 address = 0x822C2648
 registers = ["r3"]
 jump_address_on_true = 0x822C2658
+
+# The pursuit's police update (0x82709AD0) has sub_826FDA48 play a sound from the
+# lead car of a group. It reads the car's vehicle instance (+0x30) into r9 and then
+# the instance's word at +0x10 with no test, and a car without an instance crashed
+# the game at guest 0x10. The game's other police car sounds (0x8270C5C0,
+# 0x8270C768) test both and skip the sound. This hook does the same: past the call
+# at 0x826FDAE0, with the rest of the function unchanged. See hooks/vehicle.cpp.
+[[midasm_hook]]
+name = "MCLA_SkipPoliceSoundWithoutCar"
+address = 0x826FDAC4
+registers = ["r9", "r30"]
+jump_address_on_true = 0x826FDAE4
 
 # Traffic (va_) vehicles used as player cars. A vp_ vehicle's bound is a
 # phBoundComposite (type 12) holding the chassis geometry plus four wheel bounds; a

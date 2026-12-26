@@ -1,5 +1,6 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "steering_trace.h"
+#include "pad_response.h"
 
 #include <chrono>
 #include <filesystem>
@@ -123,6 +124,7 @@ REX_EXTERN(__imp__mcVehicleControlTick);
 extern "C" REX_FUNC(rex_sub_822A2988) {
     const bool on = mc::steering_trace::gate.Enabled(); const uint32_t control = on ? ctx.r3.u32 : 0;
     if (on) mc::steering_trace::ControlBegin(base, control);
+    mc::pad_response::ControlScope response(base, ctx.r3.u32);  // STEERING and TRIGGER RESPONSE act inside this update only
     __imp__rex_sub_822A2988(ctx, base);
     if (on) mc::steering_trace::ControlEnd(base, control);
 }

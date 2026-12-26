@@ -337,6 +337,15 @@ PresentResult PresentD3D12Nowait(plume::RenderSwapChain* swap_chain);
 AcquireResult TryAcquireVulkanImage(plume::RenderSwapChain* swap_chain,
                                     plume::RenderCommandSemaphore* signal, uint32_t* image);
 
+// Vulkan hands out the same native queue twice when a family has only one (RADV's graphics family):
+// whether `present_queue` is that of `render_queue`. False on D3D12 and Metal.
+bool SharesNativeQueue(const plume::RenderCommandQueue* render_queue,
+                       const plume::RenderCommandQueue* present_queue);
+// For testing that case on a card that has two: `present_queue` takes the render queue's native
+// queue. Vulkan only; does nothing elsewhere.
+void ShareNativeQueue(plume::RenderCommandQueue* render_queue,
+                      plume::RenderCommandQueue* present_queue);
+
 // Compare the existing buffers with what Plume would make on resize. Creation-only changes
 // (such as HDR or the present queue) go through SwapChain::RecreateOn separately.
 bool NeedsSwapChainResize(const plume::RenderSwapChain& swap_chain, bool needs_recovery);

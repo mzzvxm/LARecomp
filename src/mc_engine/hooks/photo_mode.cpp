@@ -10,6 +10,7 @@
 #include <rex/gpu/graphics_system.h>
 #include <rex/module.h>
 #include <rex/kernel/guest_memory.h>
+#include <rex/memory/mapped_ptr.h>
 #include <cstdint>
 
 #include "hooks.h"
@@ -197,7 +198,7 @@ extern "C" REX_FUNC(rex_sub_82178B20) {
     const uint32_t pixels = ReadGuestU32(base, image + 16);
     if (!pixels) return;
     const double aspect = mc::ultrawide::DisplayAspect();
-    if (mc::frame::FillWith16x9(base + pixels, width, height, pitch, aspect)) {
+    if (mc::frame::FillWith16x9(rex::memory::GuestPtr(base, pixels), width, height, pitch, aspect)) {
         MC_INFO("photo: the middle 16:9 of a {:.3f}:1 picture taken ({}x{})", aspect, width, height);
     }
 }

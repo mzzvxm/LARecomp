@@ -30,7 +30,7 @@ RtDnPixel RtDnLoad(int2 p) {
   c.pos = Dn2Position(float2(p), z, lens);
   c.n = SsrDepthNormal(SsrHz(), p.x, p.y, size.x, size.y, z, c.pos, lens.x, lens.y);
   c.colour = raw.rgb;
-  c.rough = 1.0f - saturate(SsrWetSmooth(surface.cls, surface.smoothness, SsrF(SSR_W_WET)));
+  c.rough = 1.0f - saturate(SsrWetSmooth(surface.cls, surface.flags, surface.smoothness, SsrF(SSR_W_WET)));
   c.hit = SsrHitDistance(raw.w);
   c.share = confidence.x > 0.0f ? 1.0f - saturate(confidence.y) : 0.0f;
   const uint hit_id = SsrHitVehicleId(raw.w);

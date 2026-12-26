@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -374,9 +375,13 @@ private:
     void MakeTexture(const std::string& key, const std::vector<uint8_t>& bytes) {
 #if defined(LARECOMP_MODS_HAS_IMAGES)
         // In OnDraw's call tree (TakeResults): the ImGui context is current, which IconTexture needs.
-        if (bytes.empty() || textures_.count(key)) return;
+        if (bytes.empty() || textures_.count(key) || refused_.count(key)) return;
         auto tex = mcla::ui::IconTexture::FromEncoded(bytes.data(), bytes.size());
-        if (tex) textures_[key] = std::move(tex);
+        if (tex) {
+            textures_[key] = std::move(tex);
+        } else if (refused_.insert(key).second) {
+            LARECOMP_APP_WARN("[mods] the picture of {} could not be decoded", key);
+        }
 #else
         (void)key;
         (void)bytes;
@@ -466,7 +471,8 @@ private:
             const auto p = download_->Get();
             ImGui::SameLine();
             const float frac = p.total ? float(double(p.done) / double(p.total)) : 1.0f;
-            const std::string label = download_name_ + "  " + br::FormatBytes(p.done) + " / " + br::FormatBytes(p.total);
+            const std::string label = download_name_ + "  " + br::FormatBytes(p.done) + " / " + br::FormatBytes(p.total) +
+                                      (p.waiting && !p.finished ? "  (server busy)" : "");
             ImGui::ProgressBar(frac, ImVec2(320, 0), label.c_str());
             if (p.finished) {
                 if (p.failed) {
@@ -723,6 +729,7 @@ private:
     std::vector<LocalMod> local_;
     std::vector<Available> remote_;
     std::map<std::string, std::unique_ptr<mcla::ui::IconTexture>> textures_;
+    std::set<std::string> refused_;  // pictures that did not decode, so each is tried and logged once
     std::unique_ptr<br::ModDownload> download_;
     std::string download_name_;
     std::string message_;

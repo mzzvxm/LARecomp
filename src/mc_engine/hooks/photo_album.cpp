@@ -287,6 +287,17 @@ bool GarageSpinInFront(const uint8_t* base) {
     return state && (R32(base, state + kStateFlags) & kStateActive);
 }
 
+// A vinyl or a vinyl group is being edited in the garage, with no message box on top of it.
+bool VinylEditInFront(const uint8_t* base) {
+    const uint32_t nav = Navigator(base);
+    if (!nav || R32(base, nav + kNavLayerCount)) return false;
+    for (const char* id : {"Vinyl_Layer_Edit", "Vinyl_Group_Edit"}) {
+        const uint32_t state = FindState(base, nav + 4, id);
+        if (state && (R32(base, state + kStateFlags) & kStateActive)) return true;
+    }
+    return false;
+}
+
 bool PhotoCaptureInProgress(const uint8_t* base) {
     const uint32_t state = g_album_ui_state.load(std::memory_order_relaxed);
     if (!state) return false;

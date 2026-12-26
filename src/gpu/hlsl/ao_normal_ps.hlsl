@@ -92,5 +92,5 @@ float4 main(float4 position : SV_Position) : SV_Target {
   }
   // The choice itself is ao_gbuffer_normal.hlsli's (the host test runs the same text): lens.z is the agreement cosine.
   const float3 normal = AoGbChooseNormal(sky, AoGbOnBorder(pixel.x, pixel.y, isize.x, isize.y), rt1, pc, g_push.lin.xyz, g_push.shape.xyz, g_push.light.xyz, depth_normal, g_push.lens.z, skin);
-  return float4(GbOctEncode(normal), 0.0f, 0.0f);
+  return float4(GbNormalPack(normal, skin), 0.0f, 0.0f);
 }

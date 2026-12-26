@@ -240,6 +240,7 @@ const ItemDef kDebugRendererFixesItems[] = {
     NativeOnly(Bool("PM_RxDbgCarRtPaintOneRay", "mcla_gpu_car_rt_paint_one_ray", "RT PAINT ONE RAY: ")),
     NativeOnly(Bool("PM_RxDbgEnvHold", "mcla_gpu_env_hold", "ENVIRONMENT MAP HOLD: ")),
     NativeOnly(Bool("PM_RxDbgEnvFallback", "mcla_gpu_env_fallback", "REFLECTION ENVIRONMENT FALLBACK: ")),
+    NativeOnly(Bool("PM_RxDbgSsrSurfaceHistory", "mcla_gpu_ssr_surface_history", "REFLECTION MOTION FIX: ")),
     NativeOnly(Bool("PM_RxDbgVramSavings", "mcla_gpu_vram_savings", "VRAM SAVINGS: ")),
     NativeOnly(Bool("PM_RxDbgRtDesc", "mcla_gpu_rt_descriptor_memo", "RT DESCRIPTOR CACHE: ")),
     NativeOnly(Bool("PM_RxDbgResolveLayout", "mcla_gpu_resolve_layout_memo", "RESOLVE LAYOUT CACHE: ")),

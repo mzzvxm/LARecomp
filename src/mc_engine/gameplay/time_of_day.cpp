@@ -36,6 +36,7 @@
 
 #include "settings/larecomp_settings.h"
 #include <rex/ppc/context.h>
+#include <rex/ppc/recompiled_code.h>
 #include <rex/kernel/title_runtime.h>
 
 #include <atomic>
@@ -243,6 +244,27 @@ void TimeOfDay_SceneHour(float hour) {
                              std::memory_order_relaxed);
 }
 
+namespace {
+
+// The game's day while something of ours holds the hour. Update thread only, scripts included.
+larecomp::tod::HeldDay g_held_day;
+// The last hour the setting was given while the day ran by itself.
+float g_followed_hour = -1.0f;
+bool g_hour_picked = false;
+
+// The player chose another TIME without holding it: the world goes there and the day runs on.
+void TakePickedHour(uint8_t* base, uint32_t mgr) {
+    const auto hour = larecomp::tod::PickedHour(larecomp::settings::time_of_day.Get(), g_followed_hour);
+    if (!hour) return;
+    g_followed_hour = *hour;
+    if (std::fabs(ReadF32(base, mgr + kTodCurrent) - *hour) <= 0.005f) return;  // a hold just ended here
+    WriteF32(base, mgr + kTodCurrent, *hour);
+    g_hour_picked = true;
+    LARECOMP_APP_INFO("[TimeOfDay] the player set the hour to {:.2f}", *hour);
+}
+
+}  // namespace
+
 // The menu-camera request (0x822C27F4) and TickScene have already run.
 // The call at 0x822C2858 leads to 0x822D9F38, which evaluates the hour-keyed
 // fog (0x822E1B58) and sets the postfx constants (0x822E19B0). The stock
@@ -263,6 +285,7 @@ void Hook_TimeOfDayBeforeFog() {
     const float hour = larecomp::tod::ResolvePin(scene_hour, shot_hour, hold,
         RealTimeHour, [] { return static_cast<float>(larecomp::settings::time_of_day.Get()); });
     g_frame_pin = {mgr, -1.0f, hour, hold, scene_hour >= 0};
+    if (hour < 0.0f) TakePickedHour(base, mgr);
     if (hour >= 0.0f) {
         g_frame_pin.previous_hour = ReadF32(base, mgr + kTodCurrent);
         WriteF32(base, mgr + kTodCurrent, hour);
@@ -310,6 +333,7 @@ void Hook_TimeOfDay(PPCRegister& r3) {
         static bool s_forced = false;
         static uint8_t s_saved_auto = 1;
         static int s_forced_idx = -1;
+        static larecomp::tod::ForcedSkyLog s_sky_log;
 
         std::string want_weather = larecomp::settings::weather.Get();
         bool real = (want_weather == "real");
@@ -357,6 +381,7 @@ void Hook_TimeOfDay(PPCRegister& r3) {
                 base[kWeatherAuto] = s_saved_auto;
                 s_forced = false;
                 s_forced_idx = -1;
+                s_sky_log.Released();
             }
         } else if (garage) {
             // The game's sky (see above).
@@ -371,7 +396,7 @@ void Hook_TimeOfDay(PPCRegister& r3) {
                 WriteU32(base, kWeatherIndex, static_cast<uint32_t>(idx));
                 SnapWeather(base, idx);
                 s_forced_idx = idx;
-                LARECOMP_APP_INFO("[Weather] forced to index {}", idx);
+                if (s_sky_log.Changed(idx)) LARECOMP_APP_INFO("[Weather] forced to index {}", idx);
             }
         }
     }
@@ -382,14 +407,6 @@ void Hook_TimeOfDay(PPCRegister& r3) {
         LARECOMP_APP_INFO("[TimeOfDay] hook live, mgr=0x{:08X}, world at {:.2f}h",
                           mgr, want_pin ? frame.previous_hour : ReadF32(base, mgr + kTodCurrent));
     }
-
-    // The auto-advance byte is the game's, not ours. Pinning an hour clears it,
-    // so it has to be put back the moment we stop pinning — otherwise the day
-    // cycle stays dead for the rest of the session and every later request to
-    // just rescale it silently does nothing, because there is no advance left to
-    // scale. That is exactly what made time_of_day_speed look broken.
-    static uint32_t s_pinned_manager = 0;
-    static uint8_t s_saved_auto = 1;
 
     const bool from_scene = want_pin && frame.from_scene;
     static bool s_scene_hour = false;
@@ -404,13 +421,13 @@ void Hook_TimeOfDay(PPCRegister& r3) {
     // releasing it lets the cycle carry on from wherever you left it.
     if (same_manager && !frame.hold && !larecomp::settings::time_of_day_hold.Get()) {
         static int64_t s_next_mirror_ms = 0;
-        static float s_mirrored = -1.0f;
+        if (!want_pin) TakePickedHour(base, mgr);  // for an update without the pre-fog hook
         int64_t now_ms = NowMs();
         float current = want_pin ? frame.previous_hour : ReadF32(base, mgr + kTodCurrent);
         if (now_ms >= s_next_mirror_ms && current >= 0.0f && current < 24.0f &&
-            (s_mirrored < 0.0f || std::fabs(current - s_mirrored) > 0.005f)) {
+            (g_followed_hour < 0.0f || std::fabs(current - g_followed_hour) > 0.005f)) {
             s_next_mirror_ms = now_ms + 200;
-            s_mirrored = current;
+            g_followed_hour = current;
             char buf[32];
             std::snprintf(buf, sizeof(buf), "%.4f", current);
             larecomp::cvar::SetFlagByName("time_of_day", buf);
@@ -422,10 +439,15 @@ void Hook_TimeOfDay(PPCRegister& r3) {
     }
 
     if (!want_pin) {
-        if (s_pinned_manager == mgr) {
-            base[mgr + kTodAuto] = s_saved_auto;  // hand the day cycle back
+        // The auto-advance byte is the game's, not ours. Pinning an hour clears it,
+        // so it has to be put back the moment we stop pinning — otherwise the day
+        // cycle stays dead for the rest of the session and every later request to
+        // just rescale it silently does nothing, because there is no advance left to
+        // scale. That is exactly what made time_of_day_speed look broken.
+        if (const auto runs = g_held_day.Release(mgr)) {
+            base[mgr + kTodAuto] = *runs ? 1 : 0;  // hand the day cycle back
+            LARECOMP_APP_INFO("[TimeOfDay] the hour is no longer held: the day {}", *runs ? "runs on" : "stands still, as the game wants it here");
         }
-        s_pinned_manager = 0;
 
         // Rescale the game's own cycle. Rather than guess at the frame time and
         // the rate it will pick, measure what it actually advanced last frame and
@@ -433,6 +455,7 @@ void Hook_TimeOfDay(PPCRegister& r3) {
         // clean freeze because the extra is exactly minus the step.
         double speed = larecomp::settings::time_of_day_speed.Get();
         static float s_prev = -1.0f;
+        if (std::exchange(g_hour_picked, false)) s_prev = -1.0f;  // the jump is not a step of the cycle
         float now = ReadF32(base, mgr + kTodCurrent);
         if (speed != 1.0 && s_prev >= 0.0f) {
             float delta = now - s_prev;
@@ -449,10 +472,7 @@ void Hook_TimeOfDay(PPCRegister& r3) {
         return;
     }
 
-    if (s_pinned_manager != mgr) {
-        s_saved_auto = base[mgr + kTodAuto];
-        s_pinned_manager = mgr;
-    }
+    g_held_day.Hold(mgr, base[mgr + kTodAuto] != 0);
 
     // Keep the hour sampled before fog through the stock render-slot publish.
     // The game can request a warp between the two hooks.
@@ -469,6 +489,18 @@ void Hook_TimeOfDay(PPCRegister& r3) {
         int m = static_cast<int>((hour - h) * 60.0f);
         LARECOMP_APP_INFO("[TimeOfDay] holding at {:02d}:{:02d} ({:.2f})", h, m, hour);
     }
+}
+
+// The scripts' "turn the day on or off, and what was it?" While an hour is held they work on the game's own value.
+REX_EXTERN(__imp__sub_82304F20);
+extern "C" REX_FUNC(sub_82304F20) {
+    const uint32_t mgr = ReadU32(base, kLightingMgrPtr);
+    const bool held = mgr >= 0x10000u && g_held_day.Holds(mgr);
+    if (held) base[mgr + kTodAuto] = g_held_day.Runs() ? 1 : 0;
+    __imp__sub_82304F20(ctx, base);
+    if (!held) return;
+    g_held_day.Script(base[mgr + kTodAuto] != 0);
+    base[mgr + kTodAuto] = 0;
 }
 
 #else  // REXGLUE_HAS_XEO3_TARGET

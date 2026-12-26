@@ -872,6 +872,11 @@ void RuleChecks() {
   // what the frame asks the G-buffer for
   Check(ag::PlanesWanted(true, true) == gb::PlaneBit(gb::kPlaneNormal), "the occlusion or the contact shadows on, the setting on: the normal plane");
   Check(ag::PlanesWanted(false, true) == 0u && ag::PlanesWanted(true, false) == 0u, "the setting off, or no effect on: nothing");
+  const uint32_t material = gb::PlaneBit(gb::kPlaneMaterial);
+  Check(ag::CharacterMarkPlanes(true, true, false) == material && ag::CharacterMarkPlanes(true, false, true) == material,
+        "a car's sun shadow, from the map or traced, asks for the material plane, so that characters are marked");
+  Check(ag::CharacterMarkPlanes(false, true, true) == 0u && ag::CharacterMarkPlanes(true, false, false) == 0u,
+        "no contact shadows, or no car sun shadow: the material plane is not asked for");
   Check(ag::PlanesWanted(true, true) == gb::ConsumerPlanes(gb::Consumer::kAmbientOcclusion) && ag::BouncePlanesWanted(true, true) == gb::ConsumerPlanes(gb::Consumer::kBounceLight),
         "the occlusion's and the bounce light's wants are the auto policy's table (gbuffer_rules.h ConsumerPlanes)");
   Check(ag::BouncePlanesWanted(true, true) == gb::PlaneBit(gb::kPlaneNormal) && ag::BouncePlanesWanted(true, false) == 0u && ag::BouncePlanesWanted(false, true) == 0u,
@@ -961,7 +966,8 @@ void SourceChecks(const std::string& gpu) {
   Check(std::fabs(std::stod(agree.default_text) - double(ag::kAgreeCos)) < 1e-6, "... and its default is the header's cosine");
   Check(Has(cpp, "larecomp::settings::mcla_gpu_ao_gbuffer_normals.Get()"), "ao.cpp reads the setting");
   // the ask
-  Check(Has(cpp, "gbuffer::Consumer::kAmbientOcclusion") && Has(cpp, "gbuffer::Consumer::kBounceLight") && Has(cpp, "ao_gbuffer::PlanesWanted(") && Has(cpp, "ao_gbuffer::BouncePlanesWanted("),
+  Check(Has(cpp, "gbuffer::Consumer::kAmbientOcclusion") && Has(cpp, "gbuffer::Consumer::kBounceLight") && Has(cpp, "ao_gbuffer::PlanesWanted(") && Has(cpp, "ao_gbuffer::BouncePlanesWanted(") &&
+            Has(cpp, "surface_planes |= ao_gbuffer::CharacterMarkPlanes(contact, larecomp::settings::mcla_gpu_car_shadow_map.Get() != \"off\", rt_ao_ && rt_ao_->wanted());"),
         "ao.cpp asks the G-buffer for the normal plane through GBuffer::Want, for the occlusion and the bounce light");
   Check(Has(cpp, "ao_gbuffer::Decide(") && Has(cpp, "ao_gbuffer::ChooseCamera(") && Has(cpp, "ao_gbuffer::RowsFromViewInverse(") && Has(cpp, "ao_gbuffer::RotationDifference("), "ao.cpp decides the frame with the header's rules");
   Check(Has(renderer, "ao_.SetGBuffer(&gbuffer_)"), "renderer.cpp gives the occlusion the G-buffer");

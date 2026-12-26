@@ -330,7 +330,59 @@ void TestNeutralize() {
 
 }  // namespace
 
+void TestPausedVehicles() {
+  using namespace mcla::gpu::cut;
+  Check(VehiclesStandStill(true, false), "a menu that stops the game: the vehicles stand still");
+  Check(!VehiclesStandStill(false, false), "play: the game's own matrices");
+  Check(!VehiclesStandStill(true, true), "a menu in an online session: the cars go on moving");
+  Check(!VehiclesStandStill(false, true), "online play: the game's own matrices");
+
+  std::vector<float> bank(256 * 4, 5.0f);
+  bank[62 * 4 + 0] = 1280.0f;
+  bank[62 * 4 + 1] = 720.0f;
+  for (int r = 0; r < 4; ++r) {
+    for (int c = 0; c < 4; ++c) {
+      bank[(8 + r) * 4 + c] = r == c ? 1.0f : 0.0f;
+    }
+  }
+  const std::vector<float> before = bank;
+  Check(NeutralizeMotionBlur(bank.data(), kFirstVehicleSlot), "the vehicles' slots are made neutral");
+  bool world_kept = true;
+  for (uint32_t i = kBlurFirstRegister * 4; i < (kBlurFirstRegister + 4) * 4; ++i) {
+    world_kept = world_kept && bank[i] == before[i];
+  }
+  Check(world_kept, "the world's slot keeps the game's matrix");
+  // With an identity view-projection a point's pixel is (w/2 x + w/2, h/2 - h/2 y), for every vehicle slot the current frame's: no motion.
+  const float point[4] = {0.25f, -0.5f, 0.5f, 1.0f};
+  bool still = true;
+  for (uint32_t k = kFirstVehicleSlot; k < kBlurSlots; ++k) {
+    float out[4] = {};
+    for (int c = 0; c < 4; ++c) {
+      for (int r = 0; r < 4; ++r) {
+        out[c] += point[r] * bank[(kBlurFirstRegister + 4 * k + r) * 4 + c];
+      }
+    }
+    still = still && out[0] / out[3] == 800.0f && out[1] / out[3] == 540.0f;
+  }
+  Check(still, "every vehicle slot puts a point where this frame has it: zero motion");
+  Check(bank[(kBlurFirstRegister + 4 * kBlurSlots) * 4] == 5.0f, "nothing past the last slot is written");
+
+  // The streak the log and the effect test read. A camera at the origin looking along -z with right = x, and w = 1.
+  bank = before;
+  for (int i = 12 * 4; i < 16 * 4; ++i) {
+    bank[i] = 0.0f;
+  }
+  bank[12 * 4 + 0] = 1.0f;
+  bank[14 * 4 + 2] = 1.0f;
+  Check(NeutralizeMotionBlur(bank.data()), "a camera for the streak");
+  Check(BlurStreakPixels(bank.data(), 3) == 0.0, "a neutral slot: no streak");
+  bank[(kBlurFirstRegister + 4 * 3 + 3) * 4 + 0] += 2.5f;  // the slot puts everything 2.5 pixels to the right
+  Check(std::fabs(BlurStreakPixels(bank.data(), 3) - 2.5) < 1e-6, "a slot off by 2.5 pixels: a streak of 2.5");
+  Check(BlurStreakPixels(bank.data(), 2) == 0.0, "the other slots are their own");
+}
+
 int main() {
+  TestPausedVehicles();
   TestSameCamera();
   TestRequests();
   TestThreads();

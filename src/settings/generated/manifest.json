@@ -1,4 +1,26 @@
 {
+ "kb_air_lean": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Input/Keyboard - driving",
+  "help": "\"Weight transfer with the throttle or brake key leans the car in the air. Off = the keys never move the left stick up or down.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "kb_vinyl_keys": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Input/Keyboard - menus",
+  "help": "\"While a vinyl is edited the menu direction keys are the left stick and the page keys and the wheel raise and lower the camera. Off = the keys as in any menu.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_dbg_capture_at": {
   "type": "std::string",
   "default": "\"0,30\"",
@@ -2863,6 +2885,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_ssr_surface_history": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/GPU",
+  "help": "\"Screen-space reflections: where a moving picture has no history for the reflected image, keep what the road's own place had last frame. Off shows the older behaviour, loose dots and blocks. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_ghost_log_interval": {
   "type": "u32",
   "default": "0",
@@ -2935,6 +2968,28 @@
   "help": "\"The frame rate cap while frame generation runs, in frames the game RENDERS a second (twice as \"\n    \"many are shown): -1 is HALF DISPLAY, the default, the floor of 97% of half of the display's \"\n    \"refresh rate (116 at 240 Hz, 58 at 120 Hz), which fills the display; it is only offered on a \"\n    \"display of 100 Hz or more, and where it is not the cap you chose (fps_limit) applies. 0 is no \"\n    \"cap, and a number from 1 to 360 caps the rendered frames at it (60 shows 120). A cap above half \"\n    \"the display's rate adds latency: the frames queue in front of the display. Live.\"",
   "traits": [
    "rex::Range{-1, 360}"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_frame_generation_early_copy": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/GPU",
+  "help": "\"Vulkan on a card with one graphics queue (RADV, the Steam Deck and other AMD cards on Linux): frame generation copies both pictures to the screen's images as soon as they are handed over, ahead of the next frame's drawing. Off copies each after its frame is done, which then waits behind the next frame: for comparing. Read when frame generation switches on.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_frame_generation_shared_queue": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"Vulkan: frame generation presents on the render queue's own native queue, as a card with one graphics queue does. For testing that case on a card that has two. Read when frame generation switches on.\"",
+  "traits": [
+   "rex::kDebugOnly"
   ],
   "comments": [],
   "pp_depth": 0
@@ -5152,6 +5207,28 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_motion_blur_log": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"Diagnostic: log one line a frame with the length of the game's motion blur streak as drawn, for the vehicles and for the world, in guest pixels (the paused car effect test reads it). Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_pause_car_blur_fix": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/GPU",
+  "help": "\"In a menu that stops the game (pause, map, photo mode, offline) the vehicles get no motion blur: the game's own matrices for them change from frame to frame there and smear a car that stands still. Off, for A/B pictures: the game's own matrices. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_pause_vehicle_vectors": {
   "type": "bool",
   "default": "false",
@@ -5374,9 +5451,9 @@
  },
  "mcla_gpu_dlss_rr_ssr": {
   "type": "i32",
-  "default": "1",
+  "default": "0",
   "category": "MCLA/GPU",
-  "help": "\"Debug (A/B, Ray Reconstruction): what the screen-space reflections do while Ray Reconstruction takes the frame. \"\n    \"1 (the default): they hand it their raw one-ray-a-pixel result straight into the colour (no accumulation over frames of their own: Ray Reconstruction is the denoiser) and write how far each ray went into \"\n    \"its hit distance guide. 0: they keep their own accumulation even then (the picture to compare with). With Ray Reconstruction not the plan (Super Resolution, FSR, no upscaler) nothing changes, \"\n    \"whatever this says. Live.\"",
+  "help": "\"Debug (A/B, Ray Reconstruction): what the screen-space reflections do while Ray Reconstruction takes the frame. \"\n    \"0 (the default): they keep their own accumulation even then. 1: they hand it their raw one-ray-a-pixel result straight into the colour (no accumulation over frames of their own: Ray Reconstruction is the denoiser) and write how far each ray went into \"\n    \"its hit distance guide (the picture to compare with: a wet road's reflection broke into blocks and coloured dots this way while the camera moved). With Ray Reconstruction not the plan (Super Resolution, FSR, no upscaler) nothing changes, \"\n    \"whatever this says. Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{0, 1}"
@@ -6500,7 +6577,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Input",
-  "help": "\"Allow photo, garage and road camera capture tests to use game-window mouse input while the window is unfocused.\"",
+  "help": "\"Allow menu, photo, garage and road camera capture tests to use game-window mouse input while the window is unfocused.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -8843,7 +8920,7 @@
   "type": "std::string",
   "default": "\"\"",
   "category": "MCLA/PhotoMode",
-  "help": "\"Folder EXPORT ALBUM writes the photos to. Empty = Pictures\\\\LARecomp.\"",
+  "help": "\"Folder EXPORT PHOTO and EXPORT ALBUM write to. Empty = LARecomp in your Pictures folder. If that folder cannot be written, a photos folder beside your saves.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0
@@ -9527,6 +9604,39 @@
   "comments": [],
   "pp_depth": 0
  },
+ "steering_response": {
+  "type": "std::string",
+  "default": "\"original\"",
+  "category": "MCLA/Input",
+  "help": "\"How a controller's left stick steers. original: the game's own feel, where \"\n    \"the car hardly turns until the stick is well over. smooth: the car answers as soon as the stick moves and stays gentle round the \"\n    \"middle. linear: the car follows the stick. If the car pulls to one side, raise LEFT STICK DEAD ZONE. Wheels and the keyboard \"\n    \"are not changed.\"",
+  "traits": [
+   "rex::Allowed(\"original\", \"smooth\", \"linear\")"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "trigger_response": {
+  "type": "std::string",
+  "default": "\"original\"",
+  "category": "MCLA/Input",
+  "help": "\"How a controller's triggers work the throttle and the brake. original: the \"\n    \"game's own feel, where the first part of a trigger's travel does nothing. linear: throttle and brake follow the trigger from the \"\n    \"start.\"",
+  "traits": [
+   "rex::Allowed(\"original\", \"linear\")"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "pad_response_log": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/Input",
+  "help": "\"Log what the game makes of the stick and the triggers in the player's car when it \"\n    \"changes, at most 4000 lines.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "left_stick_deadzone": {
   "type": "f64",
   "default": "0.0",
@@ -9903,6 +10013,28 @@
   "default": "false",
   "category": "MCLA/Garage",
   "help": "\"Hands-free: force-load every vinyl shape a few at a time, hash each, and \"\n    \"build the full ShapeIdx->hash map in vinyls/vinyl_shape_hashes.txt (+ .json) \"\n    \"\u2014 no manual browsing. Enter the Vinyl editor (main menu, not a picker grid), \"\n    \"then toggle ON; it sweeps all ~894 shapes over a few seconds and logs when \"\n    \"done. Join the hashes to the DDS the texture dumper already wrote.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "race_camera_return": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Patches",
+  "help": "\"When a race start camera has stopped and stays on after GO, end it and give the camera back to the game.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "race_camera_test": {
+  "type": "i32",
+  "default": "0",
+  "category": "MCLA/Diagnostics",
+  "help": "\"Testing aid for the race camera watch. 1 = keep the next race start camera after its scene; 2 = treat the picture as a menu camera with the HUD off; 3 = switch the HUD form off 3 s into a race. 0 = off.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -11007,7 +11139,7 @@
   "type": "std::string",
   "default": "\"auto\"",
   "category": "MCLA/Wheel",
-  "help": "\"Which way a positive constant force turns the wheel (centring does not use it). auto: measured once per \"\n    \"device with a gentle push (keep your hands off the wheel); normal / inverted: skip the test. If the game's \"\n    \"constant forces push into the turn instead of against it, set the other one.\"",
+  "help": "\"Which way a positive constant force turns the wheel (centring does not use it). auto: measured once per \"\n    \"device with short pushes both ways, with the car standing still and your hands off the wheel; normal / inverted: skip the test. If the game's \"\n    \"constant forces push into the turn instead of against it, set the other one.\"",
   "traits": [
    "rex::Allowed(\"auto\", \"normal\", \"inverted\")"
   ],
@@ -11047,7 +11179,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Wheel",
-  "help": "\"Switch on to arm force feedback again after an emergency stop (it re-checks the wheel first). \"\n    \"Switch it off again before the next time.\"",
+  "help": "\"Switch on to arm force feedback again after an emergency stop, or to check the wheel's direction again when it could not be told. \"\n    \"Switch it off again before the next time.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0
@@ -11145,6 +11277,28 @@
   "comments": [],
   "pp_depth": 0
  },
+ "wheel_set_center": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/Wheel",
+  "help": "\"Sets the steering center again: hold the wheel straight and turn this on. It writes \"\n    \"where the wheel is now as steer_center in its section of wheel_profiles.ini, leaves everything else there \"\n    \"as it is, and switches itself off.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "wheel_setup_page": {
+  "type": "std::string",
+  "default": "\"\"",
+  "category": "MCLA/Wheel",
+  "help": "\"Development: open the wheel setup window on this page, without the steps \"\n    \"before it, for pictures: ask, nowheel, start, centre, left, right, rotation, throttle, brake, clutch, \"\n    \"button, gear, done, test.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "wheel_virtual": {
   "type": "std::string",
   "default": "\"off\"",
@@ -11161,7 +11315,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Wheel",
-  "help": "\"Run the wheel setup: a console window walks through the steering, the pedals, the paddles and \"\n    \"the H-shifter, watches which axes and buttons move, and writes the wheel's section of \"\n    \"wheel_profiles.ini. Switches itself off when it is done. Start the game with --wheel_learn=true \"\n    \"before playing.\"",
+  "help": "\"Open the steering wheel setup window. Switches itself off once the window is open. The pause \"\n    \"menu's CONTROLLER page has the same as STEERING WHEEL SETUP.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -11172,7 +11326,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/Wheel",
-  "help": "\"The first time a wheel is found that has no section in wheel_profiles.ini, ask whether to run the setup \"\n    \"now (a yes/no box, shown once the game window is up). Answering no writes a marker so it is not asked \"\n    \"again; the setup can always be started with wheel_learn. Off: never ask.\"",
+  "help": "\"The first time a wheel is found that has no section in wheel_profiles.ini, ask whether to run the setup \"\n    \"now (in the setup window). 'Don't ask again' writes a marker so it is not asked \"\n    \"again; the setup can always be started with wheel_learn. Off: never ask.\"",
   "traits": [
    "rex::kDebugOnly"
   ],

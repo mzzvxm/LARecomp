@@ -797,6 +797,15 @@ void TestRasterReuse() {
 
 }  // namespace
 
+// What goes into the map: the panes the camera looks through let the sun in, everything else (the opaque black glass too) casts.
+void TestCasters() {
+  Check(!cs::CastsSunShadow(0x4594B239C3B63D42ull), "the windows' outer pane casts no shadow");
+  Check(!cs::CastsSunShadow(0xFD705246ABE541BCull), "the windows' inner pane casts no shadow");
+  Check(!cs::CastsSunShadow(0x4ECA6B7EB23F204Cull), "the grime on a window casts no shadow");
+  Check(cs::CastsSunShadow(0x67F040F3F685FD68ull), "opaque black glass casts");
+  Check(cs::CastsSunShadow(0), "a part with an unknown shader casts");
+}
+
 int main() {
   TestSetting();
   TestDecide();
@@ -808,6 +817,7 @@ int main() {
   TestRasterReuse();
   TestMatrices();
   TestVariants();
+  TestCasters();
   TestInset();
   TestShadowOnTheGround();
   TestOwner();

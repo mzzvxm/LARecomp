@@ -63,10 +63,13 @@
 //     display's own size;
 //   - there is no FULLSCREEN: SDL switches a display's mode through XRandR on X11 only (Wayland scales
 //     instead) and the mode would have to be put back after a crash;
-//   - under gamescope (the Steam Deck's Game Mode, or run by hand) the compositor sets the window's
-//     size and puts back any other: WindowSizeFixed() is true, the RESOLUTION row is grey and shows
-//     the window's size, and nothing is asked of SDL. A compositor that is not recognised but keeps a
-//     window at another size than asked is told in the log once and the window is left where it is.
+//   - under gamescope (the Steam Deck's Game Mode, or run by hand) a size is asked as elsewhere:
+//     gamescope scales a smaller window of a game Steam started to the screen. It puts other windows
+//     back to the screen's size, so there the window is looked at until the last pass, and after a
+//     refusal WindowSizeFixed() is true: the RESOLUTION row is grey and shows the window's size
+//     (window_size_refusal.h). The window is not centred there. A compositor that is not recognised
+//     but keeps a window at another size than asked is told in the log once and the window is left
+//     where it is.
 //
 // Every change runs on the UI thread, queued from the setting's change callback (which runs with the
 // settings registry locked and must not touch the window).
@@ -115,8 +118,8 @@ Mode WantedMode();
 // `resolution` is read at the next start. Any thread.
 bool ExclusiveSupported();
 bool LiveResize();
-// The compositor decides the size of the game's window (gamescope): the RESOLUTION row is grey and
-// shows the size the window has. Always false on Windows. Any thread.
+// gamescope has refused the game's window a size: the RESOLUTION row is grey and shows the size the
+// window has, until DISPLAY MODE changes. Always false on Windows. Any thread.
 bool WindowSizeFixed();
 
 // The size a `resolution` text stands for. False for empty text ("default") and for text that is no

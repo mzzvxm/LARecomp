@@ -71,12 +71,20 @@ float DepthOf(const Region& r, int x, int y) {
   return gb::Dot(r.normal, gb::Vec3{0.0f, 0.0f, r.distance}) / gb::Dot(r.normal, ray);
 }
 
+// The character rows of the material plane: class 12 (GB_CLASS_SKIN) on every other band of eight lines, so that each region has both kinds.
+// The runs that check the chosen normal have no character: a character's pixel takes the plane's normal under another rule.
+bool g_characters = false;
+bool CharacterAt(int y) { return g_characters && (y / 8) % 2 == 0; }
+
+// The x code each pixel of the last run wrote, as the R16G16_UNORM target would store it: its lowest bit is the character mark.
+std::vector<uint32_t> g_x_codes;
+
 // One run of the pass over the whole scene: the normal of every pixel (the pass's output decoded), with the agreement cosine and the shader text given.
 std::vector<gb::Vec3> RunPass(const std::string& source, const w::fs::path& gpu, const Scene& scene, float agree_cos) {
   const std::string shader = "#define AO_NORMAL_MS 0\n#define main PixelMain\n" + source +
                              "\n#undef main\nRWStructuredBuffer<float> output_value : register(u0, space5);\n"
                              "[numthreads(64,1,1)] void main(uint3 id : SV_DispatchThreadID) {\n"
-                             "  const uint width = g_push.slots.w;\n  const uint i = id.x;\n  if (i >= width * uint(g_push.sizes.y)) { return; }\n"
+                             "  const uint width = uint(g_push.sizes.x);\n  const uint i = id.x;\n  if (i >= width * uint(g_push.sizes.y)) { return; }\n"
                              "  const float4 v = PixelMain(float4(float(i % width) + 0.5f, float(i / width) + 0.5f, 0.0f, 1.0f));\n"
                              "  output_value[2u * i] = v.x;\n  output_value[2u * i + 1u] = v.y;\n}\n";
   const auto code = w::Compile(gpu, shader.c_str());
@@ -110,7 +118,7 @@ std::vector<gb::Vec3> RunPass(const std::string& source, const w::fs::path& gpu,
   w::Require(SUCCEEDED(device->CreateComputePipelineState(&pipeline_desc, IID_PPV_ARGS(&pipeline))), "pipeline");
   D3D12_DESCRIPTOR_HEAP_DESC heap_desc{};
   heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-  heap_desc.NumDescriptors = 3;
+  heap_desc.NumDescriptors = 4;
   heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
   ComPtr<ID3D12DescriptorHeap> heap;
   w::Require(SUCCEEDED(device->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&heap))), "descriptor heap");
@@ -137,13 +145,18 @@ std::vector<gb::Vec3> RunPass(const std::string& source, const w::fs::path& gpu,
       plane[(size_t(y) * kW + x) * 2 + 1] = texel.y;
     }
   }
+  std::vector<uint8_t> material(size_t(kW) * kH * 2);
+  for (int y = 0; y < kH; ++y) {
+    for (int x = 0; x < kW; ++x) material[(size_t(y) * kW + x) * 2 + 1] = CharacterAt(y) ? 12 : 1;
+  }
   const auto def = w::Heap(D3D12_HEAP_TYPE_DEFAULT), upload = w::Heap(D3D12_HEAP_TYPE_UPLOAD), read = w::Heap(D3D12_HEAP_TYPE_READBACK);
   const UINT increment = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-  const UINT pitch = (UINT(kW) * 4u + 255u) & ~255u;  // both formats are 4 bytes a texel
-  ComPtr<ID3D12Resource> textures[2], uploads[2];
-  const DXGI_FORMAT formats[2] = {DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R16G16_UNORM};
-  const void* sources[2] = {depth.data(), plane.data()};
-  for (int i = 0; i < 2; ++i) {
+  const UINT pitch = (UINT(kW) * 4u + 255u) & ~255u;  // no format here has more than 4 bytes a texel
+  ComPtr<ID3D12Resource> textures[3], uploads[3];
+  const DXGI_FORMAT formats[3] = {DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R16G16_UNORM, DXGI_FORMAT_R8G8_UNORM};
+  const void* sources[3] = {depth.data(), plane.data(), material.data()};
+  const size_t texel_bytes[3] = {4, 4, 2};
+  for (int i = 0; i < 3; ++i) {
     D3D12_RESOURCE_DESC td{};
     td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     td.Width = kW;
@@ -158,7 +171,7 @@ std::vector<gb::Vec3> RunPass(const std::string& source, const w::fs::path& gpu,
     D3D12_RANGE no_read{0, 0};
     w::Require(SUCCEEDED(uploads[i]->Map(0, &no_read, &mapped)), "map");
     for (int y = 0; y < kH; ++y) {
-      std::memcpy(static_cast<char*>(mapped) + size_t(y) * pitch, static_cast<const char*>(sources[i]) + size_t(y) * kW * 4, size_t(kW) * 4);
+      std::memcpy(static_cast<char*>(mapped) + size_t(y) * pitch, static_cast<const char*>(sources[i]) + size_t(y) * kW * texel_bytes[i], size_t(kW) * texel_bytes[i]);
     }
     uploads[i]->Unmap(0, nullptr);
     D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
@@ -181,7 +194,7 @@ std::vector<gb::Vec3> RunPass(const std::string& source, const w::fs::path& gpu,
     srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     srv.Texture2D.MipLevels = 1;
     D3D12_CPU_DESCRIPTOR_HANDLE handle = heap->GetCPUDescriptorHandleForHeapStart();
-    handle.ptr += size_t(increment) * size_t(i + 1);  // slots 1 and 2
+    handle.ptr += size_t(increment) * size_t(i + 1);  // slots 1, 2 and 3
     device->CreateShaderResourceView(textures[i].Get(), &srv, handle);
   }
 
@@ -191,7 +204,7 @@ std::vector<gb::Vec3> RunPass(const std::string& source, const w::fs::path& gpu,
   push[0] = 2;      // slots.x the plane's slot
   push[1] = 0;      // slots.y the host sample (one sample)
   push[2] = 1;      // slots.z the depth's slot
-  push[3] = kW;     // slots.w the wrapper's width
+  push[3] = 4;      // slots.w the material plane's slot + 1
   set(8, float(kW));
   set(9, float(kH));
   set(10, float(kW));
@@ -239,6 +252,8 @@ std::vector<gb::Vec3> RunPass(const std::string& source, const w::fs::path& gpu,
   std::memcpy(raw.data(), mapped, count * 4);
   D3D12_RANGE empty{0, 0};
   result->Unmap(0, &empty);
+  g_x_codes.resize(size_t(kW) * kH);
+  for (size_t i = 0; i < g_x_codes.size(); ++i) g_x_codes[i] = uint32_t(raw[2 * i] * 65535.0f + 0.5f);
   std::vector<gb::Vec3> normals(size_t(kW) * kH);
   for (size_t i = 0; i < normals.size(); ++i) normals[i] = gb::OctDecode({raw[2 * i], raw[2 * i + 1]});
   return normals;
@@ -332,6 +347,32 @@ int main(int argc, char** argv) {
                     inside.wrong, inside.checked);
       }
     }
+    // The character mark: every pixel of a character's material, the sky's apart, has an odd x code, and every other pixel an even one.
+    const auto wrong_marks = [&] {
+      int wrong = 0;
+      for (int y = 0; y < kH; ++y) {
+        for (int x = 0; x < kW; ++x) {
+          const bool sky = scene.regions[size_t(scene.RegionAt(x, y))].sky;
+          wrong += (g_x_codes[size_t(y) * kW + x] & 1u) != uint32_t(CharacterAt(y) && !sky);
+        }
+      }
+      return wrong;
+    };
+    g_characters = true;
+    RunPass(source, gpu, scene, 0.7f);
+    const int marks_wrong = wrong_marks();
+    failures += marks_wrong != 0;
+    std::printf("%s the character mark: %d pixels wrong\n", marks_wrong ? "FAIL" : "PASS", marks_wrong);
+    std::string unmarked = source;
+    const std::string pack = "GbNormalPack(normal, skin)";
+    const size_t pack_at = unmarked.find(pack);
+    w::Require(pack_at != std::string::npos, "cannot plant the missing mark");
+    unmarked.replace(pack_at, pack.size(), "GbNormalPack(normal, false)");
+    RunPass(unmarked, gpu, scene, 0.7f);
+    const bool mark_caught = wrong_marks() > 100;
+    failures += !mark_caught;
+    std::printf("%s the planted defect (no character mark) is %s\n", mark_caught ? "PASS" : "FAIL", mark_caught ? "caught" : "NOT caught");
+    g_characters = false;
     // The agreement planted out of the shader: the pane must show the floor's normal, which the test must see.
     std::string planted = source;
     const std::string from = "depth_normal, g_push.lens.z, skin);", to = "depth_normal, -1.0f, skin);";

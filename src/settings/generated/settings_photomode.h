@@ -19,7 +19,7 @@ class PhotoModeSettings final : public rex::SettingOwner {
     "in the album as a JPEG in photo_album_export_dir instead of uploading the album to "
     "the Social Club (closed). Photos already in the folder are not written twice.");
 
-  REX_SETTING(std::string, photo_album_export_dir, "", "Folder EXPORT ALBUM writes the photos to. Empty = Pictures\\LARecomp.");
+  REX_SETTING(std::string, photo_album_export_dir, "", "Folder EXPORT PHOTO and EXPORT ALBUM write to. Empty = LARecomp in your Pictures folder. If that folder cannot be written, a photos folder beside your saves.");
 
   REX_SETTING(bool, photo_album_keep_new_preview, true, "Fix: while choosing the slot for a new photo, the album shows the photo you just "
     "took -- in the big picture and pulsing in the highlighted slot -- instead of the "

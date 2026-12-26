@@ -83,6 +83,8 @@ class Phase {
 
   // True while nothing has gone wrong: also when nothing was needed. Valid after Run.
   bool Ok() const { return kind_ == Kind::kNone || kind_ == Kind::kBuilt; }
+  // The player stopped the build, or closed the game during it.
+  bool Cancelled() const { return kind_ == Kind::kCancelled || kind_ == Kind::kClosing; }
 
   // UI thread, after Run: attaches the packs to the renderer. False when the phase failed, was
   // cancelled, or the renderer refused the pack; the game must not start then (ShowFailure).

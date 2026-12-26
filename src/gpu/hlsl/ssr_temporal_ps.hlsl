@@ -274,6 +274,8 @@ SsrHistoryOutput SsrAccumulate(int2 pix, uint options) {
         }
         SsrPrevious image = SsrToPrevious(m0, m1, m2, SsrVirtualPoint(receiver, distance_to_hit), prev_lens.x, prev_lens.y);
         float motion_weight = 1.0f;
+        // The share of the history that the reflected image itself confirmed.
+        float image_coverage = 0.0f;
         if (source > kSsrWorldHit && source <= kSsrUnknownVehicle) {
           // Unknown motion gets current-frame spatial filtering only.
           motion_weight = 0.0f;
@@ -311,6 +313,30 @@ SsrHistoryOutput SsrAccumulate(int2 pix, uint options) {
               coverage += w;
             }
           }
+          // Only the image's share may hold the clip open and keep a carried distance.
+          image_coverage = coverage;
+          if ((options & SSR_TEMPORAL_SURFACE_HISTORY) != 0u && coverage < 0.999f && SsrSurfaceHistorySource(source)) {
+            const float2 own_texels = float2(plain.u, plain.v) * float2(size) - 0.5f;
+            const int2 own_base = int2(floor(own_texels));
+            const float2 own_f = frac(own_texels);
+            const float rest = 1.0f - coverage;
+            [unroll] for (int y = 0; y <= 1; ++y) {
+              [unroll] for (int x = 0; x <= 1; ++x) {
+                const int2 p = own_base + int2(x, y);
+                const float4 guide = g_textures[BindlessTexture2DIndex(guide_slot)].Load(int3(p, 0));
+                const uint state = uint(guide.w);
+                if (!SsrSurfaceHistorySource(SsrGuideSource(state))) {
+                  continue;
+                }
+                const float4 old = g_textures[BindlessTexture2DIndex(history_slot)].Load(int3(p, 0));
+                float w = rest * (x == 0 ? 1.0f - own_f.x : own_f.x) * (y == 0 ? 1.0f - own_f.y : own_f.y);
+                w *= SsrPreviousPlane(p, guide, old.w, prev_receiver, prev_normal, float2(size), prev_lens);
+                history_sum += w * NgFinite3(old.rgb);
+                sample_sum += w * float(SsrGuideSamples(state));
+                coverage += w;
+              }
+            }
+          }
           if (coverage > 1.0e-4f) {
             const float3 history = history_sum / coverage;
             const float3 sigma = sqrt(max(sum2 * inv_total - value * value, 0.0f));
@@ -320,7 +346,8 @@ SsrHistoryOutput SsrAccumulate(int2 pix, uint options) {
             const float validity = coverage * receiver_weight;
             const bool upscaler = (options & SSR_TEMPORAL_UPSCALER) != 0u;
             const bool sparkle = (options & SSR_TEMPORAL_SPARKLE_RESOLVE) != 0u;
-            const float keep = SsrValidatedClipKeep(support, validity, upscaler, sparkle);
+            const float confirmed = image_coverage * receiver_weight;
+            const float keep = SsrValidatedClipKeep(support, confirmed, upscaler, sparkle);
             const float3 kept = float3(SsrKeepSigned(history.x, clipped.x, keep), SsrKeepSigned(history.y, clipped.y, keep),
                                        SsrKeepSigned(history.z, clipped.z, keep));
             const uint previous_samples = uint(round(sample_sum / coverage));
@@ -329,7 +356,7 @@ SsrHistoryOutput SsrAccumulate(int2 pix, uint options) {
             samples = min(1u + uint(round(validity * float(previous_samples))), kSsrMaxHistorySamples);
           }
         }
-        if (misses != 0u && samples == 1u) {
+        if (misses != 0u && (samples == 1u || image_coverage <= 1.0e-4f)) {
           // Keep a carried distance only if the image lookup also validated it.
           misses = 0u;
           source = kSsrDistantHit;

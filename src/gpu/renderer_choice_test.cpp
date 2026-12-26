@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,6 +23,7 @@
 #include "larecomp_profile_store.h"
 #include "renderer_choice.h"
 #include "renderer_fallback.h"
+#include "renderer_retry.h"
 
 namespace {
 
@@ -337,6 +339,38 @@ void CheckStartWatch() {
     CHECK(!std::filesystem::exists(file));
   }
 
+  // A copy started while another one is running is not counted: the first one's count is not raised, offered on, or cleared when the
+  // second one draws its frames or closes.
+  {
+    CHECK(WriteUnfinished(file, 2));
+    StartWatch second;
+    CHECK(second.ArmStart(file, true, false) == 0);
+    CHECK(!second.Armed());
+    CHECK(ReadUnfinished(file) == 2);
+    for (int i = 0; i < kFramesToFinish; ++i) {
+      second.NoteFrame();
+    }
+    second.CountAgain();
+    second.Finish();
+    CHECK(ReadUnfinished(file) == 2);
+  }
+  // Alone again (a crashed copy no longer counts as running), the start counts as before.
+  {
+    StartWatch alone;
+    CHECK(alone.ArmStart(file, false, false) == 2);
+    CHECK(ReadUnfinished(file) == 3);
+    alone.Finish();
+  }
+  // The try after an update begins with a clean count, and stays counted when a second copy appears after it began.
+  for (const bool other_copy : {false, true}) {
+    CHECK(WriteUnfinished(file, 5));
+    StartWatch trying;
+    CHECK(trying.ArmStart(file, other_copy, true) == 0);
+    CHECK(trying.Armed());
+    CHECK(ReadUnfinished(file) == 1);
+    trying.Finish();
+  }
+
   // A file that holds anything but a small number counts as none; a folder that cannot be written arms nothing.
   WriteAll(file, "banana\n");
   CHECK(ReadUnfinished(file) == 0);
@@ -434,6 +468,261 @@ void CheckBoxLayout() {
   CHECK(MaxBodyWidth(192, 3840, 64) == 1120);
 }
 
+// The way back (renderer_retry.h). The game reads larecomp.toml with toml++; this reader knows the two forms these files use.
+std::string ReadCompat(const std::filesystem::path& file) {
+  std::ifstream in(file, std::ios::binary);
+  std::string line, table;
+  while (std::getline(in, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (!line.empty() && line.front() == '[') table = line;
+    const size_t eq = line.find(" = ");
+    if (eq == std::string::npos) continue;
+    const std::string key = line.substr(0, eq);
+    const std::string value = line.substr(eq + 4, line.size() - eq - 5);
+    if (key == "gpu.driver" || (table == "[gpu]" && key == "driver")) {
+      return mcla::gpu::RendererChoiceOf(value) == mcla::gpu::RendererChoice::kXenia ? value : std::string();
+    }
+  }
+  return {};
+}
+
+// A disk that fills up: the bytes are taken into the buffer and only the flush fails, or not even the first ones are.
+struct FullDisk : std::stringbuf {
+  bool at_flush = true;
+  int sync() override { return at_flush ? -1 : 0; }
+  std::streamsize xsputn(const char* data, std::streamsize count) override {
+    return at_flush ? std::stringbuf::xsputn(data, count) : count / 2;
+  }
+};
+
+void CheckFullDisk() {
+  for (const bool at_flush : {true, false}) {
+    FullDisk disk;
+    disk.at_flush = at_flush;
+    std::ostream out(&disk);
+    CHECK(!larecomp::profiles::WriteWhole(out, "vsync = true\n"));
+  }
+  std::ostringstream fine;
+  CHECK(larecomp::profiles::WriteWhole(fine, "vsync = true\n") && fine.str() == "vsync = true\n");
+  namespace fb = mcla::gpu::fallback;
+  CHECK(std::string(fb::NoticeFailureText(true)) == fb::kNoticeCouldNotRestart);
+  CHECK(std::string(fb::NoticeFailureText(false)) == fb::kNoticeCouldNotWrite);
+}
+
+void CheckWayBack() {
+  using namespace mcla::gpu::retry;
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / "larecomp_renderer_retry_test";
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir, ec);
+  const fs::path config = dir / "larecomp.toml";
+  const auto put = [&](const std::string& text) { std::ofstream(config, std::ios::binary | std::ios::trunc) << text; };
+  const auto start = [&](const char* build, bool launch_sets = false) { return AtStart(config, build, launch_sets, false, ReadCompat); };
+  const fs::path log = dir / "session.log";
+  const std::string log_name = log.string();
+  const auto wrote = [&](const std::string& text) { std::ofstream(log, std::ios::binary | std::ios::trunc) << text; };
+  // Never ran a build that writes things down: the folder as an older build left it.
+  const auto older = [&](const std::string& text) {
+    Write(config, {});
+    put(text);
+  };
+  const std::string plain = "# mine\r\nvsync = true\r\n";
+  const std::string compat = "# mine\r\ngpu.driver = \"d3d12\"\r\nvsync = true\r\n";
+  const auto reset = [&](const std::string& text) {
+    Write(config, {});
+    put(text);
+  };
+
+  // Nothing to do without the line, with our own driver, or without a file.
+  for (const std::string& text : {plain, std::string("gpu.driver = \"larecomp\"\r\n")}) {
+    reset(text);
+    CHECK(start("b2").step == Step::kNothing && ReadAll(config) == text && Read(config).state == State::kPlain);
+  }
+  reset(plain);
+  fs::remove(config, ec);
+  CHECK(start("b2").step == Step::kNothing && !fs::exists(config));
+
+  // A choice from before this change: tried once; frames, then a normal close, and the next start is an ordinary one.
+  older(compat);
+  CHECK(start("b2").step == Step::kTry);
+  CHECK(ReadAll(config) == plain);
+  CHECK((Read(config) == Record{State::kTrying, "b2", "d3d12", 1}));
+  wrote("[info] a good session\n");
+  Presented(config, log_name);
+  CHECK((Read(config) == Record{State::kDrew, "b2", "d3d12", 1, log_name}));
+  CHECK(Closed(config) == State::kPlain && Read(config).state == State::kPlain);
+  CHECK(start("b2").step == Step::kNothing && start("b3").step == Step::kNothing && ReadAll(config) == plain);
+
+  // Drew pictures and never closed, with nothing in the log (ended from outside, or a crash that leaves no report): tried again, and a normal
+  // close after pictures settles it.
+  older(compat);
+  start("b2");
+  Presented(config, log_name);
+  CHECK((start("b2").record == Record{State::kTrying, "b2", "d3d12", 2}) && ReadAll(config) == plain);
+  Presented(config, log_name);
+  CHECK(Closed(config) == State::kPlain && start("b2").step == Step::kNothing && ReadAll(config) == plain);
+  // ... and when it keeps ending like that, the line goes back.
+  older(compat);
+  start("b2");
+  for (int starts = 2; starts <= kStartsPerBuild; ++starts) {
+    Presented(config, log_name);
+    CHECK((start("b2").record == Record{State::kTrying, "b2", "d3d12", starts}) && ReadAll(config) == plain);
+  }
+  Presented(config, log_name);
+  CHECK(start("b2").step == Step::kGoBack && ReadCompat(config) == "d3d12");
+  CHECK(start("b2").step == Step::kNothing && Read(config).state == State::kStayed);
+  // A crash report or a lost device puts it back at once.
+  for (const std::string_view failure : kFailureLines) {
+    older("gpu.driver = \"vulkan\"\r\n");
+    start("b2");
+    Presented(config, log_name);
+    wrote("[info] driving\n[error] " + std::string(failure) + " (x)\n[info] more\n");
+    CHECK(start("b2").step == Step::kGoBack && ReadCompat(config) == "vulkan");
+    CHECK(Read(config).state == State::kStayed && start("b2").step == Step::kNothing);
+  }
+  // ... an update in between gets its own try instead, and a log that is gone says nothing.
+  older(compat);
+  start("b2");
+  Presented(config, log_name);
+  CHECK((start("b3").record == Record{State::kTrying, "b3", "d3d12", 1}) && ReadAll(config) == plain);
+  older(compat);
+  start("b2");
+  Presented(config, (dir / "gone.log").string());
+  CHECK((start("b2").record == Record{State::kTrying, "b2", "d3d12", 2}) && ReadAll(config) == plain);
+
+  // A second copy started while the first is still loading touches neither file, and the first one's try still counts.
+  older(compat);
+  start("b2");
+  const std::string trying = ReadAll(RecordFileFor(config));
+  CHECK(AtStart(config, "b2", false, true, ReadCompat).step == Step::kNothing);
+  CHECK(ReadAll(config) == plain && ReadAll(RecordFileFor(config)) == trying);
+  wrote("");
+  Presented(config, log_name);
+  CHECK(Read(config).state == State::kDrew);
+  older(compat);
+  CHECK(AtStart(config, "b2", false, true, ReadCompat).step == Step::kNothing && ReadAll(config) == compat &&
+        !fs::exists(RecordFileFor(config)));
+
+  // The player's own driver is the one a refused try goes back to.
+  older("gpu.driver = \"vulkan\"\r\n");
+  start("b2");
+  CHECK(TriedDriver(config) == "vulkan");
+  Stayed(config, TriedDriver(config), "b2");
+  CHECK(TriedDriver(config).empty());
+
+  // The try never got going (a crash, a kill, a refusal): the line goes back and this build leaves it.
+  older(compat);
+  start("b2");
+  CHECK(start("b2").step == Step::kGoBack);
+  CHECK(ReadCompat(config) == "d3d12");
+  CHECK((Read(config) == Record{State::kStayed, "b2", "d3d12"}));
+  const std::string back = ReadAll(config);
+  CHECK(start("b2").step == Step::kNothing && start("b2").step == Step::kNothing && ReadAll(config) == back);
+  CHECK(back.find("# mine") != std::string::npos && back.find("vsync = true") != std::string::npos);
+  // ... until the next update, which tries again, and so on.
+  CHECK(start("b3").step == Step::kTry && ReadCompat(config).empty());
+  CHECK(start("b3").step == Step::kGoBack);
+  CHECK(start("b4").step == Step::kTry);
+
+  // Updated while a try was still written down: the new build has its own try, then goes back.
+  older(compat);
+  start("b2");
+  CHECK(start("b3").step == Step::kNothing);
+  CHECK((Read(config) == Record{State::kTrying, "b3", "d3d12", 1}));
+  CHECK(start("b3").step == Step::kGoBack && ReadCompat(config) == "d3d12");
+
+  // Closed by the player during the try (the save picker, the shader build), then a good start: nothing went wrong.
+  older(compat);
+  start("b2");
+  CHECK(Closed(config) == State::kClosed && (Read(config) == Record{State::kClosed, "b2", "d3d12", 1}));
+  CHECK(Closed(config) == State::kNone);
+  Outcome again = start("b2");
+  CHECK(again.step == Step::kNothing && (again.record == Record{State::kTrying, "b2", "d3d12", 2}) && ReadAll(config) == plain);
+  CHECK(Read(config) == again.record);
+  Presented(config, log_name);
+  CHECK(Closed(config) == State::kPlain && Closed(config) == State::kNone);
+  CHECK(start("b2").step == Step::kNothing && ReadAll(config) == plain);
+
+  // Closed three times: three starts of this build tried, then it stays until the next one.
+  older(compat);
+  start("b2");
+  for (int starts = 2; starts <= kStartsPerBuild; ++starts) {
+    CHECK(Closed(config) == State::kClosed);
+    CHECK(start("b2").record.starts == starts && ReadAll(config) == plain);
+  }
+  CHECK(Closed(config) == State::kClosed);
+  CHECK(start("b2").step == Step::kGoBack && ReadCompat(config) == "d3d12");
+  CHECK((Read(config) == Record{State::kStayed, "b2", "d3d12"}));
+  CHECK(Closed(config) == State::kNone && start("b2").step == Step::kNothing && start("b3").step == Step::kTry);
+
+  // Closed, then a crash in the next start: back at once.
+  older(compat);
+  start("b2");
+  Closed(config);
+  start("b2");
+  CHECK(start("b2").step == Step::kGoBack && ReadCompat(config) == "d3d12");
+
+  // Closed, then an update: the new build has its own three starts.
+  older(compat);
+  start("b2");
+  Closed(config);
+  start("b2");
+  Closed(config);
+  CHECK((start("b3").record == Record{State::kTrying, "b3", "d3d12", 1}) && ReadAll(config) == plain);
+  // Closed, then the line typed back: that is the choice for this build.
+  Closed(config);
+  put(compat);
+  CHECK(start("b3").step == Step::kNothing && Read(config).state == State::kStayed && ReadAll(config) == compat);
+
+  // A box's offer taken (a refusal, the shaders, two unfinished starts): this build stays, the next one tries.
+  older(compat);
+  Stayed(config, "d3d12", "b2");
+  CHECK(start("b2").step == Step::kNothing && ReadCompat(config) == "d3d12");
+  CHECK(start("b3").step == Step::kTry);
+  // The line typed back while a try is written down is that build's choice.
+  put(compat);
+  CHECK(start("b3").step == Step::kNothing && Read(config).state == State::kStayed);
+  // Typed in by hand after a start without the line: the player's choice, left alone until the next build.
+  put(plain);
+  CHECK(start("b3").step == Step::kNothing && Read(config).state == State::kPlain);
+  put(compat);
+  CHECK(start("b3").step == Step::kNothing && ReadAll(config) == compat && Read(config).state == State::kStayed);
+  CHECK(start("b4").step == Step::kTry);
+  older(plain);
+  start("b3");
+  put(compat);
+  CHECK(start("b4").step == Step::kNothing && ReadAll(config) == compat);
+
+  // Picked on the debug menu's row: left alone by every build.
+  older(compat);
+  Picked(config, "d3d12", "b2");
+  CHECK(start("b2").step == Step::kNothing && start("b9").step == Step::kNothing && ReadCompat(config) == "d3d12");
+  Picked(config, "larecomp", "b9");
+  CHECK(Read(config).state == State::kPlain);
+
+  // A launch option or an environment variable: nothing is touched.
+  older(compat);
+  CHECK(start("b2", true).step == Step::kNothing && ReadAll(config) == compat && Read(config).state == State::kNone);
+  start("b2");
+  CHECK(start("b2", true).step == Step::kNothing && Read(config).state == State::kTrying);
+
+  // The pop-up's button takes both forms out and leaves the rest byte for byte.
+  reset(compat);
+  Stayed(config, "d3d12", "b2");
+  CHECK(BackToNormal(config, "b2", ReadCompat) && ReadAll(config) == plain && Read(config).state == State::kPlain);
+  put("vsync = true\n[gpu]\n# keep\ndriver = \"vulkan\"\nvsync = false\n");
+  CHECK(BackToNormal(config, "b2", ReadCompat));
+  CHECK(ReadAll(config) == "vsync = true\n[gpu]\n# keep\nvsync = false\n");
+
+  // The record cannot be written (a folder is in its way): no try, or it would be made again after every crash.
+  older(compat);
+  fs::create_directories(RecordFileFor(config) / "x", ec);
+  const Outcome blocked = start("b2");
+  CHECK(blocked.failed && blocked.step == Step::kNothing && ReadAll(config) == compat);
+  fs::remove_all(dir, ec);
+}
+
 }  // namespace
 
 int main() {
@@ -444,6 +733,8 @@ int main() {
   CheckConfigWrite();
   CheckStartWatch();
   CheckBoxLayout();
+  CheckWayBack();
+  CheckFullDisk();
 
   std::printf("renderer choice: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;

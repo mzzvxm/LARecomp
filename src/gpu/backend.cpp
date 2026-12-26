@@ -397,6 +397,30 @@ PresentResult PresentD3D12Nowait(plume::RenderSwapChain* swap_chain) {
   return PresentResult::kFailed;
 }
 
+bool SharesNativeQueue(const plume::RenderCommandQueue* render_queue,
+                       const plume::RenderCommandQueue* present_queue) {
+#if defined(LARECOMP_GPU_HAS_VULKAN)
+  if (ActiveBackend() == Backend::kVulkan) {
+    return vulkan::SharesNativeQueue(render_queue, present_queue);
+  }
+#endif
+  (void)render_queue;
+  (void)present_queue;
+  return false;
+}
+
+void ShareNativeQueue(plume::RenderCommandQueue* render_queue,
+                      plume::RenderCommandQueue* present_queue) {
+#if defined(LARECOMP_GPU_HAS_VULKAN)
+  if (ActiveBackend() == Backend::kVulkan) {
+    vulkan::ShareNativeQueue(render_queue, present_queue);
+    return;
+  }
+#endif
+  (void)render_queue;
+  (void)present_queue;
+}
+
 AcquireResult TryAcquireVulkanImage(plume::RenderSwapChain* swap_chain,
                                     plume::RenderCommandSemaphore* signal, uint32_t* image) {
 #if defined(LARECOMP_GPU_HAS_VULKAN)

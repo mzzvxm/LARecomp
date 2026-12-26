@@ -6,18 +6,27 @@
 void InitOnlineSettings() {
     if (!larecomp::cvar::GetFlagInfo(kOnlineEnableCvar)) return;
     larecomp::server_alias::StartForGame();
+    larecomp::server_auto::StartForGame();
 
     bool on = larecomp::cvar::GetFlagByName(kOnlineEnableCvar) == "true";
     if (on) {
+        larecomp::server_auto::BeforeOnline();  // the automatic choice, before anything asks for the server
         std::string host;
         uint16_t port = 0;
         larecomp::relay_info::ConfiguredServer(host, port);
-        const larecomp::online_version::PreflightResult refusal = larecomp::online_version::Preflight(
-            // The numeric address for the official server: this thread must not wait for a look-up.
-            [&] { return larecomp::relay_info::CachedQueryRange(larecomp::server_alias::DialHost(host), port, 400); });
-        if (refusal) {
-            MC_WARN("[online] boot online refused for {}:{}: {}", host, port, refusal.message);
-            larecomp::OnlineToastNotice(refusal.message);
+        // A name is looked up on a thread of its own and only waited for here. The game is not running yet, so
+        // the online client finds the answer there when it first connects.
+        std::string number;
+        const char* message = nullptr;
+        if (!larecomp::online::AwaitServerAddress(host, &number)) {
+            message = "The server did not answer: online could not be switched on";
+        } else if (const larecomp::online_version::PreflightResult refusal = larecomp::online_version::Preflight(
+                       [&] { return larecomp::relay_info::CachedQueryRange(number, port, 400); })) {
+            message = refusal.message;
+        }
+        if (message) {
+            MC_WARN("[online] boot online refused for {}:{}: {}", host, port, message);
+            larecomp::OnlineToastNotice(message);
             larecomp::cvar::SetFlagByName(kOnlineEnableCvar, "false");
             on = false;
         }
@@ -55,8 +64,9 @@ void InitOnlineSettings() {
                 return;
             }
             case larecomp::online_version::OnlineCvarAction::kOff:
-                SetDeferred(kOnlineEnableCvar, "false");
                 SystemLinkOnlineRequest(false);
+                // A client that gave up is not the player's choice: the next start tries online again.
+                if (!SystemLinkClientGaveUp()) SetDeferred(kOnlineEnableCvar, "false");
                 return;
             case larecomp::online_version::OnlineCvarAction::kOn:
                 break;

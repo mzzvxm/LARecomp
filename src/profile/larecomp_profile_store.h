@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <iosfwd>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -90,6 +91,9 @@ struct ConfigEdit {
 // never registered. SaveCvarsToConfig (mc_engine/core/config_save.h) builds the edits
 // for a whole save from the cvar registry.
 bool EditConfig(const fs::path& config, const std::vector<ConfigEdit>& edits);
+
+// Writes and flushes `data`: false when not all of it got out. EditConfig replaces no file without it.
+bool WriteWhole(std::ostream& out, std::string_view data);
 
 // UTF-8 <-> path, independent of the ANSI code page.
 fs::path PathFromUtf8(std::string_view utf8);

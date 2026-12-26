@@ -232,7 +232,10 @@ static void EnforceFrameLimit(bool xell_paced) {
     // stale value is load-bearing; clearing it here keeps the invariant simple.
     static uint64_t next_us = 0;
 
-    if (xell_paced) {
+    // A replay lasts each update as long as its race did (frame_limit.h), so this limiter holds it
+    // even where XeLL paces the frames: XeLL is given no limit then.
+    const double replay_step = mc::pacing::ReplayStep();
+    if (xell_paced && replay_step <= 0.0) {
         next_us = 0;
         return;
     }
@@ -257,12 +260,11 @@ static void EnforceFrameLimit(bool xell_paced) {
     }
 #endif
 #endif
-    if (limit <= 0) {
+    const double period_us = mc::pacing::UpdatePeriodUs(replay_step, limit);
+    if (period_us <= 0.0) {
         next_us = 0;
         return;
     }
-
-    const double period_us = 1000000.0 / static_cast<double>(limit);
 
     // One thread per call site: the callers bind to theirs (MCLAFrameDelta,
     // PaceAtSwap), so the deadline is only ever advanced from one place at a time.

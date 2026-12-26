@@ -8,6 +8,8 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <mutex>
+#include <set>
 #include <sstream>
 
 #include "../../larecomp_log.h"
@@ -732,7 +734,21 @@ std::vector<Song> ScanSongs(const fs::path& exe_dir) {
         std::vector<fs::path> files;
         for (const fs::directory_entry& entry : fs::directory_iterator(folder, ec)) {
             if (!entry.is_regular_file(ec)) continue;
-            if (Lower(PathUtf8(entry.path().extension())) == ".mp3") files.push_back(entry.path());
+            const std::string extension = Lower(PathUtf8(entry.path().extension()));
+            if (extension == ".mp3") {
+                files.push_back(entry.path());
+            } else if (extension == ".m4a" || extension == ".aac" || extension == ".ogg" ||
+                       extension == ".opus" || extension == ".flac" || extension == ".wav" ||
+                       extension == ".wma") {
+                // The folder is scanned more than once; one line per file is enough.
+                static std::mutex told_mutex;
+                static std::set<std::string>& told = larecomp::Leak<std::set<std::string>>();
+                std::lock_guard<std::mutex> lock(told_mutex);
+                if (told.insert(PathUtf8(entry.path())).second) {
+                    LARECOMP_APP_WARN("[music] {} is not an MP3 file, left off the radio",
+                                      PathUtf8(entry.path().filename()));
+                }
+            }
         }
         std::sort(files.begin(), files.end());
 

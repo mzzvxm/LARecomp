@@ -43,6 +43,9 @@ std::string& g_what = larecomp::Leak<std::string>("not created");
 
 #if defined(_WIN32)
 
+HANDLE g_handle = nullptr;
+std::wstring& g_name = larecomp::Leak<std::wstring>();
+
 // The running program's path as UTF-8, or "" when the OS will not say.
 std::string ProgramPathUtf8() {
     std::wstring wide;
@@ -74,13 +77,15 @@ bool CreateMarker(std::string& what) {
     const std::string name = WindowsMutexName(KeyOfPath(path, true));
     const std::wstring wide_name(name.begin(), name.end());  // the name is ASCII
     // Not owned, default security, not inheritable: a process the game starts does not keep it alive. The handle is
-    // never closed: the object lives until this process ends (and "already exists" is fine, that is a restarted
-    // game that overlaps the one it replaces).
+    // only closed for a moment by OtherRunning: the object lives until this process ends (and "already exists" is
+    // fine, that is a restarted game that overlaps the one it replaces).
     const HANDLE handle = CreateMutexW(nullptr, FALSE, wide_name.c_str());
     if (!handle) {
         what = "CreateMutexW failed for " + name + " (error " + std::to_string(GetLastError()) + ")";
         return false;
     }
+    g_handle = handle;
+    g_name = wide_name;
     what = "named mutex " + name;
     return true;
 }
@@ -163,6 +168,25 @@ bool Create() {
     g_done = true;
     g_held = CreateMarker(g_what);
     return g_held;
+}
+
+bool OtherRunning() {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_held) return false;
+#if defined(_WIN32)
+    // The object lives while anyone holds it: let go of ours, look, and take it again.
+    CloseHandle(g_handle);
+    const HANDLE theirs = OpenMutexW(SYNCHRONIZE, FALSE, g_name.c_str());
+    const bool other = theirs || GetLastError() == ERROR_ACCESS_DENIED;
+    g_handle = CreateMutexW(nullptr, FALSE, g_name.c_str());
+    if (theirs) CloseHandle(theirs);
+    return other;
+#else
+    // The exclusive lock is only given when nobody else holds the shared one. Either way the shared one is taken again.
+    const bool other = flock(g_lock_fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK;
+    flock(g_lock_fd, LOCK_SH | LOCK_NB);
+    return other;
+#endif
 }
 
 std::string Describe() {

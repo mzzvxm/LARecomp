@@ -60,7 +60,11 @@ namespace mcla::gpu::gbuffer {
 // slot (kMaterialTableVersion 2): a pack built with version 1 has neither.
 // 4: every shader's record has a metalness byte (the class's DefaultMetal, or its group's FamilyRow) and the families have their own smoothness where the
 // class's does not fit them (the tyres, the brushed metals, the painted calipers ...): a pack built with version 2 has neither (kMaterialTableVersion 3).
-inline constexpr uint32_t kMaterialRulesVersion = 4;
+// 5: the interior entry of the road, road stud and tunnel road shaders is not eligible for SSR (IsDryInteriorRoad).
+inline constexpr uint32_t kMaterialRulesVersion = 5;
+// The same for the city hit data, which takes a surface's class and flags from its shader's group and never from the entry: bumped only when a group's record changes, so
+// that a rule about entries (5 above) does not make every player build the hit data again.
+inline constexpr uint32_t kMaterialGroupRulesVersion = 4;
 
 // ---------------------------------------------------------------------------
 // The defaults of a class
@@ -450,6 +454,9 @@ constexpr bool IsAuxiliaryEntry(std::string_view entry) {
 }
 // The interior light model's entry of every city material: a plain world surface drawn with it is an interior one (the other classes keep theirs: a store's glass is glass).
 inline constexpr std::string_view kInteriorEntry = "PSMultiLightInterior";
+// The roads whose interior entry the game draws dry (no road view and no wetness in the shader): under a roof the road takes no rain, so it is not eligible for SSR
+// there. The river road's interior entry samples the road view and the sidewalk's reads the reflection parameters: both stay eligible.
+constexpr bool IsDryInteriorRoad(std::string_view group) { return group == "xCityRoad" || group == "xCityRoadStud" || group == "xCityTunnelRoad"; }
 
 // What the tables say of a shader by its name.
 struct ShaderMaterial {
@@ -479,6 +486,8 @@ constexpr ShaderMaterial MaterialOfShaderName(std::string_view name) {
     m.flags = 0;
   } else if (split.entry == kInteriorEntry && m.cls == SurfaceClass::kWorld) {
     m.cls = SurfaceClass::kInterior;
+  } else if (split.entry == kInteriorEntry && m.cls == SurfaceClass::kRoad && IsDryInteriorRoad(split.group)) {
+    m.flags &= ~kMaterialFlagSsr;
   }
   m.smoothness = DefaultSmoothness(m.cls);
   m.lit = DefaultLit(m.cls);
