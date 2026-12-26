@@ -553,7 +553,7 @@ class ProfilePickerDialog final : public ui::ImGuiDialog {
 
 }  // namespace
 
-void PrepareProfileChoice(const fs::path& user_data_root) {
+void PrepareProfileChoice(const fs::path& user_data_root, bool continue_last) {
   g_plan = {};
 
   // Only the SDK fork files saves under a profile name. The stock SDK uses the
@@ -579,6 +579,12 @@ void PrepareProfileChoice(const fs::path& user_data_root) {
 
   const std::string configured = Sanitize(larecomp::cvar::GetFlagByName(kUserName));
   const std::string marker = pf::ReadMarker(root);
+  // The game restarted itself: the picker wrote the chosen name to the marker, and to larecomp.toml only when "always" was ticked.
+  if (continue_last && !marker.empty()) {
+    larecomp::cvar::SetFlagByName(kUserName, marker);
+    REXLOG_INFO("Save picker: the game restarted itself, playing '{}' again", marker);
+    return;
+  }
   std::vector<std::string> problems;
   std::vector<pf::Profile> choices = pf::Enumerate(root, &Sanitize, &problems);
   for (const std::string& problem : problems) {

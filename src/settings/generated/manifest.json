@@ -12755,6 +12755,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_debug_title_restart": {
+  "type": "i32",
+  "default": "0",
+  "category": "MCLA/Diagnostics",
+  "help": "\"Debug: this many seconds after the title screen's first update, ask the game to restart itself \"\n    \"the way it does for added content, to check that it starts again. 0 = never.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_hang_close_at": {
   "type": "std::string",
   "default": "\"\"",

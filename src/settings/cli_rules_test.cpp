@@ -289,6 +289,7 @@ void TestSplit() {
     CHECK(RouteOf(flag, actions) == Route::kSdk);
   }
   CHECK(RouteOf("larecomp_restart_wait_handle", actions) == Route::kInternal);
+  CHECK(RouteOf("larecomp_title_restart", actions) == Route::kInternal);
   CHECK(RouteOf("vsync", actions) == Route::kSetting);
   CHECK(RouteOf("no-vsync", actions) == Route::kSetting);
 

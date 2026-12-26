@@ -927,6 +927,7 @@
 {"mcla_pin_driver_helper", "MCLA/Debug"},
 {"mcla_guest_timing", "MCLA/Diagnostics"},
 {"mcla_hang_close_at", "MCLA/Diagnostics"},
+{"mcla_debug_title_restart", "MCLA/Diagnostics"},
 {"mcla_stall_frame_seconds", "MCLA/Diagnostics"},
 {"mcla_traffic_probe", "MCLA/Diagnostics"},
 {"mcla_traffic_probe_ahead", "MCLA/Diagnostics"},

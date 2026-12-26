@@ -32,6 +32,9 @@ class DiagnosticsSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, mcla_guest_timing, false, "Log mean and p95 elapsed time per frame for game updates, graphics submission and recomp hooks. Live.", rex::kDebugOnly);
 
+  REX_SETTING(i32, mcla_debug_title_restart, 0, "Debug: this many seconds after the title screen's first update, ask the game to restart itself "
+    "the way it does for added content, to check that it starts again. 0 = never.", rex::kDebugOnly);
+
   REX_SETTING(std::string, mcla_hang_close_at, "", "Debug, read when a close starts (the window's close or the pause menu's Quit): the close stops on purpose at the named step and the close watchdog ends the game with status 124, so the thread report it writes can be checked. "
     "The names are the steps of a close in order: renderer_stop, run_ended, stop, title_unload, stop_returned, shutdown_listener, shutdown_builds, shutdown_discord, shutdown_timer, "
     "shutdown_settings, shutdown_log, shutdown_done, release, released, finish_flush, finish_exit. Empty (the default) or any other text = the close runs as usual.", rex::kDebugOnly);
@@ -95,6 +98,7 @@ constinit inline auto& detailed_logs = g_diagnostics.detailed_logs;
 constinit inline auto& lowcpu_probe = g_diagnostics.lowcpu_probe;
 constinit inline auto& lzx_native_check_all = g_diagnostics.lzx_native_check_all;
 constinit inline auto& mcla_guest_timing = g_diagnostics.mcla_guest_timing;
+constinit inline auto& mcla_debug_title_restart = g_diagnostics.mcla_debug_title_restart;
 constinit inline auto& mcla_hang_close_at = g_diagnostics.mcla_hang_close_at;
 constinit inline auto& mcla_stall_frame_seconds = g_diagnostics.mcla_stall_frame_seconds;
 constinit inline auto& mcla_traffic_probe = g_diagnostics.mcla_traffic_probe;
