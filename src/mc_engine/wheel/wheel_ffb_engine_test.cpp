@@ -153,8 +153,75 @@ void QuickTurns(const char* sign, int travel_ms) {
     TestCheckDirection(false);
 }
 
-// The wheel walks to the stop and stays, slowly or losing speed on the way: the push goes, and comes back with the
-// wheel. It never counts towards staying off.
+// Held low: there, against positive steering, and no more than the cap's share of the wheel's full force (a device
+// force of 32767). A tick of the ramp is 430 of it.
+constexpr int kLowMost = 5899;
+bool Low(int out) { return out < -1000 && out >= -kLowMost; }
+
+// Plays on, and returns the largest change of the force from one tick to the next.
+int Watch(float to, int ms) {
+    const float from = g_pos;
+    int last = TestOutput(), most = 0;
+    for (int t = 4; t <= ms; t += 4) {
+        g_pos = from == to ? to : from + (to - from) * float(t) / float(ms);
+        Step();
+        most = std::max(most, std::abs(TestOutput() - last));
+        last = TestOutput();
+    }
+    return most;
+}
+
+// Ordinary driving at full lock. With a measured direction a donut and a U-turn keep their whole force. With one set
+// by hand they are held low, and a yank is with either: in no case does the force go, or jump.
+void DonutUTurnYank(const char* sign) {
+    const bool measured = std::string(sign) == "auto";
+    const int off = Count("off until the wheel is opened again");
+    Drive(sign, 60);
+    Run(12000);
+    const int straight = TestOutput();
+    CHECK(straight < -3000);
+    const auto at_lock = [&](float speed, int travel, int held) {
+        g_speed = speed;
+        int most = Watch(1.0f, travel);
+        most = std::max(most, Watch(1.0f, held));
+        CHECK(measured && travel > 1000 ? TestOutput() == straight : Low(TestOutput()));
+        g_speed = 20.0f;
+        most = std::max(most, Watch(0.0f, 500));
+        most = std::max(most, Watch(0.0f, 1500));
+        CHECK(most < 600 && TestOutput() == straight);
+    };
+    at_lock(6.0f, 1500, 6000);   // a donut
+    at_lock(10.0f, 1200, 3000);  // a U-turn
+    g_speed = 20.0f;
+    int most = Watch(1.0f, 250);  // a yank
+    most = std::max(most, Watch(1.0f, 800));
+    CHECK(Low(TestOutput()));
+    most = std::max(most, Watch(0.0f, 500));
+    most = std::max(most, Watch(0.0f, 1500));
+    CHECK(most < 600 && TestOutput() == straight);
+    CHECK(Count("off until the wheel is opened again") == off);
+    DeviceClosing();
+}
+
+// The direction is the wrong way round, so the wheel runs off by itself: held low soon after it is at the stop, whether
+// it ran there fast at speed or crept there.
+void RealRunaway() {
+    for (const bool fast : {true, false}) {
+        Drive("inverted", 60);
+        Run(12000);
+        g_speed = fast ? 20.0f : 5.0f;
+        Move(1.0f, fast ? 500 : 2000);
+        Run(fast ? 500 : 1350);
+        CHECK(std::abs(TestOutput()) <= kLowMost);
+        Run(3000);
+        CHECK(std::abs(TestOutput()) <= kLowMost);
+        g_speed = 20.0f;
+        DeviceClosing();
+    }
+}
+
+// The wheel walks to the stop and stays, slowly or losing speed on the way: the push is held low, and comes back with
+// the wheel. It never counts towards staying off.
 void SlowRunaway(float speed_at_lock) {
     const int off = Count("off until the wheel is opened again");
     Drive("normal", 60);
@@ -164,7 +231,7 @@ void SlowRunaway(float speed_at_lock) {
         g_speed = speed_at_lock;
         Move(1.0f, 1500);
         Run(1500);
-        CHECK(TestOutput() == 0);
+        CHECK(Low(TestOutput()));
         g_speed = 20.0f;
         Move(0.0f, 500);
         Run(1500);
@@ -182,7 +249,7 @@ void OffAfterMany() {
     for (int i = 0; i < 9; ++i) {
         Move(1.0f, 500);
         Run(600);
-        CHECK(TestOutput() == 0);
+        CHECK(Low(TestOutput()) || TestOutput() == 0);
         Move(0.0f, 500);
         Run(1500);
         CHECK(TestOutput() <= 0);
@@ -228,6 +295,9 @@ int main() {
     for (const int travel : {600, 1500}) {
         for (const char* sign : {"normal", "inverted", ""}) QuickTurns(sign, travel);
     }
+    DonutUTurnYank("auto");
+    DonutUTurnYank("normal");
+    RealRunaway();
     SlowRunaway(20.0f);
     SlowRunaway(8.0f);
     OffAfterMany();
