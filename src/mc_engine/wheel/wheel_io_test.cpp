@@ -63,6 +63,7 @@ void RegisterChangeCallback(std::string_view, std::function<void(std::string_vie
 
 namespace larecomp::wheel::ffb {
 std::atomic<int> g_opened{0}, g_released{0};
+void GameStarted() {}
 std::mutex g_steering_mutex;
 std::string g_steering;  // the path force feedback was last told
 void DeviceOpened(bool, uint16_t, uint16_t, const char* path) {

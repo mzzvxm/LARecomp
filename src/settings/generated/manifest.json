@@ -11181,7 +11181,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Wheel",
-  "help": "\"Emergency stop for the wheel's force feedback: switching it on stops every force and \"\n    \"disarms until wheel_ffb_rearm is switched on.\"",
+  "help": "\"Emergency stop for the wheel's force feedback: switching it on stops all force until the game is started \"\n    \"again (or until wheel_ffb_rearm is switched on, with this off). It is not kept: every start begins with it off. \"\n    \"To play without force feedback, switch wheel_ffb off.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0

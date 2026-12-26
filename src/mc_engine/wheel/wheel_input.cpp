@@ -1931,6 +1931,7 @@ void EarlyInit() {
     g_steer_wheel_allowed.store(Lower(larecomp::settings::wheel_mode.Get()) != "gamepad", std::memory_order_release);
     const auto fake = larecomp::settings::wheel_fake.Get();
     g_steer_fake_wheel.store(fake == "pad" || fake == "keys", std::memory_order_release);
+    ffb::GameStarted();  // before the wheel thread, which would act on a saved emergency stop
     EnsureThread();
 }
 
