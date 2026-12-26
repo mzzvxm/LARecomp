@@ -193,7 +193,7 @@ struct Engine {
     bool assumed = false;          // sign is kUsualSign because the check could not tell
     SoftStart soft;
     Runaway runaway;
-    Return back;
+    Cap cap;
     int trips_seen = 0;
     bool was_cut = false;
     float share = 0.0f;            // of the game's push that reaches the wheel, as of the last tick
@@ -1162,7 +1162,7 @@ void DeviceOpened(bool virtual_device, uint16_t vid, uint16_t pid, const char* s
     e.soft = SoftStart();
     e.runaway = Runaway();
     e.trips_seen = 0;
-    e.back = Return();
+    e.cap = Cap();
     e.share = 0.0f;
     e.was_cut = false;
     e.off = false;
@@ -1263,7 +1263,7 @@ void Tick(const TickIn& in) {
             BumpGeneration(e);
             e.consecutive_failures = 0;
             e.off = false;
-            e.back = Return();
+            e.cap = Cap();
             e.share = 0.0f;
             e.was_cut = false;
             e.runaway = Runaway();
@@ -1285,7 +1285,7 @@ void Tick(const TickIn& in) {
         e.soft = SoftStart();
         e.runaway = Runaway();
         e.trips_seen = 0;
-        e.back = Return();
+        e.cap = Cap();
         e.share = 0.0f;
         e.was_cut = false;
         e.off = false;
@@ -1418,47 +1418,45 @@ void Tick(const TickIn& in) {
     e.steady = Smooth(e.steady, mix.steady, dt);
 
     // What can go wrong with the game's pushes: too strong too soon, and the wrong way round.
-    bool cut = false;
     float share = 1.0f;
+    float cap = 1.0f;
     if (!Selftesting(e) && e.sign != 0) {
         const float push = std::clamp(e.steady + mix.jolt, -1.0f, 1.0f);
         // "Applied": not while the soft start still holds the pushes near nothing.
         const bool applied = e.share >= 0.25f && larecomp::settings::wheel_ffb_strength.Get() > 0;
-        const bool ran = e.runaway.Feed(Millis(in.now), push, in.pos, in.speed_ms, applied);
+        // A measured direction is right, so a wheel held at the stop is the driver's hands. A direction from the
+        // setting or assumed may be wrong.
+        const bool measured = std::string(larecomp::settings::wheel_ffb_sign.Get()) == "auto" && !e.assumed;
+        const bool ran = e.runaway.Feed(Millis(in.now), push, in.pos, in.speed_ms, applied, !measured);
         if (ran && !e.was_cut && !e.off) {
-            LARECOMP_APP_INFO("[wheel] ffb: the wheel is at full lock against the game's push, which stops until the "
-                              "wheel comes back");
+            LARECOMP_APP_INFO("[wheel] ffb: the wheel is at full lock against the game's push, which is held low until "
+                              "the wheel comes back");
         }
         e.was_cut = ran;
-        cut = ran || e.off;
         if (e.runaway.trips() != e.trips_seen) {
             e.trips_seen = e.runaway.trips();
-            // A measured direction is right, so those were the driver's hands. A direction from the setting or
-            // assumed may be wrong: after several runaways close together its pushes stay off.
-            const bool measured = std::string(larecomp::settings::wheel_ffb_sign.Get()) == "auto" && !e.assumed;
+            // After several runaways close together the pushes of an unmeasured direction stay off.
             if (!measured && !e.off && e.runaway.Often(Millis(in.now))) {
                 e.off = true;
-                cut = true;
                 LARECOMP_APP_WARN("[wheel] ffb: the wheel ran to full lock against the game's push several times. The "
                                   "game's pushes are off until the wheel is opened again: check FORCE DIRECTION in the "
                                   "launcher (wheel_ffb_sign)");
                 SetReport(Report::kRunaway);
             }
         }
-        const float soft = e.soft.Apply(cut ? 0.0f : push + mix.rumble, dt);
-        share = soft * e.back.Apply(cut, dt);
+        share = e.soft.Apply(push + mix.rumble, dt);
         e.share = share;
         mix.jolt *= share;
         mix.rumble *= share;
-        if (cut) e.level = 0.0f;
+        cap = e.cap.Apply(ran, e.off, dt);
     }
 
     // Without the device's conditions they go into the constant force, through the measured sign.
     // e.steady keeps its full size: the share is applied here, once, and not fed back into the smoothing.
     float target = std::clamp(e.steady * share + mix.jolt, -1.0f, 1.0f);
     // A centring spring made of constant force pushes away from the middle if the direction is wrong: not on a
-    // direction that was only assumed, nor after a runaway.
-    if (!e.by_wheel && !e.assumed && !cut) target = std::clamp(target + Fold(mix, in.pos, e.vel), -1.0f, 1.0f);
+    // direction that was only assumed, nor once the pushes are off.
+    if (!e.by_wheel && !e.assumed && !e.off) target = std::clamp(target + Fold(mix, in.pos, e.vel), -1.0f, 1.0f);
 
     // Slew: full scale in about 80 ms. A collision's jolt still lands; a bug's step does not.
     const float max_step = 12.5f * dt;
@@ -1466,7 +1464,9 @@ void Tick(const TickIn& in) {
 
     const int strength = std::clamp(larecomp::settings::wheel_ffb_strength.Get(), 0, 100);
     // The square waves go on top, after the limiter, which would otherwise bend them by its own rule.
-    const float level = std::clamp(e.level + mix.rumble, -1.0f, 1.0f);
+    // The cap is of the wheel's full force, so it is taken before the strength.
+    const float most = strength > 0 ? cap * 100.0f / strength : 0.0f;
+    const float level = std::clamp(std::clamp(e.level + mix.rumble, -1.0f, 1.0f), -most, most);
     const int out = ConstantOut(level, strength, e.sign, kFull);
     e.last_out = out;
     float peak = std::fabs(e.sign != 0 ? level * (strength / 100.0f) : 0.0f);
