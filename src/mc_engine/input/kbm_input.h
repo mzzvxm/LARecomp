@@ -190,8 +190,8 @@ inline int SteerDirection(const KeySnapshot& keys, const Left& left, const Right
     uint64_t l = 0, r = 0;
     for (int id : left) if (keys.Test(id)) l = std::max(l, keys.press_order[size_t(id)]);
     for (int id : right) if (keys.Test(id)) r = std::max(r, keys.press_order[size_t(id)]);
-    // Events from one poll retain their order. If the same physical key is
-    // bound on both sides, left wins the otherwise indistinguishable tie.
+    // Events from one poll retain their order. A physical key bound on both sides
+    // cancels itself when both sides cancel; otherwise left wins the tie.
     if (l == 0 && r == 0) return 0;
     if (both_cancel && l != 0 && r != 0) return 0;
     return l >= r ? -1 : 1;
