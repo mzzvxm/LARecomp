@@ -22,9 +22,11 @@
 //
 // Three DirectInput effects on one axis:
 //   constant   the game's constant forces and vibrations (and everything, as a fallback, when the
-//              wheel will not make the other two), summed in software;
+//              wheel will not make the other two, or does not move for its spring), summed in software;
 //   spring     centring: the game's own spring when it runs one, else ours (wheel_ffb_centering);
 //   damper     the game's damper, else a light one of ours.
+// A wheel can accept a spring and do nothing with it. After a constant force has moved one, its spring is tried too
+// (wheel_ffb_spring=auto); if that moves nothing, centring and damping are made here.
 // The conditions are updated a few times a second and only when they change.
 //
 // The device calls are the part that cannot be tried without a wheel. A virtual joystick has no
@@ -170,7 +172,15 @@ struct Engine {
     float calib_pos0 = 0.0f;       // where the wheel was when the push began
     bool nudge_on = false;         // the constant effect is playing a nudge
     bool no_strength = false;      // not checked because wheel_ffb_strength was 0
-    int retries = 0;               // automatic checks left after two pushes that disagreed
+    int retries = 0;               // automatic checks left after one that found no direction
+    bool unanswered = false;       // no push of the last full check moved the wheel
+    SpringCheck spring_check;
+    bool springing = false;        // the calibration state is trying the spring, not the constant force
+    bool spring_due = false;       // that was interrupted: again when the car stands
+    bool spring_silent = false;    // the wheel moved for a constant force and not for its spring
+    bool spring_push_on = false;
+    int spring_percent = 0;
+    bool by_wheel = false;         // centring and damping are the device's own effects (CentringByWheel)
     Clock::time_point retry_at{};  // a check of the direction is due from then; 0 = none
     std::string sign_mode;         // wheel_ffb_sign as it was last taken up
     bool assumed = false;          // sign is kUsualSign because the check could not tell
@@ -264,6 +274,7 @@ struct Di {
     LONG axis = 0;       // effect axis: object offset 0 in the data format below
     LONG dir = 0;
     DWORD ff_period_us = 0;
+    DWORD ff_step_us = 0;  // the finest step of time it says it counts in
 };
 
 struct FindCtx {
@@ -336,6 +347,23 @@ void FillEffect(Di& d, DIEFFECT& e, void* params, DWORD cb) {
     e.dwStartDelay = 0;
 }
 
+// What the device itself says about its force feedback: a base with its motor off or a safety switch open accepts
+// every effect and plays none.
+std::string FfState(IDirectInputDevice8W* dev) {
+    DWORD s = 0;
+    if (!dev || FAILED(dev->GetForceFeedbackState(&s))) return "unknown";
+    static constexpr struct { DWORD bit; const char* name; } kNames[] = {
+        {DIGFFS_EMPTY, "empty"}, {DIGFFS_STOPPED, "stopped"}, {DIGFFS_PAUSED, "paused"},
+        {DIGFFS_ACTUATORSON, "actuators on"}, {DIGFFS_ACTUATORSOFF, "actuators OFF"}, {DIGFFS_POWERON, "power on"},
+        {DIGFFS_POWEROFF, "power OFF"}, {DIGFFS_SAFETYSWITCHOFF, "safety switch OFF"},
+        {DIGFFS_USERFFSWITCHOFF, "force switch OFF"}, {DIGFFS_DEVICELOST, "device lost"}};
+    std::string out;
+    for (const auto& n : kNames) {
+        if (s & n.bit) out += (out.empty() ? "" : ", ") + std::string(n.name);
+    }
+    return out.empty() ? "nothing reported" : out;
+}
+
 // Finds the force-feedback device for vendor:product, takes it exclusively and creates the effects.
 bool DiOpen(Engine& e, Di& d, uint16_t vid, uint16_t pid) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);  // already initialised on this thread is fine
@@ -403,10 +431,15 @@ bool DiOpen(Engine& e, Di& d, uint16_t vid, uint16_t pid) {
         return false;
     }
 
+    // Start from a clean device with its motor enabled, before any effect exists: some bases wait to be told.
+    Hr(e, "SendForceFeedbackCommand(reset)", d.dev->SendForceFeedbackCommand(DISFFC_RESET));
+    Hr(e, "SendForceFeedbackCommand(actuators on)", d.dev->SendForceFeedbackCommand(DISFFC_SETACTUATORSON));
+
     DIDEVCAPS caps = {};
     caps.dwSize = sizeof(caps);
     if (SUCCEEDED(d.dev->GetCapabilities(&caps))) {
         d.ff_period_us = caps.dwFFSamplePeriod;
+        d.ff_step_us = caps.dwFFMinTimeResolution;
         LARECOMP_APP_INFO("[wheel] ffb: DirectInput force-feedback device '{}' open: axes {}, buttons {}, "
                           "sample period {} us, min time resolution {} us, driver spring {}",
                           std::string(ctx.name, ctx.name + std::wcslen(ctx.name)), caps.dwAxes, caps.dwButtons,
@@ -440,6 +473,7 @@ bool DiOpen(Engine& e, Di& d, uint16_t vid, uint16_t pid) {
     LARECOMP_APP_INFO("[wheel] ffb: effects: constant ok, spring {}, damper {} -> centring is {}",
                       spring_ok ? "ok" : "NOT AVAILABLE", damper_ok ? "ok" : "not available",
                       spring_ok ? "native (the wheel's firmware)" : "done in software through the constant force");
+    LARECOMP_APP_INFO("[wheel] ffb: the device reports: {}", FfState(d.dev));
     return true;
 }
 
@@ -475,11 +509,17 @@ void BumpGeneration(Engine& e) {
     e.engine_gen = Q().generation.fetch_add(1, std::memory_order_acq_rel) + 1;
 }
 
-// A nudge: the constant effect with a duration of its own, so that it ends even if this thread stalls.
-void StartNudge(Engine& e, int level) {
+bool UsesWheelSpring(const Engine& e) {
+    if (e.assumed) return e.native;  // centring is never made from a force whose direction is a guess
+    return CentringByWheel(e.native, larecomp::settings::wheel_ffb_spring.Get(), e.spring_silent);
+}
+
+// A nudge: the constant effect with a duration of its own, so that it ends even if this thread stalls. `endless` is
+// for another try on a wheel that no timed push moved: this thread alone ends that one.
+void StartNudge(Engine& e, int level, bool endless) {
 #ifdef _WIN32
     if (e.log_only || !g_di.effect) return;
-    g_di.eff.dwDuration = static_cast<DWORD>(kNudgeLimitMs) * 1000;  // microseconds
+    g_di.eff.dwDuration = endless ? INFINITE : NudgeDurationUs(g_di.ff_step_us);
     g_di.cf.lMagnitude = static_cast<LONG>(std::clamp(level, -kFull, kFull)) * kDi / kFull;
     CallTimer t;
     e.nudge_on = true;
@@ -492,6 +532,7 @@ void StartNudge(Engine& e, int level) {
 #else
     (void)e;
     (void)level;
+    (void)endless;
 #endif
 }
 
@@ -511,33 +552,81 @@ void EndNudge(Engine& e) {
 #endif
 }
 
-// Every effect to zero and stopped, nothing destroyed.
-void NormalStop(Engine& e) {
-    EndNudge(e);
-    if (e.state == State::kEmergency) return;
-    e.level = 0.0f;
-    e.last_sent = 0;
+// The device's spring and damper to zero and stopped.
+void StopConditions(Engine& e) {
     std::memset(e.last_nat, 0, sizeof(e.last_nat));
 #ifdef _WIN32
-    if (!e.log_only) {
-        if (g_di.effect && e.fx_running) {
-            DiSetLevel(g_di, 0);
-            Hr(e, "Stop(constant)", g_di.effect->Stop());
+    if (!e.log_only && e.nat_running) {
+        if (g_di.spring) {
+            DiSetCondition(g_di.spring, g_di.seff, g_di.sc, 0, 0, 0);
+            Hr(e, "Stop(spring)", g_di.spring->Stop());
         }
-        if (e.nat_running) {
-            if (g_di.spring) {
-                DiSetCondition(g_di.spring, g_di.seff, g_di.sc, 0, 0, 0);
-                Hr(e, "Stop(spring)", g_di.spring->Stop());
-            }
-            if (g_di.damper) {
-                DiSetCondition(g_di.damper, g_di.deff, g_di.dc, 0, 0, 0);
-                Hr(e, "Stop(damper)", g_di.damper->Stop());
-            }
+        if (g_di.damper) {
+            DiSetCondition(g_di.damper, g_di.deff, g_di.dc, 0, 0, 0);
+            Hr(e, "Stop(damper)", g_di.damper->Stop());
         }
     }
 #endif
-    e.fx_running = false;
     e.nat_running = false;
+}
+
+// The spring test's push: the spring centred at `target`, full stiffness, held to `percent` of full force, for a
+// time of its own.
+void StartSpringPush(Engine& e, int percent, float target) {
+#ifdef _WIN32
+    if (e.log_only || !g_di.spring) return;
+    DICONDITION& c = g_di.sc;
+    c = DICONDITION{};
+    c.lOffset = static_cast<LONG>(std::clamp(target, -1.0f, 1.0f) * kDi);
+    c.lPositiveCoefficient = c.lNegativeCoefficient = kDi;
+    c.dwPositiveSaturation = c.dwNegativeSaturation = static_cast<DWORD>(std::clamp(percent, 0, 100) * kDi / 100);
+    g_di.seff.dwDuration = NudgeDurationUs(g_di.ff_step_us);
+    CallTimer t;
+    e.spring_push_on = true;
+    if (!Hr(e, "SetParameters(spring test)",
+            g_di.spring->SetParameters(&g_di.seff, DIEP_DURATION | DIEP_TYPESPECIFICPARAMS)) ||
+        !Hr(e, "Start(spring test)", g_di.spring->Start(1, 0))) {
+        if (++e.consecutive_failures >= 3) EmergencyStop(e, "the spring would not start");
+        return;
+    }
+    if (t.ms() > 100) EmergencyStop(e, "starting the spring took too long: the device is not answering");
+#else
+    (void)e;
+    (void)percent;
+    (void)target;
+#endif
+}
+
+void EndSpringPush(Engine& e) {
+    if (!e.spring_push_on) return;
+    e.spring_push_on = false;
+#ifdef _WIN32
+    if (e.log_only || !g_di.spring) return;
+    Hr(e, "Stop(spring test)", g_di.spring->Stop());
+    g_di.seff.dwDuration = INFINITE;
+    g_di.sc = DICONDITION{};
+    if (!Hr(e, "SetParameters(after spring test)",
+            g_di.spring->SetParameters(&g_di.seff, DIEP_DURATION | DIEP_TYPESPECIFICPARAMS))) {
+        EmergencyStop(e, "the spring could not be put back after its test");
+    }
+#endif
+}
+
+// Every effect to zero and stopped, nothing destroyed.
+void NormalStop(Engine& e) {
+    EndNudge(e);
+    EndSpringPush(e);
+    if (e.state == State::kEmergency) return;
+    e.level = 0.0f;
+    e.last_sent = 0;
+#ifdef _WIN32
+    if (!e.log_only && g_di.effect && e.fx_running) {
+        DiSetLevel(g_di, 0);
+        Hr(e, "Stop(constant)", g_di.effect->Stop());
+    }
+#endif
+    StopConditions(e);
+    e.fx_running = false;
 }
 
 bool EnsureRunning(Engine& e) {
@@ -618,7 +707,7 @@ void SendConditions(Engine& e, const Mix& m, float strength, Clock::time_point n
     if (!force && !turning_off && (!changed || now - e.last_nat_send < std::chrono::milliseconds(100))) return;
 
 #ifdef _WIN32
-    if (!e.log_only && e.native) {
+    if (!e.log_only && e.by_wheel) {
         if (!e.nat_running) {
             if (g_di.spring) Hr(e, "Start(spring)", g_di.spring->Start(1, 0));
             if (g_di.damper) Hr(e, "Start(damper)", g_di.damper->Start(1, 0));
@@ -637,13 +726,15 @@ void SendConditions(Engine& e, const Mix& m, float strength, Clock::time_point n
     e.last_nat_send = now;
     if (Trace()) {
         LARECOMP_APP_INFO("[wheel] ffb conditions{}: spring off {:+d} coef {} sat {} | damper coef {} sat {}",
-                          e.log_only ? " (log only)" : (e.native ? " (native)" : " (software)"), so, sc, ss, dc, ds);
+                          e.log_only ? " (log only)" : (e.by_wheel ? " (native)" : " (software)"), so, sc, ss, dc, ds);
     }
 }
 
 // Stop, destroy, gain to zero where the wheel has it, then stay disarmed.
 void EmergencyStop(Engine& e, const char* why) {
     e.nudge_on = false;  // the gain goes to zero and the effect is released below
+    e.spring_push_on = false;
+    e.springing = false;
     LARECOMP_APP_ERROR("[wheel] FFB EMERGENCY STOP: {}. Force feedback is disarmed; switch "
                        "wheel_ffb_rearm on to arm it again.", why);
     e.level = 0.0f;
@@ -682,6 +773,9 @@ void CloseDevice(Engine& e) {
 #endif
     g_device_open.store(false, std::memory_order_release);
     e.nudge_on = false;  // releasing the effect stopped it
+    e.spring_push_on = false;
+    e.springing = false;
+    e.spring_due = false;
     e.fx_running = false;
     e.nat_running = false;
     e.native = false;
@@ -767,7 +861,12 @@ void Arm(Engine& e, Clock::time_point now) {
     e.level = 0.0f;
     e.last_frame_change = now;
     // A real wheel that could not be opened keeps the reason why; a made-up one (virtual) counts as working.
-    if (!e.log_only || e.dev_virtual) SetReport(e.assumed ? Report::kAssumed : ReportArmed(e.native, e.sign));
+    e.springing = false;
+    e.by_wheel = UsesWheelSpring(e);
+    if (!e.log_only || e.dev_virtual) {
+        SetReport(e.assumed ? (e.unanswered ? Report::kNoAnswer : Report::kAssumed)
+                            : ReportArmed(e.by_wheel, e.sign));
+    }
     LARECOMP_APP_INFO("[wheel] ffb armed (constant sign {}{}, strength {}%, centring {}%{})",
                       e.sign > 0 ? "normal" : e.sign < 0 ? "inverted" : "unknown: no constant force",
                       e.assumed ? " (assumed)" : "",
@@ -785,6 +884,8 @@ void StartCalibration(Engine& e, Clock::time_point now) {
     e.retry_at = {};
     e.no_strength = false;
     e.assumed = false;
+    e.springing = false;
+    e.spring_due = false;
     const std::string mode = larecomp::settings::wheel_ffb_sign.Get();
     e.sign_mode = mode;
     if (mode == "normal" || mode == "inverted" || e.log_only) {
@@ -813,13 +914,56 @@ bool NudgeAllowed(const TickIn& in) {
     return larecomp::settings::wheel_ffb.Get() && in.focused && in.driving && in.reading && !in.car_moving;
 }
 
+// The wheel moved for a constant force: now its own spring, with the next push up of the same ladder.
+void StartSpringCheck(Engine& e, Clock::time_point now, float pos) {
+    e.state = State::kCalibrating;
+    e.springing = true;
+    e.spring_due = false;
+    e.spring_check.Start(Millis(now), pos, e.spring_percent);
+}
+
+void SpringTick(Engine& e, const TickIn& in) {
+    const SpringCheck::Out out = e.spring_check.Tick(Millis(in.now), in.pos_raw, NudgeAllowed(in));
+    if (out.set && out.percent != 0) {
+        e.calib_pos0 = in.pos_raw;
+        LARECOMP_APP_INFO("[wheel] ffb: trying the wheel's own spring towards {:+.2f}, up to {}% (the wheel is at {:+.3f})",
+                          out.target, out.percent, in.pos_raw);
+        StartSpringPush(e, out.percent, out.target);
+        return;
+    }
+    if (out.set) {
+        EndSpringPush(e);
+        if (e.state == State::kEmergency) return;
+        LARECOMP_APP_INFO("[wheel] ffb: the spring moved the wheel {:+.4f}", in.pos_raw - e.calib_pos0);
+    }
+    switch (out.result) {
+        case SpringCheck::Result::kRunning: return;
+        case SpringCheck::Result::kLater:
+            if (!larecomp::settings::wheel_ffb.Get()) return;
+            e.spring_due = true;
+            break;
+        case SpringCheck::Result::kSilent:
+            e.spring_silent = true;
+            LARECOMP_APP_WARN("[wheel] ffb: the wheel doesn't answer its own centring spring: the game makes "
+                              "centring and damping itself");
+            break;
+        case SpringCheck::Result::kAnswers:
+        case SpringCheck::Result::kUnknown: break;
+    }
+    Arm(e, in.now);
+}
+
 void CalibrationTick(Engine& e, const TickIn& in) {
+    if (e.springing) {
+        SpringTick(e, in);
+        return;
+    }
     const Calibration::Out out = e.calib.Tick(Millis(in.now), in.pos_raw, NudgeAllowed(in));
     if (out.set && out.percent != 0) {
         e.calib_pos0 = in.pos_raw;
         LARECOMP_APP_INFO("[wheel] ffb: nudge {}: {:+d}% for up to 0.3 s (the wheel is at {:+.3f})", e.calib.step() + 1,
                           out.percent, in.pos_raw);
-        StartNudge(e, kFull * out.percent / 100);
+        StartNudge(e, kFull * out.percent / 100, e.unanswered && std::abs(out.percent) <= kPushes[kGentlePushCount - 1]);
         return;
     }
     if (out.set) {
@@ -840,6 +984,11 @@ void CalibrationTick(Engine& e, const TickIn& in) {
         return;
     }
     e.sign = e.calib.sign();
+    if (e.sign != 0) {
+        e.unanswered = false;
+    } else if (e.calib.unanswered()) {
+        e.unanswered = true;
+    }
     if (e.sign == 0) {
         // No force at all is what a player takes for a broken wheel, and the other direction runs to full lock.
         e.sign = kUsualSign;
@@ -849,12 +998,23 @@ void CalibrationTick(Engine& e, const TickIn& in) {
             "is used (inverted). If the wheel pushes into the turn, set wheel_ffb_sign to normal; to check again, let go "
             "of the wheel and switch wheel_ffb_rearm on.",
             e.calib.disagreed() ? "the two pushes did not agree" : "the nudges did not move it, or it was never still");
+        if (e.calib.unanswered()) {
+            LARECOMP_APP_WARN("[wheel] ffb: the wheel doesn't answer: no test push moved it. Check that force feedback "
+                              "is on in the wheel's own software.");
+        }
         if (e.retries > 0) {
             --e.retries;
             e.retry_at = in.now + std::chrono::seconds(30);
         }
     } else {
         LARECOMP_APP_INFO("[wheel] ffb: sign {}", e.sign > 0 ? "normal" : "inverted");
+        if (e.native && !e.log_only && larecomp::settings::wheel_ffb_spring.Get() == "auto") {
+            const int top = (NeedsStrongNudge(e.dev_vid, e.dev_pid) ? kPushCount : kGentlePushCount) - 1;
+            e.spring_percent = NudgePercent(std::min(e.calib.step() + 1, top),
+                                            std::clamp(larecomp::settings::wheel_ffb_strength.Get(), 0, 100));
+            StartSpringCheck(e, in.now, in.pos_raw);
+            return;
+        }
     }
     Arm(e, in.now);
 }
@@ -924,6 +1084,10 @@ void DeviceOpened(bool virtual_device, uint16_t vid, uint16_t pid) {
     e.trips_seen = 0;
     e.turned = false;
     e.off = false;
+    e.unanswered = false;
+    e.spring_silent = false;
+    e.spring_due = false;
+    e.springing = false;
     SetReport(Report::kNotStarted);
     if (!larecomp::settings::wheel_ffb.Get()) {
         e.state = State::kNoDevice;
@@ -1064,6 +1228,18 @@ void Tick(const TickIn& in) {
         }
     }
 
+    if (e.spring_due && NudgeAllowed(in)) {
+        NormalStop(e);
+        StartSpringCheck(e, in.now, in.pos_raw);
+        return;
+    }
+    // wheel_ffb_spring applies at once: whichever no longer plays centring is stopped.
+    if (const bool by_wheel = UsesWheelSpring(e); by_wheel != e.by_wheel) {
+        e.by_wheel = by_wheel;
+        if (!by_wheel) StopConditions(e);
+        if ((!e.log_only || e.dev_virtual) && !e.assumed && !(e.sign == 0 && e.unanswered)) SetReport(ReportArmed(by_wheel, e.sign));
+    }
+
     // Heartbeat: the guest's input frames. A game that is loading or hung stops them.
     if (in.frame != e.last_frame) {
         e.last_frame = in.frame;
@@ -1179,12 +1355,12 @@ void Tick(const TickIn& in) {
         if (cut) e.level = 0.0f;
     }
 
-    // Without native conditions they go into the constant force, through the measured sign.
+    // Without the device's conditions they go into the constant force, through the measured sign.
     // e.steady keeps its full size: the share is applied here, once, and not fed back into the smoothing.
     float target = std::clamp(e.steady * share + mix.jolt, -1.0f, 1.0f);
     // A centring spring made of constant force pushes away from the middle if the direction is wrong: not on a
     // direction that was only assumed, nor after a runaway.
-    if (!e.native && !e.assumed && !cut) target = std::clamp(target + Fold(mix, in.pos, e.vel), -1.0f, 1.0f);
+    if (!e.by_wheel && !e.assumed && !cut) target = std::clamp(target + Fold(mix, in.pos, e.vel), -1.0f, 1.0f);
 
     // Slew: full scale in about 80 ms. A collision's jolt still lands; a bug's step does not.
     const float max_step = 12.5f * dt;
@@ -1195,7 +1371,7 @@ void Tick(const TickIn& in) {
     const float level = std::clamp(e.level + mix.rumble, -1.0f, 1.0f);
     const int out = ConstantOut(level, strength, e.sign, kFull);
     float peak = std::fabs(e.sign != 0 ? level * (strength / 100.0f) : 0.0f);
-    if (e.native) {
+    if (e.by_wheel) {
         peak = std::max(peak, std::max(mix.spring.on ? mix.spring.sat * strength / 100.0f : 0.0f,
                                        mix.damper.on ? mix.damper.sat * strength / 100.0f : 0.0f));
     }
@@ -1214,14 +1390,15 @@ void Tick(const TickIn& in) {
                     return (flags & DIEGES_PLAYING) ? "playing" : "stopped";
                 };
                 playing = std::string("constant ") + st(g_di.effect) + ", spring " + st(g_di.spring) + ", damper " +
-                          st(g_di.damper);
+                          st(g_di.damper) + "; reports " + FfState(g_di.dev);
             }
 #endif
             LARECOMP_APP_INFO("[wheel] ffb summary (10 s): {} game commands, {} effects known / {} running, peak force "
-                              "{:.0f}% of the wheel's full force (strength {}%, centring {}%), speed {:.1f} m/s, "
+                              "{:.0f}% of the wheel's full force (strength {}%, centring {}% by the {}), speed {:.1f} m/s, "
                               "device: {}",
                               e.cmds_seen, e.mirror.size(), running, 100.0f * e.peak_out, strength,
-                              std::clamp(larecomp::settings::wheel_ffb_centering.Get(), 0, 100), in.speed_ms, playing);
+                              std::clamp(larecomp::settings::wheel_ffb_centering.Get(), 0, 100),
+                              e.by_wheel ? "wheel" : "game", in.speed_ms, playing);
         }
         e.last_summary = in.now;
         e.peak_out = 0.0f;
@@ -1242,7 +1419,7 @@ void Tick(const TickIn& in) {
     }
 
     // The conditions: a few times a second, when they change.
-    if (e.native) SendConditions(e, mix, strength / 100.0f, in.now, false);
+    if (e.by_wheel) SendConditions(e, mix, strength / 100.0f, in.now, false);
 
     // The constant force: at most ~125 Hz, and only when it changes enough to matter (or a periodic effect runs).
     const auto since_send = std::chrono::duration_cast<std::chrono::milliseconds>(in.now - e.last_send).count();

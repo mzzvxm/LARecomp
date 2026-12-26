@@ -11146,6 +11146,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "wheel_ffb_spring": {
+  "type": "std::string",
+  "default": "\"auto\"",
+  "category": "MCLA/Wheel",
+  "help": "\"Who makes the wheel's centering and damping. auto: the wheel's own spring, unless a test push shows the wheel does not \"\n    \"answer it; native: always the wheel's own; own: the game makes them and sends them as constant force, which needs the \"\n    \"force direction to be known.\"",
+  "traits": [
+   "rex::Allowed(\"auto\", \"native\", \"own\")"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "wheel_ffb_centering": {
   "type": "i32",
   "default": "40",
