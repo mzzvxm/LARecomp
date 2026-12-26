@@ -653,6 +653,11 @@ add_executable(larecomp_owned_car_mark_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/owned_car_mark_test.cpp)
 target_include_directories(larecomp_owned_car_mark_test PRIVATE src/mc_engine/hooks)
 target_compile_features(larecomp_owned_car_mark_test PRIVATE cxx_std_20)
+# The wheel Rate My Ride keeps on the player's own car (src/mc_engine/hooks/rim_own_ride.h): no game, no SDK.
+add_executable(larecomp_rim_own_ride_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/rim_own_ride_test.cpp)
+target_include_directories(larecomp_rim_own_ride_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_rim_own_ride_test PRIVATE cxx_std_20)
 add_executable(larecomp_vinyl_finalize_guard_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/vinyl_finalize_guard_test.cpp)
 target_include_directories(larecomp_vinyl_finalize_guard_test PRIVATE src/mc_engine/hooks)
@@ -863,6 +868,9 @@ add_executable(larecomp_timer_carry_test EXCLUDE_FROM_ALL src/mc_engine/hooks/ti
 add_executable(larecomp_replay_check_test EXCLUDE_FROM_ALL src/mc_engine/hooks/replay_check_test.cpp)
 target_compile_features(larecomp_timer_carry_test PRIVATE cxx_std_20)
 target_compile_features(larecomp_replay_check_test PRIVATE cxx_std_20)
+# The rate of the police dots' flash (map_blink.h) likewise: build larecomp_map_blink_test and run it.
+add_executable(larecomp_map_blink_test EXCLUDE_FROM_ALL src/mc_engine/hooks/map_blink_test.cpp)
+target_compile_features(larecomp_map_blink_test PRIVATE cxx_std_20)
 # The lengths of UI transitions (transition_time.h) likewise: build larecomp_transition_time_test and run it.
 add_executable(larecomp_transition_time_test EXCLUDE_FROM_ALL src/mc_engine/hooks/transition_time_test.cpp)
 target_compile_features(larecomp_transition_time_test PRIVATE cxx_std_20)
