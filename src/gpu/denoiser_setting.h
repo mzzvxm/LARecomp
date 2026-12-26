@@ -17,7 +17,7 @@
 //   OURS               our denoisers, always (the row OFF). Streamline's plugin is not asked for at the start, so nothing of RR costs memory or start time.
 //   RR (the row ON)    the vendor's denoiser wherever it can run: an RTX card Streamline says supports it, DLSS as the upscaler, and an effect on that has a raw mode (a CONSUMER: dlss_rr_rules.h kConsumers).
 //   AUTO (debug only)  Ray Reconstruction where an effect is on that RR is known to clean better than ours (kConsumers' auto_uses_rr: the A/B pictures say so); our denoisers everywhere else.
-// Without a saved preference, the toggle follows support. DLSS Ray Reconstruction also requires DLSS and an active ray traced consumer. The plugin is loaded when Streamline starts so a preset can turn on
+// Without a saved preference, DLSS Ray Reconstruction is on only from the RTX 40 series (DefaultForAdapter) and follows support there. It also requires DLSS and an active ray traced consumer. The plugin is loaded when Streamline starts so a preset can turn on
 // that consumer live. AMD FSR Ray Regeneration's default follows the runtime's support verdict. Presets leave the toggle alone and select the effects the denoisers can use.
 // Four effects have a raw mode: screen-space reflections, car ray-traced reflections, the city ray-traced fallback for screen-space reflections
 // and the per-pixel bounce light pass (gi_apply.cpp). Each reports whether it is on through NoteConsumer.
@@ -92,8 +92,25 @@ struct Preference {
 
 Override ReadOverride();
 
-inline Preference ResolvePreference(std::string_view chooser, std::optional<bool> saved) {
-  return {Effective(chooser, saved.value_or(true)), !saved.has_value() && !IsOverride(chooser)};
+// A saved choice wins on every card; without one the card's default (DefaultForAdapter) stands.
+inline Preference ResolvePreference(std::string_view chooser, std::optional<bool> saved, bool card_default = true) {
+  return {Effective(chooser, saved.value_or(card_default)), !saved.has_value() && !IsOverride(chooser)};
+}
+
+// Whether the row is ON for a player who has not chosen, by the adapter's name. NVIDIA's Ray Reconstruction model costs far more on the RTX 20 and 30 series than on 40 and newer (a player's
+// RTX 3060 at 2560x1440: 26 ms a frame with DLSS, 58 with Ray Reconstruction), so an RTX card starts OFF unless its name says RTX 40 or newer: four digits from 4000 up, or Ada or Blackwell.
+// Quadro RTX 4000, 5000 and 6000 are Turing. A name that says neither starts OFF. A card without "RTX" in its name is not judged here (a Radeon's row keeps its own default).
+inline bool DefaultForAdapter(std::string_view name) {
+  if (!rr::NameLooksLikeRtx(name)) return true;
+  std::string upper;
+  for (const char c : name) upper += char(c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c);
+  if (upper.find("QUADRO") != std::string::npos) return false;
+  if (upper.find("BLACKWELL") != std::string::npos || upper.find(" ADA") != std::string::npos) return true;
+  size_t at = upper.find("RTX") + 3;
+  while (at < upper.size() && upper[at] == ' ') ++at;
+  size_t digits = 0;
+  while (at + digits < upper.size() && upper[at + digits] >= '0' && upper[at + digits] <= '9') ++digits;
+  return digits == 4 && upper[at] >= '4';
 }
 
 constexpr bool ToggleOn(std::optional<bool> saved, bool supported_default) {
@@ -230,7 +247,7 @@ inline constexpr const char* kLauncherLabel = "DLSS Ray Reconstruction";
 // The line under the row: what the row is, in NVIDIA's words for the feature and ours for the rest.
 inline constexpr const char* kLauncherDescription =
     "Cleans the grain out of the ray traced and reflected light. DLSS Ray Reconstruction enhances image quality by generating high-quality pixels between sampled rays for intensive ray traced content; it "
-    "also does the upscaling, so it needs DLSS as the upscaler and a GeForce RTX graphics card. Off uses the game's own cleanup.";
+    "also does the upscaling, so it needs DLSS as the upscaler and a GeForce RTX graphics card. It takes a lot of time on RTX 20 and 30 series cards, so it starts off there. Off uses the game's own cleanup.";
 // DLSS Ray Reconstruction's credit line, beside DLSS's (NVIDIA's trademark notice: "NVIDIA, the NVIDIA logo, GeForce and DLSS are trademarks or registered trademarks of NVIDIA Corporation").
 inline constexpr const char* kCreditLine = "NVIDIA DLSS Ray Reconstruction, NVIDIA Corporation. NVIDIA, DLSS and GeForce are trademarks of NVIDIA Corporation.";
 

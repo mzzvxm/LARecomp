@@ -723,7 +723,7 @@ class GPUSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, mcla_gpu_vendor_denoiser, true, "The pause menu's DLSS RAY RECONSTRUCTION row (a GeForce RTX card) or AMD FSR RAY REGENERATION row (a Radeon RX 9000 series card on Windows 11): "
     "the graphics card maker's denoiser, who cleans the grain out of the noisy effects (the reflections on surfaces, the ray traced reflections, the ray traced bounce light). Other cards have no such row and use our own denoisers. "
-    "Off uses LARecomp's denoisers. Without a saved choice, DLSS Ray Reconstruction defaults on with DLSS upscaling, the required files and an active ray traced effect it supports. "
+    "Off uses LARecomp's denoisers. Without a saved choice, DLSS Ray Reconstruction defaults on only on an RTX 40 series card or newer, with DLSS upscaling, the required files and an active ray traced effect it supports; it takes a lot of time on RTX 20 and 30 series cards. "
     "AMD FSR Ray Regeneration defaults on when the card and installed files support it on Direct3D 12. It works with any upscaler. "
     "A switch is live and the frames in between are the upscaler's own; only DLSS Ray Reconstruction's plugin is loaded when the game starts, so turning it on in a game that started with it off asks for a restart. "
     "Live.");

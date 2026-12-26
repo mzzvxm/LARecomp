@@ -37,7 +37,10 @@ Preference ReadPreference() {
   namespace ls = larecomp::settings;
   // A saved chooser value is legacy player data. ApplyPlayerConfig maps it to the bool.
   const bool debug_override = ls::mcla_gpu_denoiser.GetLayer() >= rex::SettingLayer::kEnvironment;
-  return ResolvePreference(debug_override ? Chooser().Get() : kChooserRow, PlayerPreference());
+  const auto* device = MachineFactsDevice();
+  // Before the renderer is up the card is not known here: the plugin is then asked for as for a new card, and the frames' own reads of the setting have the card.
+  const bool card_default = !device || !device->device() || DefaultForAdapter(device->description().name);
+  return ResolvePreference(debug_override ? Chooser().Get() : kChooserRow, PlayerPreference(), card_default);
 }
 
 Override ReadOverride() {
