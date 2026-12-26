@@ -40,6 +40,10 @@ constexpr size_t kTextMax = 240;  // bytes of UTF-8
 constexpr size_t kNameMax = 15;   // bytes of the gamertag
 constexpr size_t kQueueMax = 16;  // lines waiting for one destination
 
+// A line that starts like this was written by the sender's game about the sender's own car (car_guard.cpp), and is shown as a
+// note about them. The relay names the sender, so a player who types it only speaks about themselves.
+constexpr std::string_view kCarNotice = "[car guard] ";
+
 constexpr int64_t kResendMs = 400;
 constexpr int kTries = 8;  // the first send included
 
@@ -104,6 +108,14 @@ inline bool ValidText(std::string_view s) {
 
 inline bool ValidName(std::string_view s) {
     return !s.empty() && s.size() <= kNameMax && ValidUtf8(s);
+}
+
+// The note a car notice is shown as; empty for any other line.
+inline std::string CarNoticeNote(std::string_view name, std::string_view text) {
+    if (!text.starts_with(kCarNotice)) return {};
+    text.remove_prefix(kCarNotice.size());
+    if (name.empty() || text.find_first_not_of(' ') == std::string_view::npos) return {};
+    return std::string(name) + ": " + std::string(text);
 }
 
 // One direction of a stop-and-wait line: what is queued, and when the head was
