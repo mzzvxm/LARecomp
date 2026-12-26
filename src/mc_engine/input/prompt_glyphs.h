@@ -88,7 +88,7 @@ inline bool SlotFromName(std::string_view name, Slot* out) {
 
 // VinylEdit: a menu where the direction keys are the left stick. VinylShapes and VinylLayers: the vinyl editor's shape list and layer
 // list, menus whose stick pictures carry keys. Album: the menu's keys, with arrow caps on the direction pad pictures.
-enum class Context : uint8_t { Menu, Drive, Map, VinylEdit, Album, VinylShapes, VinylLayers, Replay };
+enum class Context : uint8_t { Menu, Drive, Map, VinylEdit, Album, VinylShapes, VinylLayers, Replay, RoadMessage };
 
 // The keyboard's prompts show the key of the menu while a menu (a pause menu, a garage, a message box) is open, and before the game is entered (the title and the sign-in:
 // the mapper that answers there is the menu's); on the road they show the driving key. The pad is the same in both.
@@ -142,6 +142,12 @@ inline Context ContextForScreen(bool game_entered, const UiSignals& ui, std::str
 inline bool ScreenStopsSteering(bool game_entered, UiSignals ui, bool paused, std::string_view movie_name) {
   if (game_entered && !paused) ui.layer = ui.form = false;
   return ContextForScreen(game_entered, ui, movie_name) != Context::Drive;
+}
+
+// Is what is up only a message or a form over a road that runs? A screen of its own has a movie, and a pause stops the car.
+// The phone comes over the road too, but it is worked like a menu.
+inline bool RoadMessageUp(bool game_entered, UiSignals ui, bool paused, std::string_view movie_name) {
+  return game_entered && !paused && !ui.movie && (ui.form || ui.layer) && movie_name.substr(0, 8) != "SIDEKICK";
 }
 
 // Does the key caps' context have to be painted again? Only the keyboard family has context-dependent art.
@@ -198,6 +204,11 @@ inline std::array<std::string_view, 2> KeyCvars(Slot slot, Context ctx) {
   const std::string_view menu = kMenuCvar[size_t(slot)];
   const std::string_view road = kRoadCvar[size_t(slot)];
   if (ctx == Context::Drive && !road.empty()) return {road, menu};
+  // A message or a hint over the road (a tutorial's "FLASH HEADLIGHTS"): the car is still driven, so the buttons that
+  // drive or open the map show the driving key. A and B answer a message, and keep the menu's.
+  if (ctx == Context::RoadMessage && !road.empty() &&
+      (slot == Slot::X || slot == Slot::Y || slot == Slot::LB || slot == Slot::RB || slot == Slot::LT || slot == Slot::RT || slot == Slot::Back))
+    return {road, menu};
   return {menu, std::string_view()};
 }
 

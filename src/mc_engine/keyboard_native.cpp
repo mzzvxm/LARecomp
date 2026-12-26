@@ -784,6 +784,7 @@ larecomp::prompts::PhotoKeyRouting g_photo_routing;
 std::atomic<bool> g_vinyl_edit{false};          // a vinyl is being edited: the menu direction keys are the left stick
 std::atomic<larecomp::prompts::VinylPage> g_vinyl_page{larecomp::prompts::VinylPage::None};
 
+std::atomic<bool> g_road_message{false};         // only a message or a form is up over the road (ScreenContext)
 std::atomic<bool> g_replay_viewer{false};        // the replay viewer is in front, no menu over it (ScreenContext, the nav keys)
 std::atomic<int16_t> g_replay_x{0};              // the menu's left and right as the stick there: SLOW reads it
 
@@ -1918,6 +1919,7 @@ larecomp::prompts::Context ScreenContext() {
     if (g_replay_viewer.load(std::memory_order_relaxed)) return larecomp::prompts::Context::Replay;
     const auto ctx = larecomp::prompts::ContextForScreen(g_game_entered, g_ui_signals, g_ui_movie_name);
     if (ctx == larecomp::prompts::Context::Menu) {
+        if (g_road_message.load(std::memory_order_relaxed)) return larecomp::prompts::Context::RoadMessage;
         switch (g_vinyl_page.load(std::memory_order_relaxed)) {
             case larecomp::prompts::VinylPage::Edit: return larecomp::prompts::Context::VinylEdit;
             case larecomp::prompts::VinylPage::Shapes: return larecomp::prompts::Context::VinylShapes;
@@ -1956,6 +1958,7 @@ void WarmArt(const uint8_t* b) {
     warm(Family::Keyboard, Context::VinylShapes);
     warm(Family::Keyboard, Context::VinylLayers);
     warm(Family::Keyboard, Context::Replay);
+    warm(Family::Keyboard, Context::RoadMessage);
     warm(Family::Keyboard, Context::Album);
     warm(Family::PlayStation, Context::Menu);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -2024,8 +2027,11 @@ void PollPrompts(uint8_t* b) {
     // The mouse has its own test for the car view: MenuScreenUp stays about movies, forms and boxes.
     larecomp::prompts::UiSignals pointer_ui = ui;
     pointer_ui.view = false;
-    g_screen_menu.store(larecomp::prompts::ContextForScreen(g_game_entered, pointer_ui, g_ui_movie_name) != larecomp::prompts::Context::Drive, std::memory_order_relaxed);
+    // A message or a form over the running road is still driving: the mouse keeps the camera there.
+    const bool road_message = larecomp::prompts::RoadMessageUp(g_game_entered, pointer_ui, menu.paused, g_ui_movie_name);
+    g_screen_menu.store(!road_message && larecomp::prompts::ContextForScreen(g_game_entered, pointer_ui, g_ui_movie_name) != larecomp::prompts::Context::Drive, std::memory_order_relaxed);
     g_steer_stopped.store(larecomp::prompts::ScreenStopsSteering(g_game_entered, pointer_ui, menu.paused, g_ui_movie_name), std::memory_order_relaxed);
+    g_road_message.store(larecomp::prompts::RoadMessageUp(g_game_entered, ui, menu.paused, g_ui_movie_name), std::memory_order_relaxed);
     g_screen_phone.store(g_ui_movie_name.compare(0, 8, "SIDEKICK") == 0, std::memory_order_relaxed);
     g_entered_flag.store(g_game_entered, std::memory_order_relaxed);
     if (g_glyph_tex.empty()) return;  // no dictionary yet: stays dirty
