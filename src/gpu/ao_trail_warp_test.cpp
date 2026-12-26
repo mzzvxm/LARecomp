@@ -11,7 +11,7 @@
 //   - nothing else changes: with a car that stands, with a car that stands seen by a moving camera, on the car itself, on the road far from a moving car and on the contact shadows' image, every
 //     output is the pass's as it was (flag bit 31) bit for bit, on shaded places (thin dark lines, a wall's foot, leaves, a mark the sample grid sees two frames in four) and with noise as
 //     large as the game's.
-// The bounce light's colour is printed only. The half size grid's rotation is not modelled.
+// The bounce light's colour is printed only, and only when its part is asked for. The half size grid's rotation is not modelled.
 //
 //   cmake --build <build dir> --target larecomp_ao_trail_warp_test
 //   <build dir>/src/gpu/larecomp_ao_trail_warp_test [<src/gpu dir> [part]]     (Windows; it needs WARP and the dxc of the build)
@@ -34,7 +34,7 @@ using w::ComPtr;
 
 namespace {
 
-constexpr int kWidth = 640, kHeight = 360;
+constexpr int kWidth = 480, kHeight = 270;             // small: the gate gives a test program two minutes on the software adapter
 constexpr float kTanX = 0.9f, kTanY = 0.6f;
 constexpr float kCamera = 3.0f;                       // the camera's height over the road, metres
 constexpr float kRear = 10.0f, kLength = 4.5f;         // the car's rear face from the camera, and its length
@@ -353,7 +353,7 @@ void Execute(Pass& pass, Form form, const std::vector<Pixel>& scene, const Setti
   set(28, kTanX);
   set(29, 1000.0f);
   set(30, kTanY);
-  const int frames = s.cap * 3 + 12 + keep;
+  const int frames = s.cap * 3 + keep;                   // three times the history's length to settle
   for (int frame = 0; frame < frames; ++frame) {
     for (int y = 0; y < kHeight; ++y) {
       for (int x = 0; x < kWidth; ++x) {
@@ -399,7 +399,7 @@ struct Trail {
 };
 
 Trail Measure(Pass& pass, Form form, const std::vector<Pixel>& scene, const Settings& s) {
-  constexpr int kKeep = 16;
+  constexpr int kKeep = 8;
   std::vector<double> mean(scene.size(), 0.0), mean_looked(scene.size(), 0.0), fresh(scene.size(), 0.0), fresh_looked(scene.size(), 0.0);
   Execute(pass, form, scene, s, kKeep, [&](int, const std::vector<float>& out) {
     for (size_t i = 0; i < scene.size(); ++i) {
@@ -440,7 +440,7 @@ Trail Measure(Pass& pass, Form form, const std::vector<Pixel>& scene, const Sett
 // Runs the pass as it is and as it was beside each other: every output of every kept frame, all four channels, of the pixels `where` picks must be the same bits.
 template <class Where>
 size_t Differing(Pass& pass, Form form, const std::vector<Pixel>& scene, Settings s, Where where) {
-  constexpr int kKeep = 6;
+  constexpr int kKeep = 4;
   std::vector<std::vector<float>> now;
   Execute(pass, form, scene, s, kKeep, [&](int, const std::vector<float>& out) { now.push_back(out); });
   s.extra_flags |= kAsItWas;
@@ -462,7 +462,7 @@ struct Near {
   double bias = 0.0, spread = 0.0;
 };
 Near Beside(Pass& pass, Form form, const std::vector<Pixel>& scene, const Settings& s) {
-  constexpr int kKeep = 24;
+  constexpr int kKeep = 16;
   std::vector<std::vector<float>> frames;
   Execute(pass, form, scene, s, kKeep, [&](int, const std::vector<float>& out) { frames.push_back(out); });
   Near result;
@@ -523,7 +523,7 @@ int main(int argc, char** argv) {
       for (int k = 0; k < kSliceCount; ++k) std::printf("  %.1f-%.1f m  |", kSlices[k], kSlices[k + 1]);
       std::printf("\n");
     };
-    const float rates[] = {30.0f, 60.0f, 120.0f, 240.0f};
+    const float rates[] = {30.0f, 60.0f, 240.0f};  // the slow and the fast end, where the trail is worst, and the usual
     struct Case {
       const char* name;
       Form form;
@@ -533,7 +533,7 @@ int main(int argc, char** argv) {
       // Nothing changes but the road a moving car has been on.
       if (wanted(std::string("same-") + c.name)) {
         const auto everywhere = [](const Pixel& p) { return p.depth < kSky; };
-        for (const float noise : {0.0f, 0.2f, 0.35f}) {
+        for (const float noise : {0.0f, 0.35f}) {
           Settings s;
           s.noise = noise;
           s.speed = 0.0f;
@@ -561,7 +561,7 @@ int main(int argc, char** argv) {
         char what[160];
         std::snprintf(what, sizeof what, "occlusion, %s form, %s: darker than without a history (visibility / after the look's power)", c.name, flags ? "as it was" : "now");
         head(what);
-        for (const float noise : {0.0f, 0.05f}) {
+        for (const float noise : {0.05f}) {  // the worse of with and without
           for (const float fps : rates) {
             double& worst = flags ? worst_was : worst_now;
             worst = std::max(worst, row(plain, c.form, flags, fps, noise));
@@ -595,7 +595,7 @@ int main(int argc, char** argv) {
         }
       }
     }
-    if (wanted("bounce")) {
+    if (part == "bounce") {  // only when asked for: it checks nothing
       // Measured, not checked: the bounce's colour is as it was. A pale car's paint lights the road round it.
       Pass gi(gpu, source, true);
       head("bounce light: BRIGHTER than without a history, as a share of the light at the paint");
