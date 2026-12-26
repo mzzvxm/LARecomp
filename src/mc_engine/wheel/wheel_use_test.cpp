@@ -285,23 +285,22 @@ void LeverInReverse() {
     CHECK(gas == 0.8f && brake == 0.0f);
     feed(false, true, -0.5f, 0.0f, 0.8f);  // stopped with the brake still down: it does not start backing again
     CHECK(gas == 0.0f && brake == 0.0f);
-    feed(false, true, 0.0f, 0.5f, 0.8f);  // the gas is itself by now
+    feed(false, true, -2.0f, 0.0f, 0.8f);  // rocks back with the pedal still down: braked, not driven backwards
+    CHECK(gas == 0.8f && brake == 0.0f);
+    feed(false, true, 0.0f, 0.5f, 0.8f);
     CHECK(gas == 0.5f && brake == 0.0f);
-    feed(false, true, 0.0f, 0.0f, 0.0f);  // let go
+    feed(false, true, 0.0f, 0.0f, 0.0f);  // let go while standing
     feed(false, true, 0.0f, 0.0f, 0.8f);  // and the brake is the game's own again
     CHECK(gas == 0.0f && brake == 0.8f);
 
     feed(true, true, 0.0f, 0.0f, 0.0f);
+    feed(false, true, -3.0f, 0.0f, 0.0f);  // rolling back with both feet off: still watched
+    feed(false, true, -3.0f, 0.0f, 0.9f);
+    CHECK(gas == 0.9f && brake == 0.0f);
     feed(false, true, 6.0f, 0.0f, 0.9f);  // spun round and going forwards: the brake is the brake
     CHECK(gas == 0.0f && brake == 0.9f);
     feed(false, true, -4.0f, 0.0f, 0.9f);  // reversing by the brake alone, without the lever: untouched
     CHECK(gas == 0.0f && brake == 0.9f);
-
-    feed(true, true, 0.0f, 0.0f, 0.0f);
-    feed(false, true, 0.0f, 0.0f, 0.8f);  // stopped and held back
-    CHECK(brake == 0.0f);
-    feed(false, true, 5.0f, 0.0f, 0.8f);  // moving again with the pedal never let go: it brakes
-    CHECK(brake == 0.8f);
 }
 
 void ThroughTheMiddle() {
