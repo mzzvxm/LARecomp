@@ -41,6 +41,22 @@ struct Lists {
             [this](uint32_t parent, uint32_t row) { Append(parent, row); });
     }
 
+    void InsertAfter(uint32_t above, uint32_t row) {
+        const uint32_t parent = parents[above];
+        if (!parent || parents[row]) return;
+        auto& list = rows[parent];
+        list.insert(std::ranges::find(list, above) + 1, row);
+        parents[row] = parent;
+    }
+
+    void Online(uint32_t tab, uint32_t anchor, uint32_t first, uint32_t second, bool online) {
+        mcla_menu::PlaceOnlineRows(
+            tab, anchor, {first, second}, online,
+            [this](uint32_t row) { Detach(row); },
+            [this](uint32_t parent, uint32_t row) { Append(parent, row); },
+            [this](uint32_t above, uint32_t row) { InsertAfter(above, row); });
+    }
+
     bool HasRows(uint32_t tab, std::initializer_list<uint32_t> expected) const {
         return std::ranges::equal(rows[tab], expected) &&
                std::ranges::all_of(expected, [&](uint32_t row) { return parents[row] == tab; });
@@ -91,6 +107,26 @@ int main() {
           "the previous list keeps its original rows in order");
     check(lists.HasRows(kInventory, {kMedal, kRibbon}),
           "the unrelated list keeps its rows");
+
+    Lists room;
+    room.Append(kMap, kCompass);
+    room.Append(kMap, kWeather);
+    room.Append(kMap, kLantern);
+    room.Online(kMap, kWeather, kMedal, kRibbon, false);
+    check(room.HasRows(kMap, {kCompass, kWeather, kLantern}), "offline the online rows are not on the tab");
+    room.Online(kMap, kWeather, kMedal, kRibbon, true);
+    check(room.HasRows(kMap, {kCompass, kWeather, kMedal, kRibbon, kLantern}),
+          "online they are below the anchor, in order");
+    room.Online(kMap, kWeather, kMedal, kRibbon, true);
+    check(room.HasRows(kMap, {kCompass, kWeather, kMedal, kRibbon, kLantern}), "a second pause changes nothing");
+    room.Online(kMap, kLantern, kAbsent, kRibbon, true);
+    check(room.HasRows(kMap, {kCompass, kWeather, kMedal, kLantern, kRibbon}),
+          "a row that could not be made is skipped, and the last row can be the anchor");
+    room.Online(kMap, kAbsent, kMedal, kRibbon, true);
+    check(room.HasRows(kMap, {kCompass, kWeather, kLantern, kMedal, kRibbon}), "with no anchor they go to the end");
+    room.Online(kMap, kWeather, kMedal, kRibbon, false);
+    check(room.HasRows(kMap, {kCompass, kWeather, kLantern}) && !room.parents[kMedal] && !room.parents[kRibbon],
+          "leaving the room takes them off the tab");
 
     using namespace mcla_menu;
     static constexpr double kValues[] = {1.0, 2.0};
