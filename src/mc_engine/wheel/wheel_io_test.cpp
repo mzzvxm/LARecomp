@@ -828,9 +828,18 @@ void ShifterOfItsOwn() {
 
 }  // namespace
 
+// The devices act in real time, so two programs share the work: this one, and larecomp_wheel_twin_test with the wheels
+// that are listed twice, look the same or stay silent.
+#ifdef LARECOMP_WHEEL_TWIN_TEST
+constexpr bool kSecondHalf = true;
+#else
+constexpr bool kSecondHalf = false;
+#endif
+
 int main(int argc, char** argv) {
     const std::filesystem::path folder = argc > 1 ? std::filesystem::path(argv[1])
-                                                  : std::filesystem::temp_directory_path() / "larecomp_wheel_io_test";
+                                                  : std::filesystem::temp_directory_path() /
+                                                        (kSecondHalf ? "larecomp_wheel_twin_test" : "larecomp_wheel_io_test");
     std::filesystem::create_directories(folder);
     std::filesystem::current_path(folder);
     std::filesystem::remove("wheel_profiles.ini");
@@ -842,21 +851,24 @@ int main(int argc, char** argv) {
     }
     EarlyInit();
     Wait(500);
-    ThreeDevices();
-    ListedTwice();
-    SilentUntilTurned();
-    UntouchedAtStart();
-    BrakeThatRestsOff();
-    StaysOnSdl();
-    EqualDevices();
-    EqualThroughDirectInput();
-    ThroughDirectInput();
-    MappedDevice();
-    CombinedByTheWheelsButtons(32767);
-    CombinedByTheWheelsButtons(-32767);
-    ShifterOfItsOwn();
-    Question();
-    std::printf(g_failed ? "%d check(s) failed\n" : "wheel_io_test: passed\n", g_failed);
+    if (kSecondHalf) {
+        ListedTwice();
+        SilentUntilTurned();
+        UntouchedAtStart();
+        BrakeThatRestsOff();
+        StaysOnSdl();
+        EqualDevices();
+        EqualThroughDirectInput();
+    } else {
+        ThreeDevices();
+        ThroughDirectInput();
+        MappedDevice();
+        CombinedByTheWheelsButtons(32767);
+        CombinedByTheWheelsButtons(-32767);
+        ShifterOfItsOwn();
+        Question();
+    }
+    std::printf(g_failed ? "%d check(s) failed\n" : "passed\n", g_failed);
     std::fflush(stdout);
     std::_Exit(g_failed ? 1 : 0);  // the wheel thread never ends
 }
