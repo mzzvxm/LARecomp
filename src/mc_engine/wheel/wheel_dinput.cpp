@@ -66,13 +66,23 @@ BOOL CALLBACK FindEach(const DIDEVICEINSTANCEW* inst, void* user) {
 
 }  // namespace
 
-struct Pad {
-    HMODULE lib = nullptr;
-    IDirectInput8W* di = nullptr;
+namespace {
+
+// One listed device.
+struct Listed {
+    IDirectInput8W* di = nullptr;  // the pad's
     IDirectInputDevice8W* dev = nullptr;
     HWND helper = nullptr;
     State st{};
-    bool ok = false;
+};
+
+}  // namespace
+
+struct Pad {
+    HMODULE lib = nullptr;
+    IDirectInput8W* di = nullptr;
+    std::vector<Listed> listed;
+    int fed = -1;  // the one that sent something; -1 while none has
 };
 
 namespace {
@@ -89,7 +99,7 @@ bool Zero(const State& s) {
 
 // Opens one instance; true when it can be read. Every HRESULT goes to the log: this is the diagnosis for a wheel
 // that reads as nothing.
-bool OpenOne(Pad& p, const Found& f, int number, std::string* summary) {
+bool OpenOne(Listed& p, const Found& f, int number) {
     char name[160] = {};
     WideCharToMultiByte(CP_UTF8, 0, f.inst.tszProductName, -1, name, sizeof name - 1, nullptr, nullptr);
     auto step = [&](const char* what, HRESULT hr) {
@@ -172,12 +182,11 @@ bool OpenOne(Pad& p, const Found& f, int number, std::string* summary) {
     std::snprintf(buf, sizeof buf, "x=%ld y=%ld z=%ld rx=%ld ry=%ld rz=%ld s0=%ld s1=%ld", long(s.axis[0]),
                   long(s.axis[1]), long(s.axis[2]), long(s.axis[3]), long(s.axis[4]), long(s.axis[5]),
                   long(s.axis[6]), long(s.axis[7]));
-    *summary = buf;
     LARECOMP_APP_INFO("[wheel] directinput #{} '{}': acquired, first state: {}", number, name, buf);
     return true;
 }
 
-void Release(Pad& p) {
+void Release(Listed& p) {
     if (p.dev) {
         p.dev->Unacquire();
         p.dev->Release();
@@ -191,8 +200,7 @@ void Release(Pad& p) {
 
 }  // namespace
 
-Pad* Open(uint16_t vid, uint16_t pid, bool* live) {
-    *live = false;
+Pad* Open(uint16_t vid, uint16_t pid) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     HMODULE lib = LoadLibraryW(L"dinput8.dll");
     if (!lib) return nullptr;
@@ -202,6 +210,7 @@ Pad* Open(uint16_t vid, uint16_t pid, bool* live) {
         FAILED(create(GetModuleHandleW(nullptr), DIRECTINPUT_VERSION, IID_IDirectInput8W,
                       reinterpret_cast<void**>(&di), nullptr)) ||
         !di) {
+        FreeLibrary(lib);
         return nullptr;
     }
     FindCtx ctx;
@@ -209,64 +218,73 @@ Pad* Open(uint16_t vid, uint16_t pid, bool* live) {
     di->EnumDevices(DI8DEVCLASS_GAMECTRL, FindEach, &ctx, DIEDFL_ATTACHEDONLY);
     LARECOMP_APP_INFO("[wheel] directinput lists {} device(s) for {:04x}:{:04x}", ctx.found.size(), vid, pid);
 
-    Pad* keep = nullptr;
+    auto* p = new Pad();
+    p->lib = lib;
+    p->di = di;
     int number = 0;
     for (const Found& f : ctx.found) {
-        auto* p = new Pad();
-        p->lib = lib;
-        p->di = di;
-        std::string summary;
-        if (!OpenOne(*p, f, ++number, &summary)) {
-            Release(*p);
-            delete p;
-            continue;
-        }
-        p->ok = true;
-        const bool alive = !Zero(p->st);
-        if (!keep || (alive && !*live)) {
-            if (keep) {
-                Release(*keep);
-                delete keep;
-            }
-            keep = p;
-            *live = alive;
-        } else {
-            Release(*p);
-            delete p;
-        }
-        if (*live) break;
+        Listed l;
+        l.di = di;
+        if (OpenOne(l, f, ++number)) p->listed.push_back(l);
+        else Release(l);
     }
-    if (!keep) {
-        di->Release();
-        FreeLibrary(lib);
+    if (p->listed.empty()) {
+        Close(p);
+        return nullptr;
     }
-    return keep;
+    Poll(p);  // one may be sending already
+    return p;
 }
 
-void Poll(Pad* p) {
-    if (!p || !p->dev) return;
-    HRESULT hr = p->dev->Poll();
+namespace {
+
+void Read(Listed& p) {
+    HRESULT hr = p.dev->Poll();
     if (hr == DIERR_INPUTLOST || hr == DIERR_NOTACQUIRED) {
-        p->dev->Acquire();
-        p->dev->Poll();
+        p.dev->Acquire();
+        p.dev->Poll();
     }
     State s{};
-    if (SUCCEEDED(p->dev->GetDeviceState(sizeof(s), &s))) p->st = s;
+    if (SUCCEEDED(p.dev->GetDeviceState(sizeof(s), &s))) p.st = s;
 }
 
+const State* Fed(const Pad* p) { return p && p->fed >= 0 ? &p->listed[size_t(p->fed)].st : nullptr; }
+
+}  // namespace
+
+void Poll(Pad* p) {
+    if (!p) return;
+    if (p->fed >= 0) {
+        Read(p->listed[size_t(p->fed)]);
+        return;
+    }
+    for (size_t i = 0; i < p->listed.size(); ++i) {
+        Read(p->listed[i]);
+        if (!Zero(p->listed[i].st)) {
+            p->fed = int(i);
+            return;
+        }
+    }
+}
+
+bool Live(const Pad* p) { return Fed(p) != nullptr; }
+
 int Axis(const Pad* p, int index) {
-    if (!p || index < 0 || index >= kAxes) return 0;
-    return int(p->st.axis[index]);
+    const State* s = Fed(p);
+    if (!s || index < 0 || index >= kAxes) return 0;
+    return int(s->axis[index]);
 }
 
 bool Button(const Pad* p, int index) {
-    if (!p || index < 0 || index >= kButtons) return false;
-    return (p->st.button[index] & 0x80) != 0;
+    const State* s = Fed(p);
+    if (!s || index < 0 || index >= kButtons) return false;
+    return (s->button[index] & 0x80) != 0;
 }
 
 int Hat(const Pad* p, int index) {
-    if (!p || index < 0 || index >= kPovs) return 0;
-    const DWORD v = p->st.pov[index];
+    const State* s = Fed(p);
+    if (!s || index < 0 || index >= kPovs) return 0;
+    const DWORD v = s->pov[index];
     if (LOWORD(v) == 0xFFFF) return 0;
     const int deg = int(v) / 100;  // centidegrees clockwise from up
     int bits = 0;
@@ -279,16 +297,16 @@ int Hat(const Pad* p, int index) {
 
 void Close(Pad* p) {
     if (!p) return;
-    Release(*p);
+    for (Listed& l : p->listed) Release(l);
+    if (p->di) p->di->Release();
+    if (p->lib) FreeLibrary(p->lib);
     delete p;
 }
 
 #else  // !_WIN32
 
-Pad* Open(uint16_t, uint16_t, bool* live) {
-    *live = false;
-    return nullptr;
-}
+Pad* Open(uint16_t, uint16_t) { return nullptr; }
+bool Live(const Pad*) { return false; }
 void Poll(Pad*) {}
 int Axis(const Pad*, int) { return 0; }
 bool Button(const Pad*, int) { return false; }
