@@ -120,6 +120,18 @@ int main() {
   other[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
   untouched(other, 8000, "a type the backend's pool does not have");
 
+  // A pool with an extension chained to it is not one the backend makes.
+  const std::vector<VkDescriptorPoolSize> chained = Asked(1);
+  VkDescriptorPoolInlineUniformBlockCreateInfo inline_blocks{
+      VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_INLINE_UNIFORM_BLOCK_CREATE_INFO};
+  VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, &inline_blocks};
+  info.maxSets = 8000;
+  info.poolSizeCount = uint32_t(chained.size());
+  info.pPoolSizes = chained.data();
+  VkDescriptorPool pool = VK_NULL_HANDLE;
+  create(VK_NULL_HANDLE, &info, nullptr, &pool);
+  Check(Same(g_sizes, chained), "a pool with an extension chained");
+
   // The sizes the Linux module asks for (built from source with the smaller pool) stay as they are.
   untouched({{VK_DESCRIPTOR_TYPE_SAMPLER, 8000 * 64}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 8000 * 128}}, 8000,
             "a pool that is already small");
