@@ -246,7 +246,7 @@ class Votes {
                 leave = 3;
                 break;
             case vote::Reason::kRelayBan:
-                text = "You are banned from this server.";
+                text = "You are banned from this server." + back;
                 leave = 4;
                 break;
             default: return;
