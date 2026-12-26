@@ -8,7 +8,8 @@
 //
 // A room has no lasting name on the relay (it is whoever trades game data now,
 // named by its lowest address), so a vote and a kick both follow the players
-// that were in it.
+// that were in it. That list of players never grows: the room is the place more
+// than half of them share, and once there is no such place the kick is over.
 //
 
 #include <algorithm>
@@ -56,7 +57,7 @@ struct Times {
     int64_t target_wait = 300'000; // before the same room votes on the same player again
     int64_t leave = 5'000;         // for the kicked game to leave by itself
     int64_t kept_out = 15 * 60'000;
-    int64_t member_memory = 60'000;  // a member away from the room still counts as of it
+    int64_t apart = 60'000;  // the room that kicked is gone after its players were apart this long
 };
 
 constexpr size_t kPlayersMin = 3;
@@ -90,10 +91,12 @@ struct RoomKick {
     Player target;
     int64_t from_ms = 0, until_ms = 0;
     bool active = false;
-    uint32_t room = 0;  // where that room is now; 0 = nobody of it is connected
-    std::vector<Who> spared;             // others behind the target's address at the time
-    std::map<uint64_t, int64_t> members; // sid -> last seen in the room
+    uint32_t room = 0;  // where that room is now; 0 = its players are not together
+    int64_t together_ms = 0;               // when the room was last there
+    std::vector<Who> members;              // the room when the vote passed
+    std::vector<Who> spared;               // others behind the target's address at the time
     std::unordered_set<uint64_t> targets;  // the target's sessions connected now
+    std::unordered_set<uint64_t> guarded;  // the sessions they are kept away from
 
     bool Is(const Who& who) const {
         if (SamePerson(who, target.who)) return true;
@@ -217,39 +220,30 @@ public:
         std::erase_if(waits_, [&](const Wait& w) { return now >= w.until_ms; });
 
         for (RoomKick& k : kicks_) {
-            k.targets.clear();
-            for (const Player& p : players)
-                if (k.Is(p.who)) k.targets.insert(p.who.sid);
-            // The room is where most of its members are; whoever joined them is
-            // of the room too, and whoever left stops being so a little later.
-            std::vector<uint64_t> sids;
-            for (const auto& [sid, seen] : k.members) sids.push_back(sid);
-            k.room = MostlyIn(sids, room_of, k.room);
-            if (k.room)
-                for (const Player& p : players)
-                    if (p.room == k.room && !k.targets.count(p.who.sid)) k.members[p.who.sid] = now;
-            std::erase_if(k.members, [&](const auto& m) { return now - m.second > times_.member_memory; });
+            Follow(k, players, now);
             if (!k.active && now >= k.from_ms) {
                 k.active = true;
                 out.active.push_back(k.id);
             }
         }
-        std::erase_if(kicks_, [&](const RoomKick& k) { return now >= k.until_ms || k.members.empty(); });
+        std::erase_if(kicks_, [&](const RoomKick& k) {
+            return now >= k.until_ms || now - k.together_ms > times_.apart;
+        });
         return out;
     }
 
     // A game that just connected, before the next Tick sees it.
     void Seen(const Who& who) {
         for (RoomKick& k : kicks_)
-            if (!k.members.count(who.sid) && k.Is(who)) k.targets.insert(who.sid);
+            if (k.Is(who)) k.targets.insert(who.sid);
     }
 
     // The kick that keeps these two apart; `out` = which of them it keeps out.
     const RoomKick* Between(uint64_t a, uint64_t b, uint64_t* out = nullptr) const {
         for (const RoomKick& k : kicks_) {
             if (!k.active) continue;
-            const bool a_out = k.targets.count(a) && k.members.count(b);
-            if (!a_out && !(k.targets.count(b) && k.members.count(a))) continue;
+            const bool a_out = k.targets.count(a) && k.guarded.count(b);
+            if (!a_out && !(k.targets.count(b) && k.guarded.count(a))) continue;
             if (out) *out = a_out ? a : b;
             return &k;
         }
@@ -273,6 +267,36 @@ private:
         return std::any_of(people.begin(), people.end(), [&](const Who& p) { return SamePerson(p, who); });
     }
 
+    // Finds the room of a kick and whom it keeps the target away from.
+    void Follow(RoomKick& k, const std::vector<Player>& players, int64_t now) {
+        k.targets.clear();
+        k.guarded.clear();
+        for (const Player& p : players)
+            if (k.Is(p.who)) k.targets.insert(p.who.sid);
+        std::map<uint32_t, size_t> count;
+        for (const Who& member : k.members) {
+            std::set<uint32_t> rooms;  // one player, however many games they run
+            for (const Player& p : players) {
+                if (k.targets.count(p.who.sid) || !SamePerson(member, p.who)) continue;
+                k.guarded.insert(p.who.sid);
+                rooms.insert(p.room);
+            }
+            for (const uint32_t room : rooms) ++count[room];
+        }
+        k.room = 0;
+        for (const auto& [room, n] : count)
+            if (n * 2 > k.members.size()) k.room = room;
+        if (!k.room) return;
+        k.together_ms = now;
+        // Whoever joined them is of the room too, or the target would come back in through that
+        // player. Not where the target already plays: there it was the others who came.
+        if (std::any_of(players.begin(), players.end(),
+                        [&](const Player& p) { return p.room == k.room && k.targets.count(p.who.sid); }))
+            return;
+        for (const Player& p : players)
+            if (p.room == k.room) k.guarded.insert(p.who.sid);
+    }
+
     // The room most of `sids` are in; on a tie the one they were in, then the lowest.
     static uint32_t MostlyIn(const std::vector<uint64_t>& sids, const std::unordered_map<uint64_t, uint32_t>& room_of,
                              uint32_t before) {
@@ -289,7 +313,7 @@ private:
     void Keep(const Vote& v, const std::vector<Player>& players, int64_t now) {
         std::erase_if(kicks_, [&](const RoomKick& k) {  // the same room kicking the same player again
             return SamePerson(k.target.who, v.target.who) &&
-                   std::any_of(v.voters.begin(), v.voters.end(), [&](const auto& m) { return k.members.count(m.first); });
+                   std::any_of(v.people.begin(), v.people.end(), [&](const Who& w) { return Among(k.members, w); });
         });
         RoomKick k;
         k.id = v.id;
@@ -297,9 +321,10 @@ private:
         k.room = v.room;
         k.from_ms = now + times_.leave;
         k.until_ms = now + times_.kept_out;
+        k.together_ms = now;
         for (const Player& p : players) {
             if (p.room != v.room || SamePerson(p.who, v.target.who)) continue;
-            k.members[p.who.sid] = now;
+            if (!Among(k.members, p.who)) k.members.push_back(p.who);
             if (p.who.ip == v.target.who.ip) k.spared.push_back(p.who);
         }
         kicks_.push_back(std::move(k));

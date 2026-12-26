@@ -69,6 +69,38 @@ static void LateCaller() {
     Check(b.Start(elsewhere[0].who, 4, elsewhere, 38'000).answer == Answer::kStarted, "another room has its own say");
 }
 
+// The room that kicked breaks up, and its players meet the kicked one elsewhere.
+static void RoomBreaksUp() {
+    Book b;
+    auto room = Room(1, 5);
+    b.Start(room[0].who, 5, room, 0);
+    b.Cast(2, b.votes()[0].id, true, 0);
+    b.Cast(3, b.votes()[0].id, true, 0);
+    b.Tick(room, 0);
+    b.Tick(room, 5000);
+    // 5 plays with 11, 12 and 13 now; 1 comes in, 2 to 4 are gone.
+    auto met = Room(11, 13, 5);
+    met.push_back(Make(5, 5));
+    met.push_back(Make(1, 5));
+    b.Tick(met, 20'000);
+    Check(!b.Between(5, 11) && !b.Between(5, 12) && !b.Between(5, 13), "one of them coming in shuts nobody out of a room");
+    b.Tick(met, 66'000);
+    Check(!b.Between(5, 1) && b.kicks().empty(), "a room that is gone keeps nobody out");
+
+    // Most of them come in together: the kicked player still keeps the others of that room.
+    Book c;
+    c.Start(room[0].who, 5, room, 0);
+    c.Cast(2, c.votes()[0].id, true, 0);
+    c.Cast(3, c.votes()[0].id, true, 0);
+    c.Tick(room, 0);
+    c.Tick(room, 5000);
+    met.push_back(Make(2, 5));
+    met.push_back(Make(3, 5));
+    c.Tick(met, 20'000);
+    c.Tick(met, 200'000);
+    Check(!c.Between(5, 11) && c.Between(5, 1) && c.Between(5, 3), "nor do all of them");
+}
+
 static void PassAndFail() {
     Book b;
     const auto room = Room(1, 6);  // five may vote: three pass it
@@ -177,17 +209,16 @@ static void KeepingOut() {
         if (p.room == 1) p.room = 2;
     b.Tick(moved, 8000);
     Check(b.Between(2, 4) != nullptr, "the kick follows the room");
-    // One member moves on and is free of it a minute later.
+    // One of the two that are left moves on for a moment.
     auto split = moved;
     for (Player& p : split)
         if (p.who.sid == 3) p.room = 3;
     b.Tick(split, 9000);
-    Check(b.Between(3, 4) != nullptr, "a member away for a moment still counts");
-    b.Tick(split, 69'000);
-    Check(!b.Between(3, 4) && b.Between(2, 4), "a member long gone does not");
-    b.Tick(split, 15 * 60'000 - 1);
-    Check(b.Between(2, 4) != nullptr, "for fifteen minutes");
-    b.Tick(split, 15 * 60'000);
+    Check(b.Between(3, 4) && b.Between(2, 4), "players apart for a moment are still the room");
+    b.Tick(moved, 60'000);
+    b.Tick(moved, 15 * 60'000 - 1);
+    Check(b.Between(2, 4) && b.Between(3, 4) && b.Between(9, 4), "for fifteen minutes");
+    b.Tick(moved, 15 * 60'000);
     Check(!b.Between(2, 4) && b.kicks().empty(), "and no longer");
 }
 
@@ -229,6 +260,7 @@ static void SameAddress() {
 int main() {
     StartRules();
     LateCaller();
+    RoomBreaksUp();
     PassAndFail();
     Leaving();
     KeepingOut();
