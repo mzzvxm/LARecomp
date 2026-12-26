@@ -2786,6 +2786,18 @@ else()
         target_link_libraries(larecomp_relay_link_test PRIVATE Threads::Threads)
     endif()
     add_dependencies(larecomp_relay_link_test larecomp_relay_server)
+    # The same source, for the relay that runs without its other half.
+    add_executable(larecomp_relay_link_alone_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/relay_server/relay_link_test.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    target_compile_definitions(larecomp_relay_link_alone_test PRIVATE LARECOMP_RELAY_LINK_ALONE)
+    if(WIN32)
+        target_link_libraries(larecomp_relay_link_alone_test PRIVATE ws2_32)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_relay_link_alone_test PRIVATE Threads::Threads)
+    endif()
+    add_dependencies(larecomp_relay_link_alone_test larecomp_relay_server)
     # Load tool for the relay capacity runs: never shipped, built with only
     # the wire protocol header and Linux sockets. It and its loopback relay
     # check are Linux-only (WSL and the VPS); the pure logic check is portable.

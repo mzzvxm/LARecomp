@@ -2,6 +2,10 @@
 // with made-up players who prove their names and use friends as the game does. No real server is contacted.
 //
 // Usage: relay_link_test [path-to-relay-server]
+// The join hint checks move the clock of a relay run inside this program.
+#ifndef LARECOMP_RELAY_TESTING
+#define LARECOMP_RELAY_TESTING
+#endif
 #define main larecomp_relay_program_main
 #include "relay_server.cpp"
 #undef main
@@ -10,6 +14,7 @@
 #include <cstdlib>
 #include <functional>
 #include <memory>
+#include <thread>
 
 #include "relay_test_child.h"
 
@@ -203,6 +208,9 @@ struct Player {
   uint32_t reply_vip = 0;
   nf::ProfileData card{};
   bool have_card = false;
+  std::vector<uint32_t> list;  // the rooms of the last host list
+  bool have_list = false;
+  nf::ActionBody last_act{};
   // What the player's list holds.
   std::vector<nf::Id> friends, blocked, wanted;
   std::vector<std::string> codes;
@@ -255,7 +263,7 @@ struct Player {
     m->inner_len = 4;
     Send(out, sizeof(out));
   }
-  void Join(uint16_t port, bool hosting) {
+  void Join(uint16_t port, bool hosting, bool announce = true) {
     if (sock != INVALID_SOCKET) LARECOMP_CLOSESOCK(sock);
     sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     relay_port = port;
@@ -264,7 +272,7 @@ struct Player {
     challenged = false;
     proof_status = -1;
     state.clear();
-    Register(MsgType::kRegister);
+    if (announce) Register(MsgType::kRegister);
   }
   void Hello() {
     ident::HelloMsg q{};
@@ -349,12 +357,23 @@ struct Player {
     std::memcpy(a.id, target.id.data(), 32);
     reply_ok = -1;
     reply_vip = 0;
+    last_act = a;
     unanswered = [this, a] {
       if (reply_ok != -1) return false;
       Message(nf::kAction, &a, sizeof(a));  // the same number: it is done once
       return true;
     };
     unanswered();
+  }
+
+  // Picks a room in the server browser.
+  void Pick(uint32_t host_vip) {
+    larecomp::browser::TargetHintMsg m{};
+    m.hdr.magic = kMagic;
+    m.hdr.version = kProtocolVersion;
+    m.hdr.type = larecomp::browser::kTargetHint;
+    m.host_vip = host_vip;
+    Send(&m, sizeof(m));
   }
 
   void Receive() {
@@ -392,6 +411,17 @@ struct Player {
           std::memcpy(who.data(), e.id, 32);
           state[who] = e;
         }
+      } else if (h->type == static_cast<uint8_t>(MsgType::kList) && n >= static_cast<int>(sizeof(ListMsg))) {
+        ListMsg m{};
+        std::memcpy(&m, buf, sizeof(m));
+        if (n != static_cast<int>(sizeof(m) + m.count * sizeof(SessionInfo))) continue;
+        list.clear();
+        for (size_t i = 0; i < m.count; ++i) {
+          SessionInfo si{};
+          std::memcpy(&si, buf + sizeof(m) + i * sizeof(si), sizeof(si));
+          list.push_back(si.virtual_ip);
+        }
+        have_list = true;
       } else if (h->type == nf::kReply && len == sizeof(nf::ReplyBody)) {
         nf::ReplyBody r{};
         std::memcpy(&r, body, sizeof(r));
@@ -519,6 +549,136 @@ void Write(const fs::path& file, const std::string& text) {
   std::ofstream(file, std::ios::binary) << text;
 }
 
+// The room a friends join leads to is first in the joiner's host list, which holds only three rooms.
+bool AskList(Player& p, const std::vector<Player*>& all) {
+  MsgHeader q{};
+  q.magic = kMagic;
+  q.version = kProtocolVersion;
+  q.type = static_cast<uint8_t>(MsgType::kQuery);
+  p.have_list = false;
+  for (int i = 0; i < 3 && !p.have_list; ++i) {
+    p.Send(&q, sizeof(q));
+    Play(all, 1000, [&] { return p.have_list; });
+  }
+  return p.have_list && p.list.size() == 3;
+}
+
+// A player who proves its name before it registers, as one does past the few a relay lets in without a proof.
+bool ProveThenJoin(Player& p, uint16_t port, bool host, const uint8_t (&master)[64], const std::vector<Player*>& all) {
+  p.Join(port, host, false);
+  auto step = [&](const std::function<void()>& ask, const std::function<bool()>& done) {
+    for (int i = 0; i < 4; ++i) {
+      ask();
+      if (Play(all, 1000, done)) return true;
+    }
+    return false;
+  };
+  return step([&] { p.Hello(); }, [&] { return p.challenged; }) &&
+         step([&] { p.Prove(master); }, [&] { return p.proof_status == ident::kProofOk; }) &&
+         step([&] { p.Register(MsgType::kRegister); }, [&] { return p.vip != 0; });
+}
+
+// Three rooms with company and three with one player, on the relay at `port`.
+struct OtherRooms {
+  std::vector<std::unique_ptr<Player>> players;
+  std::vector<uint32_t> active, alone;
+
+  // Each proves a name: a relay lets only a few players a minute play from one address without one.
+  bool Open(uint16_t port, uint64_t sid, const uint8_t (&master)[64], std::vector<Player*>& all) {
+    for (int i = 0; i < 9; ++i) {
+      const std::string name = "Room" + std::to_string(sid + i);
+      players.push_back(std::make_unique<Player>(name.c_str(), static_cast<uint8_t>((sid >> 8) + i), sid + i));
+      all.push_back(players.back().get());
+      if (!ProveThenJoin(*players.back(), port, i < 6 && i % 2 == 0 ? true : i >= 6, master, all)) return false;
+    }
+    for (int i = 0; i < 6; i += 2) {
+      players[i]->talks = {players[i + 1].get()};
+      players[i + 1]->talks = {players[i].get()};
+      active.push_back(players[i]->vip);
+    }
+    for (int i = 6; i < 9; ++i) alone.push_back(players[i]->vip);
+    Play(all, 3000, [] { return false; });
+    return true;
+  }
+  bool IsActive(uint32_t vip) const { return std::find(active.begin(), active.end(), vip) != active.end(); }
+  void Close(std::vector<Player*>& all) {
+    for (const auto& p : players) all.erase(std::find(all.begin(), all.end(), p.get()));
+    players.clear();
+  }
+};
+
+// A join that gives a room, and the list the game asks for next.
+bool JoinThenList(Player& joiner, const Player& friend_, const std::vector<Player*>& all) {
+  joiner.Act(nf::Op::kJoin, friend_);
+  return Play(all, 6000, [&] { return joiner.reply_ok != -1; }) && joiner.reply_ok == 1 &&
+         joiner.reply_vip == friend_.vip && AskList(joiner, all);
+}
+
+// One relay, run inside this program so that its clock can be moved.
+void JoinHints() {
+  uint8_t master_secret[64], master_public[32], seed[32];
+  std::memset(seed, 42, sizeof(seed));
+  crypto_eddsa_key_pair(master_secret, master_public, seed);
+  const auto root = fs::temp_directory_path() /
+                    ("larecomp_relay_hint_" +
+                     std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  fs::create_directories(root);
+  Write(root / "server.toml", "identity_master_key = \"" + ident::ToHex(master_public, 32) +
+                                  "\"\nidentity_master = \"127.0.0.1:1\"\n");
+  const uint16_t port = FreePort({});
+  g_test_session_timeout_ms.store(1000000000);
+  g_test_link_ttl_ms.store(1000000000);
+  std::vector<std::string> text = {"larecomp_relay_server", "--bind",     "127.0.0.1", "--port",
+                                   std::to_string(port),    "--data-dir", root.string()};
+  std::vector<char*> args;
+  for (auto& s : text) args.push_back(s.data());
+  std::atomic<int> rc{-1};
+  std::thread relay([&] { rc = larecomp_relay_program_main(static_cast<int>(args.size()), args.data()); });
+
+  Player anna("Anna", 1, 0x2001), fay("Fay", 6, 0x2006), stranger("Hal", 7, 0x2007);
+  std::vector<Player*> all = {&anna, &fay, &stranger};
+  Check(Arrive(anna, port, true, master_secret, all) && Arrive(fay, port, false, master_secret, all) &&
+            Arrive(stranger, port, true, master_secret, all),
+        "players of the one relay arrive");
+  anna.friends = {fay.id};
+  fay.friends = {anna.id};
+  OtherRooms rooms;
+  Check(rooms.Open(port, 0x6000, master_secret, all), "the other rooms open");
+  Check(Play(all, 9000, [&] { return (fay.Flags(anna) & nf::kRoomOpen) != 0; }), "the friend's room is open");
+  Check(AskList(fay, all) && rooms.IsActive(fay.list[0]), "without a join the friend waiting alone is not first");
+
+  Check(JoinThenList(fay, anna, all) && fay.list[0] == anna.vip, "after a join the friend's room is first");
+
+  const uint32_t picked = rooms.alone.empty() ? 0 : rooms.alone[0];
+  fay.Pick(picked);
+  Check(AskList(fay, all) && fay.list[0] == picked, "a room picked afterwards takes its place");
+  fay.reply_ok = -1;
+  fay.Message(nf::kAction, &fay.last_act, sizeof(fay.last_act));
+  Check(Play(all, 3000, [&] { return fay.reply_ok == 1; }) && AskList(fay, all) && fay.list[0] == picked,
+        "the join's answer sent again leaves the pick");
+
+  fay.Act(nf::Op::kJoin, stranger);
+  Check(Play(all, 6000, [&] { return fay.reply_ok != -1; }) && fay.reply_ok == 0 && AskList(fay, all) &&
+            fay.list[0] == picked,
+        "a refused join leaves the pick");
+
+  Check(JoinThenList(fay, anna, all) && fay.list[0] == anna.vip, "a new join brings the friend's room back");
+  g_test_now_offset_ms.fetch_add(50000);
+  Check(AskList(fay, all) && fay.list[0] == anna.vip, "it stays for most of a minute");
+  g_test_now_offset_ms.fetch_add(11000);
+  Check(AskList(fay, all) && rooms.IsActive(fay.list[0]), "and is gone after the minute");
+
+  std::raise(SIGTERM);
+  for (int i = 0; i < 1000 && rc.load() == -1; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  Check(rc.load() == 0, "the relay stops");
+  if (rc.load() != -1)
+    relay.join();
+  else
+    relay.detach();
+  std::error_code ec;
+  fs::remove_all(root, ec);
+}
+
 void TwoRelays(const fs::path& exe) {
   uint8_t master_secret[64], master_public[32], seed[32];
   std::memset(seed, 42, sizeof(seed));
@@ -624,6 +784,28 @@ void TwoRelays(const fs::path& exe) {
   ben.Act(nf::Op::kJoin, cara);
   Check(Play(all, 6000, [&] { return ben.reply_ok != -1; }) && ben.reply_ok == 1 && ben.reply_vip == cara.vip,
         "and the join gives that room");
+
+  // The same join, then the host list: the friend waiting alone comes before three rooms with company. Ben
+  // gets the hub's answer through the spoke, Fay is the hub's own.
+  {
+    OtherRooms on_spoke, on_hub;
+    Check(on_spoke.Open(spoke_port, 0x3000, master_secret, all), "other rooms on the spoke");
+    Check(on_hub.Open(hub_port, 0x4000, master_secret, all), "other rooms on the hub");
+    Check(JoinThenList(ben, cara, all) && ben.list[0] == cara.vip && on_spoke.IsActive(ben.list[1]),
+          "through the linked relay the joined friend's room is first");
+    Player fay("Fay", 6, 0x1006);
+    all.push_back(&fay);
+    Check(ProveThenJoin(fay, hub_port, false, master_secret, all), "Fay on the hub");
+    fay.friends = {anna.id};
+    anna.friends.push_back(fay.id);
+    Check(Play(all, 9000, [&] { return (fay.Flags(anna) & nf::kRoomOpen) != 0; }), "Anna's room is open to Fay");
+    Check(JoinThenList(fay, anna, all) && fay.list[0] == anna.vip && on_hub.IsActive(fay.list[1]),
+          "on the main relay the joined friend's room is first");
+    anna.friends.pop_back();
+    all.erase(std::find(all.begin(), all.end(), &fay));
+    on_spoke.Close(all);
+    on_hub.Close(all);
+  }
 
   // A player without a proven name is still among the recent players of its room on the spoke.
   Player gus("Gus", 9, 0x1009);
@@ -1011,10 +1193,20 @@ int main(int argc, char** argv) {
     exe = fs::path(argv[0]).parent_path() / "larecomp_relay_server";
 #endif
   }
-  Packets();
-  TwoRelays(exe);
-  SpokeAlone(exe);
-  HubAlone(exe);
+  // Built twice, so that each program stays well inside the time a test may take.
+#ifdef LARECOMP_RELAY_LINK_ALONE
+  constexpr bool kAlone = true;
+#else
+  constexpr bool kAlone = false;
+#endif
+  if (kAlone) {
+    SpokeAlone(exe);
+    HubAlone(exe);
+  } else {
+    Packets();
+    JoinHints();
+    TwoRelays(exe);
+  }
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }
