@@ -140,7 +140,8 @@ class Workflow(unittest.TestCase):
             self.assertNotIn('contents: write', workflow)
 
     def test_only_main_and_release_branches_publish(self):
-        self.assertIn("branches: [main, 'release/**', 'ci-test/**']", self.header)
+        # The branches that only build the server downloads need no packages of the game's code.
+        self.assertIn("branches: [main, 'release/**', 'ci-test/**', '!ci-test/servers/**']", self.header)
         self.assertIn("group: prebuilt-${{ github.sha }}", self.header)
         self.assertIn("if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release/')\n",
                       self.jobs['test-build'])
