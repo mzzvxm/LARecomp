@@ -16,6 +16,7 @@ struct Context {
   gbuffer::MenuState menu = gbuffer::MenuState::kNone;
   bool garage = false;
   bool legacy = false;  // render-thread diagnostic, not part of the stamp
+  float step = 0.0f;    // game seconds of the frame's update, before the time scale; 0: not known
 };
 
 // Samples are the guest's physical samples; the context only changes the view kind.
@@ -64,6 +65,7 @@ class Stamps {
   void Put(uint64_t frame, Context value) {
     if (frame >= (uint64_t(1) << 60) - 1) return;
     const uint64_t bits = uint64_t(value.session) | (uint64_t(value.menu) << 1) | (uint64_t(value.garage) << 3);
+    steps_[frame % kRing].store(value.step, std::memory_order_relaxed);
     entries_[frame % kRing].store((frame << 4) | bits, std::memory_order_release);
   }
   Context Get(uint64_t frame, bool* found = nullptr) const {
@@ -71,10 +73,12 @@ class Stamps {
     const bool valid = frame < (uint64_t(1) << 60) - 1 && (word >> 4) == frame;
     if (found) *found = valid;
     if (!valid) return {};
-    return {bool(word & 1), static_cast<gbuffer::MenuState>((word >> 1) & 3), bool(word & 8)};
+    return {bool(word & 1), static_cast<gbuffer::MenuState>((word >> 1) & 3), bool(word & 8), false,
+            steps_[frame % kRing].load(std::memory_order_relaxed)};
   }
  private:
   std::atomic<uint64_t> entries_[kRing];
+  std::atomic<float> steps_[kRing] = {};
 };
 
 inline Stamps& Frames() { static Stamps stamps; return stamps; }
