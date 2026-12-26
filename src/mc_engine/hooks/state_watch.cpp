@@ -20,7 +20,9 @@ REX_EXTERN(__imp__rex_sub_82554590);  // scrThread::Abort(thread, reason)
 REX_EXTERN(rex_sub_825544A0);         // the thread's script name
 REX_EXTERN(__imp__rex_sub_822A7388);  // repairs a car (r3) in full
 REX_EXTERN(__imp__rex_sub_82205950);  // a race menu's repair
-REX_EXTERN(__imp__rex_sub_82215810);  // script quickFixCar(), run when joining an online game
+REX_EXTERN(__imp__rex_sub_82215810);  // quickFixCar(): a race menu's repair, and joining online
+REX_EXTERN(__imp__rex_sub_8265E690);  // the repair button of a race menu's repair question
+REX_EXTERN(__imp__rex_sub_8265F978);  // a race results menu's repair
 REX_EXTERN(__imp__rex_sub_822CADF0);  // builds the car of a slot
 
 namespace {
@@ -30,6 +32,7 @@ mc::state_watch::Change g_damaged_out(false);  // the game thread's
 // Where the call that sub_822157A0 (script repairCar()) makes to sub_822A7388 returns to.
 constexpr uint32_t kRepairCarReturn = 0x822157C0;
 thread_local bool g_from_race_menu = false;
+thread_local bool g_from_quick_menu = false;
 
 std::mutex g_repair_mutex;
 mc::state_watch::RepairLog g_repairs;  // under g_repair_mutex
@@ -106,7 +109,23 @@ extern "C" REX_FUNC(rex_sub_82215810) {
     const uint32_t car = ::LocalCar(base, r13);
     const std::optional<float> before = Damage(base, car);
     __imp__rex_sub_82215810(ctx, base);
-    LogRepair(mc::state_watch::RepairBy::kJoiningOnline, car, before, Damage(base, car));
+    LogRepair(g_from_quick_menu ? mc::state_watch::RepairBy::kRaceMenuQuick
+                                : mc::state_watch::RepairBy::kJoiningOnline,
+              car, before, Damage(base, car));
+}
+
+extern "C" REX_FUNC(rex_sub_8265E690) {
+    const bool outer = g_from_quick_menu;
+    g_from_quick_menu = true;
+    __imp__rex_sub_8265E690(ctx, base);
+    g_from_quick_menu = outer;
+}
+
+extern "C" REX_FUNC(rex_sub_8265F978) {
+    const bool outer = g_from_quick_menu;
+    g_from_quick_menu = true;
+    __imp__rex_sub_8265F978(ctx, base);
+    g_from_quick_menu = outer;
 }
 
 // A script that hits an error is stopped for the rest of the run, and whatever it was in the middle
