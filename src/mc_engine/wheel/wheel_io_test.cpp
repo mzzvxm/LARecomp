@@ -21,6 +21,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -70,11 +71,16 @@ static std::vector<int> Read(uint32_t key) {
     const auto it = g_di.find(key);
     return it == g_di.end() ? std::vector<int>{} : it->second;
 }
-Pad* Open(uint16_t vid, uint16_t pid, bool* live) {
+// Listed when the made-up DirectInput has the ids at all; live once it sends something.
+Pad* Open(uint16_t vid, uint16_t pid) {
     const uint32_t key = uint32_t(vid) << 16 | pid;
-    *live = false;
-    for (int v : Read(key)) *live = *live || v != 0;
-    return *live ? new Pad{key} : nullptr;
+    return Read(key).empty() ? nullptr : new Pad{key};
+}
+bool Live(const Pad* p) {
+    for (int v : Read(p->key)) {
+        if (v != 0) return true;
+    }
+    return false;
 }
 void Poll(Pad*) {}
 int Axis(const Pad* p, int i) {
@@ -445,6 +451,124 @@ void Question() {
 }
 
 // Two devices that SDL reads nothing from and DirectInput does.
+// The number of axes of the wheel opened last, as the report has it.
+int OpenedAxes() {
+    std::ifstream in("wheel_report.txt");
+    const std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const size_t at = all.rfind("\naxes ");
+    return at == std::string::npos ? -1 : std::atoi(all.c_str() + at + 6);
+}
+
+// A wheel base listed twice with the same ids, one of the two fed, and nothing but exact zeros while it is held
+// straight. The two need not be alike (a Fanatec's dead one has more axes and hats); the dead one is listed first.
+struct Twins {
+    Virtual dead, fed;
+    void Plug(uint16_t pid) {
+        dead.Plug(0x0eb7, pid, "test twin base", SDL_JOYSTICK_TYPE_WHEEL, 12, 32, 4);
+        fed.Plug(0x0eb7, pid, "test twin base", SDL_JOYSTICK_TYPE_WHEEL, 8, 32, 1);
+    }
+    void Unplug() {
+        fed.Unplug();
+        dead.Unplug();
+        CHECK(Until([] { return !WheelPresent(); }));
+    }
+};
+
+void ListedTwice() {
+    // In the game, with the pedals on their own plug: a base like this may rightly read all zero, so nothing but the
+    // twin sending says which one to read.
+    std::ofstream("wheel_profiles.ini") << "[0eb7:0022]\nsteer_axis = 0\n"
+                                           "throttle_other = 0eb7:1839 axis 0 rest -32768 full 32767\n";
+    larecomp::settings::wheel_mode.Set("wheel");
+    {
+        Twins t;
+        t.Plug(0x0022);
+        Wait(3500);
+        CHECK(OpenedAxes() == 12);  // nothing said which: the first
+        t.fed.Axis(0, 20000);
+        CHECK(Until([] { return Drive().lx > 11000; }));
+        CHECK(OpenedAxes() == 8);
+        t.Unplug();
+    }
+    // The setup.
+    std::ofstream("wheel_profiles.ini").close();
+    {
+        Twins t;
+        t.Plug(0x0020);
+        Wait(1500);
+        OpenSetup();
+        CHECK(OnStep(Step::kCentre));
+        Wait(300);
+        SendSetup(SetupCommand::kNext);
+        CHECK(OnStep(Step::kLeft));
+        Wait(2500);  // long past any look at which of the two is alive
+        t.fed.Axis(0, -32000);
+        CHECK(OnStep(Step::kRight));
+        t.fed.Axis(0, 32000);
+        CHECK(OnStep(Step::kRotation));
+        t.fed.Axis(0, 0);
+        SendSetup(SetupCommand::kCancel);
+        CHECK(Until([] { return !SetupIsOpen(); }));
+        t.Unplug();
+    }
+    // Once heard, it is the one opened for the rest of the run, before it says anything again.
+    std::ofstream("wheel_profiles.ini") << "[0eb7:0020]\nsteer_axis = 0\n";
+    {
+        Twins t;
+        t.Plug(0x0020);
+        CHECK(Until([] { return OpenedAxes() == 8; }));
+        Wait(1500);
+        CHECK(OpenedAxes() == 8);
+        t.fed.Axis(0, 20000);
+        CHECK(Until([] { return Drive().lx > 11000; }));
+        t.Unplug();
+    }
+}
+
+// A base SDL is never fed and DirectInput is, held straight when first looked at: it reads exactly zero there too.
+void SilentUntilTurned() {
+    std::ofstream("wheel_profiles.ini").close();
+    {
+        std::lock_guard<std::mutex> l(g_di_mutex);
+        g_di[0x11110003] = {0, 0};
+    }
+    Virtual base;
+    base.Plug(0x1111, 0x0003, "quiet base", SDL_JOYSTICK_TYPE_WHEEL, 2, 13, 1);
+    Wait(1500);
+    OpenSetup();
+    CHECK(OnStep(Step::kCentre));
+    Wait(300);
+    SendSetup(SetupCommand::kNext);
+    CHECK(OnStep(Step::kLeft));
+    Wait(2800);  // past the first try of DirectInput, which finds only zeros
+    const auto turn = [](int v) {
+        std::lock_guard<std::mutex> l(g_di_mutex);
+        g_di[0x11110003] = {v, 0};
+    };
+    turn(-32000);
+    CHECK(OnStep(Step::kRight));
+    turn(32000);
+    CHECK(OnStep(Step::kRotation));
+    turn(0);
+    SendSetup(SetupCommand::kCancel);
+    CHECK(Until([] { return !SetupIsOpen(); }));
+    base.Unplug();
+    CHECK(Until([] { return !WheelPresent(); }));
+
+    // The same in the game.
+    std::ofstream("wheel_profiles.ini") << "[1111:0003]\nsteer_axis = 0\n";
+    larecomp::settings::wheel_mode.Set("wheel");
+    Virtual again;
+    again.Plug(0x1111, 0x0003, "quiet base", SDL_JOYSTICK_TYPE_WHEEL, 2, 13, 1);
+    Wait(3500);
+    turn(20000);
+    CHECK(Until([] { return Drive().lx > 11000; }));
+    again.Unplug();
+    CHECK(Until([] { return !WheelPresent(); }));
+    std::lock_guard<std::mutex> l(g_di_mutex);
+    g_di.erase(0x11110003);
+}
+
 void ThroughDirectInput() {
     std::ofstream("wheel_profiles.ini") << "[1111:0001]\nsteer_axis = 0\n"
                                            "throttle_other = 1111:0002 axis 0 rest -32768 full 32767\n";
@@ -530,6 +654,8 @@ int main(int argc, char** argv) {
     EarlyInit();
     Wait(500);
     ThreeDevices();
+    ListedTwice();
+    SilentUntilTurned();
     ThroughDirectInput();
     MappedDevice();
     CombinedByTheWheelsButtons(32767);

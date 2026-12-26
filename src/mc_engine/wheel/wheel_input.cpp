@@ -137,7 +137,9 @@ struct Extra : multi::Input {
     SDL_JoystickID id = 0;
     SDL_Joystick* js = nullptr;
     dinput::Pad* di = nullptr;
+    dinput::Pad* di_wait = nullptr;  // opened, and nothing has come through it yet
     bool di_tried = false;
+    std::vector<SDL_Joystick*> twins;  // the other joysticks listed with the same ids, open beside js
     std::string name;
     int naxes = 0, nbuttons = 0, nhats = 0;
     multi::ReadState state;
@@ -162,7 +164,9 @@ struct Device {
     int throttle = -1, brake = -1, clutch = -1;  // resolved
     std::array<int, kMaxAxes> seen{};            // farthest pedal travel seen (auto-range); INT_MIN = none yet
     dinput::Pad* di = nullptr;  // when set, the state is read through DirectInput instead of SDL
+    dinput::Pad* di_wait = nullptr;    // opened, and nothing has come through it yet
     bool di_tried = false;
+    std::vector<SDL_Joystick*> twins;  // the other joysticks listed with the same ids, open beside js
     use::Use use;             // whether the player has used this wheel (wheel_use_core.h)
     bool setup_done = false;  // its setup was finished this session
     bool in_use = false;
@@ -217,8 +221,6 @@ struct Shared {
     bool wheel_active = true;
     Clock::time_point trace_stamp{};
     Clock::time_point zero_since{};   // when every axis and button of the wheel started reading exactly 0
-    std::set<SDL_JoystickID> dead_ids;  // joysticks that read nothing; skipped when a twin can be tried instead
-    Clock::time_point dead_clear{};
     bool input_dead = false;          // ... for long enough that the wheel is taken for silent
     bool ffb_released = false;        // the force-feedback handle was closed to see if it was starving the input
     bool was_present = false;
@@ -579,7 +581,63 @@ void OpenDevice(Shared& sh, SDL_JoystickID id, bool virt) {
     }
 }
 
+// A wheel may be listed twice with only one of the two fed, and the fed one may rest at exactly zero, so no look at
+// either says which it is. Both are kept open and whichever sends something is the one read.
+bool Sends(SDL_Joystick* js) {
+    for (int i = 0; i < SDL_GetNumJoystickAxes(js); ++i) {
+        if (SDL_GetJoystickAxis(js, i) != 0) return true;
+    }
+    for (int i = 0; i < SDL_GetNumJoystickButtons(js); ++i) {
+        if (SDL_GetJoystickButton(js, i)) return true;
+    }
+    for (int i = 0; i < SDL_GetNumJoystickHats(js); ++i) {
+        if (SDL_GetJoystickHat(js, i) != 0) return true;
+    }
+    return false;
+}
+
+void CloseTwins(std::vector<SDL_Joystick*>& twins) {
+    for (SDL_Joystick* t : twins) SDL_CloseJoystick(t);
+    twins.clear();
+}
+
+// Opens the twins of `own` that are not open yet and lets go of the unplugged ones.
+void KeepTwins(std::vector<SDL_Joystick*>& twins, SDL_JoystickID own, const SDL_JoystickID* ids, int n) {
+    for (size_t i = 0; i < twins.size();) {
+        if (SDL_JoystickConnected(twins[i])) {
+            ++i;
+            continue;
+        }
+        SDL_CloseJoystick(twins[i]);
+        twins.erase(twins.begin() + std::ptrdiff_t(i));
+    }
+    if (SDL_IsJoystickVirtual(own)) return;
+    const uint16_t vid = SDL_GetJoystickVendorForID(own), pid = SDL_GetJoystickProductForID(own);
+    for (int i = 0; i < n; ++i) {
+        if (ids[i] == own || SDL_IsJoystickVirtual(ids[i]) || SDL_GetJoystickVendorForID(ids[i]) != vid ||
+            SDL_GetJoystickProductForID(ids[i]) != pid) {
+            continue;
+        }
+        bool have = false;
+        for (SDL_Joystick* t : twins) have = have || SDL_GetJoystickID(t) == ids[i];
+        if (have) continue;
+        if (SDL_Joystick* js = SDL_OpenJoystick(ids[i])) twins.push_back(js);
+    }
+}
+
+// The twin that sends something while `js` sends nothing, or -1.
+int FedTwin(SDL_Joystick* js, const std::vector<SDL_Joystick*>& twins) {
+    if (Sends(js)) return -1;
+    for (size_t i = 0; i < twins.size(); ++i) {
+        if (Sends(twins[i])) return int(i);
+    }
+    return -1;
+}
+
 void CloseExtra(Extra& x) {
+    CloseTwins(x.twins);
+    dinput::Close(x.di_wait);
+    x.di_wait = nullptr;
     dinput::Close(x.di);
     x.di = nullptr;
     if (x.js) SDL_CloseJoystick(x.js);
@@ -590,6 +648,34 @@ void CloseExtras(Shared& sh) {
     for (Extra& x : sh.dev.extra) CloseExtra(x);
     sh.dev.extra.clear();
     sh.missing.clear();
+}
+
+// The twin that has sent something in this run, by vid:pid. Its path tells it from the other; where there is none,
+// its number of axes. Wheel thread only.
+std::map<uint32_t, std::string> g_fed_twin;
+
+std::string TwinKey(SDL_JoystickID id) {
+    const char* path = SDL_GetJoystickPathForID(id);
+    SDL_Joystick* js = SDL_OpenJoystick(id);
+    const std::string key = std::string(path ? path : "") + "|" + std::to_string(js ? SDL_GetNumJoystickAxes(js) : 0);
+    if (js) SDL_CloseJoystick(js);
+    return key;
+}
+
+uint32_t VidPid(SDL_JoystickID id) {
+    return uint32_t(SDL_GetJoystickVendorForID(id)) << 16 | SDL_GetJoystickProductForID(id);
+}
+
+void RememberFed(SDL_Joystick* js, const std::vector<SDL_Joystick*>& twins) {
+    if (twins.empty() || !Sends(js)) return;
+    const SDL_JoystickID id = SDL_GetJoystickID(js);
+    g_fed_twin[VidPid(id)] = TwinKey(id);
+}
+
+void Count(Extra& x) {
+    x.naxes = std::min(SDL_GetNumJoystickAxes(x.js), kMaxAxes);
+    x.nbuttons = std::min(SDL_GetNumJoystickButtons(x.js), kMaxButtons);
+    x.nhats = SDL_GetNumJoystickHats(x.js);
 }
 
 // An open joystick as an Extra; js stays null when it cannot be opened.
@@ -604,9 +690,7 @@ Extra OpenExtra(SDL_JoystickID id) {
     x.ids = {SDL_GetJoystickVendorForID(id), SDL_GetJoystickProductForID(id)};
     const char* nm = SDL_GetJoystickNameForID(id);
     x.name = nm ? nm : "(unnamed)";
-    x.naxes = std::min(SDL_GetNumJoystickAxes(x.js), kMaxAxes);
-    x.nbuttons = std::min(SDL_GetNumJoystickButtons(x.js), kMaxButtons);
-    x.nhats = SDL_GetNumJoystickHats(x.js);
+    Count(x);
     return x;
 }
 
@@ -683,8 +767,10 @@ void CloseDevice(Shared& sh) {
     if (sh.have_dev && sh.dev.js) {
         ffb::DeviceClosing();  // the force-feedback handle goes before the joystick it belongs to
         CloseExtras(sh);
+        dinput::Close(sh.dev.di_wait);
         dinput::Close(sh.dev.di);
-        sh.dev.di = nullptr;
+        sh.dev.di = sh.dev.di_wait = nullptr;
+        CloseTwins(sh.dev.twins);
         SDL_CloseJoystick(sh.dev.js);
         LARECOMP_APP_INFO("[wheel] closed '{}'", sh.dev.name);
     }
@@ -859,10 +945,17 @@ SDL_JoystickID PickTwin(Shared& sh, const SDL_JoystickID* ids, int n, SDL_Joysti
     const uint16_t vid = SDL_GetJoystickVendorForID(first), pid = SDL_GetJoystickProductForID(first);
     std::vector<SDL_JoystickID> twins;
     for (int i = 0; i < n; ++i) {
-        if (SDL_IsJoystickVirtual(ids[i]) || sh.dead_ids.count(ids[i])) continue;
+        if (SDL_IsJoystickVirtual(ids[i])) continue;
         if (SDL_GetJoystickVendorForID(ids[i]) == vid && SDL_GetJoystickProductForID(ids[i]) == pid) twins.push_back(ids[i]);
     }
     if (twins.size() < 2) return first;
+    if (const auto it = g_fed_twin.find(VidPid(first)); it != g_fed_twin.end()) {
+        for (SDL_JoystickID t : twins) {
+            if (TwinKey(t) != it->second) continue;
+            LARECOMP_APP_INFO("[wheel] {}:{}: joystick {} is the one that sent before", Hex4(vid), Hex4(pid), t);
+            return t;
+        }
+    }
     SDL_JoystickID pick = 0;
     for (SDL_JoystickID t : twins) {
         const char* path = SDL_GetJoystickPathForID(t);
@@ -878,6 +971,7 @@ SDL_JoystickID PickTwin(Shared& sh, const SDL_JoystickID* ids, int n, SDL_Joysti
 void ScanExtras(Shared& sh, const SDL_JoystickID* ids, int n) {
     Device& d = sh.dev;
     DropGoneExtras(sh);
+    for (Extra& x : d.extra) KeepTwins(x.twins, x.id, ids, n);
     for (const multi::Id& want : d.prof.other.Devices()) {
         if (FindExtra(d, want)) continue;
         std::vector<SDL_JoystickID> found;
@@ -895,17 +989,10 @@ void ScanExtras(Shared& sh, const SDL_JoystickID* ids, int n) {
             }
             continue;
         }
-        SDL_JoystickID pick = found[0];
-        if (found.size() > 1) {  // listed twice: the one that reads something
-            for (SDL_JoystickID t : found) {
-                if (JoystickLive(t)) {
-                    pick = t;
-                    break;
-                }
-            }
-        }
+        const SDL_JoystickID pick = PickTwin(sh, ids, n, found[0]);  // listed twice: the one that sends
         Extra x = OpenExtra(pick);
         if (!x.js) continue;
+        KeepTwins(x.twins, x.id, ids, n);
         LARECOMP_APP_INFO("[wheel] opened '{}' {} for the profile's other controls: axes={} buttons={} hats={}", x.name,
                           key, x.naxes, x.nbuttons, x.nhats);
         sh.missing.erase(key);
@@ -916,25 +1003,40 @@ void ScanExtras(Shared& sh, const SDL_JoystickID* ids, int n) {
 
 // Reads the other devices each tick. One that SDL gets nothing from is tried through DirectInput, like the wheel.
 void ReadExtra(Extra& x, Clock::time_point now) {
-    if (x.di) dinput::Poll(x.di);
+    if (x.di) {
+        dinput::Poll(x.di);
+    } else if (const int t = FedTwin(x.js, x.twins); t >= 0) {
+        LARECOMP_APP_INFO("[wheel] '{}' is listed twice and the other one sends: reading that one", x.name);
+        std::swap(x.js, x.twins[size_t(t)]);
+        x.id = SDL_GetJoystickID(x.js);
+        Count(x);  // the two need not be alike
+    }
+    if (!x.di) RememberFed(x.js, x.twins);
     x.state.Feed(x);
     bool all_zero = true;
     for (int i = 0; i < x.naxes && all_zero; ++i) all_zero = x.Axis(i) == 0;
     for (int i = 0; i < x.nbuttons && all_zero; ++i) all_zero = !x.Button(i);
     if (!all_zero) {
         x.zero_since = {};
-    } else if (x.zero_since.time_since_epoch().count() == 0) {
-        x.zero_since = now;
-    } else if (!x.di_tried && now - x.zero_since > std::chrono::seconds(2)) {
+        if (x.di_wait) {  // SDL sends after all
+            dinput::Close(x.di_wait);
+            x.di_wait = nullptr;
+            x.di_tried = false;
+        }
+        return;
+    }
+    if (x.zero_since.time_since_epoch().count() == 0) x.zero_since = now;
+    if (!x.di_tried && now - x.zero_since > std::chrono::seconds(2)) {
         x.di_tried = true;
-        bool live = false;
-        x.di = dinput::Open(x.ids.vid, x.ids.pid, &live);
-        if (x.di && live) {
+        x.di_wait = dinput::Open(x.ids.vid, x.ids.pid);
+    }
+    if (x.di_wait) {  // kept until something comes: a wheel held straight may send exactly zero
+        dinput::Poll(x.di_wait);
+        if (dinput::Live(x.di_wait)) {
+            x.di = x.di_wait;
+            x.di_wait = nullptr;
             LARECOMP_APP_WARN("[wheel] SDL reads nothing from '{}' but DirectInput does: reading it through "
                               "DirectInput from now on", x.name);
-        } else {
-            dinput::Close(x.di);
-            x.di = nullptr;
         }
     }
 }
@@ -951,6 +1053,23 @@ bool SetUpAsWheel(SDL_JoystickID id) {
     return LoadProfile(SDL_GetJoystickVendorForID(id), SDL_GetJoystickProductForID(id)).has_steering;
 }
 
+// The wheel in use sends nothing and its twin does: the wheel is opened again on the twin, whose rests say which
+// axes are pedals.
+void FollowTwin(Shared& sh) {
+    const int t = FedTwin(sh.dev.js, sh.dev.twins);
+    if (t < 0) return;
+    SDL_Joystick* js = sh.dev.twins[size_t(t)];
+    const SDL_JoystickID id = SDL_GetJoystickID(js);
+    LARECOMP_APP_INFO("[wheel] '{}' is listed twice and the other one sends: using joystick {}", sh.dev.name, id);
+    sh.dev.twins.erase(sh.dev.twins.begin() + t);
+    CloseDevice(sh);
+    sh.input_dead = false;
+    sh.zero_since = {};
+    OpenDevice(sh, id, false);  // while `js` is still open, so that what it has read stays
+    SDL_CloseJoystick(js);
+    sh.last_scan = {};  // the profile's other devices and the twins again
+}
+
 // Scans about once a second; opens the wanted wheel, drops a gone one.
 void Scan(Shared& sh) {
     EnsureVirtual(sh);
@@ -963,28 +1082,11 @@ void Scan(Shared& sh) {
     SDL_JoystickID* ids = SDL_GetJoysticks(&n);
     if (!ids) return;
     Inventory(sh, ids, n);
-    if (!sh.dead_ids.empty() && Clock::now() - sh.dead_clear > std::chrono::seconds(60)) sh.dead_ids.clear();
-    // Some wheels show up as several joysticks with the same ids (a Fanatec listed twice) and only one of them
-    // is fed: when the one in use reads nothing, try the other.
-    if (sh.have_dev && sh.input_dead && !sh.dev.virt) {
-        bool twin = false;
-        for (int i = 0; i < n; ++i) {
-            const SDL_JoystickID id = ids[i];
-            if (id == sh.dev.id || sh.dead_ids.count(id)) continue;
-            if (SDL_GetJoystickVendorForID(id) != sh.dev.vid || SDL_GetJoystickProductForID(id) != sh.dev.pid) continue;
-            LARECOMP_APP_WARN("[wheel] '{}' (joystick {}) reads nothing and another joystick has the same ids: "
-                              "trying joystick {} instead", sh.dev.name, sh.dev.id, id);
-            sh.dead_ids.insert(sh.dev.id);
-            sh.dead_clear = Clock::now();
-            CloseDevice(sh);
-            twin = true;
-            break;
-        }
-    }
     // The wheel in use was never set up and one that was has appeared (made after the game started): that one.
     if (sh.have_dev && !sh.dev.virt && !sh.dev.prof.has_steering && Lower(want) == "auto") {
         for (int i = 0; i < n; ++i) {
-            if (ids[i] == sh.dev.id || sh.dead_ids.count(ids[i]) || !SetUpAsWheel(ids[i])) continue;
+            const multi::Id other{SDL_GetJoystickVendorForID(ids[i]), SDL_GetJoystickProductForID(ids[i])};
+            if (other == multi::Id{sh.dev.vid, sh.dev.pid} || !SetUpAsWheel(ids[i])) continue;
             CloseDevice(sh);
             break;
         }
@@ -1013,7 +1115,6 @@ void Scan(Shared& sh) {
             // A virtual wheel is only ours when asked for; a virtual pad some other tool made is
             // not a wheel.
             if (virt && id != sh.virtual_id) continue;
-            if (sh.dead_ids.count(id)) continue;
             if (Lower(want) == "auto" && std::find(helpers.begin(), helpers.end(), multi::Id{vid, pid}) != helpers.end() &&
                 !LoadProfile(vid, pid).has_steering) {
                 continue;
@@ -1023,7 +1124,10 @@ void Scan(Shared& sh) {
             }
         }
     }
-    if (sh.have_dev) ScanExtras(sh, ids, n);
+    if (sh.have_dev) {
+        KeepTwins(sh.dev.twins, sh.dev.id, ids, n);
+        ScanExtras(sh, ids, n);
+    }
     SDL_free(ids);
 }
 
@@ -1221,7 +1325,11 @@ void ScanSticks(Shared& sh, Clock::time_point now) {
         if (virt && id != sh.virtual_id) continue;
         const multi::Id own{SDL_GetJoystickVendorForID(id), SDL_GetJoystickProductForID(id)};
         bool have = false;
-        for (const Extra& x : sh.sticks) have = have || x.ids == own;
+        for (Extra& x : sh.sticks) {
+            if (!(x.ids == own)) continue;
+            have = true;
+            KeepTwins(x.twins, x.id, ids, n);
+        }
         if (have) continue;
         if (!virt && SDL_IsGamepad(id) &&
             !MatchesWheelDevice(id, larecomp::settings::wheel_device.Get(), own.vid, own.pid, SDL_GetJoystickNameForID(id))) {
@@ -1229,6 +1337,7 @@ void ScanSticks(Shared& sh, Clock::time_point now) {
         }
         Extra x = OpenExtra(virt ? id : PickTwin(sh, ids, n, id));
         if (!x.js) continue;
+        KeepTwins(x.twins, x.id, ids, n);
         LARECOMP_APP_INFO("[wheel-setup] listening to '{}' {} (axes={} buttons={})", x.name, multi::Format(x.ids),
                           x.naxes, x.nbuttons);
         sh.sticks.push_back(std::move(x));
@@ -1559,6 +1668,10 @@ void WheelThread() {
             sh.last_scan = now;
             Scan(sh);
         }
+        if (sh.have_dev && !sh.dev.di && !sh.dev.virt) {
+            FollowTwin(sh);
+            if (sh.have_dev) RememberFed(sh.dev.js, sh.dev.twins);
+        }
         if (sh.have_dev && sh.dev.di) dinput::Poll(sh.dev.di);
         if (sh.have_dev) TickExtras(sh, now);
         if (larecomp::settings::wheel_set_center.Get()) SetCentre(sh);
@@ -1575,6 +1688,11 @@ void WheelThread() {
             heard = !all_zero;
             if (!all_zero) {
                 sh.zero_since = {};
+                if (sh.dev.di_wait) {  // SDL sends after all
+                    dinput::Close(sh.dev.di_wait);
+                    sh.dev.di_wait = nullptr;
+                    sh.dev.di_tried = false;
+                }
                 if (sh.input_dead) {
                     sh.input_dead = false;
                     LARECOMP_APP_INFO("[wheel] the wheel's input is alive again");
@@ -1585,15 +1703,16 @@ void WheelThread() {
                     // SDL's DirectInput driver gets nothing: read the wheel ourselves, the same way, and log
                     // what each step returned.
                     sh.dev.di_tried = true;
-                    bool live = false;
-                    sh.dev.di = dinput::Open(sh.dev.vid, sh.dev.pid, &live);
-                    if (sh.dev.di && live) {
+                    sh.dev.di_wait = dinput::Open(sh.dev.vid, sh.dev.pid);
+                }
+                if (sh.dev.di_wait) {  // kept until something comes: a wheel held straight may send exactly zero
+                    dinput::Poll(sh.dev.di_wait);
+                    if (dinput::Live(sh.dev.di_wait)) {
+                        sh.dev.di = sh.dev.di_wait;
+                        sh.dev.di_wait = nullptr;
                         LARECOMP_APP_WARN("[wheel] SDL reads nothing from '{}' but DirectInput does: reading the "
                                           "wheel through DirectInput from now on", sh.dev.name);
                         sh.zero_since = {};
-                    } else if (sh.dev.di) {
-                        dinput::Close(sh.dev.di);
-                        sh.dev.di = nullptr;
                     }
                 }
                 // A base with no pedals of its own (they are on another device) can rightly read all zero.

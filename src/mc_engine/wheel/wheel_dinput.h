@@ -13,10 +13,11 @@ namespace larecomp::wheel::dinput {
 
 struct Pad;
 
-// Opens every DirectInput device listed for vendor:product, logs what each step returned, and keeps the first
-// one whose state is not all zero (live = true) or else the first that opened at all (live = false). nullptr
-// when nothing opens.
-Pad* Open(uint16_t vid, uint16_t pid, bool* live);
+// Opens every DirectInput device listed for vendor:product and logs what each step returned. A wheel may be
+// listed twice with one of the two fed, and a fed one may rest at exactly zero, so all that open are kept and the
+// first to send something is the one read from then on. nullptr when nothing opens.
+Pad* Open(uint16_t vid, uint16_t pid);
+bool Live(const Pad* p);  // one of them has sent something
 
 void Poll(Pad* p);  // reads the state; call once per tick before Axis / Button / Hat
 int Axis(const Pad* p, int index);     // -32768..32767, 0 for an axis the data format does not carry
