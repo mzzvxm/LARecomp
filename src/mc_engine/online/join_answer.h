@@ -34,8 +34,11 @@ constexpr const char* JoinSetupStepName(uint32_t step) {
 // The steps of the join itself, after the setup.
 constexpr const char* JoinStepName(uint32_t step) {
     switch (step) {
+    case 1: return "the game could not get ready for the room";
     case 2: return "the request to join was not sent";
     case 3: return "no acceptance from the host";
+    case 4: return "the game refused the host's acceptance";
+    case 5: return "the acceptance was not taken over";
     default: return "unknown";
     }
 }

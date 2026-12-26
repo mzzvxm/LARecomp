@@ -248,16 +248,30 @@ void Hook_JoinSettingsCheck(PPCRegister& r3, PPCRegister& r31) {
     if (r3.u32 & 0xFF) return;
     const uint32_t session = JoinField(r31.u32, 12) + 2264;
     const uint32_t settings = r31.u32 + 456;
-    LARECOMP_APP_INFO(
-        "[online] join gave up while getting ready: step 4, the room's settings were refused (state {}, pending {}, "
-        "first value matches {}, second matches {})",
-        JoinField(session, 8), JoinField(session, 1972) != 0,
-        JoinField(settings, 0) == JoinField(session, 208), JoinField(settings, 528) == JoinField(session, 736));
+    // All small numbers (-1 is unset): none names a player or a room. The network
+    // type is 1 online and 2 system link, the game type 0 ranked and 1 standard.
+    const auto value = [](uint32_t object, uint32_t offset) {
+        return static_cast<int32_t>(JoinField(object, offset));
+    };
+    LARECOMP_APP_INFO("[online] join gave up while getting ready: step 4, the room's settings were refused (state {}, "
+                      "pending {}, network type: room {}, ours {}; game type: room {}, ours {}; room flags {})",
+                      value(session, 8), JoinField(session, 1972) != 0, value(settings, 0), value(session, 208),
+                      value(settings, 528), value(session, 736), value(settings, 532));
 }
 // The join task: r31 = the task, +28 its step.
 void Hook_JoinFailed(PPCRegister& r31) {
     const uint32_t step = JoinField(r31.u32, 28);
     LARECOMP_APP_INFO("[online] join failed: step {} ({})", step, larecomp::online::JoinStepName(step));
+}
+// Right after the game is given the host's acceptance: a zero low byte is its no.
+void Hook_JoinAcceptCheck(PPCRegister& r3, PPCRegister& r31) {
+    if (r3.u32 & 0xFF) return;
+    Hook_JoinFailed(r31);
+}
+// Where the join task ends. Only step 1 (getting ready failed) is news here:
+// the other ways in have their own line or did not fail.
+void Hook_JoinEnded(PPCRegister& r31) {
+    if (JoinField(r31.u32, 28) == 1) Hook_JoinFailed(r31);
 }
 
 // ---------------------------------------------------------------------------
@@ -799,6 +813,8 @@ void Hook_JoinSetupFailed(PPCRegister&) {}
 void Hook_JoinSetupBusy(PPCRegister&) {}
 void Hook_JoinSettingsCheck(PPCRegister&, PPCRegister&) {}
 void Hook_JoinFailed(PPCRegister&) {}
+void Hook_JoinAcceptCheck(PPCRegister&, PPCRegister&) {}
+void Hook_JoinEnded(PPCRegister&) {}
 void Hook_InviteReceiveProbe(PPCRegister& r4, PPCRegister& r5) {}
 void Hook_InviteSendProbe(PPCRegister& r3, PPCRegister& r4) {}
 void Hook_InviteSendPrimitiveProbe(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5) {}

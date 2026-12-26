@@ -26096,7 +26096,7 @@ name = "Hook_JoinAcceptSent"
 
 # Where a join gave up before the host answered it (system_link.cpp). The first
 # three are in the task that readies the game for the room (sub_824C7ED0), the
-# last in the join task itself (sub_824CC3D0).
+# last three in the join task itself (sub_824CC3D0).
 [[midasm_hook]]
 address = 0x824C7FBC
 name = "Hook_JoinSetupFailed"
@@ -26115,6 +26115,16 @@ registers = ["r3", "r31"]
 [[midasm_hook]]
 address = 0x824CC5C4
 name = "Hook_JoinFailed"
+registers = ["r31"]
+
+[[midasm_hook]]
+address = 0x824CC5F0
+name = "Hook_JoinAcceptCheck"
+registers = ["r3", "r31"]
+
+[[midasm_hook]]
+address = 0x824CC64C
+name = "Hook_JoinEnded"
 registers = ["r31"]
 
 # Online ligado/desligado sem reiniciar (system_link.cpp). Os dois pontos ficam
