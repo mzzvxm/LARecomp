@@ -34,6 +34,7 @@ struct Game {
   bool acked = false;
   bool old = false;  // from before the votes
   int64_t roster_next = 0;
+  std::vector<std::string> chat;
   std::map<uint32_t, int> heard;  // sender vip -> game packets
   std::vector<vk::RosterEntry> roster;
   std::vector<vk::AnswerTell> answers;
@@ -71,10 +72,10 @@ struct Game {
     const vk::HereAsk here;
     if (!old) Ask(&here, sizeof(here));
   }
-  void Ask(const void* body, size_t len) {
+  void Ask(const void* body, size_t len, uint8_t type = vk::kFromGame) {
     uint8_t out[64];
     MsgHeader h{};
-    h.magic = kMagic, h.version = kProtocolVersion, h.type = vk::kFromGame;
+    h.magic = kMagic, h.version = kProtocolVersion, h.type = type;
     std::memcpy(out, &h, sizeof(h));
     std::memcpy(out + sizeof(h), body, len);
     send(s, reinterpret_cast<const char*>(out), static_cast<int>(sizeof(h) + len), 0);
@@ -150,6 +151,13 @@ struct Game {
         ident::ChallengeMsg c;
         std::memcpy(&c, buf, sizeof(c));
         Prove(c);
+      } else if (h.type == larecomp::chat::kChatDeliver && len >= sizeof(larecomp::chat::DeliverBody)) {
+        larecomp::chat::DeliverBody line;
+        std::memcpy(&line, body, sizeof(line));
+        chat.push_back(std::string(line.name) + ": " +
+                       std::string(reinterpret_cast<const char*>(body) + sizeof(line), len - sizeof(line)));
+        const larecomp::chat::AckBody ack{line.id};
+        Ask(&ack, sizeof(ack), larecomp::chat::kChatDeliverAck);
       } else if (h.type == vk::kFromRelay && len && !old) {
         vk::AnswerTell a;
         vk::VoteTell v;
@@ -355,8 +363,13 @@ static void OldGames(uint16_t port) {
   Check(Until(all, all, [&] { return b.vote.has_value(); }) && b.vote->eligible == 2 && b.vote->needed == 2,
         "the old game is not counted");
   if (!b.vote) return;
+  Check(Until(all, all, [&] { return !d.chat.empty(); }) && d.chat[0] == "SERVER: Lea called a vote to kick you from this room.",
+        "an old game reads in the chat that a vote is about it");
   b.Cast(b.vote->vote, true);
-  Check(Until(all, all, [&] { return b.vote->phase == uint8_t(vk::Phase::kPassed); }), "and the two others can pass it");
+  Check(Until(all, all, [&] { return d.chat.size() == 2; }) &&
+            d.chat[1] == "SERVER: The room voted to kick you. You can come back in 15 minutes.",
+        "and that it was voted out");
+  Check(a.chat.empty() && b.chat.empty() && c.chat.empty(), "nobody else gets those lines");
 }
 
 static void Owner(uint16_t port, const fs::path& data) {
