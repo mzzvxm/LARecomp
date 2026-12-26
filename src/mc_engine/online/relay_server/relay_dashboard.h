@@ -134,7 +134,7 @@ inline const std::string& Body() {
     <div class="tw" id="tw"><table><thead><tr id="thead"></tr></thead><tbody id="tbody"></tbody></table></div><div id="plEmpty"></div></div></section>
    <section data-view="tr" hidden><div class="trg" id="charts"></div><div class="card flat" style="grid-column:1/-1"><div class="hd"><h2>Throughput per player</h2><span class="sub" id="talkHint"></span><div class="r"><button type="button" class="btn sm" id="tableBtn">View charts as table</button></div></div><div class="bd"><div class="talk" id="talk" role="img" aria-label="Combined in and out rate of each player, busiest first"></div></div></div></section>
    <section data-view="bn" hidden>
-    <div class="card"><div class="hd"><h2>Banned and kicked</h2><span class="sub">A ban stays until you lift it, a kick ends by itself</span></div><div class="bd" id="banList"></div>
+    <div class="card"><div class="hd"><h2>Banned and kicked</h2><span class="sub">A kick ends by itself. A banned player stays out until you unban them, their address for a week</span></div><div class="bd" id="banList"></div>
      <div class="bd" style="border-top:1px solid var(--ln);display:flex;gap:8px;flex-wrap:wrap;align-items:center"><label for="banIn" class="mut">Ban an address</label><input type="text" id="banIn" placeholder="203.0.113.7" autocomplete="off" inputmode="decimal" style="width:170px"><button type="button" class="btn dng sm" id="banAdd">Ban...</button></div></div>
    </section>
   </div>
@@ -483,9 +483,9 @@ function syncMem(r){UI.syncList(insp.mem,r.mem.slice().sort(function(a,b){return
 /* ---------- bans and actions ---------- */
 var banSig='';
 function renderBans(){
- var box=$('#banList'),b=(S.d&&S.d.banned)||[],w=(S.d&&S.d.sent_away)||[],sig=b.join(',')+'|'+w.map(function(x){return x.id+':'+Math.ceil(x.left_ms/60000)}).join(',')+'|'+S.showIp;if(sig===banSig)return;banSig=sig;box.replaceChildren();
+ var box=$('#banList'),b=(S.d&&S.d.banned)||[],w=(S.d&&S.d.sent_away)||[],sig=b.join(',')+'|'+w.map(function(x){return x.id+':'+Math.ceil(x.left_ms/60000)+':'+Math.ceil(x.address_ms/60000)}).join(',')+'|'+S.showIp;if(sig===banSig)return;banSig=sig;box.replaceChildren();
  if(!b.length&&!w.length){var n=E('div','note');n.style.padding='6px 0';n.appendChild(E('p','','Nobody is banned or kicked.'));box.appendChild(n);return}
- var ul=E('ul','bans');w.forEach(function(x){var ban=x.left_ms<0,li=E('li'),t=E('span','',x.nick+(ban?', banned':', kicked, '+dur(x.left_ms)+' left')+(S.showIp?' ('+x.ip+')':'')),bt=E('button','btn sm',ban?'Unban':'Let back in');bt.type='button';bt.setAttribute('aria-label',(ban?'Unban ':'Let back in ')+x.nick);
+ var ul=E('ul','bans');w.forEach(function(x){var ban=x.left_ms<0,li=E('li'),t=E('span','',x.nick+(ban?', banned'+(x.address_ms>0?', address for another '+dur(x.address_ms):''):', kicked, '+dur(x.left_ms)+' left')+(S.showIp?' ('+x.ip+')':'')),bt=E('button','btn sm',ban?'Unban':'Let back in');bt.type='button';bt.setAttribute('aria-label',(ban?'Unban ':'Let back in ')+x.nick);
   bt.addEventListener('click',function(){post('unban',{id:x.id},ban?'Player unbanned':'Player may come back')});li.append(t,bt);ul.appendChild(li)});
  b.forEach(function(ip,i){var li=E('li'),t=E('span','mono',S.showIp?ip:MASK),bt=E('button','btn sm','Unban');bt.type='button';bt.setAttribute('aria-label','Unban address '+(i+1));
   bt.addEventListener('click',function(){doAct('unban',ip,'Address unbanned')});li.append(t,bt);ul.appendChild(li)});box.appendChild(ul)}
@@ -497,9 +497,9 @@ function confirmAct(kind,ip,label){
    'Address: '+(S.showIp?ip:MASK)],
   ok:function(){doAct(kind,ip,kind==='ban'?'Address banned':'Kicked')}})}
 function confirmPlayer(kind,p,min,label){
- var ban=kind==='ban',same=S.peers.filter(function(o){return o.ip===p.ip&&o!==p}).map(function(o){return o.gamertag}),lines=[ban?'This disconnects the player and keeps them out until you unban them, by their identity and by their address.':'This disconnects the player and keeps them off this relay for '+label+'.'];
- if(ban&&!p.verified)lines[0]='This player has no verified identity here, so the ban is on the address only.';
- if(ban&&same.length)lines.push('On the same address, and out too: '+same.slice(0,8).join(', ')+(same.length>8?' and '+(same.length-8)+' more':''));
+ var ban=kind==='ban',same=S.peers.filter(function(o){return o.ip===p.ip&&o!==p}).map(function(o){return o.gamertag}),lines=[ban?'This disconnects the player and keeps them out until you unban them. Their address is blocked too, for a week.':'This disconnects the player and keeps them off this relay for '+label+'.'];
+ if(ban&&!p.verified)lines[0]='This player has no verified identity here, so the ban is on the address only and ends after a week.';
+ if(ban&&same.length)lines.push('On the same address, and out for that week too: '+same.slice(0,8).join(', ')+(same.length>8?' and '+(same.length-8)+' more':''));
  lines.push('The game shows them why.');
  UI.confirm({title:(ban?'Ban ':'Kick ')+p.gamertag+'?',yes:ban?'Ban player':'Kick',danger:true,lines:lines,ok:function(){var q={sid:p.sid};if(!ban)q.min=min;post(kind,q,ban?'Player banned':'Player kicked')}})}
 function doAct(kind,ip,msg){post(kind,{ip:ip},msg)}

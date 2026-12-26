@@ -344,7 +344,8 @@ static void Owner(uint16_t port, const fs::path& data) {
     std::unordered_set<uint32_t> ips;
     std::vector<PlayerBan> players;
     Check(LoadBansFile((data / "relay_bans.txt").string(), ips, &players) && ips.empty() && players.size() == 1 &&
-              players[0].nick == "Ivy" && std::equal(players[0].key.begin(), players[0].key.end(), c.keys.pub),
+              players[0].nick == "Ivy" && players[0].has_key && players[0].AddressLeftMs() > 6 * 24 * 3600'000ll &&
+              players[0].AddressLeftMs() <= 7 * 24 * 3600'000ll && std::equal(players[0].key.begin(), players[0].key.end(), c.keys.pub),
           "and reads back");
   }
   Game moved(port, 0x1C2, "Ivy", 33, 43), renamed(port, 0x1C3, "Ken", 35, 33);
@@ -352,6 +353,13 @@ static void Owner(uint16_t port, const fs::path& data) {
   Check(moved.Told(vk::Reason::kRelayBan) && alone(d, moved), "another address does not get around it");
   Join(renamed);
   Check(renamed.Told(vk::Reason::kRelayBan) && !renamed.acked, "nor does a new identity on the same address");
+  Check(!renamed.notices.empty() && renamed.notices.back().left_sec > 6 * 24 * 3600 && !moved.notices.empty() &&
+            moved.notices.back().left_sec == 0,
+        "which reads when that ends, as the player does not");
+  g_test_now_offset_ms.fetch_add(7ll * 24 * 3600'000);
+  moved.notices.clear();
+  Check(Join(renamed), "a week later the address is free");
+  Check(alone(d, moved) && moved.Told(vk::Reason::kRelayBan), "and the player is still out");
   const std::string state = Http(http, "GET", "/api/state");
   const size_t at = state.find("\"sent_away\":[{\"id\":");
   Check(at != std::string::npos && state.find("\"nick\":\"Ivy\"", at) != std::string::npos, "the panel lists it");
@@ -361,6 +369,21 @@ static void Owner(uint16_t port, const fs::path& data) {
   }
   Check(Until({&c, &d}, {&c, &d}, [&] { return c.heard.count(d.vip) != 0; }, 6000), "and it is back");
   Check(File(data / "relay_bans.txt").find("player ") == std::string::npos, "the file forgets it");
+
+  // Without a proven identity there is only the address to ban, and it ends.
+  {
+    std::unordered_set<uint32_t> ips;
+    std::vector<PlayerBan> players(1), back;
+    players[0].ip_net = htonl(0xCB007107);
+    players[0].ip_until = WallSec() + 60;
+    players[0].nick = "No Key";
+    const std::string path = (data / "keyless.txt").string();
+    Check(SaveBansFile(path, ips, players) && LoadBansFile(path, ips, &back) && back.size() == 1 && !back[0].has_key &&
+              back[0].nick == "No Key" && back[0].ip_net == players[0].ip_net && !back[0].Over(),
+          "a ban without an identity reads back");
+    g_test_now_offset_ms.fetch_add(61'000);
+    Check(back[0].Over(), "and is over with its address");
+  }
 
   // The address ban from before still works, and now says so.
   Check(Http(http, "POST", "/api/ban?ip=127.0.0.34").find(" 200 ") != std::string::npos, "ban an address");
