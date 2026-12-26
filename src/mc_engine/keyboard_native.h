@@ -45,8 +45,8 @@
 //    return (Hook_ControlMapRebuilt) adds the keyboard entries after every
 //    rebuild. Here Esc/Enter is PAUSE, Ctrl the weight transfer (the "B" of
 //    the pad), WASD gas/brake/steer. The pad entries are untouched. The steering keys are
-//    not mapper entries any more: they ramp to full lock and back (kb_steer_rise, kb_steer_return)
-//    and the XamInputGetState wrapper adds the value to the left stick (KeySteerScope below).
+//    not mapper entries: they ask for full lock while held, like a stick (or ramp there in quick steering,
+//    kb_steer_ramp), and the XamInputGetState wrapper adds the value to the left stick (KeySteerScope below).
 //
 // Menus and driving are different mappers, so the same key can mean different
 // things in each without any context switching or rewriting cvars.
@@ -162,7 +162,8 @@ void StepBackRadioKeys();
 // generation number the mappers use), and not otherwise. Any thread; the window's key-down handler asks.
 larecomp::input::KeyRole RoleOfKey(uint16_t vk);
 
-// Keyboard steering with a ramp (kb_steer_ramp, kb_steer_rise, kb_steer_return; mouse_look_core.h StepSteer): the input poll works out the ramped value of the steering
+// Keyboard steering (mouse_look_core.h StepSteer): the input poll works out the value of the steering keys, which is full lock or centre,
+// or a ramp between them in quick steering (kb_steer_ramp, kb_steer_rise, kb_steer_return), from the
 // keys (left and right of kb_drive_steer_*, any key of a list counts); this object, on the stack of the XamInputGetState wrapper (wheel/wheel_fake.cpp), puts it into the left
 // stick's X axis of the state the game is about to read when the wrapper returns (the larger magnitude of the key and the stick wins; a wheel, a failed call, user other than 0
 // and a ramp at rest leave the state alone). It must be constructed BEFORE input_state.h's InputActivityScope, so that it runs after it: the ramp is the keyboard, and the

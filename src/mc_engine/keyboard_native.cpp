@@ -512,7 +512,7 @@ void WatchBindings() {
         "kb_drive_camera_1_keys", "kb_drive_camera_2_keys", "kb_drive_camera_3_keys", "kb_drive_camera_4_keys", "kb_drive_camera_5_keys",
         "kb_drive_camera_1_view", "kb_drive_camera_2_view", "kb_drive_camera_3_view", "kb_drive_camera_4_view", "kb_drive_camera_5_view",
         "kb_drive_lookback", "kb_drive_map", "kb_drive_talk", "kb_drive_special", "kb_drive_shift_up", "kb_drive_shift_down",
-        "kb_drive_popup_select", "kb_drive_popup_back", "kb_drive_music_next", "kb_drive_music_pause", "kb_steer_ramp",
+        "kb_drive_popup_select", "kb_drive_popup_back", "kb_drive_music_next", "kb_drive_music_pause",
         "extra_button_l4", "extra_button_l5", "extra_button_r4", "extra_button_r5",
         "keycaps_dir",
     };
@@ -581,17 +581,6 @@ struct DriveStruct {
     uint32_t mapper = 0;
     uint32_t outs = 0;
     uint32_t base_count = 0;  // entries the game's own rebuild left, before ours
-    // Steering. An output keeps the largest value any source gave it (reset to 0 each
-    // frame), so a key pair cannot share STEER_AXIS with the pad stick: its centre (0x80)
-    // would beat every left value the stick gives, and its "left" (0) never beats the
-    // stick's centre. While a steering key is down the pad's own entries for that output
-    // are parked (type 13, which contributes nothing) and only the pair speaks; while none
-    // is down it is the other way round.
-    std::vector<uint32_t> steer_pad;      // the game's entries for STEER_AXIS: indices
-    std::vector<uint32_t> steer_pad_type; // ... and the type each had
-    std::vector<uint32_t> steer_keys;     // our type-14 entries: indices
-    std::vector<uint8_t> steer_scancodes; // [2i], [2i+1] = left/right keys of steer_keys[i]
-    int steer_active = -2;                // which pair speaks (-1 = none, the pad does); -2 = unset
 };
 constexpr int kMaxDriveStructs = 8;
 DriveStruct (&g_drive)[kMaxDriveStructs] = *new DriveStruct[1][kMaxDriveStructs]();
@@ -616,45 +605,8 @@ void AppendDriveEntries(uint8_t* b, DriveStruct& d) {
         if (MapperAppend(b, d.mapper, type, value, out)) ++added; else ++dropped;
     };
 
-    // Steering: left/right keys at the same position make one axis pair.
-    // With the ramp on (kb_steer_ramp) the steering keys are not mapper entries at all: the input poll ramps them and the XamInputGetState wrapper adds the value to the left stick
-    // (KeySteerScope), so the pad's own entries for the axis stay as they are.
-    uint32_t steer_out = 0;
-    if (larecomp::settings::kb_steer_ramp.Get()) {
-        d.steer_pad.clear();
-        d.steer_pad_type.clear();
-        d.steer_keys.clear();
-        d.steer_scancodes.clear();
-        d.steer_active = -2;
-    } else if (out_of("STEER_AXIS", steer_out)) {
-        const auto left = ParseKeyList(larecomp::settings::kb_drive_steer_left.Get());
-        const auto right = ParseKeyList(larecomp::settings::kb_drive_steer_right.Get());
-        const size_t n = std::min(left.size(), right.size());
-        d.steer_pad.clear();
-        d.steer_pad_type.clear();
-        d.steer_keys.clear();
-        d.steer_scancodes.clear();
-        for (uint32_t i = 0; i < ReadGuestU32(b, d.mapper); ++i) {
-            if (ReadGuestU32(b, d.mapper + 4 * (130 + i)) != steer_out) continue;
-            d.steer_pad.push_back(i);
-            d.steer_pad_type.push_back(ReadGuestU32(b, d.mapper + 4 * (2 + i)));
-        }
-        for (size_t i = 0; i < n; ++i) {
-            const uint8_t l = ScancodeOf(b, left[i].vk), r = ScancodeOf(b, right[i].vk);
-            if (!l || !r) continue;
-            const uint32_t at = ReadGuestU32(b, d.mapper);
-            // Starts parked (type 13): the pair only speaks while a steering key is down.
-            if (MapperAppend(b, d.mapper, 13, uint32_t(l) | (uint32_t(r) << 8), steer_out)) {
-                d.steer_keys.push_back(at);
-                d.steer_scancodes.push_back(l);
-                d.steer_scancodes.push_back(r);
-                ++added;
-            } else {
-                ++dropped;
-            }
-        }
-        d.steer_active = -2;
-    }
+    // The steering keys are not mapper entries: the input poll reads them and the XamInputGetState wrapper adds their value to the left
+    // stick (KeySteerScope), so the pad's own entries for the axis stay as they are.
     auto add_keys = [&](const DriveBinding& bind) {
         uint32_t out = 0;
         if (!out_of(bind.action, out)) return;
@@ -997,35 +949,6 @@ void ReapplyDrive(uint8_t* b) {
         larecomp::guest::Call<uint32_t>(fn, d.ea);
     }
     g_reapplying = false;
-}
-
-// Called every frame. See DriveStruct for why the pad and the key pair take turns.
-//
-// Only ONE pair may speak at a time, too: a pair with neither key down answers "centre"
-// (0x80), which beats the "left" (0) of the pair that is pressed, so A,D and Left,Right
-// cannot both be live. The pair that has a key down is, and the rest are parked.
-void UpdateSteering(uint8_t* b) {
-    for (auto& d : g_drive) {
-        if (!d.ea || d.steer_keys.empty()) continue;
-        if (ReadGuestU32(b, d.ea + 8) != d.mapper || ReadGuestU32(b, d.ea + 12) != d.outs) {
-            d = DriveStruct{};  // freed and reused
-            continue;
-        }
-        int active = -1;
-        for (size_t i = 0; i < d.steer_keys.size() && active < 0; ++i) {
-            if (b[kKeysPending + d.steer_scancodes[2 * i]] ||
-                b[kKeysPending + d.steer_scancodes[2 * i + 1]])
-                active = static_cast<int>(i);
-        }
-        if (active == d.steer_active) continue;
-        for (size_t i = 0; i < d.steer_keys.size(); ++i)
-            WriteGuestU32(b, d.mapper + 4 * (2 + d.steer_keys[i]),
-                          static_cast<int>(i) == active ? kTypeKeyAxis : 13u);
-        for (size_t i = 0; i < d.steer_pad.size(); ++i)
-            WriteGuestU32(b, d.mapper + 4 * (2 + d.steer_pad[i]),
-                          active >= 0 ? 13u : d.steer_pad_type[i]);
-        d.steer_active = active;
-    }
 }
 
 // ── extra pad buttons ───────────────────────────────────────────────────
@@ -2299,10 +2222,11 @@ bool Hook_ControlLabel(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5) {
 namespace {
 bool g_overlay_had_keys = false;  // an overlay had the keyboard at the last poll
 
-// ── keyboard steering with a ramp (mouse_look_core.h StepSteer) ─────────────────────────────────────────────────────
+// ── keyboard steering (mouse_look_core.h StepSteer) ─────────────────────────────────────────────────────
 // The steering keys are the ones of kb_drive_steer_left / _right (any key of a list counts: A and the left arrow both steer left). Once per input poll the ramp takes a step
-// towards what the keys say; the gate publishes its stick axis for the XamInputGetState wrapper (KeySteerScope) to add to the left stick. The ramp is the
-// road's: it is zero while a screen stops the steering (a hint's message box does not), before the game is entered, with an overlay on the keyboard and with kb_steer_ramp off.
+// towards what the keys say; the gate publishes its stick axis for the XamInputGetState wrapper (KeySteerScope) to add to the left stick. With kb_steer_ramp off (the default) the
+// step is the whole way at once, two opposite keys cancel, and the game's own steering sets how fast the wheels turn. The keys are the
+// road's: the axis is zero while a screen stops the steering (a hint's message box does not), before the game is entered and with an overlay on the keyboard.
 std::vector<uint8_t>& g_steer_left_ids = larecomp::Leak<std::vector<uint8_t>>();
 std::vector<uint8_t>& g_steer_right_ids = larecomp::Leak<std::vector<uint8_t>>();
 uint32_t g_steer_keys_gen = 0;
@@ -2329,21 +2253,22 @@ void UpdateSteerRamp(const larecomp::kbm::KeySnapshot& keys, bool overlay, uint6
     const float dt = std::chrono::duration<float>(now - last).count();
     last = now;
 
-    const bool ramp = larecomp::settings::kb_steer_ramp.Get();
+    const bool quick = larecomp::settings::kb_steer_ramp.Get();
     const bool menu = g_steer_stopped.load(std::memory_order_relaxed);
-    const bool road = g_steer_gate.Enabled(ramp, menu, overlay);
+    const bool road = g_steer_gate.Enabled(menu, overlay);
     int dir = 0;
     if (road) {
         RefreshSteerKeys();
-        dir = larecomp::kbm::SteerDirection(keys, g_steer_left_ids, g_steer_right_ids);
+        dir = larecomp::kbm::SteerDirection(keys, g_steer_left_ids, g_steer_right_ids, !quick);
     }
     g_steer_poll_seq.store(release_seq, std::memory_order_release);
     g_steer_pressed.store(dir != 0, std::memory_order_release);
     const float before = g_steer_gate.Value();
     larecomp::mouselook::SteerParams params;
+    params.game_speed = !quick;
     params.rise_s = static_cast<float>(larecomp::settings::kb_steer_rise.Get());
     params.return_s = static_cast<float>(larecomp::settings::kb_steer_return.Get());
-    const auto step = g_steer_gate.Advance(dir, dt, params, ramp, menu, overlay);
+    const auto step = g_steer_gate.Advance(dir, dt, params, menu, overlay);
     const int16_t axis = step.axis;
     if (larecomp::settings::kb_steer_log.Get() && (dir != 0 || before != 0.0f || step.value != 0.0f) && g_steer_log_lines < 3000) {
         ++g_steer_log_lines;
@@ -2640,7 +2565,6 @@ void Hook_KeyboardFeed() {
     }
     EnsureNavKeys(b);
     UpdateNavEntries(b, camera_buttons && !overlay ? camera_clicks : 0);
-    UpdateSteering(b);
     UpdateSteerRamp(keys, overlay, release_seq);
     UpdateCameraJump(b, keys);
     if (g_drive_gen_applied != 0 && BindingsGen() != g_drive_gen_applied) {

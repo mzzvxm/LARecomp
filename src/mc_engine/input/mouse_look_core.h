@@ -596,14 +596,18 @@ inline float DragZoomScale(float fov, float unzoomed) {
 // Keyboard steering
 // ---------------------------------------------------------------------------------------------------------------------------------------
 struct SteerParams {
+  // The keys ask for full lock at once and for centre at once, and the game's own steering turns the wheels at its own speed, as it
+  // does for a stick pushed all the way. The two times below are then not read; they belong to quick steering.
+  bool game_speed = false;
   float rise_s = 0.20f;    // seconds from centre to full lock while a steering key is held
   float return_s = 0.25f;  // seconds from full lock back to centre when it is let go
 };
 
-// One step of the ramp: `value` (-1 full left .. +1 full right) moves towards `dir` at 1 / rise_s per second, towards the centre at 1 / return_s per second when the key
+// What the keys ask for. At the game's speed (p.game_speed) that is `dir` itself. In quick steering it is one step of a ramp: `value` (-1 full left .. +1 full right) moves towards `dir` at 1 / rise_s per second, towards the centre at 1 / return_s per second when the key
 // is let go. Opposite steering starts from centre immediately; zero rise means full lock at once. A tap is a small correction, a held key sweeps to full lock.
 // dt is clamped to 0.1 s so that a stall is not a jump.
 inline float StepSteer(float value, int dir, float dt, const SteerParams& p) {
+  if (p.game_speed) return float(dir);
   dt = std::clamp(dt, 0.0f, 0.1f);
   const float back = 1.0f / std::max(p.return_s, 0.01f);
   if (dir == 0) {
@@ -626,8 +630,8 @@ inline int16_t SteerToAxis(float v) {
 
 // The measured pad response to the stick is ((|stick| - 0.19) / 0.81)^3
 // above the edge, over 146 samples from one car. Invert that curve for the game's
-// steering target. While the keyboard owns steering, the game's approach uses
-// the keyboard ramp's rate. This is a pad
+// steering target. In quick steering the game's approach also takes the keyboard's
+// own rate while the keys own the steering. This is a pad
 // path fit: a wheel reports a different subtype and uses Steering_Wheel's map
 // (wheel_fake.cpp), with separate 0.05 compensation (wheel_input.cpp).
 inline int16_t KeyboardSteerToAxis(float v) {
@@ -659,22 +663,22 @@ public:
     }
   }
   bool Focused() const { return focused_.load(std::memory_order_acquire); }
-  bool Enabled(bool ramp, bool menu, bool overlay) const { return ramp && !menu && Focused() && !overlay; }
+  bool Enabled(bool menu, bool overlay) const { return !menu && Focused() && !overlay; }
   int16_t Axis(bool overlay) const {
     if (!Focused() || overlay || axis_epoch_.load(std::memory_order_acquire) != losses_.load(std::memory_order_acquire)) return 0;
     return axis_.load(std::memory_order_acquire);
   }
   float Value() const { return value_; }  // game thread only
   void Reset() { value_ = 0; axis_.store(0, std::memory_order_release); }
-  KeyboardSteerStep Advance(int dir, float dt, const SteerParams& params, bool ramp, bool menu, bool overlay) {
-    return AdvanceWith(dir, dt, params, ramp, menu, overlay, [] {});
+  KeyboardSteerStep Advance(int dir, float dt, const SteerParams& params, bool menu, bool overlay) {
+    return AdvanceWith(dir, dt, params, menu, overlay, [] {});
   }
   template <typename BeforePublish>
-  KeyboardSteerStep AdvanceWith(int dir, float dt, const SteerParams& params, bool ramp, bool menu, bool overlay, BeforePublish before_publish) {
+  KeyboardSteerStep AdvanceWith(int dir, float dt, const SteerParams& params, bool menu, bool overlay, BeforePublish before_publish) {
     const uint64_t losses = losses_.load(std::memory_order_acquire);
     if (losses != seen_losses_) value_ = 0;
     seen_losses_ = losses;
-    const auto step = StepKeyboardSteer(value_, dir, dt, params, Enabled(ramp, menu, overlay));
+    const auto step = StepKeyboardSteer(value_, dir, dt, params, Enabled(menu, overlay));
     value_ = step.value;
     before_publish();
     axis_.store(step.axis, std::memory_order_release);
