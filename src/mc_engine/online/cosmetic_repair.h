@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 //
-// REPAIR VEHICLE of the pause menu in an online room: the car looks new again,
+// REPAIR BODYWORK of the pause menu in an online room: the car looks new again,
 // for this player and for the others, and nothing else changes. The damage that
 // ends in a wreck and the nitro stay as they are.
 //

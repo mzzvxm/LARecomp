@@ -4516,7 +4516,7 @@ bool Hook_EnablePMSave(PPCRegister& r3, PPCRegister& r4) {
         const bool in_room = InOnlineRoom();
         if (in_room) {
             if (!g_pause_repair_row) g_pause_repair_row = CreateNewMenuState(kPauseRepairRowKey);
-            EnsureStringTableText(kPauseRepairRowKey, "REPAIR VEHICLE");
+            EnsureStringTableText(kPauseRepairRowKey, "REPAIR BODYWORK");
         }
         mcla_menu::PlaceOnlineRows(pausetab, FindMenuItem(pausetab, kProposeChallengeRow),
                                    {g_pause_repair_row}, in_room, GuestDetachMenuItem,
