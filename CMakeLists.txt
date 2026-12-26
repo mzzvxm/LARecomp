@@ -3312,6 +3312,13 @@ else()
     )
     target_include_directories(larecomp_appimage_env_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_compile_features(larecomp_appimage_env_test PRIVATE cxx_std_23)
+    # The writable scratch for the dev options (src/os/dev_scratch.h) has a check that needs no game:
+    #   cmake --build <dir> --target larecomp_dev_scratch_test, then run it (exit 0 = passed).
+    if(UNIX)
+        add_executable(larecomp_dev_scratch_test EXCLUDE_FROM_ALL src/os/dev_scratch_test.cpp)
+        target_include_directories(larecomp_dev_scratch_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        target_compile_features(larecomp_dev_scratch_test PRIVATE cxx_std_23)
+    endif()
     # The yield and the sleep (src/os/thread_yield.h) have a check that needs no game:
     #   cmake --build <dir> --target larecomp_thread_yield_test, then run it (exit 0 = passed).
     add_executable(larecomp_thread_yield_test EXCLUDE_FROM_ALL
