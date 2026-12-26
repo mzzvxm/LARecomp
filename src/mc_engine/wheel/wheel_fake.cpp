@@ -494,7 +494,7 @@ extern "C" REX_FUNC(rex_sub_8275CAA0) {
 // driven (from sub_822A1738) and at no other time. Not every way out of driving stops that force.
 extern "C" REX_FUNC(rex_sub_824659B8) {
 #ifndef REXGLUE_HAS_XEO3_TARGET
-    larecomp::wheel::ffb::NoteCarDriven();
+    larecomp::wheel::ffb::NoteCarDriven(int32_t(ctx.r5.u32));  // before the game rounds it to a fifth
 #endif
     __imp__rex_sub_824659B8(ctx, base);
 }
