@@ -19,6 +19,27 @@ constexpr const char* JoinAnswerName(uint32_t code, uint8_t detail) {
     }
 }
 
+// A join can also give up before the host has been asked to let the player in.
+// The game first gets itself ready for the room and numbers its steps.
+constexpr const char* JoinSetupStepName(uint32_t step) {
+    switch (step) {
+    case 1: return "its own session was not created";
+    case 2: return "the question about the room's settings could not be asked";
+    case 3: return "no usable settings came from the host";
+    case 5: return "the room's settings were not taken over";
+    default: return "unknown";
+    }
+}
+
+// The steps of the join itself, after the setup.
+constexpr const char* JoinStepName(uint32_t step) {
+    switch (step) {
+    case 2: return "the request to join was not sent";
+    case 3: return "no acceptance from the host";
+    default: return "unknown";
+    }
+}
+
 // How many of the hosting side's lines may be written. Other players decide how
 // often a request arrives, so a host's log takes only so many a minute and then
 // says how many it left out.

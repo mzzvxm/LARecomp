@@ -28,6 +28,21 @@ int main() {
         std::fprintf(stderr, "FAIL: code %u detail %u is \"%s\", not \"%s\"\n", c.code, c.detail, got, c.name);
         ++failures;
     }
+    using larecomp::online::JoinSetupStepName;
+    using larecomp::online::JoinStepName;
+    auto same = [&](const char* got, const char* want) {
+        if (std::strcmp(got, want) == 0) return;
+        std::fprintf(stderr, "FAIL: step is \"%s\", not \"%s\"\n", got, want);
+        ++failures;
+    };
+    same(JoinSetupStepName(1), "its own session was not created");
+    same(JoinSetupStepName(2), "the question about the room's settings could not be asked");
+    same(JoinSetupStepName(3), "no usable settings came from the host");
+    same(JoinSetupStepName(5), "the room's settings were not taken over");
+    same(JoinSetupStepName(4), "unknown");
+    same(JoinStepName(2), "the request to join was not sent");
+    same(JoinStepName(3), "no acceptance from the host");
+    same(JoinStepName(1), "unknown");
     larecomp::online::JoinLogBudget budget;
     auto check = [&](bool ok, const char* what) {
         if (ok) return;
