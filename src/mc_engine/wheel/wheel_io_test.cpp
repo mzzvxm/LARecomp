@@ -803,6 +803,30 @@ void LeverInR(Virtual& wheel, Virtual& shifter) {
     larecomp::settings::wheel_mode.Set("auto");
 }
 
+// A pedal set on its own plug reads nothing until it is first touched. That is not where its brake rests.
+void OtherBrakeThatRestsOff() {
+    std::ofstream("wheel_profiles.ini") << "[1111:0007]\nsteer_axis = 0\n"
+                                           "brake_other = 1111:0008 axis 1 rest -32768 full 32767\n";
+    larecomp::settings::wheel_mode.Set("wheel");
+    larecomp::settings::wheel_cancel_game_deadzone.Set(0.05);
+    Virtual w, pedals;
+    pedals.Plug(0x1111, 0x0008, "off pedals", SDL_JOYSTICK_TYPE_UNKNOWN, 3, 0);
+    w.Plug(0x1111, 0x0007, "off base", SDL_JOYSTICK_TYPE_WHEEL, 3, 13, 1);
+    w.Axis(0, 100);
+    CHECK(Until([] { return WheelPresent(); }));
+    Wait(600);
+    CHECK(Drive().lt == 0);
+    pedals.Axis(1, -24576);
+    Wait(300);
+    CHECK(Drive().lt == 0);
+    pedals.Axis(1, 32767);
+    CHECK(Until([] { return Drive().lt == 255; }));
+    w.Unplug();
+    pedals.Unplug();
+    CHECK(Until([] { return !WheelPresent(); }));
+    larecomp::settings::wheel_cancel_game_deadzone.Set(0.0);
+}
+
 // A shifter with its own USB plug that SDL calls nothing in particular and that has buttons only, beside a wheel.
 // The file also holds a section someone wrote by hand for the shifter alone, gears and no steering.
 void ShifterOfItsOwn() {
@@ -885,6 +909,7 @@ int main(int argc, char** argv) {
         SilentUntilTurned();
         UntouchedAtStart();
         BrakeThatRestsOff();
+        OtherBrakeThatRestsOff();
         StaysOnSdl();
         EqualDevices();
         EqualThroughDirectInput();
