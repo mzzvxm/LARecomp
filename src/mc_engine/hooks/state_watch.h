@@ -67,7 +67,8 @@ std::optional<bool> LocalCarDamagedOut(Read32 read32, bool second) {
 }
 
 // Who asked for a repair.
-enum class RepairBy { kRaceMenu, kMenuScript, kGameCode, kJoiningOnline };
+// A quick repair is the game's other one: it clears the damage value, but not all a full repair does.
+enum class RepairBy { kRaceMenu, kRaceMenuQuick, kMenuScript, kGameCode, kJoiningOnline };
 
 // The log lines about repairs of the local player's car: one for each repair, and one more if the
 // damage is up again soon after it. A player who says YES and still has a damaged car sends a log
@@ -108,6 +109,7 @@ private:
     static const char* Name(RepairBy by) {
         switch (by) {
             case RepairBy::kRaceMenu: return "a race menu";
+            case RepairBy::kRaceMenuQuick: return "a race menu (quick repair)";
             case RepairBy::kMenuScript: return "a garage or menu script";
             case RepairBy::kGameCode: return "the game";
             case RepairBy::kJoiningOnline: return "joining an online game";
