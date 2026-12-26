@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -436,13 +437,16 @@ void ReadSamples(std::string_view text, Visit&& visit) {
     }
 }
 
-// How far apart two cars rate, over the levels both have.
-inline float RatingDistance(const Samples& a, const Samples& b) {
+// How far a mod's rating is from the one of a car of the game, over the levels that one has. A level the mod does not rate
+// counts as zero, so the slowest car is the closest to one without a rating.
+inline float RatingDistance(const Samples& mod, const Samples& stock) {
+    const auto number = [](float value) { return std::isfinite(value) ? value : 0.0f; };
     float sum = 0.0f;
-    for (const Sample& sample : a.at) {
-        const Sample* other = sample.mod >= 0 ? b.find(sample.mod) : nullptr;
-        if (!other) continue;
-        const float performance = sample.performance - other->performance, speed = sample.speed - other->speed;
+    for (const Sample& sample : stock.at) {
+        if (sample.mod < 0) continue;
+        const Sample* theirs = mod.find(sample.mod);
+        const float performance = (theirs ? number(theirs->performance) : 0.0f) - sample.performance;
+        const float speed = (theirs ? number(theirs->speed) : 0.0f) - sample.speed;
         sum += performance * performance + speed * speed;
     }
     return sum;
