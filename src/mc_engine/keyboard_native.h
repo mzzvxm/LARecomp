@@ -106,6 +106,8 @@ void CancelKey(int id);
 // PhoneScreenUp: the Sidekick phone is the current movie (it is the road's, not a menu: the driving keys work with it up).
 bool MenuScreenUp();
 bool PhoneScreenUp();
+// GarageScreenUp: the garage's menu or its free car view.
+bool GarageScreenUp();
 // Any of kb_ui_up/down/left/right is held (the map's change-target keys): the map
 // mouse gives the selection back to the pad/keys while it is true. Any thread.
 bool MapNavigationKeyHeld();
