@@ -141,6 +141,16 @@ bool Until(const std::function<bool()>& what) {
 }
 bool OnStep(Step s) { return Until([s] { return ReadSetup().step == s; }); }
 
+// The wheel thread may be reading the file, and Windows does not delete a file that is open: asked again until it goes,
+// and never with the form that throws, which ends the program without a word.
+void DropProfiles() {
+    std::error_code ec;
+    CHECK(Until([&ec] {
+        std::filesystem::remove("wheel_profiles.ini", ec);
+        return !ec;
+    }));
+}
+
 struct Virtual {
     SDL_JoystickID id = 0;
     SDL_Joystick* js = nullptr;
@@ -307,7 +317,7 @@ void ThreeDevices() {
 // One device made by a mapping tool: no known type, eight axes, pedals resting at the top of their range or in the
 // middle. It is set up alone, then used although a wheel nobody set up is listed too, even when it appears last.
 void MappedDevice() {
-    std::filesystem::remove("wheel_profiles.ini");
+    DropProfiles();
     Virtual mapped;
     mapped.Plug(0x1234, 0xbead, "test mapped device", SDL_JOYSTICK_TYPE_UNKNOWN, 8, 32);
     mapped.Axis(1, 32767);
@@ -371,7 +381,7 @@ void MappedDevice() {
 // One axis for both pedals, going either way for the accelerator, set up with nothing but the wheel: its buttons
 // are Next and Save and D-pad down is Skip. A Save that cannot write keeps the window.
 void CombinedByTheWheelsButtons(int gas) {
-    std::filesystem::remove("wheel_profiles.ini");
+    DropProfiles();
     Virtual w;
     w.Plug(0x0483, 0x0300, "test combined wheel", SDL_JOYSTICK_TYPE_WHEEL, 2, 8, 1);
     Wait(1200);
@@ -462,7 +472,7 @@ void CombinedByTheWheelsButtons(int gas) {
 
 // The question at start: the D-pad answers it, once the window says it is on screen.
 void Question() {
-    std::filesystem::remove("wheel_profiles.ini");
+    DropProfiles();
     Virtual w;
     w.Plug(0x0483, 0x0400, "test asked wheel", SDL_JOYSTICK_TYPE_WHEEL, 2, 8, 1);
     Wait(1200);
