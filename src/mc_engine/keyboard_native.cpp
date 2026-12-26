@@ -1885,6 +1885,7 @@ larecomp::prompts::UiSignals g_ui_signals;  // what the last poll saw (PollPromp
 std::string& g_ui_prev_name = larecomp::Leak<std::string>();  // the movie name that went with it (for the 'was' of the log line)
 std::atomic<bool> g_screen_menu{true};      // what the last poll made of it, for larecomp::keyboard::MenuScreenUp (the mouse): a menu screen is up, or the game is not entered yet
 std::atomic<bool> g_steer_stopped{true};   // ... and whether that screen stops the steering keys (prompt_glyphs.h ScreenStopsSteering): the steering ramp alone
+std::atomic<bool> g_screen_garage{false};   // ... the garage's menu or its free car view (GarageScreenUp)
 std::atomic<bool> g_screen_phone{false};    // ... and the Sidekick phone is the current movie (PhoneScreenUp)
 std::atomic<bool> g_entered_flag{false};    // g_game_entered for any thread (GameEntered)
 std::atomic<mcla::gpu::gbuffer::MenuState> g_menu_state{mcla::gpu::gbuffer::MenuState::kNone};
@@ -2035,6 +2036,7 @@ void PollPrompts(uint8_t* b) {
     g_road_message.store(road_message, std::memory_order_relaxed);
     g_road_box.store(larecomp::prompts::RoadBoxUp(g_game_entered, ui, menu.paused, g_ui_movie_name), std::memory_order_relaxed);
     g_screen_phone.store(g_ui_movie_name.compare(0, 8, "SIDEKICK") == 0, std::memory_order_relaxed);
+    g_screen_garage.store((ui.movie && g_ui_movie_name == "GARAGEMOVIE") || ui.view, std::memory_order_relaxed);
     g_entered_flag.store(g_game_entered, std::memory_order_relaxed);
     if (g_glyph_tex.empty()) return;  // no dictionary yet: stays dirty
     if (!g_art_warm) WarmArt(b);
@@ -2676,6 +2678,7 @@ void RequestCameraRig(int rig) {
 
 bool MenuScreenUp() { return g_screen_menu.load(std::memory_order_relaxed); }
 bool PhoneScreenUp() { return g_screen_phone.load(std::memory_order_relaxed); }
+bool GarageScreenUp() { return g_screen_garage.load(std::memory_order_relaxed); }
 bool MapNavigationKeyHeld() { return g_map_nav_held.load(std::memory_order_relaxed); }
 bool MapKeyPanHeld() { return g_map_pan_x.load(std::memory_order_relaxed) != 0 || g_map_pan_y.load(std::memory_order_relaxed) != 0; }
 bool LookBackHeld() {

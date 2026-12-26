@@ -164,6 +164,8 @@ set(LARECOMP_SOURCES
     # The thread report of a hung close (hang_report.h): the operating system's side.
     src/hang_report_os.cpp
     src/title_memory.cpp
+    # The game's and the PC's memory in the log, on Linux and Windows.
+    src/memory_line.cpp
     # The named object a running game holds, so the launcher can tell the game runs without listing processes.
     src/game_marker.cpp
 
@@ -662,6 +664,9 @@ endif()
 add_executable(larecomp_crash_report_test EXCLUDE_FROM_ALL src/crash_report_test.cpp)
 target_include_directories(larecomp_crash_report_test PRIVATE src)
 target_compile_features(larecomp_crash_report_test PRIVATE cxx_std_20)
+# The memory line's /proc parsing and timing (no game, no SDK).
+add_executable(larecomp_memory_line_test EXCLUDE_FROM_ALL src/memory_line_test.cpp)
+target_compile_features(larecomp_memory_line_test PRIVATE cxx_std_20)
 add_executable(larecomp_cocoa_window_test EXCLUDE_FROM_ALL src/gpu/cocoa_window_test.cpp)
 target_link_libraries(larecomp_cocoa_window_test PRIVATE rex::sdk)
 add_executable(larecomp_backend_choice_test EXCLUDE_FROM_ALL src/gpu/backend_choice_test.cpp)

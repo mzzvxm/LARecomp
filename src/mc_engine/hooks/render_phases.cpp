@@ -20,6 +20,8 @@
 #include "hang_report_os.h"
 #include "larecomp_log.h"
 #include "larecomp_guest.h"
+#include "mc_engine/keyboard_native.h"
+#include "memory_line.h"
 #include "stall_look.h"
 #include "mc_engine/hooks/read_retry.h"
 
@@ -442,6 +444,7 @@ void StartFreezeWatchdog() {
             std::this_thread::sleep_for(std::chrono::seconds(1));
             const std::lock_guard lock(watchdog.mutex);
             if (watchdog.stopped) return;
+            larecomp::memline::Tick(larecomp::keyboard::GameEntered(), larecomp::keyboard::GarageScreenUp());
             const uint64_t now = g_frame_heartbeat.load(std::memory_order_relaxed);
             if (now != last) {
                 last = now;

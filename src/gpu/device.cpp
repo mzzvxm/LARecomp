@@ -1,6 +1,7 @@
 // MCLA GPU renderer -- the device. See device.h.
 
 #include "device.h"
+#include "memory_line.h"
 
 #include "crash_diag_rules.h"
 #include "device_fault_format.h"
@@ -47,7 +48,6 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <psapi.h>  // the memory line at a first pipeline failure
 #endif
 
 
@@ -980,25 +980,6 @@ bool Device::LogThisFailure() {
   return t_log_failure;
 }
 
-namespace {
-// The process's and the PC's memory: an out of memory answer (0x8007000e) with video memory to spare is about one of these.
-void LogMemoryAtFailure() {
-#if defined(_WIN32)
-  PROCESS_MEMORY_COUNTERS_EX process = {};
-  process.cb = sizeof(process);
-  MEMORYSTATUSEX pc = {};
-  pc.dwLength = sizeof(pc);
-  if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&process), sizeof(process)) &&
-      GlobalMemoryStatusEx(&pc)) {
-    REXLOG_ERROR("[gpu] memory at the first failure: this process {} MiB committed, {} MiB resident; PC {} of {} MiB of RAM free, "
-                 "{} of {} MiB of commit free",
-                 process.PrivateUsage >> 20, process.WorkingSetSize >> 20, pc.ullAvailPhys >> 20, pc.ullTotalPhys >> 20,
-                 pc.ullAvailPageFile >> 20, pc.ullTotalPageFile >> 20);
-  }
-#endif
-}
-}  // namespace
-
 void Device::ReportCreationFailure(const char* what, const char* name) {
   if (CheckLost(what)) {
     return;
@@ -1014,7 +995,8 @@ void Device::ReportCreationFailure(const char* what, const char* name) {
                what, name ? name : "?", vram.used >> 20, vram.budget >> 20);
   static std::atomic<bool> memory_logged{false};
   if (!memory_logged.exchange(true)) {
-    LogMemoryAtFailure();
+    // An out of memory answer (0x8007000e) with video memory to spare is about the process's memory or the PC's.
+    REXLOG_ERROR("[gpu] memory at the first failure: {}", larecomp::memline::Format(larecomp::memline::Read()));
   }
 }
 
