@@ -164,7 +164,7 @@ void Patch_DeltaTimePre() {
     TickModGlows();             // guest scratch for the mods' light glows
     TickModBreakables();        // mods' breakable sector props: knock-over on a hard hit
     TickRaceProps();            // online race props: the watched owner word, if any
-    larecomp::stock_physics::Tick();  // online on or off: loaded cars go to the game's physics or back to the mods'
+    larecomp::stock_physics::Tick();  // a room or a timed event begins or ends: loaded cars change sides
     larecomp::car_guard::Tick();  // rigged-car notice: shows a queued one, restores the dialog text
     larecomp::online_tables::Tick();  // online_tables.json: the game's stats views + session property names, once (a launcher reads it)
     TickCameraLook();           // cam_freelook: mouse -> gameplay camera lookaround

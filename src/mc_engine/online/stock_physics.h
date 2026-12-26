@@ -4,10 +4,11 @@
 
 namespace larecomp::stock_physics {
 
-// Online every car runs on the physics of the game's own files, and offline on whatever the mods made of it. The change is
-// made in the loaded file, both ways, without a restart (stock_physics.cpp).
+// In a room, and in the events of one player that post times while online is on (Goal Attack, the tournament), every car runs
+// on the physics of the game's own files, and everywhere else on whatever the mods made of it. The change is made in the
+// loaded file, both ways, without a restart (stock_physics.cpp).
 
-// Game thread, once a frame: notices online going on or off.
+// Game thread, once a frame: notices the rule coming into force or going out of it.
 void Tick();
 
 // Whether a mod changed this car's physics and online holds them back. `vehicle` in lower case ("vp_vw_golf_83"). False

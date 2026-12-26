@@ -6,9 +6,13 @@
 // performance samples by car name. So a file of a fast car under the name of a slow one races in the slow one's class.
 //
 // The file is compared with the one the game ships for that car (modloader/stock_cars.h; a car only a mod brings goes by
-// its donor's) when it is loaded, and the differing values are kept from both. While online is on, or a system link session
-// is up, the game's values are the ones in the loaded file; offline the mod's are. The model, the wheels and the rest of
-// the mod are not touched. The performance samples follow the same rule.
+// its donor's) when it is loaded, and the differing values are kept from both. The game's values are the ones in the loaded
+// file while a session is up, or while online is on and the player is in one of the two events that post times to a
+// leaderboard without a session of others: Goal Attack and the tournament. The mod's are everywhere else, the career with
+// online on included. The model, the wheels and the rest of the mod are not touched.
+//
+// The performance samples are the game's all the time online is on: a room and the tournament look at the car's class before
+// the session or the event is there.
 //
 // Every machine does this to every car it loads, the other players' and the opponents' too. A car is simulated by the
 // machine that drives it, so a build with this taken out is not held back by it.
@@ -83,12 +87,12 @@ struct Known {
     std::string name;
     std::string stock_car;  // whose values the stock side is
     Plan plan;
-    bool noticed = false;   // the player was told since online was switched on
+    bool logged = false;    // since the rule came into force
 };
 
 struct Rated {
     Samples mod, stock;
-    bool online = false;
+    bool stock_in = false;  // which side the object holds
 };
 
 struct State {
@@ -100,6 +104,7 @@ struct State {
 };
 State& g_state = larecomp::Leak<State>();
 
+std::atomic<bool> g_in_force{false};
 std::atomic<bool> g_online{false};
 std::atomic<uint32_t> g_epoch{1};
 std::atomic<bool> g_any_live{false};
@@ -114,8 +119,11 @@ thread_local const Loading* t_loading = nullptr;
 
 bool OnlineNow() { return OnlineEnabled() || SystemLinkSessionUp(); }
 
-// Until the first frame the switch itself is asked, so a car loaded before it is right too.
+bool InForceNow() { return SystemLinkSessionUp() || (OnlineEnabled() && InTimedEvent()); }
+
+// Until the first frame the switches themselves are asked, so a car loaded before it is right too.
 bool Online() { return g_ticked.load() ? g_online.load() : OnlineNow(); }
+bool InForce() { return g_ticked.load() ? g_in_force.load() : InForceNow(); }
 
 Samples ReadGuestSamples(GuestMemory* memory, uint32_t object) {
     Samples samples;
@@ -141,12 +149,12 @@ void Enforce(GuestMemory* memory, uint32_t type) {
     const auto found = g_state.types.find(type);
     if (found == g_state.types.end()) return;
     Known& car = *found->second;
-    const bool online = Online();
-    const uint32_t lost = Write(GuestImage{memory}, type, car.plan, online);
+    const bool stock = InForce();
+    const uint32_t lost = Write(GuestImage{memory}, type, car.plan, stock);
     if (lost) LARECOMP_APP_WARN("[stock-physics] {}: {} value(s) out of reach", car.name, lost);
-    if (online && !car.noticed) {
-        car.noticed = true;
-        LARECOMP_APP_INFO("[stock-physics] {}: online, on the physics of {}", car.name, car.stock_car);
+    if (stock && !car.logged) {
+        car.logged = true;
+        LARECOMP_APP_INFO("[stock-physics] {}: on the physics of {}", car.name, car.stock_car);
         car_guard::StockPhysicsOnline(car.name);
     }
 }
@@ -214,15 +222,17 @@ bool SameSamples(const Samples& a, const Samples& b) {
 }  // namespace
 
 void Tick() {
-    const bool online = OnlineNow();
-    if (g_ticked.exchange(true) && g_online.load() == online) return;
-    if (g_online.exchange(online) == online) return;
+    g_online.store(OnlineNow());
+    const bool stock = InForceNow();
+    const bool changed = g_in_force.exchange(stock) != stock;
+    g_ticked.store(true);
+    if (!changed) return;
     std::lock_guard<std::mutex> lock(g_state.mutex);
     ++g_epoch;
-    for (auto& [name, car] : g_state.cars) car.noticed = false;
+    for (auto& [name, car] : g_state.cars) car.logged = false;
     if (!g_state.types.empty())
-        LARECOMP_APP_INFO("[stock-physics] {}: {} loaded car(s) change physics", online ? "online" : "offline",
-                          g_state.types.size());
+        LARECOMP_APP_INFO("[stock-physics] {} loaded car(s) go to {} physics", g_state.types.size(),
+                          stock ? "the game's" : "the mods'");
 }
 
 bool InTimedEvent() {
@@ -363,8 +373,8 @@ extern "C" REX_FUNC(rex_sub_8239C698) {
     }
     Rated& rated = found->second;
     const bool online = Online();
-    if (rated.online == online || rated.mod == rated.stock) return;
-    rated.online = online;
+    if (rated.stock_in == online || rated.mod == rated.stock) return;
+    rated.stock_in = online;
     WriteGuestSamples(memory, object, online ? rated.stock : rated.mod);
 }
 
