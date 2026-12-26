@@ -10,7 +10,7 @@
 //   * Normal stop (the game window loses focus, the gamepad drives, the game stops sending
 //     input frames): every effect to zero and stopped, nothing destroyed, resumes by itself.
 //   * Emergency stop (panic cvar, repeated device errors, a call that hangs, device gone): gain to
-//     zero, stop all, destroy. The engine stays disarmed until wheel_ffb_rearm is switched on.
+//     zero, stop all, destroy. The engine stays disarmed until wheel_ffb_rearm is switched on, or until the game is started again.
 //     There is no software guarantee against a driver that has stopped answering.
 //   * The direction of positive force differs between wheels and drivers. The one force that can
 //     do harm if that is wrong is the centring spring, so centring never depends on it: it is a
@@ -770,9 +770,10 @@ void EmergencyStop(Engine& e, const char* why) {
     e.spring_push_on = false;
     e.springing = false;
     LARECOMP_APP_ERROR("[wheel] FFB EMERGENCY STOP: {}. Force feedback is disarmed; switch "
-                       "wheel_ffb_rearm on to arm it again.", why);
+                       "wheel_ffb_rearm on to arm it again, or start the game again.", why);
     e.level = 0.0f;
     e.last_sent = 0;
+    e.last_out = 0;
     std::memset(e.last_nat, 0, sizeof(e.last_nat));
 #ifdef _WIN32
     if (g_di.dev) {
@@ -1084,6 +1085,20 @@ void CalibrationTick(Engine& e, const TickIn& in) {
 // ---------------------------------------------------------------------------
 // Public: guest side
 // ---------------------------------------------------------------------------
+
+void GameStarted() {
+    if (larecomp::settings::wheel_ffb_panic.Get()) {
+        larecomp::settings::wheel_ffb_panic.Set(false);
+        LARECOMP_APP_WARN("[wheel] ffb: the emergency stop (wheel_ffb_panic) was left on. It holds only for the game it was "
+                          "switched on in, so it is off again");
+    }
+    if (!larecomp::settings::wheel_ffb.Get()) {
+        LARECOMP_APP_INFO("[wheel] ffb: the wheel gets no force: force feedback is switched off (wheel_ffb)");
+    }
+    if (larecomp::settings::wheel_ffb_strength.Get() <= 0) {
+        LARECOMP_APP_INFO("[wheel] ffb: the wheel gets no force: wheel_ffb_strength is 0");
+    }
+}
 
 Report LastReport() { return g_report.load(std::memory_order_acquire); }
 void NoteReleased() { SetReport(Report::kStopped); }

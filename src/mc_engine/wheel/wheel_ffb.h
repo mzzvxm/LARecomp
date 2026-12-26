@@ -25,6 +25,10 @@ namespace larecomp::wheel::ffb {
 
 using Clock = std::chrono::steady_clock;
 
+// Once, when the game starts and its settings are read. The emergency stop holds for the running game only: saved on,
+// it is switched off here. Force feedback switched off or at strength 0 stays so, and the log says it.
+void GameStarted();
+
 // Guest side. A command carries the generation it was posted in; anything older than the
 // engine's current generation is dropped, so nothing queued before a stop can restart a force.
 void PostEffect(bool update, const int32_t* words);

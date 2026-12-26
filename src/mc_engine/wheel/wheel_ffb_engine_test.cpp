@@ -192,6 +192,33 @@ void OffAfterMany() {
     DeviceClosing();
 }
 
+// A start with the emergency stop saved on begins with it off. Switched on in the running game it holds. Force
+// feedback switched off or at strength 0 is the player's choice: it stays, and the start says so.
+void EmergencyStopForThisRunOnly() {
+    settings::wheel_ffb_panic.Set(true);
+    GameStarted();
+    CHECK(!settings::wheel_ffb_panic.Get() && Count("was left on") == 1 && Count("gets no force") == 0);
+    Drive("normal", 60);
+    Run(3000);
+    CHECK(std::abs(TestOutput()) > 500);
+    const int stops = Count("EMERGENCY STOP");
+    settings::wheel_ffb_panic.Set(true);
+    Run(100);
+    CHECK(Count("EMERGENCY STOP") == stops + 1 && TestOutput() == 0);
+    settings::wheel_ffb_panic.Set(false);  // off again is not enough while the game runs
+    Run(500);
+    CHECK(TestOutput() == 0);
+    DeviceClosing();
+
+    settings::wheel_ffb.Set(false);
+    settings::wheel_ffb_strength.Set(0);
+    GameStarted();
+    CHECK(!settings::wheel_ffb.Get() && settings::wheel_ffb_strength.Get() == 0);
+    CHECK(Count("switched off (wheel_ffb)") == 1 && Count("wheel_ffb_strength is 0") == 1);
+    settings::wheel_ffb.Set(true);
+    settings::wheel_ffb_strength.Set(70);
+}
+
 }  // namespace
 
 int main() {
@@ -204,6 +231,7 @@ int main() {
     SlowRunaway(20.0f);
     SlowRunaway(8.0f);
     OffAfterMany();
+    EmergencyStopForThisRunOnly();
     if (g_failed) {
         std::printf("%d check(s) failed\n", g_failed);
         return 1;
