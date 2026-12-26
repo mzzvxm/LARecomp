@@ -21,6 +21,7 @@
 #include "join_answer.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -178,6 +179,20 @@ void LogJoinAnswer(const char* what, uint32_t code, uint32_t data, uint32_t size
                       larecomp::online::JoinAnswerName(code, JoinAnswerDetail(data, size)));
 }
 
+// True when the hosting side may write a line now (JoinLogBudget).
+bool JoinHostLineAllowed() {
+    static std::mutex mutex;
+    static larecomp::online::JoinLogBudget budget;
+    const uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                   std::chrono::steady_clock::now().time_since_epoch())
+                                                   .count());
+    uint32_t left_out = 0;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!budget.Take(now, left_out)) return false;
+    if (left_out) LARECOMP_APP_INFO("[online] {} join request lines were not logged", left_out);
+    return true;
+}
+
 }  // namespace
 
 // Joining side: sub_824CDB10 has just read the answer. r11 = code, r5 = data
@@ -192,13 +207,13 @@ void Hook_JoinAnswerClose(PPCRegister& r11, PPCRegister& r5, const PPCRegister& 
 // Hosting side. A request that was read (sub_824889B8), a refusal
 // (sub_82486CD8: r5 = code, r6 = data, r7 = size) and an acceptance.
 void Hook_JoinRequestSeen() {
-    LARECOMP_APP_INFO("[online] join request received");
+    if (JoinHostLineAllowed()) LARECOMP_APP_INFO("[online] join request received");
 }
 void Hook_JoinRefusalSent(PPCRegister& r5, PPCRegister& r6, PPCRegister& r7) {
-    LogJoinAnswer("join request answered", r5.u32, r6.u32, r7.u32);
+    if (JoinHostLineAllowed()) LogJoinAnswer("join request answered", r5.u32, r6.u32, r7.u32);
 }
 void Hook_JoinAcceptSent() {
-    LogJoinAnswer("join request answered", 3, 0, 0);
+    if (JoinHostLineAllowed()) LogJoinAnswer("join request answered", 3, 0, 0);
 }
 
 // ---------------------------------------------------------------------------
