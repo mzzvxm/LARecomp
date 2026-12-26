@@ -8,6 +8,7 @@
 #include "settings/immortal.h"
 #include "mc_engine/menus/swf_layout.h"
 #include "ui_glide_core.h"
+#include "map_blink.h"
 #include <rex/ppc/call.h>
 #include <rex/ppc/recompiled_code.h>
 #include <rex/kernel/title_runtime.h>
@@ -653,6 +654,15 @@ void Hook_UiCountdownDt(PPCRegister& r3, PPCRegister& f1) {
     const double fed =
         std::max(dt, std::min(g_hud.total - g_hud.consumed, std::max(dt, kHudMaxFeedSeconds)));
     f1.f64 = static_cast<double>(static_cast<float>(fed));
+}
+
+// Mid-asm hook at 0x82235120 in sub_82235068 (the map's update, once a UI update), before
+// `stw r9,452(r31)`: r11 is the flash counter as it was, r9 the value about to be stored (one
+// more) and f31 the update's length, unscaled seconds. The counter picks a pursuing police
+// dot's color, so it advances by the console's updates, not by ours (map_blink.h).
+void Hook_UiMapBlinkStep(PPCRegister& r9, PPCRegister& r11, PPCRegister& f31) {
+    static mc::ui::MapBlinkClock clock;  // the game's update thread only
+    r9.u64 = r11.u32 + clock.Steps(f31.f64);
 }
 
 // Movie per-update step. A paced movie that is not due holds back its advance this

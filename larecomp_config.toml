@@ -26549,6 +26549,16 @@ address = 0x822124DC
 name = "Hook_UiCountdownDt"
 registers = ["r3", "f1"]
 
+# Police dots' flash (hooks/ui.cpp, map_blink.h). sub_82235068 (the map's update, once
+# a UI update, f31 = its unscaled seconds) adds one to the counter at r31+452, which a
+# pursuing police car's dot takes its color from, modulo 6. 0x82235120 is `stw r9,452(r31)`,
+# r11 = the old count, r9 = old + 1; the hook replaces r9 so that the counter advances 30
+# times a second at any frame rate.
+[[midasm_hook]]
+address = 0x82235120
+name = "Hook_UiMapBlinkStep"
+registers = ["r9", "r11", "f31"]
+
 # Smooth UI (hooks/ui_smooth.cpp, ui_interpolate). sub_825FB348 is the swf player's
 # draw walk over the display tree (r3 = the node, r4 = the parent's state block, whose
 # world matrix is at +24 and world colour transform at +56). It computes the node's
