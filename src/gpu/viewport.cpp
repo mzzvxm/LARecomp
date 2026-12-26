@@ -135,6 +135,21 @@ ViewportInfo ComputeViewport(const XenosState& state, bool pixel_shader_writes_d
   return out;
 }
 
+void NudgeRectangle(const XenosState& state, Scale resolution_scale, ViewportInfo& viewport) {
+  if (state.vtx.pix_center != xe::PixelCenter::kD3DZero) {
+    return;
+  }
+  // NDC spans the viewport's extent: 2 units over host / scale guest pixels.
+  // +X is to the right and +Y is up (ComputeViewport's last step).
+  const float nudge = kRectangleSampleNudge * 2.0f * resolution_scale.value();
+  if (viewport.viewport.width > 0.0f) {
+    viewport.ndc_offset[0] -= nudge / viewport.viewport.width;
+  }
+  if (viewport.viewport.height > 0.0f) {
+    viewport.ndc_offset[1] += nudge / viewport.viewport.height;
+  }
+}
+
 plume::RenderRect ComputeScissor(const XenosState& state, uint32_t target_height,
                                  Scale resolution_scale) {
   xreg::PA_SC_WINDOW_SCISSOR_TL tl;
