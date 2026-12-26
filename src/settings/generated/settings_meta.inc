@@ -184,6 +184,7 @@
 {"kb_ui_right", "MCLA/Input/Keyboard - menus"},
 {"kb_ui_rt", "MCLA/Input/Keyboard - menus"},
 {"kb_ui_select", "MCLA/Input/Keyboard - menus"},
+{"kb_ui_ls", "MCLA/Input/Keyboard - menus"},
 {"kb_ui_start", "MCLA/Input/Keyboard - menus"},
 {"kb_ui_up", "MCLA/Input/Keyboard - menus"},
 {"kb_ui_x", "MCLA/Input/Keyboard - menus"},

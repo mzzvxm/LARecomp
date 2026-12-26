@@ -25,6 +25,7 @@
 
 #include <array>
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -83,8 +84,9 @@ inline bool SlotFromName(std::string_view name, Slot* out) {
 
 // ---- context: menu keys or driving keys --------------------------------------------------------------------------------------------
 
-// VinylEdit: a menu where the direction keys are the left stick. Album: the menu's keys, with arrow caps on the direction pad pictures.
-enum class Context : uint8_t { Menu, Drive, Map, VinylEdit, Album };
+// VinylEdit: a menu where the direction keys are the left stick. VinylShapes and VinylLayers: the vinyl editor's shape list and layer
+// list, menus whose stick pictures carry keys. Album: the menu's keys, with arrow caps on the direction pad pictures.
+enum class Context : uint8_t { Menu, Drive, Map, VinylEdit, Album, VinylShapes, VinylLayers };
 
 // The keyboard's prompts show the key of the menu while a menu (a pause menu, a garage, a message box) is open, and before the game is entered (the title and the sign-in:
 // the mapper that answers there is the menu's); on the road they show the driving key. The pad is the same in both.
@@ -173,7 +175,7 @@ inline std::string DescribeUi(const UiSignals& ui, std::string_view movie_name) 
 // there means "the menu's key".
 inline constexpr std::string_view kMenuCvar[kSlotCount] = {
     "kb_ui_accept", "kb_ui_back", "kb_ui_x", "kb_ui_y", "kb_ui_lb", "kb_ui_rb", "kb_ui_lt", "kb_ui_rt", "kb_ui_start", "kb_ui_select", "kb_ui_select", "kb_ui_up", "kb_ui_down", "kb_ui_up",
-};
+};  // StickCap is filled in by the painter (the VinylStick...Art rules)
 inline constexpr std::string_view kRoadCvar[kSlotCount] = {
     "kb_drive_handbrake",  // A: the handbrake
     "kb_drive_weight",     // B: weight transfer
@@ -297,18 +299,41 @@ Art PlayStationArt(Slot slot, const std::vector<std::pair<Slot, std::string>>& o
   return {};
 }
 
-// The side view of a stick, with keys in its place: the ones a player tries first, W A over S D. Each direction takes the last key of its binding
-// ("Up,W" gives W), so a rebound key shows. A movie writes the stick's name across the picture, so the painter draws the caps dark.
-inline Art VinylStickCapArt(const std::string& up, const std::string& left, const std::string& down, const std::string& right) {
+// Where the keys go in the stick picture (128x64). The movie writes the stick's name in black across its middle, so the
+// caps sit in the two strips beside it: four as two columns of two ("W A" over "S D"), two as one on each side, a single
+// one on the right.
+struct CapBox {
+  int x, y, w, h;
+};
+inline std::vector<CapBox> StickCapBoxes(size_t count, int width, int height) {
+  const int w = width / 4, h = height / 2, right = width - w, middle = height / 4;
+  if (count == 4) return {{0, 0, w, h}, {right, 0, w, h}, {0, h, w, h}, {right, h, w, h}};
+  if (count == 2) return {{0, middle, w, h}, {right, middle, w, h}};
+  if (count == 1) return {{right, middle, w, h}};
+  return {};
+}
+
+// The stick seen from the side carries keys: each binding gives its last key ("Up,W" gives W), so a rebound key shows. The movie
+// writes the stick's name across the picture, so the painter draws the caps dark.
+inline Art StickKeysArt(std::initializer_list<const std::string*> lists) {
   std::string id = "stick_keys:";
-  const std::string* lists[] = {&up, &left, &down, &right};
-  for (int i = 0; i < 4; ++i) {
-    const std::string key = lists[i]->substr(lists[i]->find_last_of(',') + 1);
+  bool first = true;
+  for (const std::string* list : lists) {
+    const std::string key = list->substr(list->find_last_of(',') + 1);
     if (key.empty()) return {};
-    id += i == 0 ? key : "," + key;
+    id += first ? key : "," + key;
+    first = false;
   }
   return {ArtKind::File, id};
 }
+// The vinyl editor's and the map's: the keys a player tries first, W A over S D.
+inline Art VinylStickCapArt(const std::string& up, const std::string& left, const std::string& down, const std::string& right) {
+  return StickKeysArt({&up, &left, &down, &right});
+}
+// The shape list changes the shape left and right.
+inline Art VinylStickSidesArt(const std::string& left, const std::string& right) { return StickKeysArt({&left, &right}); }
+// The layer list marks a layer with a press of the stick.
+inline Art VinylStickPressArt(const std::string& press) { return StickKeysArt({&press}); }
 
 // What `family` shows in `slot` in `ctx`. `key_of(cvar)` = the key a binding cvar gives ("" = none).
 template <class HasBitmap, class HasFile, class KeyOf>
@@ -320,12 +345,15 @@ Art Decide(Family family, Context ctx, Slot slot, const std::vector<std::pair<Sl
       if (slot == Slot::Dpad || slot == Slot::Stick || slot == Slot::StickCap) {
         // The vinyl editor: its d-pad pictures raise and lower the camera, which the wheel does, and its
         // stick is the direction keys. Elsewhere only the map's d-pad pictures carry keys.
-        if (ctx == Context::VinylEdit && slot != Slot::StickCap)
+        if ((ctx == Context::VinylEdit || ctx == Context::VinylShapes) && slot != Slot::StickCap)
           return has_file(std::string("mouse_wheel")) ? Art{ArtKind::File, "mouse_wheel"} : Art{};
-        // The side view of a stick: the vinyl editor's, and the one beside PAN on the map. The painter fills in its
-        // four keys (VinylStickCapArt).
-        if (slot == Slot::StickCap)
+        // The side view of a stick: the vinyl editor's pages, and the one beside PAN on the map. The painter fills in its
+        // keys (VinylStickCapArt, VinylStickSidesArt, VinylStickPressArt).
+        if (slot == Slot::StickCap) {
+          if (ctx == Context::VinylShapes) return Art{ArtKind::File, "stick_sides"};
+          if (ctx == Context::VinylLayers) return Art{ArtKind::File, "stick_press"};
           return ctx == Context::VinylEdit || ctx == Context::Map ? Art{ArtKind::File, "stick_keys"} : Art{};
+        }
         // The photo album's SELECT PHOTO and NEXT/PREV PHOTO draw the round pad (shared_50, the Stick slot), as the map's CHANGE
         // TARGET does. Photo mode shares the movie; its own stick pictures are the ones with letters (StickCap) and stay.
         if (ctx != Context::Map && ctx != Context::Album) return {};

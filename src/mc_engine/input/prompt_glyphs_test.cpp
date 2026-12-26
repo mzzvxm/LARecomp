@@ -203,6 +203,22 @@ void TestKeyboardContexts() {
     CHECK((VinylStickCapArt("Up,W", "Left,A", "Down,S", "Right,D") == Art{ArtKind::File, "stick_keys:W,A,S,D"}));
     CHECK((VinylStickCapArt("I", "J", "K", "L") == Art{ArtKind::File, "stick_keys:I,J,K,L"}));
     CHECK((VinylStickCapArt("Up", "", "Down", "Right") == Art{}));
+    // The shape list: CHANGE SHAPE is the left and right keys, CAMERA HEIGHT the wheel.
+    CHECK((For(Family::Keyboard, Context::VinylShapes, Slot::StickCap) == Art{ArtKind::File, "stick_sides"}));
+    CHECK((VinylStickSidesArt("Left,A", "Right,D") == Art{ArtKind::File, "stick_keys:A,D"}));
+    CHECK((VinylStickSidesArt("Left", "") == Art{}));
+    // The layer list: MARK/UNMARK is the stick press's key, and nothing else on the page changes.
+    CHECK((For(Family::Keyboard, Context::VinylLayers, Slot::StickCap) == Art{ArtKind::File, "stick_press"}));
+    CHECK((VinylStickPressArt("M") == Art{ArtKind::File, "stick_keys:M"}));
+    CHECK((VinylStickPressArt("") == Art{}));
+    for (Slot pad : {Slot::Dpad, Slot::Stick}) {
+      CHECK((Decide(Family::Keyboard, Context::VinylShapes, pad, {}, [](const std::string&) { return true; },
+                    [](const std::string&) { return true; }, [](std::string_view) { return std::string(); }) ==
+             Art{ArtKind::File, "mouse_wheel"}));
+      CHECK((For(Family::Keyboard, Context::VinylLayers, pad) == For(Family::Keyboard, Context::Menu, pad)));
+    }
+    CHECK((For(Family::PlayStation, Context::VinylLayers, Slot::StickCap) == Art{}));
+    CHECK((For(Family::PlayStation, Context::VinylShapes, Slot::StickCap) == Art{}));
     CHECK((For(Family::Keyboard, Context::Menu, Slot::StickCap) == Art{}));
     CHECK((For(Family::Keyboard, Context::Map, Slot::StickCap) == Art{ArtKind::File, "stick_keys"}));
     for (Slot pad : {Slot::Dpad, Slot::Stick})
@@ -923,6 +939,23 @@ void TestPhotoMousePrompt() {
     CHECK(choose(false, true, true, true).zoom == 0);
 }
 
+void TestVinylPages() {
+    CHECK(VinylCameraHeld(VinylPage::Edit) && VinylCameraHeld(VinylPage::Shapes));
+    CHECK(!VinylCameraHeld(VinylPage::Layers) && !VinylCameraHeld(VinylPage::None));
+    CHECK(VinylStickPressed(VinylPage::Layers, true) && !VinylStickPressed(VinylPage::Layers, false));
+    for (VinylPage page : {VinylPage::None, VinylPage::Edit, VinylPage::Shapes}) CHECK(!VinylStickPressed(page, true));
+}
+
+// The movie writes "LS" across texels 39 to 92 of the stick's 128x64 picture: no cap may reach under it, or out of it.
+void TestStickCapBoxes() {
+    for (size_t count : {1u, 2u, 4u}) {
+        const auto boxes = StickCapBoxes(count, 128, 64);
+        CHECK(boxes.size() == count);
+        for (const CapBox& b : boxes) CHECK((b.x + b.w <= 39 || b.x >= 92) && b.x >= 0 && b.y >= 0 && b.x + b.w <= 128 && b.y + b.h <= 64 && b.w >= 30 && b.h >= 30);
+    }
+    CHECK(StickCapBoxes(3, 128, 64).empty());
+}
+
 void TestVinylStickAxes() {
     int16_t x = 0, y = 0;
     VinylStickAxes(false, false, false, false, 0.0f, x, y); CHECK(x == 0 && y == 0);
@@ -1206,6 +1239,8 @@ int main() {
     TestCheckFitCatchesTheFirstRun();
     TestSlotBackdrops();
     TestPhotoKeyRouting();
+    TestVinylPages();
+    TestStickCapBoxes();
     TestVinylStickAxes();
     TestAirLean();
     TestFreshHold();

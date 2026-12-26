@@ -6705,6 +6705,15 @@
   "comments": [],
   "pp_depth": 0
  },
+ "kb_ui_ls": {
+  "type": "std::string",
+  "default": "\"M\"",
+  "category": "MCLA/Input/Keyboard - menus",
+  "help": "\"Menus: press the left stick (the vinyl editor's MARK/UNMARK)\"",
+  "traits": [],
+  "comments": [],
+  "pp_depth": 0
+ },
  "kb_drive_steer_left": {
   "type": "std::string",
   "default": "\"A,Left\"",

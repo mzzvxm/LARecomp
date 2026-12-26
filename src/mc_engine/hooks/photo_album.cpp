@@ -294,15 +294,20 @@ bool GarageSpinInFront(const uint8_t* base) {
     return state && (R32(base, state + kStateFlags) & kStateActive);
 }
 
-// A vinyl or a vinyl group is being edited in the garage, with no message box on top of it.
-bool VinylEditInFront(const uint8_t* base) {
+// The page of the garage's vinyl editor in front, with no message box on top of it.
+larecomp::prompts::VinylPage VinylPageInFront(const uint8_t* base) {
+    using larecomp::prompts::VinylPage;
     const uint32_t nav = Navigator(base);
-    if (!nav || R32(base, nav + kNavLayerCount)) return false;
-    for (const char* id : {"Vinyl_Layer_Edit", "Vinyl_Group_Edit"}) {
+    if (!nav || R32(base, nav + kNavLayerCount)) return VinylPage::None;
+    static constexpr std::pair<const char*, VinylPage> kPages[] = {{"Vinyl_Layer_Edit", VinylPage::Edit},
+                                                                   {"Vinyl_Group_Edit", VinylPage::Edit},
+                                                                   {"Vinyl_Shapes", VinylPage::Shapes},
+                                                                   {"VinylLayerSelect", VinylPage::Layers}};
+    for (const auto& [id, page] : kPages) {
         const uint32_t state = FindState(base, nav + 4, id);
-        if (state && (R32(base, state + kStateFlags) & kStateActive)) return true;
+        if (state && (R32(base, state + kStateFlags) & kStateActive)) return page;
     }
-    return false;
+    return VinylPage::None;
 }
 
 bool PhotoCaptureInProgress(const uint8_t* base) {

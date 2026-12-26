@@ -71,7 +71,7 @@ std::atomic<bool> g_steer_stopped{false};
 std::atomic<uint64_t> g_steer_release_seq{0}, g_steer_poll_seq{0};
 std::array<std::atomic<uint64_t>, 4> g_steer_binding_bits{};
 std::atomic<bool> g_steer_wheel_allowed{false}, g_steer_fake_wheel{false};
-struct Shared { std::atomic<int64_t> steer_sample_ns{0}; } shared;
+struct Shared { std::atomic<int64_t> steer_sample_ns{0}; std::atomic<int> transmission{0}; } shared;
 Shared& S() { return shared; }
 uint8_t* GuestBase() { return memory; }
 bool replayed_quick=false; int noted_quick=0;
@@ -134,6 +134,7 @@ std::atomic<bool> g_vinyl_edit{false};
 std::atomic<int16_t> g_vinyl_x{0}, g_vinyl_y{0};
 std::atomic<int> g_air_pitch{0};
 std::atomic<int> g_vinyl_height{0};
+std::atomic<bool> g_vinyl_ls{false};
 std::atomic<int16_t> g_map_pan_x{0}, g_map_pan_y{0};
 bool map_listens = false;
 bool MapScreenTakesInput() { return map_listens; }
@@ -245,6 +246,12 @@ int main() {
     g_vinyl_height=0; memory[6]=0;
     { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
     check(memory[6]==0,"and nothing without it");
+    g_vinyl_ls=true; memory[5]=memory[6]=0;
+    { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
+    check(memory[5]==0 && memory[6]==0x40,"the layer list's key presses the left stick");
+    g_vinyl_ls=false; memory[6]=0;
+    { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
+    check(memory[6]==0,"and lets go");
     map_listens=true; g_map_pan_x=23170; g_map_pan_y=-23170; memory[9]=memory[10]=memory[11]=memory[12]=memory[13]=memory[14]=memory[15]=memory[16]=0;
     { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
     check(RdU16(memory,13)==uint16_t(int16_t(23170)) && RdU16(memory,15)==uint16_t(int16_t(-23170)) && RdU16(memory,9)==0 && RdU16(memory,11)==0,"map pan pushes the right stick only");
