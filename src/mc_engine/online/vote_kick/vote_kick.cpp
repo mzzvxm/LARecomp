@@ -478,6 +478,7 @@ class RoomDialog final : public mcla::ui::PanelDialog {
         for (const vote::RosterEntry& e : votes.roster) Row(votes, e);
         ImGui::Separator();
         if (!votes.said.empty()) ImGui::TextWrapped("%s", votes.said.c_str());
+        Dim("Players show up here after 30 seconds in the room.");
         Dim("A kick needs a yes from more than half of the other players who can vote. The player leaves this room and cannot "
             "come back to it for 15 minutes.");
     }
