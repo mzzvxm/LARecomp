@@ -4,9 +4,12 @@
 // the player about it. wheel_ffb.cpp drives them; wheel_ffb_test.cpp does it with a made-up wheel.
 //
 
+#include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace larecomp::wheel::ffb {
 
@@ -40,6 +43,41 @@ inline uint32_t NudgeDurationUs(uint32_t step_us) {
 inline bool CentringByWheel(bool has_spring, std::string_view choice, bool silent) {
     if (!has_spring || choice == "own") return false;
     return choice == "native" || !silent;
+}
+
+// The order in which to try the force-feedback entries the system lists with a wheel's ids: the one that is also
+// where its steering is read comes first, the others keep their order. One wheel can be listed twice, and an entry can
+// accept every effect and move nothing.
+inline std::vector<int> EntryOrder(const std::vector<std::string>& entries, std::string_view steering) {
+    const auto same = [steering](const std::string& a) {
+        if (a.size() != steering.size() || a.empty()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(steering[i]))) {
+                return false;
+            }
+        }
+        return true;
+    };
+    std::vector<int> order;
+    for (const bool first : {true, false}) {
+        for (int i = 0; i < int(entries.size()); ++i) {
+            if (same(entries[size_t(i)]) == first) order.push_back(i);
+        }
+    }
+    return order;
+}
+
+// What follows a direction check that found nothing.
+enum class Next {
+    kReopen,  // no push moved the wheel: open the next entry (or the same one afresh, its motor told to switch on)
+    kRetry,   // check again later
+    kStop,    // no more checks: the usual direction stays
+};
+
+// `reopened`: how often the device has been opened again for this; `entries`: how many the system lists.
+inline Next AfterNoDirection(bool unanswered, int reopened, int entries, int retries) {
+    if (unanswered && reopened < (entries > 1 ? entries - 1 : 1)) return Next::kReopen;
+    return retries > 0 ? Next::kRetry : Next::kStop;
 }
 
 // Geared and belt wheels, which may need more than 18% to move at all. Anything with a direct drive must not be here.

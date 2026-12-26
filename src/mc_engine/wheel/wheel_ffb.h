@@ -37,7 +37,8 @@ Report LastReport();
 
 // Wheel thread.
 void NoteReleased();  // the handle is being closed because it was stopping the wheel's input
-void DeviceOpened(bool virtual_device, uint16_t vid, uint16_t pid);
+// `steering_path`: where the wheel's steering is read from, the system's path for it; may be null.
+void DeviceOpened(bool virtual_device, uint16_t vid, uint16_t pid, const char* steering_path = nullptr);
 void DeviceClosing();  // stops, destroys and closes the force-feedback device
 
 // Any thread, when the process ends (larecomp_app.cpp, the close work): asks the wheel thread to stop every force and release the device
