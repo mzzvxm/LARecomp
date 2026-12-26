@@ -5998,6 +5998,18 @@ int main(int argc, char** argv) {
             f = false;
           }
         }
+        j += "],\"sent_away\":[";
+        {
+          bool f = true;
+          auto add = [&](uint32_t id, const std::string& nick, uint32_t ip, int64_t left_ms) {
+            j += f ? "{" : ",{";
+            f = false;
+            j += "\"id\":" + std::to_string(id) + ",\"nick\":\"" + JsonEscape(nick.c_str()) + "\",\"ip\":\"" +
+                 Ipv4NetToText(ip) + "\",\"left_ms\":" + std::to_string(left_ms) + "}";
+          };
+          for (const PlayerBan& b : player_bans) add(b.id, b.nick, b.ip_net, -1);
+          for (const PlayerKick& k : player_kicks) add(k.id, k.nick, k.who.ip, std::max<int64_t>(0, k.until_ms - now));
+        }
         j += "],\"list\":[";
         bool first = true;
         for (const auto& kv : peers) {
@@ -6016,6 +6028,8 @@ int main(int argc, char** argv) {
           j += ",\"gamertag\":\"" + JsonEscape(Safe(pr.info.gamertag).c_str()) + "\"";
           j += ",\"name\":\"" + JsonEscape(Safe(pr.info.name).c_str()) + "\"";
           j += ",\"xuid\":\"" + std::string(xb) + "\"";
+          j += ",\"verified\":";
+          j += who_of(pr.addr, pr.info, pr.sid, now).has_key ? "true" : "false";
           j += ",\"is_host\":" + std::string(pr.info.is_host ? "true" : "false");
           j += ",\"host_state\":\"" + std::string(host_state(pr, now, sizes)) + "\"";
           j += ",\"lan_reply_age_ms\":" +
