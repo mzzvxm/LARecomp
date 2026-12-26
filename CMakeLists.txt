@@ -1189,6 +1189,11 @@ add_executable(larecomp_mod_paths_test EXCLUDE_FROM_ALL
 add_executable(larecomp_dlc_packages_test EXCLUDE_FROM_ALL
     src/mc_engine/modloader/dlc_packages_test.cpp)
 
+# How custom songs are split over the music archives (src/mc_engine/music/archive_split.h) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_archive_split_test, then run <build dir>/larecomp_archive_split_test (exit 0 = passed).
+add_executable(larecomp_archive_split_test EXCLUDE_FROM_ALL
+    src/mc_engine/music/archive_split_test.cpp)
+
 # What LARecomp does with each option of the command line (src/settings/cli_rules.h: which options the SDK keeps, which setting
 # belongs to a driver that is not loaded this run, what a name nothing knows costs) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_cli_rules_test, then run <build dir>/larecomp_cli_rules_test (exit 0 = passed).
