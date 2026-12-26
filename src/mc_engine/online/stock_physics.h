@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 namespace larecomp::stock_physics {
 
 // Online every car runs on the physics of the game's own files, and offline on whatever the mods made of it. The change is
@@ -7,5 +9,9 @@ namespace larecomp::stock_physics {
 
 // Game thread, once a frame: notices online going on or off.
 void Tick();
+
+// Whether a mod changed this car's physics and online holds them back. `vehicle` in lower case ("vp_vw_golf_83"). False
+// until the car was loaded once.
+bool HeldBack(const std::string& vehicle);
 
 }  // namespace larecomp::stock_physics

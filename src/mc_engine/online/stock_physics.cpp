@@ -210,6 +210,13 @@ void Tick() {
                           g_state.types.size());
 }
 
+bool HeldBack(const std::string& vehicle) {
+    if (!Online()) return false;
+    std::lock_guard<std::mutex> lock(g_state.mutex);
+    const auto found = g_state.cars.find(vehicle);
+    return found != g_state.cars.end() && found->second.plan;
+}
+
 }  // namespace larecomp::stock_physics
 
 using namespace larecomp::stock_physics;
@@ -337,5 +344,6 @@ extern "C" REX_FUNC(rex_sub_8239C698) {
 #include "stock_physics.h"
 namespace larecomp::stock_physics {
 void Tick() {}
+bool HeldBack(const std::string&) { return false; }
 }  // namespace larecomp::stock_physics
 #endif
