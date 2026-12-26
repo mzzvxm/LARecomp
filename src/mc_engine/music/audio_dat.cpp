@@ -1,6 +1,8 @@
 #include "mc_engine/music/audio_dat.h"
 
+#include <algorithm>
 #include <cstring>
+#include <unordered_map>
 
 namespace mc::music {
 namespace {
@@ -22,6 +24,18 @@ void StoreBE32(uint8_t* p, uint32_t value) {
     p[1] = static_cast<uint8_t>(value >> 16);
     p[2] = static_cast<uint8_t>(value >> 8);
     p[3] = static_cast<uint8_t>(value);
+}
+
+// A record is its type, where its name is in the name blob (+1), and the body.
+constexpr size_t kRecordHead = 5;
+
+// A name as the game's hash sees it.
+std::string HashKey(std::string text) {
+    for (char& c : text) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        if (c == '\\') c = '/';
+    }
+    return text;
 }
 
 }  // namespace
@@ -168,6 +182,33 @@ uint32_t AudioDat::ReplaceObject(std::string_view name, std::vector<uint8_t> rec
     object.size = static_cast<uint32_t>(record.size());
     payload_.insert(payload_.end(), record.begin(), record.end());
     return object.offset;
+}
+
+AudioDat::MergeResult AudioDat::Merge(const AudioDat& other) {
+    const auto index_names = [](const AudioDat& dat) {
+        std::unordered_map<std::string, size_t> names;
+        names.reserve(dat.objects_.size());
+        for (size_t i = 0; i < dat.objects_.size(); ++i)
+            names.emplace(HashKey(dat.objects_[i].name), i);
+        return names;
+    };
+    const auto bytes = [](const AudioDat& dat, const Object& object) {
+        if (static_cast<size_t>(object.offset) + object.size > dat.payload_.size())
+            return std::vector<uint8_t>{};
+        return std::vector<uint8_t>(dat.payload_.begin() + object.offset,
+                                    dat.payload_.begin() + object.offset + object.size);
+    };
+
+    MergeResult result;
+    auto mine = index_names(*this);
+    for (const Object& object : other.objects_) {
+        std::vector<uint8_t> record = bytes(other, object);
+        if (record.size() < kRecordHead) continue;
+        if (!mine.emplace(HashKey(object.name), objects_.size()).second) continue;
+        AddObject(object.name, std::move(record));
+        ++result.added;
+    }
+    return result;
 }
 
 std::vector<uint8_t> AudioDat::Serialize() const {
