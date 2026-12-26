@@ -232,6 +232,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/vehicle_sort.cpp
     src/mc_engine/hooks/rubberband.cpp
     src/mc_engine/hooks/vinyl.cpp
+    src/mc_engine/hooks/vinyl_blank_row.cpp
     src/mc_engine/hooks/vinyl_shapes.cpp
     src/mc_engine/hooks/vinyl_batch.cpp
     src/mc_engine/hooks/vinyl_prefetch_policy.cpp
@@ -756,6 +757,12 @@ target_compile_features(larecomp_mod_rig_rules_test PRIVATE cxx_std_23)
 add_executable(larecomp_vehicle_sort_rules_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/vehicle_sort_rules_test.cpp)
 target_compile_features(larecomp_vehicle_sort_rules_test PRIVATE cxx_std_20)
+
+# The vinyl layer list's empty row (src/mc_engine/hooks/vinyl_blank_row.h) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_vinyl_blank_row_test, then run <build dir>/larecomp_vinyl_blank_row_test (exit 0 = passed).
+add_executable(larecomp_vinyl_blank_row_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/vinyl_blank_row_test.cpp)
+target_compile_features(larecomp_vinyl_blank_row_test PRIVATE cxx_std_20)
 
 # The list of saves (src/profile/larecomp_profile_store.h), with folders it cannot read or name, has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_profile_store_test, then run <build dir>/larecomp_profile_store_test (exit 0 = passed).
