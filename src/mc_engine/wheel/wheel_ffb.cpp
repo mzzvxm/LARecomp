@@ -1444,7 +1444,7 @@ void Tick(const TickIn& in) {
                 SetReport(Report::kRunaway);
             }
         }
-        share = e.soft.Apply(push + mix.rumble, dt);
+        share = e.soft.Apply(ran ? 0.0f : push + mix.rumble, dt);  // the soft start waits out a hold
         e.share = share;
         mix.jolt *= share;
         mix.rumble *= share;
