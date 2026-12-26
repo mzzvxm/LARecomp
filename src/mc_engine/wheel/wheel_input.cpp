@@ -1966,18 +1966,12 @@ bool ApplyToState(PadIn& pad, bool manual_transmission) {
     }
     sh.driving.store(sh.wheel_active, std::memory_order_relaxed);
 
-    // The game takes a dead zone off every analog axis it reads; give it back (wheel_cancel_game_deadzone).
+    // Where the game takes a dead zone off an axis, give it back (wheel_cancel_game_deadzone). Its wheel path takes
+    // none off the steering; the pedals have one there too.
     const float dz = float(std::clamp(larecomp::settings::wheel_cancel_game_deadzone.Get(), 0.0, 0.3));
-    auto lift = [&](float v, float noise) {
-        const float a = std::fabs(v);
-        if (a <= noise) return 0.0f;
-        if (dz <= 0.0f) return v;
-        const float o = dz + (1.0f - dz) * a;
-        return v < 0 ? -o : o;
-    };
-    f.steer = lift(f.steer, 0.0005f);
-    f.throttle = lift(f.throttle, 0.004f);
-    f.brake = lift(f.brake, 0.004f);
+    f.steer = use::Lift(f.steer, 0.0005f, use::SteeringLift(dz, pad.game_reads_wheel));
+    f.throttle = use::Lift(f.throttle, 0.004f, dz);
+    f.brake = use::Lift(f.brake, 0.004f, dz);
 
     uint16_t shift_bits = 0;
     if (sh.wheel_active) shift_bits = ShifterBits(sh, f, manual_transmission, now);

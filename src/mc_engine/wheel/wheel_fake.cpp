@@ -274,6 +274,13 @@ void FfbLog(const char* what, uint32_t user, const uint8_t* base, uint32_t effec
         w[11], w[12], w[13], w[14], w[15], w[16], w[17], w[18], w[19], w[20]);
 }
 
+// Whether the game reads this pad's steering through its wheel path: its vehicle control update asks each frame
+// whether a force feedback device was built for the pad (sub_824656D0: the table at 0x828D38E0).
+bool GameReadsWheel(uint8_t* base, uint32_t user) {
+    const uint32_t table = RdU32(base, 0x828D38E0);
+    return table != 0 && user < 4 && RdU32(base, table + 4 * user) != 0;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -355,6 +362,7 @@ extern "C" REX_FUNC(rex_sub_8275CB78) {
         pad.ly = int16_t(RdU16(base, state + kStLy));
         pad.rx = int16_t(RdU16(base, state + kStRx));
         pad.ry = int16_t(RdU16(base, state + kStRy));
+        pad.game_reads_wheel = GameReadsWheel(base, user);
         if (larecomp::wheel::ApplyToState(pad, SelectedMapIsManual(base))) {
             WrU16(base, state + kStButtons, pad.buttons);
             base[state + kStLt] = pad.lt;
