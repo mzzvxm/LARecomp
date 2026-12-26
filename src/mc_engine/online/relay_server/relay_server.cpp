@@ -4247,6 +4247,38 @@ int main(int argc, char** argv) {
     return room_sizes().find(a.room)->second + room_sizes().find(b.room)->second <= 16;
   };
 
+  // Lobby chat. A player's text is forwarded and dropped: never logged, never stored.
+  auto chat_header = [&](void* out, uint8_t type) {
+    auto* h = static_cast<MsgHeader*>(out);
+    h->magic = kMagic;
+    h->version = kProtocolVersion;
+    h->type = type;
+  };
+
+  auto chat_tick = [&](Peer& p, int64_t now) {
+    if (now < p.chat_hold_ms) return;
+    p.chat_out.Tick(now, [&](uint32_t id, const ChatLine& line) {
+      uint8_t out[sizeof(MsgHeader) + sizeof(larecomp::chat::DeliverBody) + larecomp::chat::kTextMax];
+      chat_header(out, larecomp::chat::kChatDeliver);
+      larecomp::chat::DeliverBody body{};
+      body.id = id;
+      std::memcpy(body.name, line.name, sizeof(body.name));
+      body.len = static_cast<uint16_t>(line.text.size());
+      std::memcpy(out + sizeof(MsgHeader), &body, sizeof(body));
+      std::memcpy(out + sizeof(MsgHeader) + sizeof(body), line.text.data(), line.text.size());
+      send_to(out, static_cast<int>(sizeof(MsgHeader) + sizeof(body) + line.text.size()), p.addr);
+    });
+  };
+
+  // False when that player's queue is full: it misses the line.
+  auto chat_queue = [&](Peer& p, const ChatLine& line, int64_t now) {
+    if (!p.chat_seeded) {
+      p.chat_out.Seed(static_cast<uint32_t>(now));
+      p.chat_seeded = true;
+    }
+    return p.chat_out.Push(line);
+  };
+
   // Votes to kick (vote_kick.h).
   // The rooms they go by: as Peer::room, from the links that have lasted SettledMs() only.
   auto settled_rooms = [&] {
@@ -4284,6 +4316,20 @@ int main(int argc, char** argv) {
         out.push_back({who_of(p.addr, p.info, sid, now), p.virtual_ip, rooms[p.virtual_ip],
                        Safe(p.info.gamertag).c_str(), p.has_votes});
     return out;
+  };
+
+  // A game without votes knows nothing of the notices, but it has the chat.
+  auto say_to = [&](uint64_t sid, const std::string& text, int64_t now) {
+    const auto it = peers.find(sid);
+    if (it == peers.end() || it->second.has_votes) return;
+    ChatLine line;
+    std::memcpy(line.name, larecomp::chat::kServerName.data(), larecomp::chat::kServerName.size());
+    line.text = text;
+    if (chat_queue(it->second, line, now)) chat_tick(it->second, now);
+  };
+  auto minutes_text = [](int64_t left_ms) {
+    const int64_t minutes = std::max<int64_t>(1, (left_ms + 59'999) / 60'000);
+    return std::to_string(minutes) + (minutes == 1 ? " minute" : " minutes");
   };
 
   auto push_vote = [&](larecomp::vote::Vote& v, const std::unordered_map<uint64_t, uint32_t>& room_of, int64_t now) {
@@ -4334,10 +4380,14 @@ int main(int argc, char** argv) {
     const auto events =
         votes.Tick(players, now, [&](uint32_t a, uint32_t b) { return links.count(LinkKey(a, b)) != 0; });
     for (vk::Vote& v : votes.votes()) {
-      if (std::find(events.decided.begin(), events.decided.end(), v.id) != events.decided.end())
+      if (std::find(events.decided.begin(), events.decided.end(), v.id) != events.decided.end()) {
         LogInfo("VOTE %u room=%s kick gt=\"%s\" called by gt=\"%s\": %s, %d yes %d no of %zu\n", v.id,
                 VipStr(v.room).c_str(), v.target.name.c_str(), v.caller.name.c_str(),
                 v.phase == vk::Phase::kPassed ? "PASSED" : "failed", v.Count(1), v.Count(-1), v.voters.size());
+        for (const vk::RoomKick& k : votes.kicks())
+          if (k.id == v.id)
+            say_to(v.target.who.sid, "The room voted to kick you. You can come back in " + minutes_text(k.until_ms - now) + ".", now);
+      }
       push_vote(v, room_of, now);
     }
     for (const vk::RoomKick& k : votes.kicks()) {
@@ -4407,6 +4457,7 @@ int main(int argc, char** argv) {
           const vk::Vote& v = votes.votes().back();
           LogInfo("VOTE %u room=%s kick gt=\"%s\" called by gt=\"%s\"\n", v.id, VipStr(v.room).c_str(),
                   v.target.name.c_str(), v.caller.name.c_str());
+          say_to(v.target.who.sid, v.caller.name + " called a vote to kick you from this room.", now);
           vote_tick(now);
         }
         return;
@@ -4430,29 +4481,6 @@ int main(int argc, char** argv) {
     if (!kick || it == peers.end() || now - it->second.kept_out_told_ms < 5000) return;
     it->second.kept_out_told_ms = now;
     notice(larecomp::vote::Reason::kKeptOut, kick->id, kick->until_ms - now, it->second.addr);
-  };
-
-  // Lobby chat. A player's text is forwarded and dropped: never logged, never stored.
-  auto chat_header = [&](void* out, uint8_t type) {
-    auto* h = static_cast<MsgHeader*>(out);
-    h->magic = kMagic;
-    h->version = kProtocolVersion;
-    h->type = type;
-  };
-
-  auto chat_tick = [&](Peer& p, int64_t now) {
-    if (now < p.chat_hold_ms) return;
-    p.chat_out.Tick(now, [&](uint32_t id, const ChatLine& line) {
-      uint8_t out[sizeof(MsgHeader) + sizeof(larecomp::chat::DeliverBody) + larecomp::chat::kTextMax];
-      chat_header(out, larecomp::chat::kChatDeliver);
-      larecomp::chat::DeliverBody body{};
-      body.id = id;
-      std::memcpy(body.name, line.name, sizeof(body.name));
-      body.len = static_cast<uint16_t>(line.text.size());
-      std::memcpy(out + sizeof(MsgHeader), &body, sizeof(body));
-      std::memcpy(out + sizeof(MsgHeader) + sizeof(body), line.text.data(), line.text.size());
-      send_to(out, static_cast<int>(sizeof(MsgHeader) + sizeof(body) + line.text.size()), p.addr);
-    });
   };
 
   // Friends (friends_service.h). Who a peer is comes from the nick check: the
@@ -4975,15 +5003,6 @@ int main(int argc, char** argv) {
       if (got < 0) break;
       link_receive(in, static_cast<size_t>(got), link_hub);
     }
-  };
-
-  // False when that player's queue is full: it misses the line.
-  auto chat_queue = [&](Peer& p, const ChatLine& line, int64_t now) {
-    if (!p.chat_seeded) {
-      p.chat_out.Seed(static_cast<uint32_t>(now));
-      p.chat_seeded = true;
-    }
-    return p.chat_out.Push(line);
   };
 
   // A chat message from a game: its own line, or the ack of a delivered one.
