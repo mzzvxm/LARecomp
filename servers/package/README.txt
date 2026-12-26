@@ -125,14 +125,14 @@ none of your own files in it, so they stay as they were. On Linux:
 
 Start the servers again.
 
-These are your own files, worth a backup now and then. Some only appear once
-you've used the thing they're for.
+These are your own files, worth a backup now and then. Stop the servers before
+you copy them. Some only appear once you've used the thing they're for.
 
   Relay         server.toml, relay_state.txt, relay_admin.key, relay_bans.txt,
                 relay_name.txt, relay_icon.png, the mods folder, and your key
                 file if you linked two relays
   Rate My Ride  the rmr_data folder, with all the rides, photos and times
-  Server list   identity_master.key, identity_db.txt (the gamertags),
+  Server list   identity_master.key, identity.sqlite3 (the gamertags),
                 master_admin.key, master_hidden_relays.txt
 
 
