@@ -200,7 +200,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         scroll_ = true;
     }
 
-    // A note that is still in the box is not said again.
+    // A note that is still in the box is not said again: a car's notice is repeated for the players who come later.
     void AddNote(Line note, int64_t now) {
         for (const Line& line : lines_) {
             if (line.name.empty() && line.text == note.text) return;
@@ -224,7 +224,13 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         if (keep) {
             for (Line& line : notes) AddNote(std::move(line), now);
             for (Line& line : lines) {
-                if (!muted_.count(line.name)) Add(std::move(line), now);
+                if (muted_.count(line.name)) continue;
+                std::string note = chat::CarNoticeNote(line.name, line.text);
+                if (note.empty()) {
+                    Add(std::move(line), now);
+                } else {
+                    AddNote({line.at, {}, std::move(note)}, now);
+                }
             }
         }
         while (!lines_.empty() && now - lines_.front().at > kLineLifeMs) lines_.pop_front();
