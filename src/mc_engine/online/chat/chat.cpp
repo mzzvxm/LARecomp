@@ -23,6 +23,7 @@
 #include <rex/xam/title_channel.h>
 
 #include "settings/larecomp_settings.h"
+#include "mc_engine/decals/decals_ui.h"
 #include "mc_engine/online/protocol/chat_protocol.h"
 #include "mc_engine/online/friends/friends.h"
 #include "mc_engine/online/system_link.h"
@@ -129,7 +130,8 @@ void OnTitleMessage(void*, uint8_t type, const uint8_t* body, size_t len) {
 
 bool OtherOverlayOpen() {
     return mcla::ui::SettingsOpen() || ModBrowserCapturesInput() || IdentityCapturesInput() || FriendsCapturesInput() ||
-           VehicleRenameCapturesInput() || ServerBrowserWindowOpen() || larecomp::wheel::SetupIsOpen();
+           VehicleRenameCapturesInput() || DecalsCapturesInput() || ServerBrowserWindowOpen() ||
+           larecomp::wheel::SetupIsOpen();
 }
 
 class ChatDialog final : public mcla::ui::PanelDialog {

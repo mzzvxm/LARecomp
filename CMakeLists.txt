@@ -235,6 +235,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/vinyl_blank_row.cpp
     src/mc_engine/hooks/vinyl_shapes.cpp
     src/mc_engine/decals/decals_game.cpp
+    src/mc_engine/decals/decals_ui.cpp
     src/mc_engine/decals/decal_online.cpp
     src/mc_engine/decals/decal_library.cpp
     src/mc_engine/decals/decal_image.cpp

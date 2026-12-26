@@ -47,6 +47,7 @@ bool ModBrowserCapturesInput() { return false; }
 bool IdentityCapturesInput() { return false; }
 bool VehicleRenameCapturesInput() { return false; }
 bool ChatCapturesInput() { return false; }
+bool DecalsCapturesInput() { return false; }
 enum class Page { kManage };
 void Open_(Page = Page::kManage) {}
 void Close_() {}

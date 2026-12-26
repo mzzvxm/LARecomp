@@ -44,6 +44,7 @@
 #include "../../modloader/modsbrowser/mod_download.h"
 #include "../identity/identity_client.h"
 #include "../identity/identity_ui.h"
+#include "mc_engine/decals/decals_ui.h"
 #include "mc_engine/hooks/vehicle_rename_ui.h"
 #include "mc_engine/core/restart.h"
 #include "mc_engine/ui/overlay_support.h"
@@ -1106,6 +1107,7 @@ void StartServerBrowser(rex::ui::IUISystem& ui, rex::hid::IInputSystem*) {
     // The UI system owns the dialogs; they are always in its list and draw nothing while closed (as on 0.10).
     ui.AddDialog(std::make_unique<BrowserDialog>(ui));
     StartModBrowser(ui);
+    StartDecalsWindow(ui);
     // 0.10 replaced the input system's "active" callback here (the game reads input unless an overlay has the mouse,
     // and nothing while a browser is open). 0.11's UI system keeps the game's keyboard and mouse from an overlay that
     // wants them (SetInputCaptured); the rest is ours: the pads through InputBlock above, the keyboard and mouse
@@ -1120,7 +1122,7 @@ void ServerBrowserOpen() { g_open_asked.store(true); }
 
 bool ServerBrowserCapturesInput() {
     return g_open.load(std::memory_order_relaxed) || ModBrowserCapturesInput() || IdentityCapturesInput() ||
-           FriendsCapturesInput() || VehicleRenameCapturesInput() || ChatCapturesInput() ||
+           FriendsCapturesInput() || VehicleRenameCapturesInput() || ChatCapturesInput() || DecalsCapturesInput() ||
            larecomp::wheel::SetupIsOpen();
 }
 

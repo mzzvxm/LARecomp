@@ -1,0 +1,596 @@
+#include "decals_ui.h"
+
+#ifndef REXGLUE_HAS_XEO3_TARGET
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <rex/ui/ui_system.h>
+
+#include "decal_image.h"
+#include "decals_window.h"
+#include "larecomp_log.h"
+#include "mc_engine/modloader/modsbrowser/mod_browser_ui.h"
+#include "mc_engine/ui/hub.h"
+#include "mc_engine/ui/imgui_theme.h"
+#include "mc_engine/ui/overlay_support.h"
+
+namespace fs = std::filesystem;
+
+namespace larecomp {
+namespace {
+
+using decals::Bytes;
+using decals::Decal;
+using decals::Hash;
+using decals::Library;
+using decals::SharedBytes;
+using Clock = std::chrono::steady_clock;
+
+std::atomic<bool> g_open{false};
+
+constexpr float kNote = 17.0f;  // the smaller lines
+constexpr float kSideWidth = 350.0f;
+constexpr float kPreviewHeight = 206.0f;
+constexpr float kTileHeight = 140.0f;
+constexpr float kNameBar = 30.0f;
+constexpr int kColumns = 4;
+constexpr size_t kPicturesKept = 96;
+
+constexpr ImU32 kTeal = IM_COL32(51, 214, 214, 255);
+constexpr ImU32 kGlow = IM_COL32(66, 240, 230, 255);
+constexpr ImU32 kYellow = IM_COL32(242, 227, 5, 255);
+constexpr ImU32 kLight = IM_COL32(232, 232, 224, 255);
+constexpr ImU32 kLine = IM_COL32(255, 255, 255, 36);
+
+fs::path FromUtf8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
+
+// "sub/my car.png" -> "my car", "PNG"
+std::string NameOf(const std::string& file) {
+    const size_t from = file.rfind('/') + 1;  // npos + 1 is 0
+    const size_t dot = file.rfind('.');
+    return file.substr(from, dot == std::string::npos || dot < from ? dot : dot - from);
+}
+std::string KindOf(const std::string& file) {
+    const size_t dot = file.rfind('.');
+    std::string kind = dot == std::string::npos ? "" : file.substr(dot + 1);
+    for (char& c : kind) c = char(std::toupper(static_cast<unsigned char>(c)));
+    return kind;
+}
+bool Contains(std::string text, std::string part) {
+    const auto lower = [](std::string& s) {
+        for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+    };
+    lower(text), lower(part);
+    return text.find(part) != std::string::npos;
+}
+
+// Files and pictures are read here, never while drawing. What a job returns runs on the
+// thread that draws, at TakeResults.
+class Worker {
+ public:
+    using Result = std::function<void()>;
+    using Job = std::function<Result()>;
+
+    Worker() : thread_([this] { Run(); }) {}
+    ~Worker() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stop_ = true;
+        }
+        wake_.notify_all();
+        thread_.join();
+    }
+    // What the player asked for goes before pictures to show.
+    void Do(Job job) { Add(asked_, std::move(job)); }
+    void Later(Job job) { Add(later_, std::move(job)); }
+    void DropLater() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        later_.clear();
+    }
+    void TakeResults() {
+        std::vector<Result> results;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            results.swap(results_);
+        }
+        for (const Result& r : results) r();
+    }
+
+ private:
+    void Add(std::deque<Job>& to, Job job) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            to.push_back(std::move(job));
+        }
+        wake_.notify_all();
+    }
+    void Run() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        for (;;) {
+            wake_.wait(lock, [this] { return stop_ || !asked_.empty() || !later_.empty(); });
+            // What was asked for is finished even when the game is closing.
+            if (stop_ && asked_.empty()) break;
+            std::deque<Job>& from = asked_.empty() ? later_ : asked_;
+            const Job job = std::move(from.front());
+            from.pop_front();
+            lock.unlock();
+            Result result = job();
+            lock.lock();
+            if (result) results_.push_back(std::move(result));
+        }
+    }
+
+    std::mutex mutex_;
+    std::condition_variable wake_;
+    std::deque<Job> asked_, later_;
+    std::vector<Result> results_;
+    bool stop_ = false;
+    std::thread thread_;
+};
+
+// The pictures on screen, by hash, at one of two sizes.
+class Pictures {
+ public:
+    enum Size { kSmall, kLarge };
+    explicit Pictures(Worker& worker) : worker_(worker) {}
+
+    // Null while it is being read, or when there is nothing to see. UI thread, in Draw.
+    mcla::ui::IconTexture* Use(const Hash& hash, Size size, std::function<SharedBytes()> packed) {
+        const Key key{hash, size};
+        const auto [it, added] = all_.try_emplace(key);
+        Picture& p = it->second;
+        p.used = ImGui::GetFrameCount();
+        if (added) {
+            worker_.Later([this, key, size, packed = std::move(packed)]() -> Worker::Result {
+                auto made = std::make_shared<decals::Preview>();
+                const SharedBytes in = packed();
+                Bytes picture;
+                if (!in || !decals::UnpackBlocks(in->data(), in->size(), decals::kPictureBytes, picture) ||
+                    !decals::MakePreview(picture, size == kLarge ? 316 : 150, size == kLarge ? 154 : 96, *made))
+                    return {};
+                return [this, key, made] {
+                    if (const auto at = all_.find(key); at != all_.end()) at->second.made = made;
+                };
+            });
+        }
+        if (p.made) {
+            p.texture = mcla::ui::IconTexture::Create(int(p.made->width), int(p.made->height), p.made->rgba.data());
+            p.made.reset();
+        }
+        return p.texture.get();
+    }
+
+    // Once a frame before anything is drawn. `keep` false: the window is closed.
+    void Trim(bool keep) {
+        // Registered until the renderer has let go of its copy.
+        std::erase_if(retiring_, [](const auto& t) {
+            return t->Ref()._TexData->Status == ImTextureStatus_Destroyed;
+        });
+        const int frame = ImGui::GetFrameCount();
+        while (all_.size() > (keep ? kPicturesKept : 0)) {
+            const auto oldest = std::min_element(all_.begin(), all_.end(), [](const auto& a, const auto& b) {
+                return a.second.used < b.second.used;
+            });
+            if (oldest->second.used >= frame - 1) break;
+            if (auto& texture = oldest->second.texture) {
+                auto* data = texture->Ref()._TexData;
+                data->WantDestroyNextFrame = true;
+                data->SetStatus(ImTextureStatus_WantDestroy);
+                retiring_.push_back(std::move(texture));
+            }
+            all_.erase(oldest);
+        }
+    }
+
+ private:
+    using Key = std::pair<Hash, Size>;
+    struct Picture {
+        int used = 0;
+        std::shared_ptr<decals::Preview> made;
+        std::unique_ptr<mcla::ui::IconTexture> texture;
+    };
+    Worker& worker_;
+    std::map<Key, Picture> all_;
+    std::vector<std::unique_ptr<mcla::ui::IconTexture>> retiring_;
+};
+
+// ------------------------------------------------------------ drawing
+
+void DrawPicture(ImDrawList* draw, mcla::ui::IconTexture* picture, ImVec2 low, ImVec2 high) {
+    if (!picture) return;
+    const float w = high.x - low.x, h = high.y - low.y;
+    const float scale = std::min({1.0f, w / float(picture->width()), h / float(picture->height())});
+    const ImVec2 size(float(picture->width()) * scale, float(picture->height()) * scale);
+    const ImVec2 at(std::floor(low.x + (w - size.x) * 0.5f), std::floor(low.y + (h - size.y) * 0.5f));
+    draw->AddImage(picture->Ref(), at, ImVec2(at.x + size.x, at.y + size.y));
+}
+
+// One line, cut with "..." at `right`.
+void DrawLine(ImDrawList* draw, ImVec2 at, float right, ImU32 color, const std::string& text) {
+    if (right <= at.x) return;
+    ImGui::PushStyleColor(ImGuiCol_Text, color);
+    const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+    ImGui::RenderTextEllipsis(draw, at, ImVec2(right, at.y + size.y), right, text.c_str(), nullptr, &size);
+    ImGui::PopStyleColor();
+}
+
+float ContentHeight() { return ImGui::GetContentRegionAvail().y - mcla::ui::PanelBottomReserve(); }
+
+// ------------------------------------------------------------ the window
+
+class DecalsDialog;
+DecalsDialog* g_dialog = nullptr;  // UI thread
+
+class DecalsDialog final : public mcla::ui::PanelDialog {
+ public:
+    explicit DecalsDialog(rex::ui::IUISystem& ui) : ui_(&ui), pictures_(worker_) {
+        g_dialog = this;
+        hub::Register(hub::kDecals, {[] { if (g_dialog) g_dialog->Open_(); },
+                                     [] { if (g_dialog) g_dialog->Close_(); },
+                                     [] { return g_open.load(); }});
+    }
+    ~DecalsDialog() override {
+        g_dialog = nullptr;
+        g_open.store(false);
+        pad_block_.Set(false);
+    }
+
+ protected:
+    void OnDraw(ImGuiIO& io) override {
+        const bool open = g_open.load();
+        pictures_.Trim(open);
+        worker_.TakeResults();
+        if (!open) return;
+        Refresh();
+
+        bool b_pressed = false;
+        const bool pad = FeedBrowserGamepad(io, &b_pressed);
+        if (pad) io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard;
+
+        hub::PlaceWindow(io);
+        const char* close_key = mcla::ui::CloseKeyLabel("decals");
+        std::vector<mcla::ui::Prompt> prompts;
+        prompts.push_back({"CLOSE", close_key, mcla::ui::kPromptBack});
+
+        ImGui::PushFont(nullptr, mcla::ui::kSmallSize);
+        if (mcla::ui::BeginPanel(hub::kWindowId, hub::kTitle, mcla::ui::PanelIcon::kInfo,
+                                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+                                     ImGuiWindowFlags_NoScrollWithMouse,
+                                 prompts)) {
+            if (std::exchange(first_frame_, false)) ImGui::SetWindowFocus();
+            hub::TabStrip(hub::kDecals);
+            DrawSearch();
+            DrawMine();
+            DrawFooter();
+        }
+        const int clicked = mcla::ui::EndPanel();
+        ImGui::PopFont();
+
+        const bool typing = ImGui::GetIO().WantTextInput;
+        const auto pressed = [&](ImGuiKey key) { return !typing && ImGui::IsKeyPressed(key, false); };
+        const bool back = (b_pressed && !typing) || pressed(ImGuiKey_Escape);
+        if (hub::CloseKeyPressed() || clicked + 1 == int(prompts.size()) || back)
+            Close_();
+        else
+            hub::Apply();
+    }
+
+ private:
+    void Open_() {
+        g_open.store(true);
+        pad_block_.Set(true);
+        first_frame_ = true;
+        next_look_ = {};
+        LARECOMP_APP_INFO("[decals] window opened");
+    }
+
+    void Close_() {
+        g_open.store(false);
+        pad_block_.Set(false);
+        worker_.DropLater();
+        auto& io = ui_->GetImGuiIO();
+        io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard);
+        io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
+        ReleaseBrowserGamepad();
+    }
+
+    // ---- what is shown
+
+    void Refresh() {
+        const auto now = Clock::now();
+        if (now < next_look_) return;
+        next_look_ = now + std::chrono::milliseconds(250);
+        listed_ = decals::MyDecals().Listed();
+        // The newest first: what was just added is in sight.
+        std::reverse(listed_.begin(), listed_.end());
+        view_ = decals::GetWindowView();
+        if (!Selected()) {
+            selected_ = listed_.empty() ? 0 : listed_[std::min(selected_at_, listed_.size() - 1)].index;
+        }
+        for (size_t i = 0; i < listed_.size(); ++i)
+            if (listed_[i].index == selected_) selected_at_ = i;
+    }
+    void LookAgain() { next_look_ = {}; }
+
+    const Decal* Selected() const {
+        for (const Decal& d : listed_)
+            if (d.index == selected_) return &d;
+        return nullptr;
+    }
+
+    void Select(uint32_t index) {
+        selected_ = index;
+        LookAgain();
+    }
+
+    // ---- the pages
+
+    void DrawSearch() {
+        if (listed_.empty()) return;
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - kSideWidth + 16.0f);
+        ImGui::SetNextItemWidth(kSideWidth - 16.0f);
+        ImGui::InputTextWithHint("##search", "Search decals...", search_, sizeof(search_));
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(at.x, at.y - 4.0f),
+                                            ImVec2(at.x + ImGui::GetContentRegionAvail().x, at.y - 4.0f), kLine);
+        ImGui::Dummy(ImVec2(0, 1));
+    }
+
+    void DrawMine() {
+        const float height = ContentHeight();
+        if (listed_.empty()) {
+            DrawEmpty(height, "No decals yet", "Put pictures in the decals folder of the game.", "No restart needed.");
+            return;
+        }
+        const float gap = 16.0f;
+        ImGui::BeginChild("##grid", ImVec2(ImGui::GetContentRegionAvail().x - kSideWidth - gap, height),
+                          ImGuiChildFlags_NavFlattened);
+        DrawGrid();
+        ImGui::EndChild();
+        ImGui::SameLine(0.0f, gap);
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddLine(at, ImVec2(at.x, at.y + height), kLine);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + gap);
+        ImGui::BeginChild("##side", ImVec2(0, height), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar);
+        if (const Decal* d = Selected()) DrawSide(Decal(*d));
+        ImGui::EndChild();
+    }
+
+    // Where the next tile goes: rows of `columns`, whatever the font.
+    struct Grid {
+        ImVec2 origin;
+        ImVec2 tile;
+        int columns;
+        float gap = 10.0f;
+        int next = 0;
+        ImVec2 Place() {
+            const int i = next++;
+            const ImVec2 at(origin.x + float(i % columns) * (tile.x + gap),
+                            origin.y + float(i / columns) * (tile.y + gap));
+            ImGui::SetCursorScreenPos(at);
+            return at;
+        }
+    };
+    static Grid MakeGrid(int columns, float tile_height) {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        Grid g{ImVec2(at.x + 2.0f, at.y + 2.0f), {}, columns};
+        // The scrollbar's room is kept, so the tiles do not move when it comes.
+        const float room = ImGui::GetWindowWidth() - ImGui::GetStyle().ScrollbarSize - 8.0f;
+        g.tile = ImVec2(std::floor((room - g.gap * float(columns - 1)) / float(columns)), tile_height);
+        return g;
+    }
+
+    void DrawGrid() {
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        Grid grid = MakeGrid(kColumns, kTileHeight);
+        for (const Decal& d : listed_) {
+            const std::string name = NameOf(d.file);
+            if (search_[0] && !Contains(name, search_)) continue;
+            const ImVec2 at = grid.Place();
+            const ImVec2 end(at.x + grid.tile.x, at.y + grid.tile.y);
+            ImGui::PushID(int(d.index));
+            if (ImGui::InvisibleButton("##tile", grid.tile, ImGuiButtonFlags_EnableNav)) Select(d.index);
+            ImGui::PopID();
+            if (!ImGui::IsRectVisible(at, end)) continue;
+            const bool on = d.index == selected_, hot = ImGui::IsItemHovered();
+            const float bar = end.y - kNameBar;
+            draw->AddRectFilled(at, ImVec2(end.x, bar), IM_COL32(59, 61, 66, 255), 6.0f, ImDrawFlags_RoundCornersTop);
+            DrawPicture(draw,
+                        pictures_.Use(d.hash, Pictures::kSmall,
+                                      [hash = d.hash] { return decals::MyDecals().store().Packed(hash); }),
+                        ImVec2(at.x + 9, at.y + 7), ImVec2(end.x - 9, bar - 7));
+            if (on) {
+                draw->AddRectFilled(ImVec2(at.x, bar), end, IM_COL32(20, 122, 120, 255), 6.0f,
+                                    ImDrawFlags_RoundCornersBottom);
+                draw->AddRect(ImVec2(at.x - 1, at.y - 1), ImVec2(end.x + 1, end.y + 1), kGlow, 7.0f, 0, 2.0f);
+            } else {
+                draw->AddRectFilled(ImVec2(at.x, bar), end, IM_COL32(8, 8, 8, 204), 6.0f, ImDrawFlags_RoundCornersBottom);
+                draw->AddRect(at, end, hot ? IM_COL32(66, 240, 230, 179) : IM_COL32(214, 214, 207, 56), 6.0f);
+            }
+            ImGui::PushFont(nullptr, kNote);
+            float right = end.x - 9.0f;
+            const float y = bar + (kNameBar - ImGui::GetFontSize()) * 0.5f;
+            if (view_.mine.contains(d.index)) {
+                const float w = ImGui::CalcTextSize("On car").x;
+                draw->AddText(ImVec2(right - w, y), on ? IM_COL32_WHITE : kTeal, "On car");
+                right -= w + 8.0f;
+            }
+            DrawLine(draw, ImVec2(at.x + 9.0f, y), right, on ? IM_COL32_WHITE : kLight, name);
+            ImGui::PopFont();
+        }
+        // The last row ends inside the child, whatever was placed last.
+        const int rows = (grid.next + kColumns - 1) / kColumns;
+        ImGui::SetCursorScreenPos(ImVec2(grid.origin.x, grid.origin.y + float(rows) * (grid.tile.y + grid.gap)));
+        ImGui::Dummy(ImVec2(1, 1));
+        if (search_[0] && grid.next == 0) ImGui::TextDisabled("No decal has this name.");
+    }
+
+    void DrawPreview(const Decal& d) {
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const ImVec2 end(at.x + ImGui::GetContentRegionAvail().x, at.y + kPreviewHeight);
+        static constexpr ImU32 kGrounds[] = {IM_COL32(85, 87, 92, 255), IM_COL32(12, 12, 14, 255),
+                                             IM_COL32(217, 217, 210, 255), IM_COL32(141, 17, 22, 255)};
+        if (ground_) {
+            draw->AddRectFilled(at, end, kGrounds[ground_], 6.0f);
+        } else {
+            draw->AddRectFilled(at, end, IM_COL32(57, 59, 63, 255), 6.0f);
+            draw->PushClipRect(at, end, true);
+            constexpr float kCell = 11.0f;
+            for (int y = 0; at.y + float(y) * kCell < end.y; ++y)
+                for (int x = y % 2; at.x + float(x) * kCell < end.x; x += 2) {
+                    const ImVec2 c(at.x + float(x) * kCell, at.y + float(y) * kCell);
+                    draw->AddRectFilled(c, ImVec2(c.x + kCell, c.y + kCell), IM_COL32(75, 77, 82, 255));
+                }
+            draw->PopClipRect();
+        }
+        draw->AddRect(at, end, IM_COL32(214, 214, 207, 77), 6.0f);
+        DrawPicture(draw,
+                    pictures_.Use(d.hash, Pictures::kLarge,
+                                  [hash = d.hash] { return decals::MyDecals().store().Packed(hash); }),
+                    ImVec2(at.x + 10, at.y + 10), ImVec2(end.x - 10, end.y - 40));
+        for (int i = 0; i < 4; ++i) {
+            const ImVec2 c(end.x - 20.0f - float(3 - i) * 30.0f, end.y - 20.0f);
+            ImGui::SetCursorScreenPos(ImVec2(c.x - 12, c.y - 12));
+            ImGui::PushID(i);
+            if (ImGui::InvisibleButton("##ground", ImVec2(24, 24), ImGuiButtonFlags_EnableNav)) ground_ = i;
+            ImGui::PopID();
+            draw->AddCircleFilled(c, 11.0f, kGrounds[i]);
+            draw->AddCircle(c, 11.0f, ground_ == i ? kGlow : IM_COL32(255, 255, 255, 153), 0, ground_ == i ? 2.5f : 1.0f);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(at.x, end.y));
+        ImGui::Dummy(ImVec2(1, 5));
+    }
+
+    static void Row(const char* label, const std::string& value, ImU32 color = kLight) {
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float w = ImGui::GetContentRegionAvail().x, h = ImGui::GetFontSize() + 13.0f;
+        draw->AddText(ImVec2(at.x, at.y + 6), IM_COL32(154, 154, 147, 255), label);
+        draw->AddText(ImVec2(at.x + w - ImGui::CalcTextSize(value.c_str()).x, at.y + 6), color, value.c_str());
+        draw->AddLine(ImVec2(at.x, at.y + h), ImVec2(at.x + w, at.y + h), IM_COL32(255, 255, 255, 26));
+        ImGui::Dummy(ImVec2(w, h - ImGui::GetStyle().ItemSpacing.y + 1.0f));
+    }
+
+    void DrawSide(const Decal& d) {
+        DrawPreview(d);
+        const float w = ImGui::GetContentRegionAvail().x;
+        ImGui::PushFont(nullptr, mcla::ui::kBodySize);
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        DrawLine(ImGui::GetWindowDrawList(), at, at.x + w, kYellow, NameOf(d.file));
+        ImGui::Dummy(ImVec2(w, ImGui::GetFontSize()));
+        ImGui::PopFont();
+        const auto worn = view_.mine.find(d.index);
+        const uint32_t layers = worn == view_.mine.end() ? 0 : worn->second;
+        ImGui::PushFont(nullptr, 18.0f);
+        Row("File", KindOf(d.file));
+        Row("Size", SizeOf(d));
+        Row("On this car", layers ? std::to_string(layers) + (layers > 1 ? " layers" : " layer") : "Not used",
+            layers ? kTeal : kLight);
+        ImGui::PopFont();
+    }
+
+    // Of the file the player gave, read once per picture.
+    std::string SizeOf(const Decal& d) {
+        const auto [it, added] = sizes_.try_emplace(d.hash);
+        if (added) {
+            worker_.Do([this, hash = d.hash, path = decals::MyDecals().pictures() / FromUtf8(d.file)]() -> Worker::Result {
+                std::ifstream f(path, std::ios::binary);
+                const Bytes data(std::istreambuf_iterator<char>(f), {});
+                uint32_t w = 0, h = 0;
+                std::string text = decals::PictureSize(data, w, h) ? std::to_string(w) + " x " + std::to_string(h) : "-";
+                return [this, hash, text = std::move(text)] { sizes_[hash] = text; };
+            });
+        }
+        return it->second;
+    }
+
+    static void DrawEmpty(float height, const char* title, const char* first, const char* second = nullptr) {
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + height * 0.5f - 90.0f);
+        const auto line = [](const char* text, ImU32 color) {
+            ImGui::SetCursorPosX((ImGui::GetWindowWidth() - ImGui::CalcTextSize(text).x) * 0.5f);
+            ImGui::PushStyleColor(ImGuiCol_Text, color);
+            ImGui::TextUnformatted(text);
+            ImGui::PopStyleColor();
+        };
+        if (title) {
+            ImGui::PushFont(nullptr, 30.0f);
+            line(title, kYellow);
+            ImGui::PopFont();
+            ImGui::Dummy(ImVec2(1, 4));
+        }
+        line(first, IM_COL32(185, 185, 177, 255));
+        if (second) line(second, IM_COL32(185, 185, 177, 255));
+        ImGui::Dummy(ImVec2(1, 8));
+    }
+
+    // The left end of the prompts' bar.
+    void DrawFooter() {
+        const std::string text =
+            std::to_string(listed_.size()) + " of " + std::to_string(decals::kLibraryCount) + " decals";
+        ImGui::PushFont(nullptr, kNote);
+        const ImVec2 low = ImGui::GetWindowPos();
+        ImGui::GetWindowDrawList()->AddText(
+            ImVec2(low.x + ImGui::GetStyle().WindowPadding.x + 16.0f, low.y + ImGui::GetWindowHeight() - 33.0f),
+            IM_COL32(154, 154, 147, 255), text.c_str());
+        ImGui::PopFont();
+    }
+
+    rex::ui::IUISystem* ui_;
+    mcla::ui::InputBlock pad_block_;
+    bool first_frame_ = false;
+
+    std::vector<Decal> listed_;
+    decals::WindowView view_;
+    std::map<Hash, std::string> sizes_;
+    Clock::time_point next_look_{};
+
+    uint32_t selected_ = 0;
+    size_t selected_at_ = 0;
+    int ground_ = 0;
+    char search_[64] = {};
+
+    Pictures pictures_;
+    // After everything its jobs touch: it stops first.
+    Worker worker_;
+};
+
+}  // namespace
+
+void StartDecalsWindow(rex::ui::IUISystem& ui) {
+    if (g_dialog) return;
+    ui.AddDialog(std::make_unique<DecalsDialog>(ui));
+}
+
+bool DecalsCapturesInput() { return g_open.load(std::memory_order_relaxed); }
+
+}  // namespace larecomp
+
+#else  // REXGLUE_HAS_XEO3_TARGET
+namespace larecomp {
+void StartDecalsWindow(rex::ui::IUISystem&) {}
+bool DecalsCapturesInput() { return false; }
+}  // namespace larecomp
+#endif  // REXGLUE_HAS_XEO3_TARGET

@@ -379,6 +379,32 @@ void WalkRoom(const uint8_t* base) {
             for (const uint32_t decal : p.decals) TheOnline().Friend(decal);
 }
 
+// What the window shows, taken where the game's memory may be read.
+struct Window {
+    std::mutex mutex;
+    WindowView view;
+};
+Window& TheWindow() {
+    static Window& w = larecomp::Leak<Window>();
+    return w;
+}
+void PublishWindow(const uint8_t* base) {
+    WindowView view;
+    const uint32_t players = ReadGuestU32(base, kPlayers);
+    const uint32_t player = IsPtr(players) ? Call<uint32_t>(__imp__rex_sub_822A3998, players, 0) : 0;
+    const uint32_t vehicle = IsPtr(player) ? ReadGuestU32(base, player + 48) : 0;
+    const uint32_t config = IsPtr(vehicle) ? ReadGuestU32(base, vehicle + 132) : 0;
+    for (uint32_t slot = 0; IsPtr(config) && slot < kLayerSlots; ++slot) {
+        const uint32_t layer = config + 64 + kLayers + uint32_t(kLayerBytes) * slot;
+        const uint32_t shape = Read16(base, layer + 16);
+        if (IsOurShape(shape) && !base[layer + 19] && IsLibraryIndex(shape - kShapeBase))
+            ++view.mine[shape - kShapeBase];
+    }
+    Window& w = TheWindow();
+    std::lock_guard<std::mutex> lock(w.mutex);
+    w.view = std::move(view);
+}
+
 // ------------------------------------------------------------ the car going out
 
 struct Export {
@@ -511,6 +537,7 @@ void Tick(uint8_t* base) {
         second = now + 1000;
         TheOnline().SetOptions(CurrentOptions());
         WalkRoom(base);
+        PublishWindow(base);
     }
 
     std::vector<uint32_t> changed;
@@ -721,6 +748,12 @@ void MakeIcons(uint8_t* base, uint32_t manager) {
 }  // namespace
 
 // ------------------------------------------------------------ the window
+
+WindowView GetWindowView() {
+    Window& w = TheWindow();
+    std::lock_guard<std::mutex> lock(w.mutex);
+    return w.view;
+}
 
 Library& MyDecals() { return TheLibrary(); }
 
