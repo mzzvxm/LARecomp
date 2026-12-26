@@ -251,6 +251,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/stick_deadzone.cpp
     src/mc_engine/hooks/warper.cpp
     src/mc_engine/hooks/race_camera.cpp
+    src/mc_engine/hooks/small_pool_guard.cpp
     src/mc_engine/hooks/anim_node_check.cpp
     src/mc_engine/hooks/ui_state_trace.cpp
     src/mc_engine/hooks/ui_transitions.cpp
@@ -843,6 +844,11 @@ target_compile_features(larecomp_state_watch_test PRIVATE cxx_std_23)
 add_executable(larecomp_bound_node_guard_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/bound_node_guard_test.cpp)
 target_include_directories(larecomp_bound_node_guard_test PRIVATE src/mc_engine/hooks)
+# The guard of the game's small-block pools (src/mc_engine/hooks/small_pool_guard.h), without the game:
+#   cmake --build <build dir> --target larecomp_small_pool_guard_test, then run <build dir>/larecomp_small_pool_guard_test (exit 0 = passed).
+add_executable(larecomp_small_pool_guard_test EXCLUDE_FROM_ALL src/mc_engine/hooks/small_pool_guard_test.cpp)
+target_include_directories(larecomp_small_pool_guard_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_small_pool_guard_test PRIVATE cxx_std_23)
 # The guard of the sound a pursuit plays from its lead police car (src/mc_engine/hooks/police_sound_guard.h) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_police_sound_guard_test, then run <build dir>/larecomp_police_sound_guard_test (exit 0 = passed).
 add_executable(larecomp_police_sound_guard_test EXCLUDE_FROM_ALL
