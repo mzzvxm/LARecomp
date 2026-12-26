@@ -22,6 +22,10 @@ namespace fs = std::filesystem;
 
 namespace larecomp::identity {
 struct RegistryLimitsProbe {
+    static void LogRefusals(Registry& registry, int64_t now) {
+        std::lock_guard<std::mutex> lk(registry.mtx_);
+        registry.LogRefusals(now);
+    }
     static int AddressCount(Registry& registry, const std::string& ip, int64_t now) {
         const auto it = registry.register_ip_rate_.find(ip);
         if (it == registry.register_ip_rate_.end()) return 0;
@@ -373,6 +377,41 @@ int main() {
     }
     open_one.reset();  // Windows does not delete an open database
     fs::remove_all(dir);
+    {
+        // Refused requests are logged as counts, one line a minute at most, with no name or address.
+        const fs::path refused_dir = dir / "refused";
+        fs::create_directories(refused_dir);
+        id::RegistryConfig cfg = config;
+        cfg.dir = refused_dir.string() + "/";
+        cfg.requests_per_ip_per_minute = 4;
+        id::Registry registry;
+        check(registry.Open(cfg, &error), "open registry for the refusal line");
+        const std::string key(64, 'a'), sig(128, 'b');
+        const auto ask = [&](const std::string& nick, const std::string& time) {
+            registry.Handle("op=claim\nnick=" + nick + "\npubkey=" + key + "\ntime=" + time + "\nsalt=0123456789abcdef\nsig=" +
+                                sig + "\n", "203.0.113.9");
+        };
+        TestLogCapture capture(dir / "refused.log");
+        check(capture.good(), "capture the refusal line");
+        ask("---", "1");
+        ask("Secretname", "1");
+        ask("Secretname", "1");
+        ask("Secretname", std::to_string(id::NowUnix()));
+        ask("Secretname", "1");  // the fifth in a minute
+        const int64_t later = id::NowUnix() + 61;
+        id::RegistryLimitsProbe::LogRefusals(registry, later);
+        id::RegistryLimitsProbe::LogRefusals(registry, later + 61);  // nothing new: no line
+        const std::string log = capture.Finish();
+        size_t lines = 0;
+        for (size_t at = log.find("identity: refused:"); at != std::string::npos; at = log.find("identity: refused:", at + 1))
+            ++lines;
+        check(lines == 2, "one line at the first refusal, one a minute later, none when nothing is new");
+        check(log.find("identity: refused: bad_nick=1") != std::string::npos, "the first refusal is written at once");
+        check(log.find("identity: refused: bad_clock=2 bad_signature=1 rate_requests=1") != std::string::npos,
+              "the rest are counted by reason");
+        check(log.find("Secretname") == std::string::npos && log.find("203.0.113") == std::string::npos,
+              "no name and no address");
+    }
     std::printf("identity registry limits: %d failure(s)\n", failures);
     return failures ? 1 : 0;
 }
