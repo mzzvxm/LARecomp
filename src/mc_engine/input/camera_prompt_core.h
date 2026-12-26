@@ -58,6 +58,67 @@ inline bool VinylCameraHeld(VinylPage page) { return page == VinylPage::Edit || 
 // The layer list marks a layer with a press of the left stick, which no menu key is.
 inline bool VinylStickPressed(VinylPage page, bool key_held) { return page == VinylPage::Layers && key_held; }
 
+// The game misses a stick press that is up for 250 ms or less and takes one of 400 ms, so a tap of the key is
+// stretched. Each press keeps the stick down for at least this long and for this many of the game's pad reads,
+// then lets it up for long enough to be seen, so that a second quick tap counts as a second press.
+inline constexpr int64_t kStickPressMs = 450;
+inline constexpr int kStickPressReads = 8;
+inline constexpr int64_t kStickReleaseMs = 100;
+inline constexpr int kStickReleaseReads = 3;
+
+class StickPressHold {
+public:
+    // The keyboard's side, once a poll. `order` changes with every new press of the key and is 0 while it is up.
+    void Key(bool held, uint64_t order) {
+        held_ = held;
+        if (held && order != order_) {
+            order_ = order;
+            if (waiting_ < 4) ++waiting_;
+        }
+    }
+    // The game's side, once a pad read: is the stick pressed in this one?
+    bool Read(int64_t now_ms) {
+        if (phase_ == Phase::Up && reads_ >= kStickReleaseReads && now_ms - since_ >= kStickReleaseMs) phase_ = Phase::Idle;
+        if (phase_ == Phase::Idle) {
+            if (!waiting_) return false;
+            --waiting_;
+            phase_ = Phase::Down;
+            since_ = now_ms;
+            reads_ = 0;
+        } else if (phase_ == Phase::Down && reads_ >= kStickPressReads && now_ms - since_ >= kStickPressMs && (!held_ || waiting_)) {
+            finished_reads_ = reads_;
+            finished_ms_ = now_ms - since_;
+            phase_ = Phase::Up;
+            since_ = now_ms;
+            reads_ = 0;
+        }
+        ++reads_;
+        return phase_ == Phase::Down;
+    }
+    // The press that ended last: how many reads saw it and how long it was down. True once for each.
+    bool TakeFinished(int& reads, int64_t& ms) {
+        if (!finished_reads_) return false;
+        reads = finished_reads_;
+        ms = finished_ms_;
+        finished_reads_ = 0;
+        return true;
+    }
+    // The page was left: nothing is down and nothing waits. A key still held does not count again.
+    void Drop() {
+        waiting_ = 0;
+        phase_ = Phase::Idle;
+        held_ = false;
+    }
+
+private:
+    enum class Phase : uint8_t { Idle, Down, Up };
+    Phase phase_ = Phase::Idle;
+    bool held_ = false;
+    uint64_t order_ = 0;
+    int waiting_ = 0, reads_ = 0, finished_reads_ = 0;
+    int64_t since_ = 0, finished_ms_ = 0;
+};
+
 // The vinyl editor moves, sizes, turns and skews a vinyl with the left stick only (the d-pad there raises
 // and lowers the camera), so the keys that move around the menus are that stick while a vinyl is edited.
 // A new press pushes the stick part of the way, for placing a vinyl exactly, and it reaches the end while

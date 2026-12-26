@@ -1328,7 +1328,9 @@ std::atomic<int> g_photo_key_zoom{0};
 std::atomic<int16_t> g_vinyl_x{0}, g_vinyl_y{0};
 std::atomic<int> g_air_pitch{0};  // +1 the left stick forward, -1 back (air_pitch.h)
 std::atomic<int> g_vinyl_height{0};  // the d-pad that raises (+1) or lowers (-1) the vinyl editor's camera
-std::atomic<bool> g_vinyl_ls{false};  // the layer list's press of the left stick is down
+// The layer list's press of the left stick (camera_prompt_core.h): the keyboard poll gives it the key, the pad read asks it.
+std::mutex g_vinyl_ls_mutex;
+larecomp::prompts::StickPressHold g_vinyl_ls;
 std::mutex g_height_mutex;
 larecomp::prompts::CameraHeightHold g_height_hold;  // under g_height_mutex: the wheel's notches
 int64_t SteadyMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -2462,7 +2464,16 @@ void PublishVinylKeys(const larecomp::kbm::KeySnapshot& keys, larecomp::prompts:
     }
     g_vinyl_height.store(height, std::memory_order_relaxed);
     g_vinyl_page.store(page, std::memory_order_relaxed);
-    g_vinyl_ls.store(larecomp::prompts::VinylStickPressed(page, held(lists.press)), std::memory_order_relaxed);
+    {
+        const bool down = larecomp::prompts::VinylStickPressed(page, held(lists.press));
+        uint64_t order = 0;
+        if (down)
+            for (uint8_t vk : lists.press)
+                if (keys.Test(vk)) order = std::max<uint64_t>(order, keys.press_order[vk]);
+        std::lock_guard<std::mutex> lock(g_vinyl_ls_mutex);
+        if (page == larecomp::prompts::VinylPage::Layers) g_vinyl_ls.Key(down, order);
+        else g_vinyl_ls.Drop();
+    }
 }
 
 // The throttle and brake keys with the weight transfer key lean the car while it is in the air (air_pitch.h).
@@ -2882,13 +2893,20 @@ KeySteerScope::~KeySteerScope() {
     int pitch = g_air_pitch.load(std::memory_order_relaxed);
     if (pitch && base_ && !larecomp::keyboard_steering::AllowKeyboardAxis(ReplayPlayback(base_))) pitch = 0;
     const int height = g_vinyl_height.load(std::memory_order_relaxed);
-    const bool stick_press = g_vinyl_ls.load(std::memory_order_relaxed);
     const int16_t slow = g_replay_x.load(std::memory_order_relaxed);
     if (!base_ || state_ == 0) return;
     const uint32_t u = user_ & 0xFF;
     if (u != 0 && u != 0xFF) return;
     if ((result_ & 0xFFFFFFFFull) != 0) return;  // no pad answered (a lost controller's "not connected", a failed call)
     uint8_t* p = base_ + state_ + 8;              // X_INPUT_STATE: be32 packet, be16 buttons, u8 LT, u8 RT, then be16 LX, LY, RX, RY
+    bool stick_press = false;
+    {
+        std::lock_guard<std::mutex> lock(g_vinyl_ls_mutex);
+        stick_press = g_vinyl_ls.Read(SteadyMs());
+        int reads = 0;
+        int64_t ms = 0;
+        if (g_vinyl_ls.TakeFinished(reads, ms)) MC_INFO("[kbnative] stick press: down for {} pad reads over {} ms", reads, ms);
+    }
     if (key == 0 && !drag && !zoom && !px && !py && !mx && !my && key_zoom == 0 && !pitch && !height && !stick_press && !slow) return;
     if (zoom > 0 || key_zoom > 0) p[-1] = 255;  // RT: zoom in
     if (zoom < 0 || key_zoom < 0) p[-2] = 255;  // LT: zoom out
