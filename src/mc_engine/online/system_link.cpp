@@ -216,6 +216,50 @@ void Hook_JoinAcceptSent() {
     if (JoinHostLineAllowed()) LogJoinAnswer("join request answered", 3, 0, 0);
 }
 
+// A join that gives up without an answer from the host. Each line names the step;
+// a step is only reached when the player joins, so these need no limit.
+namespace {
+
+// A field of one of the game's objects, 0 when the object is not readable.
+uint32_t JoinField(uint32_t object, uint32_t offset) {
+    auto* rt = REX_RUNTIME();
+    auto* mem = rt ? larecomp::guest::AddressSpace(rt) : nullptr;
+    if (!mem || !IsGuestPtr(object) || !IsGuestPtr(object + offset)) return 0;
+    return GuestRead32(mem, object + offset);
+}
+
+}  // namespace
+
+// The setup task: r31 = the task, +28 its step. +1204 counts the times the host
+// was asked for its settings (ten, a second and a quarter apart, is no reply).
+void Hook_JoinSetupFailed(PPCRegister& r31) {
+    const uint32_t step = JoinField(r31.u32, 28);
+    LARECOMP_APP_INFO("[online] join gave up while getting ready: step {} ({}), host asked {} times", step,
+                      larecomp::online::JoinSetupStepName(step), step == 3 ? JoinField(r31.u32, 1204) : 0);
+}
+void Hook_JoinSetupBusy(PPCRegister& r3) {
+    LARECOMP_APP_INFO("[online] join gave up while getting ready: step 2, the game counted {} in a room already",
+                      r3.u32);
+}
+// r3 = whether the room's settings were accepted. When not, say which of the
+// game's conditions did not hold: the session's state (1), a command still
+// pending, and two values the settings must share with the session.
+void Hook_JoinSettingsCheck(PPCRegister& r3, PPCRegister& r31) {
+    if (r3.u32 & 0xFF) return;
+    const uint32_t session = JoinField(r31.u32, 12) + 2264;
+    const uint32_t settings = r31.u32 + 456;
+    LARECOMP_APP_INFO(
+        "[online] join gave up while getting ready: step 4, the room's settings were refused (state {}, pending {}, "
+        "first value matches {}, second matches {})",
+        JoinField(session, 8), JoinField(session, 1972) != 0,
+        JoinField(settings, 0) == JoinField(session, 208), JoinField(settings, 528) == JoinField(session, 736));
+}
+// The join task: r31 = the task, +28 its step.
+void Hook_JoinFailed(PPCRegister& r31) {
+    const uint32_t step = JoinField(r31.u32, 28);
+    LARECOMP_APP_INFO("[online] join failed: step {} ({})", step, larecomp::online::JoinStepName(step));
+}
+
 // ---------------------------------------------------------------------------
 // [challenge-probe] "Propose a Challenge" gates.
 //
@@ -751,6 +795,10 @@ void Hook_JoinAnswerClose(PPCRegister&, PPCRegister&, const PPCRegister&) {}
 void Hook_JoinRequestSeen() {}
 void Hook_JoinRefusalSent(PPCRegister&, PPCRegister&, PPCRegister&) {}
 void Hook_JoinAcceptSent() {}
+void Hook_JoinSetupFailed(PPCRegister&) {}
+void Hook_JoinSetupBusy(PPCRegister&) {}
+void Hook_JoinSettingsCheck(PPCRegister&, PPCRegister&) {}
+void Hook_JoinFailed(PPCRegister&) {}
 void Hook_InviteReceiveProbe(PPCRegister& r4, PPCRegister& r5) {}
 void Hook_InviteSendProbe(PPCRegister& r3, PPCRegister& r4) {}
 void Hook_InviteSendPrimitiveProbe(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5) {}

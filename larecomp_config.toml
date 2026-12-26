@@ -26094,6 +26094,29 @@ registers = ["r5", "r6", "r7"]
 address = 0x82487BE4
 name = "Hook_JoinAcceptSent"
 
+# Where a join gave up before the host answered it (system_link.cpp). The first
+# three are in the task that readies the game for the room (sub_824C7ED0), the
+# last in the join task itself (sub_824CC3D0).
+[[midasm_hook]]
+address = 0x824C7FBC
+name = "Hook_JoinSetupFailed"
+registers = ["r31"]
+
+[[midasm_hook]]
+address = 0x824C7FD4
+name = "Hook_JoinSetupBusy"
+registers = ["r3"]
+
+[[midasm_hook]]
+address = 0x824C8074
+name = "Hook_JoinSettingsCheck"
+registers = ["r3", "r31"]
+
+[[midasm_hook]]
+address = 0x824CC5C4
+name = "Hook_JoinFailed"
+registers = ["r31"]
+
 # Online ligado/desligado sem reiniciar (system_link.cpp). Os dois pontos ficam
 # logo depois das duas chamadas a XNetGetEthernetLinkStatus (sub_8244A680) em
 # sub_82500F98, o estado do hardware de rede: r3 = status do link. Um 0 no
