@@ -6296,6 +6296,9 @@ void CombineAudioDatabases(const std::filesystem::path& source_archive,
                            const std::filesystem::path& cache_dir,
                            std::vector<RawFile>& raw_files) {
     const auto read = [](const std::filesystem::path& path) {
+        std::error_code size_error;
+        const auto size = std::filesystem::file_size(path, size_error);
+        if (!size_error && size > (16u << 20)) return merge::Bytes{};  // refused as unreadable
         std::ifstream input(path, std::ios::binary);
         return merge::Bytes(std::istreambuf_iterator<char>(input),
                             std::istreambuf_iterator<char>());
