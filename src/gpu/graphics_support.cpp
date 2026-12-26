@@ -42,18 +42,22 @@ Answer AskD3D12(std::string& card) {
 }  // namespace
 
 Facts Probe() {
-  Facts facts;
+  Facts facts = Ask(
+      []([[maybe_unused]] std::string& card) {
 #if defined(LARECOMP_GPU_HAS_D3D12)
-  facts.d3d12 = AskD3D12(facts.card);
+        return AskD3D12(card);
 #else
-  facts.d3d12 = Answer::kNo;
+        return Answer::kNo;
 #endif
+      },
+      []([[maybe_unused]] std::string& card) {
 #if defined(LARECOMP_GPU_HAS_VULKAN)
-  std::string vulkan_card;
-  const int devices = backend::vulkan::HardwareDeviceCount(vulkan_card);
-  facts.vulkan = devices > 0 ? Answer::kYes : devices == 0 ? Answer::kNo : Answer::kUnknown;
-  if (facts.card.empty()) facts.card = vulkan_card;
+        const int devices = backend::vulkan::HardwareDeviceCount(card);
+        return devices > 0 ? Answer::kYes : devices == 0 ? Answer::kNo : Answer::kUnknown;
+#else
+        return Answer::kUnknown;
 #endif
+      });
   if (const char* test = std::getenv("LARECOMP_TEST_NO_GRAPHICS"); test && test[0] == '1') {
     facts.d3d12 = facts.vulkan = Answer::kNo;
   }

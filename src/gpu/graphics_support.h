@@ -18,6 +18,19 @@ struct Facts {
 
 constexpr bool NothingCanRunTheGame(const Facts& facts) { return facts.d3d12 == Answer::kNo && facts.vulkan == Answer::kNo; }
 
+// Vulkan is asked only when Direct3D 12 did not say yes: asking loads its loader, drivers and layers, which a PC that has
+// Direct3D 12 does not need for this.
+template <typename D3D12, typename Vulkan>
+Facts Ask(D3D12&& d3d12, Vulkan&& vulkan) {
+  Facts facts;
+  facts.d3d12 = d3d12(facts.card);
+  if (facts.d3d12 == Answer::kYes) return facts;
+  std::string vulkan_card;
+  facts.vulkan = vulkan(vulkan_card);
+  if (facts.card.empty()) facts.card = vulkan_card;
+  return facts;
+}
+
 inline std::string NoGraphicsText(const std::string& card) {
   std::string text =
       "Your graphics can't run LARecomp\n\nThe game needs a graphics card that supports Direct3D 12 or Vulkan.";

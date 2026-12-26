@@ -36,6 +36,22 @@ int main() {
             "Your graphics can't run LARecomp\n\nThe game needs a graphics card that supports Direct3D 12 or Vulkan.",
         "with no name the sentence about this PC is left out");
 
+  for (Answer d3d12 : kAll) {
+    int vulkan_asked = 0;
+    const Facts facts = mcla::gpu::support::Ask(
+        [d3d12](std::string& card) {
+          card = d3d12 == Answer::kUnknown ? "" : "first";
+          return d3d12;
+        },
+        [&vulkan_asked](std::string& card) {
+          ++vulkan_asked;
+          card = "second";
+          return Answer::kNo;
+        });
+    Check(vulkan_asked == (d3d12 == Answer::kYes ? 0 : 1), "Vulkan is asked only when Direct3D 12 did not say yes");
+    Check(facts.d3d12 == d3d12, "Direct3D 12's answer is kept");
+    Check(facts.card == (d3d12 == Answer::kUnknown ? "second" : "first"), "the first card with a name is named");
+  }
   std::printf(g_failed ? "%d failed\n" : "passed\n", g_failed);
   return g_failed ? 1 : 0;
 }
