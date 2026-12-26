@@ -1415,6 +1415,12 @@ if("VULKAN" IN_LIST LARECOMP_GPU_BACKENDS)
     add_executable(larecomp_vulkan_creation_loader_test EXCLUDE_FROM_ALL vulkan_creation_loader_test.cpp)
     target_include_directories(larecomp_vulkan_creation_loader_test SYSTEM PRIVATE
         "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/Vulkan-Headers/include")
+    # The descriptor pool AMD's Vulkan backend asks for, made smaller (ffx_vk_pool.h): a made-up driver.
+    #   cmake --build <dir> --target larecomp_ffx_vk_pool_test, then run src/gpu/larecomp_ffx_vk_pool_test (exit 0 = passed).
+    add_executable(larecomp_ffx_vk_pool_test EXCLUDE_FROM_ALL ffx_vk_pool_test.cpp)
+    target_compile_features(larecomp_ffx_vk_pool_test PRIVATE cxx_std_20)
+    target_include_directories(larecomp_ffx_vk_pool_test SYSTEM PRIVATE
+        "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/Vulkan-Headers/include")
     # The images a swap chain gets, on a real driver. Linux's Plume takes an SDL window: there the file's
     # own header says how to run it on a headless surface.
     if(WIN32)
