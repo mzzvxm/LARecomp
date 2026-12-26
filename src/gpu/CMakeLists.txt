@@ -26,6 +26,7 @@ add_library(larecomp_gpu OBJECT
     car_rt_ao.cpp
     city_hit_probe.cpp
     city_hit_scene.cpp
+    graphics_support.cpp
     city_rt_scene.cpp
     city_rt_shadow.cpp
     rt_lights.cpp
