@@ -72,6 +72,10 @@ class WheelSettings final : public rex::SettingOwner {
     "device with short pushes both ways, with the car standing still and your hands off the wheel, and inverted, the usual direction, when it can't tell; normal / inverted: skip the test. If the game's "
     "constant forces push into the turn instead of against it, set the other one.", rex::Allowed("auto", "normal", "inverted"));
 
+  REX_SETTING(std::string, wheel_ffb_spring, "auto", "Who makes the wheel's centering and damping. auto: the wheel's own spring, unless a test push shows the wheel does not "
+    "answer it; native: always the wheel's own; own: the game makes them and sends them as constant force, which needs the "
+    "force direction to be known.", rex::Allowed("auto", "native", "own"));
+
   REX_SETTING(i32, wheel_ffb_strength, 70, "Force feedback strength, 0-100: how much of the wheel's full force the game may use. With a "
     "strong wheel, such as a direct drive one, start low and raise it until it feels right. 0 turns the forces off.");
 
@@ -137,6 +141,7 @@ constinit inline auto& wheel_ffb_panic = g_wheel.wheel_ffb_panic;
 constinit inline auto& wheel_ffb_rearm = g_wheel.wheel_ffb_rearm;
 constinit inline auto& wheel_ffb_selftest = g_wheel.wheel_ffb_selftest;
 constinit inline auto& wheel_ffb_sign = g_wheel.wheel_ffb_sign;
+constinit inline auto& wheel_ffb_spring = g_wheel.wheel_ffb_spring;
 constinit inline auto& wheel_ffb_strength = g_wheel.wheel_ffb_strength;
 constinit inline auto& wheel_ffb_trace = g_wheel.wheel_ffb_trace;
 constinit inline auto& wheel_ffb_watchdog_ms = g_wheel.wheel_ffb_watchdog_ms;

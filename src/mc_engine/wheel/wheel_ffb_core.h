@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <string_view>
 
 namespace larecomp::wheel::ffb {
 
@@ -25,6 +26,21 @@ inline constexpr int64_t kGapMs = 100;         // a longer pause between ticks s
 inline constexpr int64_t kFirstStillMs = 700, kStillMs = 500;
 inline constexpr int64_t kGiveUpMs = 15000;  // a wheel that is never still: the direction stays unknown
 inline constexpr int kDefaultStrength = 70;
+
+// How long the device is told a test push lasts, in microseconds. A device that says it counts time in steps longer
+// than the usual limit might round that limit down to nothing, so it gets one whole step, two seconds at most.
+inline uint32_t NudgeDurationUs(uint32_t step_us) {
+    const uint32_t usual = uint32_t(kNudgeLimitMs) * 1000;
+    return step_us <= usual ? usual : step_us < 2000000 ? step_us : 2000000;
+}
+
+// Whether centring and damping are left to the wheel's own spring and damper. Otherwise they are made here and sent
+// as constant force, which needs the measured direction. `choice` is wheel_ffb_spring; `silent` says the wheel moved
+// for a constant force and not for its own spring.
+inline bool CentringByWheel(bool has_spring, std::string_view choice, bool silent) {
+    if (!has_spring || choice == "own") return false;
+    return choice == "native" || !silent;
+}
 
 // Geared and belt wheels, which may need more than 18% to move at all. Anything with a direct drive must not be here.
 inline bool NeedsStrongNudge(uint16_t vid, uint16_t pid) {
@@ -107,6 +123,7 @@ public:
         const float seen = shake * 1.5f > kSeen ? shake * 1.5f : kSeen;
         const float clearly = shake * 2 > kClearly ? shake * 2 : kClearly;
         const float moved = pos - pos0_;
+        if (std::fabs(moved) >= seen) answered_ = true;
         const bool over = now_ms - since_ >= kPushMs;
         if (std::fabs(moved) < clearly && !over) return out;
         out.set = true;  // the push is over
@@ -128,6 +145,7 @@ public:
             }
         } else if (++step_ >= pushes_) {
             --step_;
+            unanswered_ = !answered_;
             out.result = Result::kUnknown;
             pushing_ = false;
         } else {
@@ -139,6 +157,7 @@ public:
     int sign() const { return sign_; }  // 0 until found
     int step() const { return step_; }  // of the push under way or last made
     bool disagreed() const { return disagreed_; }  // the two pushes did not agree: worth trying again later
+    bool unanswered() const { return unanswered_; }  // every push was made and none moved the wheel
 
 private:
     void Rest(int64_t now_ms, float pos) {
@@ -151,7 +170,84 @@ private:
     float pos0_ = 0.0f, low_ = 0.0f, high_ = 0.0f;  // low_ and high_: what it read while still
     int step_ = 0, sign_ = 0, strength_ = 0, pushes_ = 0;
     int first_ = 0, first_way_ = 1, first_sign_ = 0;  // the push that still needs its opposite to agree
-    bool pushing_ = false, disagreed_ = false;
+    bool pushing_ = false, disagreed_ = false, answered_ = false, unanswered_ = false;
+};
+
+// Whether the wheel's own spring moves it, asked only of a wheel that a constant force has just moved. The spring is
+// centred well to one side of where the wheel is, so it pulls towards that point whatever the direction of a constant
+// force, with no more than `percent` of full force. A push that moves nothing is made once more to the other side.
+class SpringCheck {
+public:
+    enum class Result { kRunning, kAnswers, kSilent, kUnknown, kLater };
+    struct Out {
+        Result result = Result::kRunning;
+        bool set = false;     // play `percent` and `target` now; 0 percent ends the push
+        int percent = 0;
+        float target = 0.0f;  // where the spring is centred, -1..1 over the wheel's own range
+    };
+    static constexpr float kAway = 0.4f;
+
+    void Start(int64_t now_ms, float pos, int percent) {
+        *this = SpringCheck();
+        last_ = since_ = now_ms;
+        pos0_ = pos;
+        percent_ = percent;
+    }
+
+    Out Tick(int64_t now_ms, float pos, bool allowed) {
+        Out out;
+        const int64_t gap = now_ms - last_;
+        last_ = now_ms;
+        if (percent_ <= 0) {
+            out.result = Result::kUnknown;
+            return out;
+        }
+        if (!allowed || (pushing_ && gap > kGapMs)) {
+            out.set = pushing_;
+            pushing_ = false;
+            since_ = now_ms;
+            pos0_ = pos;
+            if (!allowed) out.result = Result::kLater;
+            return out;
+        }
+        const float moved = std::fabs(pos - pos0_);
+        if (!pushing_) {
+            waited_ += gap < kGapMs ? gap : kGapMs;
+            if (moved > kStillNoise) {
+                since_ = now_ms;
+                pos0_ = pos;
+            }
+            if (now_ms - since_ >= kStillMs) {
+                pushing_ = true;
+                since_ = now_ms;
+                pos0_ = pos;
+                const float way = made_ ? -kAway : kAway;
+                out.target = std::fabs(pos + way) > 0.9f ? pos - way : pos + way;
+                out.set = true;
+                out.percent = percent_;
+            } else if (waited_ >= kGiveUpMs) {
+                out.result = Result::kUnknown;
+            }
+            return out;
+        }
+        if (moved < kClearly && now_ms - since_ < kPushMs) return out;
+        out.set = true;  // the push is over
+        pushing_ = false;
+        since_ = now_ms;
+        pos0_ = pos;
+        if (moved >= kSeen) {
+            out.result = Result::kAnswers;
+        } else if (++made_ >= 2) {
+            out.result = Result::kSilent;
+        }
+        return out;
+    }
+
+private:
+    int64_t last_ = 0, since_ = 0, waited_ = 0;
+    float pos0_ = 0.0f;
+    int percent_ = 0, made_ = 0;
+    bool pushing_ = false;
 };
 
 // The direction used when the check can't tell. DirectInput says which way a force comes FROM, so a positive one
@@ -267,6 +363,7 @@ enum class Report : uint8_t {
     kNotHere,       // not Windows
     kAssumed,       // the check could not tell: the usual direction is used
     kRunaway,       // the wheel ran to full lock: the game's pushes are off
+    kNoAnswer,      // no test push moved the wheel
     kPanic,         // wheel_ffb_panic
 };
 
@@ -280,7 +377,7 @@ inline Report ReportArmed(bool native_spring, int sign) {
 inline const char* ReportText(Report report, bool enabled, int strength = kDefaultStrength, int centring = 40) {
     if (!enabled) return "Force feedback is turned off in the settings.";
     if (strength <= 0 && (report == Report::kWorking || report == Report::kAssumed || report == Report::kCentringOnly ||
-                          report == Report::kNoDirection)) {
+                          report == Report::kNoDirection || report == Report::kNoAnswer)) {
         return "Force feedback strength is 0 in the settings.";
     }
     if (report == Report::kCentringOnly && centring <= 0) report = Report::kNoDirection;
@@ -300,6 +397,9 @@ inline const char* ReportText(Report report, bool enabled, int strength = kDefau
         case Report::kNoDevice:
             return "Force feedback is off. Your computer shows none for this wheel. Check the wheel's driver.";
         case Report::kNoConstant: return "Force feedback is off. This wheel can't play the forces the game needs.";
+        case Report::kNoAnswer:
+            return "The wheel doesn't answer. Check that force feedback is on in the wheel's own software, or set FORCE "
+                   "DIRECTION in the launcher. To try again, close this window, stop the car and let go of the wheel.";
         case Report::kStopped: return "Force feedback stopped after a problem. Close this window, and it tries again.";
         case Report::kPanic: return "Force feedback is off: the emergency stop setting was used. Turn it off, then close this window.";
         case Report::kNotHere: return "Force feedback works on Windows only.";
