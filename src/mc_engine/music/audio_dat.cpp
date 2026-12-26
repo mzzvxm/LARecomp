@@ -1,8 +1,10 @@
 #include "mc_engine/music/audio_dat.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace mc::music {
 namespace {
@@ -42,6 +44,52 @@ std::string HashKey(std::string text) {
 bool SameRecord(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
     return a.size() == b.size() && a.size() >= kRecordHead && a[0] == b[0] &&
            std::equal(a.begin() + kRecordHead, a.end(), b.begin() + kRecordHead);
+}
+
+// The radio's song list: seven groups from +42 to the record's end, each a count
+// byte and that many hashes of song names.
+constexpr const char* kSongList = "music_0_manager";
+constexpr size_t kSongGroupsAt = 42;
+constexpr size_t kSongGroups = 7;
+constexpr size_t kSongsPerGroup = 255;
+using SongGroups = std::array<std::vector<uint32_t>, kSongGroups>;
+
+bool ReadSongGroups(const std::vector<uint8_t>& record, SongGroups& groups) {
+    size_t at = kSongGroupsAt;
+    for (std::vector<uint32_t>& group : groups) {
+        if (at >= record.size()) return false;
+        const size_t count = record[at++];
+        if (record.size() - at < count * 4) return false;
+        for (size_t i = 0; i < count; ++i, at += 4) group.push_back(LoadBE32(record.data() + at));
+    }
+    return at == record.size();
+}
+
+// `mine` with the songs `theirs` adds to `shipped`, each in the group it has
+// there. A song listed already, in any group, is not listed twice. Empty when
+// one of them is not such a list or a group is full.
+std::vector<uint8_t> JoinSongLists(const std::vector<uint8_t>& shipped,
+                                   const std::vector<uint8_t>& mine,
+                                   const std::vector<uint8_t>& theirs) {
+    SongGroups before, groups, more;
+    if (!ReadSongGroups(mine, groups) || !ReadSongGroups(theirs, more)) return {};
+    if (!shipped.empty() && !ReadSongGroups(shipped, before)) return {};
+    std::unordered_set<uint32_t> listed;
+    for (const auto& group : before) listed.insert(group.begin(), group.end());
+    for (const auto& group : groups) listed.insert(group.begin(), group.end());
+
+    std::vector<uint8_t> out(mine.begin(), mine.begin() + kSongGroupsAt);
+    for (size_t i = 0; i < kSongGroups; ++i) {
+        for (const uint32_t song : more[i])
+            if (listed.insert(song).second) groups[i].push_back(song);
+        if (groups[i].size() > kSongsPerGroup) return {};
+        out.push_back(static_cast<uint8_t>(groups[i].size()));
+        for (const uint32_t song : groups[i]) {
+            out.resize(out.size() + 4);
+            StoreBE32(out.data() + out.size() - 4, song);
+        }
+    }
+    return out;
 }
 
 }  // namespace
@@ -260,6 +308,16 @@ AudioDat::MergeResult AudioDat::Merge(const AudioDat* stock, const AudioDat& oth
                                           : bytes(*stock, stock->objects_[original->second]);
             if (SameRecord(before, record)) continue;
             if (!SameRecord(before, current)) {
+                if (key == kSongList) {
+                    std::vector<uint8_t> joined = JoinSongLists(before, current, record);
+                    if (!joined.empty()) {
+                        if (!SameRecord(joined, current)) {
+                            ReplaceObject(own.name, std::move(joined));
+                            ++result.replaced;
+                        }
+                        continue;
+                    }
+                }
                 result.kept.push_back(object.name);
                 continue;
             }

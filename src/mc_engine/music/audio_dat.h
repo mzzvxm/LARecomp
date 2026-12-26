@@ -61,7 +61,8 @@ class AudioDat {
 
     // Brings in what `other` adds to or changes in `stock`, the shipped file
     // both were made from: its records with their fixups, and its strings. A
-    // record both changed stays as it is here. A null `stock` means there is no
+    // record both changed stays as it is here, save the radio's song list, which
+    // gets the songs of both. A null `stock` means there is no
     // shipped file to tell a change by, so only new records come in. Names
     // compare as the game's hash does, without case.
     MergeResult Merge(const AudioDat* stock, const AudioDat& other);
