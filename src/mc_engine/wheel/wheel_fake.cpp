@@ -41,6 +41,7 @@
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "settings/larecomp_settings.h"
+#include <bit>
 #include <rex/ppc/recompiled_code.h>
 #include <rex/ppc/context.h>
 #include <rex/ppc/call.h>
@@ -363,6 +364,7 @@ extern "C" REX_FUNC(rex_sub_8275CB78) {
         pad.rx = int16_t(RdU16(base, state + kStRx));
         pad.ry = int16_t(RdU16(base, state + kStRy));
         pad.game_reads_wheel = GameReadsWheel(base, user);
+        pad.pedal_zone = std::bit_cast<float>(RdU32(base, 0x827DFD34));  // what the control update takes off a pedal
         if (larecomp::wheel::ApplyToState(pad, SelectedMapIsManual(base))) {
             WrU16(base, state + kStButtons, pad.buttons);
             base[state + kStLt] = pad.lt;
