@@ -30,7 +30,13 @@ using Clock = std::chrono::steady_clock;
 void PostEffect(bool update, const int32_t* words);
 void PostOperation(int32_t id, bool start);
 void PostReset();  // DeviceControl: drop every effect
-void NoteCarDriven(int pull);  // the game has just worked out the pull against a driven car's tyres, -100..100
+// The game has just worked out the pull against a driven car's tyres, -100..100. `at` is for tests.
+void NoteCarDriven(int pull, Clock::time_point at = Clock::now());
+
+#ifdef WHEEL_TEST_KEEPS_LOG
+void TestCheckDirection(bool on);  // a made-up (log only) wheel checks its direction as a real one does
+int TestOutput();                  // the constant force last worked out, -10000..10000; 0 after a stop
+#endif
 
 // What became of force feedback the last time the device was open. Any thread.
 Report LastReport();
