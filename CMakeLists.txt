@@ -2075,6 +2075,17 @@ else()
     target_compile_definitions(larecomp_wheel_io_test PRIVATE SDL_IsJoystickVirtual=TestIsVirtual)
     target_link_libraries(larecomp_wheel_io_test PRIVATE larecomp_sdl3)
 
+    # wheel_ffb_engine_test runs the force feedback engine on a made-up wheel, with the same stand-ins.
+    #   cmake --build <build dir> --target larecomp_wheel_ffb_engine_test, then run it (exit 0 = passed).
+    add_executable(larecomp_wheel_ffb_engine_test EXCLUDE_FROM_ALL
+        src/mc_engine/wheel/wheel_ffb.cpp
+        src/mc_engine/wheel/wheel_ffb_engine_test.cpp)
+    target_include_directories(larecomp_wheel_ffb_engine_test BEFORE PRIVATE src/mc_engine/wheel/io_test src/mc_engine/wheel src)
+    target_compile_definitions(larecomp_wheel_ffb_engine_test PRIVATE WHEEL_TEST_KEEPS_LOG)
+    if(WIN32)
+        target_link_libraries(larecomp_wheel_ffb_engine_test PRIVATE dinput8 dxguid ole32 user32)
+    endif()
+
     if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
     # libmspack (LGPL-2.1, https://github.com/kyz/libmspack, v1.12): lzxd.c only, the LZX decoder of the modloader's
     # xcompress.cpp (the game's XCompress streams). It was reached as rex/system/lzx.h up to 0.10; in 0.11 the SDK's LZX

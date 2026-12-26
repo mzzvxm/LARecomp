@@ -172,6 +172,7 @@ struct Engine {
     bool no_strength = false;      // not checked because wheel_ffb_strength was 0
     int retries = 0;               // automatic checks left after two pushes that disagreed
     Clock::time_point retry_at{};  // a check of the direction is due from then; 0 = none
+    std::string sign_mode;         // wheel_ffb_sign as it was last taken up
     bool assumed = false;          // sign is kUsualSign because the check could not tell
     SoftStart soft;
     Runaway runaway;
@@ -785,6 +786,7 @@ void StartCalibration(Engine& e, Clock::time_point now) {
     e.no_strength = false;
     e.assumed = false;
     const std::string mode = larecomp::settings::wheel_ffb_sign.Get();
+    e.sign_mode = mode;
     if (mode == "normal" || mode == "inverted" || e.log_only) {
         e.sign = mode == "inverted" ? -1 : 1;
         Arm(e, now);
@@ -1013,6 +1015,25 @@ void Tick(const TickIn& in) {
             StartCalibration(e, in.now);
         }
         e.rearm_seen = rearm;
+        return;
+    }
+    // wheel_ffb_sign changed (F4, the console, a file read again): a player whose wheel pushes into the turn must not
+    // have to restart the game. Every force stops, and comes back softly in the new direction.
+    if (larecomp::settings::wheel_ffb.Get() && std::string(larecomp::settings::wheel_ffb_sign.Get()) != e.sign_mode) {
+        if (e.nudge_on) EndNudge(e);
+        NormalStop(e);
+        if (e.state == State::kEmergency) return;
+        e.level = 0.0f;
+        e.steady = 0.0f;
+        e.soft = SoftStart();
+        e.runaway = Runaway();
+        e.trips_seen = 0;
+        e.turned = false;
+        e.off = false;
+        e.retries = 2;
+        e.state = State::kCalibrating;
+        StartCalibration(e, in.now);
+        LARECOMP_APP_INFO("[wheel] ffb: wheel_ffb_sign is now {}", e.sign_mode);
         return;
     }
     if (e.state == State::kCalibrating) {
