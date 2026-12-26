@@ -156,7 +156,7 @@ class LarecompApp final : public rex::app::TitleApp, private rex::ui::IUIEventLi
   std::atomic<bool> start_told_player_{false};  // OnInit failed after a box of its own told the player why (ReportError shows no second one)
   std::atomic<bool> before_title_end_done_{false};
   rex::ScopeGuard ui_listener_;
-  rex::ScopeGuard exit_listener_;
+  bool restarted_by_game_ = false;  // started again at the game's own request (title_exit_rules.h)
   rex::ScopeGuard detailed_logging_;
   rex::kernel::TitleRuntime* title_ = nullptr;
 };

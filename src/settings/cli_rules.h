@@ -87,7 +87,8 @@ constexpr bool IsSettingName(std::string_view name) {
 inline constexpr std::string_view kSdkFlags[] = {"modules",          "game_data_root", "user_data_root", "update_data_root",
                                                  "cache_root",       "metadata_root",  "config_file"};
 // LARecomp's own flags: read from the process's command line elsewhere (mc_engine/restart.cpp), no setting. Dropped silently.
-inline constexpr std::string_view kInternalFlags[] = {"larecomp_restart_wait_handle", "larecomp_restart_wait_pid"};
+inline constexpr std::string_view kInternalFlags[] = {"larecomp_restart_wait_handle", "larecomp_restart_wait_pid",
+                                                      "larecomp_title_restart"};
 
 // GX: dispatched before the title app is constructed, so the SDK never parses this action.
 inline constexpr std::string_view kDumpSettingsUi = "dump_settings_ui";

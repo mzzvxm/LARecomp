@@ -1341,6 +1341,14 @@ add_executable(larecomp_close_watchdog_test EXCLUDE_FROM_ALL
     src/close_watchdog_test.cpp)
 target_include_directories(larecomp_close_watchdog_test PRIVATE src)
 
+# What the app does when the game ends by itself (src/title_exit_rules.h: the game's own request to start again, its limit of one,
+# the command line option that carries it) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_title_exit_rules_test, then run <build dir>/larecomp_title_exit_rules_test (exit 0 = passed).
+add_executable(larecomp_title_exit_rules_test EXCLUDE_FROM_ALL
+    src/title_exit_rules_test.cpp)
+target_include_directories(larecomp_title_exit_rules_test PRIVATE src)
+target_compile_definitions(larecomp_title_exit_rules_test PRIVATE LARECOMP_APP_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/src/larecomp_app.cpp")
+
 # The steps of a close that the watchdog's report names (src/close_phases.h: their order, names and keys, forward-only, and the blocker of the hidden setting
 # mcla_hang_close_at) have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_close_phases_test, then run <build dir>/larecomp_close_phases_test (exit 0 = passed).

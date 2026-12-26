@@ -10,7 +10,8 @@ namespace mcla {
 
 // Queues the in-game restart on the UI thread: save pending settings, wait for saves, start the
 // replacement, then close this game. Calls on_failure on the UI thread if it cannot start.
-void RequestGameRestart(rex::ui::IUISystem& ui, std::function<void()> on_failure);
+// by_game: the game asked for it (title_exit_rules.h); the new one is told so.
+void RequestGameRestart(rex::ui::IUISystem& ui, std::function<void()> on_failure, bool by_game = false);
 
 // Starts larecomp.exe again with this process's command line, plus an inheritable handle to this
 // process for the new one to wait on (WaitForRestartedGame). Only that handle is inherited. The caller
@@ -20,7 +21,7 @@ void RequestGameRestart(rex::ui::IUISystem& ui, std::function<void()> on_failure
 // AppImage is started from its own file (its mount goes away when this game closes); the launcher's
 // AppImage variables, which a launcher-started game inherits, are never taken for the game's own
 // (os/appimage_env.h).
-bool RelaunchGame();
+bool RelaunchGame(bool by_game = false);
 
 // Called first thing at start: when this process was started by RelaunchGame, waits for the old one
 // to be gone (up to 30 s) before the settings, the saves or the window are touched; if it is still

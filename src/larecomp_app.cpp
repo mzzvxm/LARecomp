@@ -2,6 +2,7 @@
 // Not compiled yet: each `CHECK:` is a question only the build or a run can answer.
 
 #include "larecomp_app.h"
+#include "title_exit_rules.h"
 
 // The generated image of the game (generated/larecomp_init.cpp). Declared here as that file does instead of including the
 // whole generated surface (larecomp_init.h pulls in every recompiled function's declaration).
@@ -383,6 +384,7 @@ rex::CLIArgList LarecompApp::PrepareCommandLine(const rex::CLIArgList& args) {
   std::vector<larecomp::cli::Option> options;
   options.reserve(args.GetOptions().size());
   for (const rex::CLIOption& option : args.GetOptions()) {
+    if (option.name == larecomp::titleexit::kFlagName) restarted_by_game_ = true;
     options.push_back({option.name, option.value});
   }
   std::vector<std::string_view> actions;
@@ -817,7 +819,7 @@ rex::Result<void> LarecompApp::OnInit() {
     for (const auto& n : notes) LARECOMP_APP_WARN("Game data: {}", n);
   }
 
-  larecomp::PrepareProfileChoice(rex::GetPathSettings().user_root.Get());
+  larecomp::PrepareProfileChoice(rex::GetPathSettings().user_root.Get(), restarted_by_game_);
   larecomp::identity::SetUserDataRoot(rex::GetPathSettings().user_root.Get());
   larecomp::impulse::EarlyInit();  // before anything starts this executable's SDK joystick layer
   larecomp::wheel::EarlyInit();    // the wheel settings and the wheel thread
@@ -881,7 +883,6 @@ rex::Result<void> LarecompApp::OnInit() {
   // MF: publish the device facts now; asynchronous providers can finish during setup.
   const auto machine_paths = CurrentPaths();
   machine_facts_.Tick(&machine_paths);
-  exit_listener_ = {};  // set in OnTitleLaunch
   BeginSetupStep();
   return rex::Ok();
 }
@@ -1104,7 +1105,7 @@ bool LarecompApp::RunSetupFrame() {
     case SetupStep::kSaveOffer:
       if (!step_started_) {
         step_started_ = true;
-        if (larecomp::SaveAlreadyPresent(CurrentPaths().user_root) ||
+        if (restarted_by_game_ || larecomp::SaveAlreadyPresent(CurrentPaths().user_root) ||
             !larecomp::ShowSaveImportWizard(ui, CurrentPaths(), [this] { step_done_ = true; })) {
           step_done_ = true;  // skipping is fine: the game creates a new save on its own
         }
@@ -1208,8 +1209,8 @@ rex::Result<void> LarecompApp::OnTitleLaunch(rex::kernel::TitleRuntime& title) {
   // The F3 overlay's "Guest: FPS": nothing in the SDK counts guest frames without a command processor, so the swap hook
   // supplies them (nocp_app.h GuestFrameStats; IGraphicsSystem::GetFrameStats counts the same swaps through WaitForFrame).
 
-  // OnTitleExit: kRelaunch (XamLoaderLaunchTitle) and the player's choice are handled by the base class.
-  exit_listener_ = title.OnTitleExit([this](rex::kernel::TitleExitReason reason) { (void)reason; });
+  // No OnTitleExit listener here: TitleRuntime holds one, TitleApp registers it just before this call, and it brings the event to
+  // LarecompApp::OnTitleExit. A second registration replaces it, and the game's own request to start again went nowhere.
 
   if (!RunBootBuild(title)) {
     // RunBootBuild ends this way only when the player closed the window or pressed QUIT on the dialog that said why the build
@@ -1478,9 +1479,57 @@ bool LarecompApp::ShowRendererNotice() {
 }
 
 // -----------------------------------------------------------------------------------------------------------------
-// The title ended by itself. The base class asks the player to restart or exit (or shuts down when headless) and handles
-// kRelaunch (XamLoaderLaunchTitle's sidecar): LARecomp has nothing to add yet.
-void LarecompApp::OnTitleExit(rex::kernel::TitleExitReason reason) { TitleApp::OnTitleExit(reason); }
+// The title ended by itself (title_exit_rules.h). The game is started again as a new process, the way RESTART GAME does it: it keeps
+// the whole command line and works under the launcher, from an AppImage and on the Mac. The SDK's own answers are not used: its
+// restart passes on only the SDK's options, and its "Restart" button loads the title a second time in this process, which this app
+// has never done. The launch data the game left is already on disk; the next boot reads it.
+void LarecompApp::OnTitleExit(rex::kernel::TitleExitReason reason) {
+  namespace te = larecomp::titleexit;
+  rex::ui::IUISystem& ui = GetUI();
+  const bool asked = reason == rex::kernel::TitleExitReason::kRelaunch;
+  const te::Action action = te::Decide(asked, rex::app::IsShutdownRequested(), ui.HasWindow(), restarted_by_game_);
+  LARECOMP_APP_INFO("[title] the game ended by itself (reason {}), restarted by it before: {}", static_cast<int>(reason),
+                    restarted_by_game_);
+  // No more frames come from a game that has ended: a prompt waiting for the player is not a freeze.
+  if (action != te::Action::kClose) StopFreezeWatchdog();
+  const auto tell_and_close = [&ui](const char* text) {
+    if (!ui.HasWindow()) {
+      rex::app::RequestShutdown(1);
+      return;
+    }
+    ui.ShowPrompt({.title = "LARecomp", .body = text, .buttons = {"OK"}},
+                  [](const rex::ui::PromptResult&) { rex::app::RequestShutdown(1); });
+  };
+  const auto restart = [&ui, tell_and_close](bool by_game) {
+    mcla::RequestGameRestart(
+        ui, [tell_and_close] { tell_and_close("The game could not be started again. Start it again yourself."); }, by_game);
+  };
+  switch (action) {
+    case te::Action::kRestart:
+      restart(true);
+      break;
+    case te::Action::kRefuse:
+      LARECOMP_APP_ERROR("[title] the game asked to start again twice in a row: not starting it again");
+      tell_and_close(
+          "The game asked to restart again right after restarting, so it was not restarted. Start it again yourself. If this keeps "
+          "happening, remove the add-on or mod content you installed last.");
+      break;
+    case te::Action::kAsk:
+      ui.ShowPrompt({.title = "LARecomp", .body = "The game has closed by itself.", .buttons = {"Restart", "Exit"}},
+                    [restart](const rex::ui::PromptResult& result) {
+                      if (result.canceled) return;
+                      if (result.button == 0) {
+                        restart(false);
+                      } else {
+                        rex::app::RequestShutdown(0);
+                      }
+                    });
+      break;
+    case te::Action::kClose:
+      TitleApp::OnTitleExit(reason);
+      break;
+  }
+}
 
 // A normal window close: SDL's close event reaches the listeners first (here), then the SDK's close handler asks for a
 // shutdown (RequestShutdown(0)), the main loop ends and App::Shutdown stops the title (TitleApp::OnStop) and calls OnShutdown.

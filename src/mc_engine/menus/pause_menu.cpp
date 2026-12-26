@@ -4766,8 +4766,23 @@ bool Hook_FlashCommandLog(PPCRegister& r5) {
 }
 
 // Front-end per-frame update (midasm hook at sub_821FC588).
+// mcla_debug_title_restart: the game's own "reboot" call (0x82215DB8 with its string "MOUNTDLC"), made once per start.
+static void DebugTitleRestartTick() {
+    static std::chrono::steady_clock::time_point first{};
+    static bool asked = false;
+    const int seconds = larecomp::settings::mcla_debug_title_restart.Get();
+    if (seconds <= 0 || asked) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (first == std::chrono::steady_clock::time_point{}) first = now;
+    if (now - first < std::chrono::seconds(seconds)) return;
+    asked = true;
+    MC_INFO("[title] mcla_debug_title_restart: asking the game to restart itself");
+    CallGuestFn1(0x82215DB8u, 0x8201C584u);
+}
+
 void Hook_FrontEndTick(PPCRegister& r3) {
     (void)r3;
+    DebugTitleRestartTick();
     LanOnlineTick();
 }
 
