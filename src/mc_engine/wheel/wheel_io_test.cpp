@@ -63,7 +63,17 @@ void RegisterChangeCallback(std::string_view, std::function<void(std::string_vie
 
 namespace larecomp::wheel::ffb {
 std::atomic<int> g_opened{0}, g_released{0};
-void DeviceOpened(bool, uint16_t, uint16_t) { ++g_opened; }
+std::mutex g_steering_mutex;
+std::string g_steering;  // the path force feedback was last told
+void DeviceOpened(bool, uint16_t, uint16_t, const char* path) {
+    std::lock_guard<std::mutex> l(g_steering_mutex);
+    g_steering = path ? path : "";
+    ++g_opened;
+}
+std::string Steering() {
+    std::lock_guard<std::mutex> l(g_steering_mutex);
+    return g_steering;
+}
 void DeviceClosing() {}
 std::atomic<bool> g_heard{true}, g_moving{false};
 void Tick(const TickIn& in) {
@@ -605,6 +615,8 @@ void EqualDevices() {
         second.Axis(0, 20000);
         if (one) {
             CHECK(Until([] { return Drive().lx > 11000; }));
+            // Force feedback is told the entry that sends.
+            CHECK(Until([&] { return ffb::Steering() == TestPath(second.id); }));
         } else {
             Wait(1500);
             CHECK(Drive().lx < 3000);

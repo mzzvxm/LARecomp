@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <string>
+#include <vector>
 
 using namespace larecomp::wheel::ffb;
 using Result = Calibration::Result;
@@ -276,6 +278,55 @@ void WhoCentres() {
     CHECK(!CentringByWheel(false, "native", false) && !CentringByWheel(false, "auto", false));
 }
 
+void Entries() {
+    const std::vector<std::string> two = {"\\\\?\\hid#x&col02#1", "\\\\?\\HID#X&COL01#1"};
+    CHECK((EntryOrder(two, "\\\\?\\HID#x&col01#1") == std::vector<int>{1, 0}));
+    CHECK((EntryOrder(two, "") == std::vector<int>{0, 1}));
+    CHECK((EntryOrder(two, "elsewhere") == std::vector<int>{0, 1}));
+    CHECK((EntryOrder({"", ""}, "") == std::vector<int>{0, 1}));
+}
+
+// The checks as the engine chains them, over the entries of one made-up wheel: it ends on an entry that moves it, or
+// with the usual direction, never with nothing.
+struct Chain {
+    int entry = 0, reopened = 0, retries = 2, checks = 0, sign = 0;
+    bool assumed = false;
+    explicit Chain(const std::vector<Wheel>& entries) {
+        while (checks < 20 && !sign && !assumed) {
+            ++checks;
+            const Run r(entries[size_t(entry)]);
+            if (r.result == Result::kFound) {
+                sign = r.c.sign();
+                break;
+            }
+            switch (AfterNoDirection(r.c.unanswered(), reopened, int(entries.size()), retries)) {
+                case Next::kReopen:
+                    ++reopened;
+                    entry = (entry + 1) % int(entries.size());
+                    break;
+                case Next::kRetry: --retries; break;
+                case Next::kStop: assumed = true; break;
+            }
+        }
+    }
+};
+
+void EndsInForce() {
+    Wheel alive, dead, held;
+    dead.friction = 1000;
+    held.hand = -0.001f;
+    const Chain other({dead, alive});  // the first entry accepts everything and moves nothing
+    CHECK(other.sign == 1 && other.entry == 1 && other.checks == 2 && !other.assumed);
+    const Chain none({dead, dead});
+    CHECK(none.assumed && none.reopened == 1 && none.checks == 4);
+    const Chain single({dead});
+    CHECK(single.assumed && single.reopened == 1 && single.checks == 4);
+    const Chain hand({held});
+    CHECK(hand.assumed && hand.reopened == 0 && hand.checks == 3);
+    const Chain fine({alive});
+    CHECK(fine.sign == 1 && fine.checks == 1 && fine.reopened == 0);
+}
+
 void Words() {
     CHECK(std::strstr(ReportText(Report::kWorking, true, 0), "strength is 0") != nullptr);
     CHECK(std::strstr(ReportText(Report::kBusy, true, 0), "strength") == nullptr);
@@ -537,6 +588,8 @@ int main() {
     StartsSoftly();
     RunsAway();
     AfterARunaway();
+    Entries();
+    EndsInForce();
     std::printf(g_failed ? "%d check(s) failed\n" : "wheel_ffb_test: passed\n", g_failed);
     return g_failed ? 1 : 0;
 }
