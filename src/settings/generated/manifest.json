@@ -5240,6 +5240,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_pause_car_blur_steady": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/GPU",
+  "help": "\"A paused car keeps one answer for each part for the whole pause: the part is recognised by the places of its draws, and only the main view's draws count. Off, for comparison: parts are matched anew each paused frame, which can flip a part between blurred and sharp. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_pause_vehicle_vectors": {
   "type": "bool",
   "default": "false",

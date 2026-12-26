@@ -3,7 +3,10 @@
 #include "paused_blur.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdio>
+#include <map>
 
 namespace mcla::gpu::paused_blur {
 
@@ -48,6 +51,12 @@ bool ViewOf(const double x[4], const double y[4], const double w[4], temporal::M
     }
   }
   return true;
+}
+
+bool Has(const std::vector<std::array<double, 3>>& places, const std::array<double, 3>& at) {
+  return std::any_of(places.begin(), places.end(), [&at](const std::array<double, 3>& other) {
+    return Distance(other.data(), at.data()) <= kHeldMetres;
+  });
 }
 
 }  // namespace
@@ -102,6 +111,10 @@ void PausedBlur::NoteDraw(uint32_t ids, const double at[3]) {
   if (!std::isfinite(at[0]) || !std::isfinite(at[1]) || !std::isfinite(at[2])) {
     return;
   }
+  // An empty world matrix says nothing about where the draw stands.
+  if (at[0] == 0.0 && at[1] == 0.0 && at[2] == 0.0) {
+    return;
+  }
   for (uint32_t k = 1; k < kIds; ++k) {
     if (!(ids & (1u << k)) || places_[k][0].size() >= kMaxDraws) {
       continue;
@@ -113,12 +126,14 @@ void PausedBlur::NoteDraw(uint32_t ids, const double at[3]) {
   }
 }
 
-bool PausedBlur::Centre(Places& places, uint32_t ids, uint32_t k, double out[3]) {
+bool PausedBlur::Centre(const Places& places, uint32_t ids, uint32_t k, double out[3]) {
   if (!(ids & (1u << k))) {
     return false;
   }
   for (int c = 0; c < 3; ++c) {
-    std::vector<double>& values = places[k][c];
+    // A copy: the three lists belong together, one place a draw.
+    std::vector<double>& values = scratch_;
+    values.assign(places[k][c].begin(), places[k][c].end());
     const auto middle = values.begin() + std::ptrdiff_t(values.size() / 2);
     std::nth_element(values.begin(), middle, values.end());
     out[c] = *middle;
@@ -218,19 +233,14 @@ void PausedBlur::Settle() {
         }
       }
       std::copy(found, found + 3, part.at);
+      part.held = false;  // play went on: the next pause finds it again
     }
   }
   older_.held = false;
   newest_.held = false;
 }
 
-uint32_t PausedBlur::Paused(float* host_bank) {
-  if (older_.held || newest_.held) {
-    Settle();
-  }
-  if (parts_.empty()) {
-    return 0;
-  }
+void PausedBlur::FindByMiddles(Found (&found)[kIds]) {
   struct Pair {
     double distance;
     uint32_t id;
@@ -250,23 +260,124 @@ uint32_t PausedBlur::Paused(float* host_bank) {
     }
   }
   std::sort(pairs.begin(), pairs.end(), [](const Pair& a, const Pair& b) { return a.distance < b.distance; });
-  uint32_t ids_taken = 0;
   std::vector<uint8_t> taken(parts_.size(), 0);
-  uint32_t written = 0;
   for (const Pair& pair : pairs) {
-    if ((ids_taken & (1u << pair.id)) || taken[pair.part]) {
+    if (found[pair.id].part || taken[pair.part]) {
       continue;
     }
-    ids_taken |= 1u << pair.id;
     taken[pair.part] = 1;
-    const Part& part = parts_[pair.part];
+    found[pair.id].part = &parts_[pair.part];
+    std::copy(at[pair.id], at[pair.id] + 3, found[pair.id].at);
+  }
+}
+
+void PausedBlur::FindByPlaces(Found (&found)[kIds]) {
+  // The places of each ID's draws in this frame, each once.
+  std::vector<At> places[kIds];
+  for (uint32_t k = 1; k < kIds; ++k) {
+    if (!(ids_ & (1u << k))) {
+      continue;
+    }
+    for (size_t i = 0; i < places_[k][0].size(); ++i) {
+      const At at = {places_[k][0][i], places_[k][1][i], places_[k][2][i]};
+      if (!Has(places[k], at)) {
+        places[k].push_back(at);
+      }
+    }
+  }
+  struct Pair {
+    double key;  // the smaller, the better
+    uint32_t id;
+    size_t part;
+  };
+  std::vector<uint8_t> taken(parts_.size(), 0);
+  std::vector<Pair> pairs;
+  const auto by_key = [](const Pair& a, const Pair& b) { return a.key < b.key; };
+  const auto assign = [&]() {
+    std::stable_sort(pairs.begin(), pairs.end(), by_key);
+    for (const Pair& pair : pairs) {
+      Part& part = parts_[pair.part];
+      if (found[pair.id].part || taken[pair.part]) {
+        continue;
+      }
+      taken[pair.part] = 1;
+      found[pair.id].part = &part;
+    }
+    pairs.clear();
+  };
+  // A part this pause has seen: the ID that draws the most of the same places, as a share of both sets.
+  for (size_t i = 0; i < parts_.size(); ++i) {
+    for (uint32_t k = 1; k < kIds; ++k) {
+      if (!parts_[i].held || places[k].empty()) {
+        continue;
+      }
+      size_t shared = 0;
+      for (const At& at : places[k]) {
+        shared += Has(parts_[i].draws, at) ? 1 : 0;
+      }
+      if (shared) {
+        pairs.push_back({-double(shared) / double(places[k].size() + parts_[i].draws.size() - shared), k, i});
+      }
+    }
+  }
+  assign();
+  // The others, by their middles: a part the pause has not seen yet, or one that now shares no place with itself (another
+  // level of detail).
+  double middle[kIds][3] = {};
+  for (uint32_t k = 1; k < kIds; ++k) {
+    double* at = middle[k];
+    if (found[k].part || !Centre(places_, ids_, k, at)) {
+      continue;
+    }
+    for (size_t i = 0; i < parts_.size(); ++i) {
+      const double d = Distance(at, parts_[i].held ? parts_[i].paused : parts_[i].at);
+      if (!taken[i] && d < (parts_[i].held ? kRefindMetres : kMatchMetres)) {
+        pairs.push_back({d, k, i});
+      }
+    }
+  }
+  assign();
+  for (uint32_t k = 1; k < kIds; ++k) {
+    if (!found[k].part) {
+      continue;
+    }
+    Part& part = parts_[size_t(found[k].part - parts_.data())];
+    if (!part.held) {
+      part.held = true;
+      std::copy(middle[k], middle[k] + 3, part.paused);  // never held: found by this middle
+      part.draws = places[k];
+    }
+    std::copy(part.paused, part.paused + 3, found[k].at);
+  }
+}
+
+uint32_t PausedBlur::Paused(float* host_bank, bool held) {
+  if (older_.held || newest_.held) {
+    Settle();
+  }
+  if (parts_.empty()) {
+    return 0;
+  }
+  Found found[kIds];
+  if (held) {
+    FindByPlaces(found);
+  } else {
+    FindByMiddles(found);
+  }
+  uint32_t written = 0;
+  for (uint32_t k = 1; k < kIds; ++k) {
+    if (!found[k].part) {
+      continue;
+    }
+    const Part& part = *found[k].part;
+    const double* at = found[k].at;
     const double stretch = std::min(kShutterSeconds / part.step, kMaxStretch);
     // The motion about the place it was read at, moved to where the part stands now, its displacements stretched.
     temporal::Mat4 there = temporal::Identity();
     temporal::Mat4 back = temporal::Identity();
     for (int c = 0; c < 3; ++c) {
-      there.m[3][c] = part.from[c] - at[pair.id][c];
-      back.m[3][c] = at[pair.id][c] - part.from[c];
+      there.m[3][c] = part.from[c] - at[c];
+      back.m[3][c] = at[c] - part.from[c];
     }
     const temporal::Mat4 moved = temporal::Mul(temporal::Mul(there, part.seen), back);
     temporal::Mat4 scaled = temporal::Identity();
@@ -275,7 +386,7 @@ uint32_t PausedBlur::Paused(float* host_bank) {
         scaled.m[r][c] += stretch * (moved.m[r][c] - scaled.m[r][c]);
       }
     }
-    float* slot = host_bank + (kFirstRegister + 4 * pair.id) * 4;
+    float* slot = host_bank + (kFirstRegister + 4 * k) * 4;
     temporal::Mat4 neutral;
     for (int r = 0; r < 4; ++r) {
       for (int c = 0; c < 4; ++c) {
@@ -294,6 +405,31 @@ uint32_t PausedBlur::Paused(float* host_bank) {
     ++written;
   }
   return written;
+}
+
+std::string PausedBlur::Describe() const {
+  std::string out;
+  char text[96];
+  for (uint32_t k = 1; k < kIds; ++k) {
+    if (!(ids_ & (1u << k))) {
+      continue;
+    }
+    std::map<std::array<long, 3>, int> counts;
+    for (size_t i = 0; i < places_[k][0].size(); ++i) {
+      ++counts[{std::lround(places_[k][0][i] * 100), std::lround(places_[k][1][i] * 100), std::lround(places_[k][2][i] * 100)}];
+    }
+    out += " |" + std::to_string(k) + ":";
+    for (const auto& [at, count] : counts) {
+      std::snprintf(text, sizeof(text), " (%.2f,%.2f,%.2f)x%d", at[0] * 0.01, at[1] * 0.01, at[2] * 0.01, count);
+      out += text;
+    }
+  }
+  out += " || kept:";
+  for (const Part& part : parts_) {
+    std::snprintf(text, sizeof(text), " (%.2f,%.2f,%.2f)", part.at[0], part.at[1], part.at[2]);
+    out += text;
+  }
+  return out;
 }
 
 }  // namespace mcla::gpu::paused_blur

@@ -785,6 +785,7 @@ class Scene {
   bool still_vehicles_pending_ = false;  // this anchor's draw takes no vehicle motion of the game's (the game is paused)
   // ... and the streak it had before the pause instead (paused_blur.h). The frame it last saw play in.
   paused_blur::PausedBlur paused_blur_;
+  std::string paused_blur_log_;
   uint64_t paused_blur_frame_ = 0;
   uint32_t paused_blur_written_ = 0;  // the parts given their streak at the last anchor
   void NotePlayMotion(const ConstantBanks::Banks& banks);

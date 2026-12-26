@@ -1342,6 +1342,7 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(bool, mcla_gpu_pause_car_blur_fix, true, "In a menu that stops the game (pause, map, photo mode, offline) the vehicles get nothing from the game's own matrices: those change from frame to frame there and smear a car that stands still. Off, for A/B pictures: the game's own matrices. Live.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_pause_car_blur_keep, false, "In a menu that stops the game each part of a car keeps the motion blur play last drew for it, as the camera saw it and at the length of a 30 fps frame, with MOTION BLUR on, so a car the camera was following stays sharp. Off by default, so paused cars are sharp: a part can lose its streak and get it back from one frame to the next. Needs mcla_gpu_pause_car_blur_fix. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_pause_car_blur_steady, true, "A paused car keeps one answer for each part for the whole pause: the part is recognised by the places of its draws, and only the main view's draws count. Off, for comparison: parts are matched anew each paused frame, which can flip a part between blurred and sharp. Live.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_pause_vehicle_vectors, false, "Diagnostic: in the pause menu's world, the garage and the map, take the game's own per-vehicle motion for a "
     "vehicle's pixels in the temporal upscalers' motion vectors, as in the game view. Off (the default): a vehicle "
@@ -2546,6 +2547,7 @@ constinit inline auto& mcla_gpu_traffic_shadows_reach = g_gpu.mcla_gpu_traffic_s
 constinit inline auto& mcla_gpu_motion_blur_log = g_gpu.mcla_gpu_motion_blur_log;
 constinit inline auto& mcla_gpu_pause_car_blur_fix = g_gpu.mcla_gpu_pause_car_blur_fix;
 constinit inline auto& mcla_gpu_pause_car_blur_keep = g_gpu.mcla_gpu_pause_car_blur_keep;
+constinit inline auto& mcla_gpu_pause_car_blur_steady = g_gpu.mcla_gpu_pause_car_blur_steady;
 constinit inline auto& mcla_gpu_pause_vehicle_vectors = g_gpu.mcla_gpu_pause_vehicle_vectors;
 constinit inline auto& mcla_gpu_garage_fx = g_gpu.mcla_gpu_garage_fx;
 constinit inline auto& mcla_gpu_pause_world_fx = g_gpu.mcla_gpu_pause_world_fx;

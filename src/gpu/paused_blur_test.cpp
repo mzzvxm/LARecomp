@@ -535,6 +535,198 @@ void TestCameraCut() {
   Near(Length(Pause(b, cars), 1, cars[0].at), 0.0, "after a camera cut the car is sharp");
 }
 
+// ---------------------------------------------------------------------------------------- one answer for a whole pause
+
+using Draw = std::pair<uint32_t, const double*>;
+
+// One paused frame: exactly these draws.
+std::vector<float> Frame(PausedBlur& b, const std::vector<Draw>& draws, double yaw = 0.0, bool held = true) {
+  b.EndFrame();
+  for (const auto& [id, at] : draws) b.NoteDraw(1u << id, at);
+  std::vector<float> bank = Bank(yaw);
+  b.Paused(bank.data(), held);
+  return bank;
+}
+
+constexpr double kFront[3] = {1.3, -0.6, -10.0};
+constexpr double kRear[3] = {-1.3, -0.6, -10.0};
+constexpr double kSide[3] = {13.0, 0.0, -15.0};     // a side pass's draw of the same ID
+constexpr double kNear[3] = {1.9, -0.6, -10.0};     // no kept motion, 0.6 m from the front wheel
+constexpr double kPiece[3] = {0.0, 0.4, -10.3};     // a piece of the body a nearer level of detail adds
+
+// The body stopped hard (a streak), the front wheel and the rear wheel with streaks of their own.
+void Crash(PausedBlur& b) {
+  Mat4 motion[paused_blur::kIds] = {};
+  motion[1] = Drive(0.5);
+  motion[2] = Drive(0.3);
+  motion[3] = Drive(0.1);
+  Draws(b, {{1, kBody}, {2, kFront}, {3, kRear}});
+  b.Play(0b1110, motion, &kStill, 1.0 / 30.0);
+  Draws(b, {{1, kBody}, {2, kFront}, {3, kRear}});
+  b.Play(0b1110, motion, &kStill, 1.0 / 30.0);
+}
+
+double Pixels(const std::vector<float>& bank, uint32_t id, const double* at) { return Length(bank, id, at); }
+
+void TestChangingSet() {
+  PausedBlur b;
+  Crash(b);
+  const std::vector<Draw> plain = {{1, kBody}, {2, kFront}, {3, kRear}};
+  const std::vector<float> first = Frame(b, plain);
+  Near(Pixels(first, 1, kBody), 32.0, "the body has its streak", 0.2);
+  Near(Pixels(first, 2, kFront), 19.2, "the front wheel its own", 0.2);
+  const std::vector<std::vector<Draw>> sets = {
+      // a side pass draws the wheel's ID elsewhere, twice as often as the wheel is drawn
+      {{1, kBody}, {2, kFront}, {2, kSide}, {2, kSide}, {3, kRear}},
+      // the level of detail changes: more pieces, most of them not at the part's own place
+      {{1, kPiece}, {1, kPiece}, {1, kBody}, {2, kFront}, {3, kRear}},
+      // another order
+      {{3, kRear}, {2, kFront}, {1, kBody}},
+      {{1, kBody}, {2, kFront}, {2, kNear}, {2, kNear}, {3, kRear}},
+  };
+  bool same = true;
+  bool old_same = true;
+  for (int frame = 0; frame < 40; ++frame) {
+    const std::vector<float> bank = Frame(b, sets[frame % sets.size()]);
+    same = same && std::memcmp(bank.data(), first.data(), bank.size() * sizeof(float)) == 0;
+  }
+  Check(same, "the same constants on 40 paused frames whose set of draws changes");
+  for (int frame = 0; frame < 8; ++frame) {
+    const std::vector<float> bank = Frame(b, sets[frame % sets.size()], 0.0, false);
+    old_same = old_same && std::memcmp(bank.data(), first.data(), bank.size() * sizeof(float)) == 0;
+  }
+  Check(!old_same, "... which the old rule, matched by the middles each frame, does not give (the comparison switch)");
+}
+
+// Two wheels drawn under one ID, in changing numbers.
+void TestTwoWheelsOneId() {
+  PausedBlur b;
+  Crash(b);
+  const std::vector<float> first = Frame(b, {{2, kFront}, {2, kRear}});
+  bool same = true;
+  for (int frame = 0; frame < 20; ++frame) {
+    std::vector<Draw> draws = {{2, kRear}};
+    for (int i = 0; i <= frame % 3; ++i) draws.push_back({2, i % 2 ? kRear : kFront});
+    draws.push_back({2, kFront});
+    const std::vector<float> bank = Frame(b, draws);
+    same = same && std::memcmp(bank.data(), first.data(), bank.size() * sizeof(float)) == 0;
+  }
+  Check(same, "two wheels under one ID: one answer whichever is drawn more");
+}
+
+// Parts leave the picture and come back; a part with no motion stands 0.6 m from one that has.
+void TestLeavesAndReturns() {
+  PausedBlur b;
+  Crash(b);
+  const std::vector<float> first = Frame(b, {{1, kBody}, {2, kFront}, {3, kRear}, {4, kNear}});
+  Near(Pixels(first, 4, kNear), 0.0, "a part with no kept motion has none");
+  std::vector<float> without = Frame(b, {{1, kBody}, {3, kRear}, {4, kNear}});
+  Near(Pixels(without, 4, kNear), 0.0, "... and does not take its neighbour's while the neighbour is not drawn");
+  Near(Pixels(without, 1, kBody), 32.0, "the parts still drawn keep theirs", 0.2);
+  const std::vector<float> back = Frame(b, {{1, kBody}, {2, kFront}, {3, kRear}, {4, kNear}});
+  Check(std::memcmp(back.data(), first.data(), back.size() * sizeof(float)) == 0, "a part that comes back has its streak again");
+}
+
+// The photo camera swings around for many frames while the IDs are handed out in another order each frame.
+void TestSwingAndIdOrder() {
+  PausedBlur b;
+  Crash(b);
+  Frame(b, {{1, kBody}, {2, kFront}, {3, kRear}});
+  bool same = true;
+  for (int frame = 0; frame < 90; ++frame) {
+    const uint32_t ids[3] = {uint32_t(1 + frame % 5), uint32_t(7 + frame % 3), uint32_t(11 + frame % 7)};
+    const double yaw = frame * 4.0;
+    const std::vector<float> got = Frame(b, {{ids[0], kBody}, {ids[1], kFront}, {ids[2], kRear}, {ids[1], kSide}}, yaw);
+    PausedBlur clean;
+    Crash(clean);
+    const std::vector<float> want = Frame(clean, {{ids[0], kBody}, {ids[1], kFront}, {ids[2], kRear}}, yaw);
+    for (uint32_t i = 0; i < 3; ++i) {
+      const uint32_t slot = (cut::kBlurFirstRegister + 4 * ids[i]) * 4;
+      same = same && std::memcmp(got.data() + slot, want.data() + slot, 16 * sizeof(float)) == 0;
+    }
+  }
+  Check(same, "over 90 frames of a swinging camera and reshuffled IDs every part keeps its answer");
+}
+
+// One frame of play between two menus moves the car: the next pause finds the parts' places again.
+void TestPlaceAfterPlayGoesOn() {
+  PausedBlur b;
+  Crash(b);
+  Frame(b, {{1, kBody}});
+  const double on[3] = {0.8, 0.0, -10.0};
+  Mat4 motion[paused_blur::kIds] = {};
+  Draws(b, {{1, on}});
+  b.Play(0, motion, &kStill, 1.0 / 30.0);
+  Check(Pixels(Frame(b, {{1, on}}), 1, on) > 20.0, "the next pause holds the part where it stands now");
+}
+
+// A body as the game draws it: many pieces around the car and none at its middle, its wheels' places under its ID too,
+// draws with an empty world matrix and draws of something that still moves.
+void TestBodyOfManyPieces() {
+  static constexpr double kPieces[8][3] = {{-1.4, 0.0, -10.0}, {1.4, 0.0, -10.0},  {0.0, 1.3, -10.0},  {0.0, -1.3, -10.0},
+                                           {0.0, 0.0, -8.6},   {0.0, 0.0, -11.4},  {1.3, 0.9, -10.9},  {-1.3, -0.9, -9.1}};
+  static constexpr double kEmpty[3] = {0.0, 0.0, 0.0};
+  double moving[3] = {30.0, 0.0, -40.0};
+  // Piece p drawn `count[p]` times under the body's ID, the wheels under their own and `under` times under the body's.
+  const auto draws = [&](const std::vector<int>& count, uint32_t body, uint32_t front, uint32_t rear, int under) {
+    std::vector<Draw> out;
+    for (size_t p = 0; p < count.size(); ++p) {
+      for (int i = 0; i < count[p]; ++i) out.push_back({body, kPieces[p]});
+    }
+    for (int i = 0; i < 6; ++i) out.push_back({body, kEmpty});
+    out.push_back({body, moving});
+    for (int i = 0; i < under; ++i) out.push_back({body, kFront});
+    out.push_back({front, kFront});
+    out.push_back({rear, kRear});
+    return out;
+  };
+  const std::vector<int> all(8, 3);
+  PausedBlur b;
+  Mat4 motion[paused_blur::kIds] = {};
+  motion[1] = Drive(0.5);
+  motion[2] = Drive(0.3);
+  motion[3] = Drive(0.1);
+  for (int i = 0; i < 2; ++i) {
+    b.EndFrame();
+    for (const auto& [id, at] : draws(all, 1, 2, 3, 1)) b.NoteDraw(1u << id, at);
+    b.Play(0b1110, motion, &kStill, 1.0 / 30.0);
+  }
+  const std::vector<float> first = Frame(b, draws(all, 1, 2, 3, 1));
+  const double body = Pixels(first, 1, kBody);
+  const double front = Pixels(first, 2, kFront);
+  Check(body > 25.0 && front > 12.0 && front < 25.0, "the body of many pieces and its wheel have their own streaks");
+  bool same = true;
+  for (int frame = 0; frame < 60; ++frame) {
+    // Other pieces, in other numbers, the wheel's place under the body's ID often: the middle moves by more than a metre.
+    std::vector<int> count(8, 0);
+    for (int p = 0; p < 8; ++p) count[p] = (frame + p) % 4 == 0 ? 0 : 1 + (frame * (p + 1)) % 7;
+    moving[0] += 0.3;
+    const uint32_t ids[3] = {uint32_t(1 + frame % 4), uint32_t(9 + frame % 3), uint32_t(15 + frame % 5)};
+    const std::vector<float> got = Frame(b, draws(count, ids[0], ids[1], ids[2], frame % 9));
+    same = same && std::fabs(Pixels(got, ids[0], kBody) - body) < 0.01 && std::fabs(Pixels(got, ids[1], kFront) - front) < 0.01;
+  }
+  Check(same, "60 paused frames of changing pieces and IDs: body and wheel keep their streaks");
+  // Another level of detail: one piece that was never drawn, at the car's own place.
+  static constexpr double kCoarse[3] = {0.1, 0.2, -10.1};
+  const std::vector<float> lod = Frame(b, {{1, kCoarse}, {2, kFront}, {3, kRear}});
+  Check(Pixels(lod, 1, kBody) > 25.0, "a body that shares no place with itself is still found");
+}
+
+// Taking the middle of a part's draws leaves each draw's place as it was: a second look at the frame sees the same places.
+void TestPlacesStayTogether() {
+  static constexpr double kFar[3] = {-7.0, 3.0, -30.0};
+  static constexpr double kAway[3] = {9.0, -2.0, -4.0};
+  for (const bool held : {true, false}) {
+    PausedBlur b;
+    Crash(b);
+    Frame(b, {{1, kFar}, {1, kAway}, {1, kBody}}, 0.0, held);
+    const std::string seen = b.Describe();
+    Check(seen.find("(0.00,0.00,-10.00)x1") != std::string::npos && seen.find("(-7.00,3.00,-30.00)x1") != std::string::npos &&
+              seen.find("(9.00,-2.00,-4.00)x1") != std::string::npos,
+          std::string(held ? "new" : "old") + " rule: the frame's draws are still where they stood after it: " + seen);
+  }
+}
+
 // Driving costs the render thread no part middles, and a pause works them out for two frames once.
 void TestCost() {
   PausedBlur b;
@@ -564,9 +756,9 @@ void TestCost() {
   b.EndFrame();
   for (uint32_t k = 1; k < paused_blur::kIds; ++k) b.NoteDraw(1u << k, places[k]);
   Check(b.Paused(bank.data()) == 23, "23 parts found");
-  Check(b.middles() == 69, "the first paused frame: 23 middles for each of two kept frames and 23 for its own");
+  Check(b.middles() == 69, "the first paused frame: 23 middles for each of two kept frames and its own");
   b.Paused(bank.data());
-  Check(b.middles() == 92, "a later paused frame: its own 23");
+  Check(b.middles() == 69, "a later paused frame of the same draws: none");
 }
 
 void TestOption() {
@@ -607,6 +799,13 @@ int main() {
   TestOneFrameBetweenMenus();
   TestTeleport();
   TestCost();
+  TestChangingSet();
+  TestTwoWheelsOneId();
+  TestLeavesAndReturns();
+  TestSwingAndIdOrder();
+  TestPlaceAfterPlayGoesOn();
+  TestBodyOfManyPieces();
+  TestPlacesStayTogether();
   TestOption();
   TestCameraMotion();
   TestSteadyDrive();

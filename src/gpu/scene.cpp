@@ -2695,8 +2695,21 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
   if (const uint32_t ids = temporal::StencilIdsWritten(d.state) & ~1u;  // a vehicle's part, and where it stands
       ids && paused_blur::Keeps(larecomp::settings::mcla_gpu_pause_car_blur_keep.Get(),
                                 larecomp::settings::disable_motion_blur.Get())) {
+    // The main view's only: a side pass (a mirror, a reflection) writes the same IDs at other places, on some frames.
+    bool main_view = !larecomp::settings::mcla_gpu_pause_car_blur_steady.Get();
+    if (!main_view) {
+      EdramKey color;
+      EdramKey depth;
+      if (d.key.color_count != 0) {
+        color = ColorEdramKey(d.state, 0);
+      }
+      if (d.key.depth_format != 0) {
+        depth = DepthKey(d);
+      }
+      main_view = bool(temporal::MatchMainView(d.key.color_count != 0 ? &color : nullptr, d.key.depth_format != 0 ? &depth : nullptr));
+    }
     double at[3];
-    if (car_frame_rules::WorldTranslation(banks.vs.data(), at)) {
+    if (main_view && car_frame_rules::WorldTranslation(banks.vs.data(), at)) {
       paused_blur_.NoteDraw(ids, at);
     }
   }
@@ -2720,6 +2733,12 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
     NeutralizeAnchorBlur(banks, d);
     if (larecomp::settings::mcla_gpu_motion_blur_log.Get()) {
       LogAnchorBlur(d, held);
+      if (held) {  // the parts and their draws, when they change
+        if (std::string now = paused_blur_.Describe(); now != paused_blur_log_) {
+          paused_blur_log_ = now;
+          REXLOG_INFO("[gpu] motion blur parts: frame {}{}", frame_serial_, now);
+        }
+      }
     }
     paused_blur_.EndFrame();
   }
@@ -3134,7 +3153,7 @@ void Scene::NeutralizeAnchorBlur(const ConstantBanks::Banks& banks, PreparedDraw
   }
   if (still_vehicles && paused_blur::Keeps(larecomp::settings::mcla_gpu_pause_car_blur_keep.Get(),
                                            larecomp::settings::disable_motion_blur.Get())) {
-    paused_blur_written_ = paused_blur_.Paused(host);
+    paused_blur_written_ = paused_blur_.Paused(host, larecomp::settings::mcla_gpu_pause_car_blur_steady.Get());
   }
   UploadSpan span = upload_->Allocate(slot_, guest::kConstantBankBytes, kConstantAlignment);
   if (!span) {

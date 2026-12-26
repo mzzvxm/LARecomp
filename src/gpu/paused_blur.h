@@ -17,7 +17,13 @@
 // camera and stays one constant there, so the pause camera's swing and photo mode see the same thing.
 //
 // PARTS, NOT CARS. The game's stencil ID (1 to 23) belongs to a part of this frame (a body, a wheel), handed out in draw
-// order. A part is therefore found again by where it stands: the middle of its draws' world positions.
+// order. A part is therefore found again by where it stands. During play that is the middle of its draws' world positions.
+//
+// ONE ANSWER A PAUSE. An ID's draws are many pieces at different places, and which of them a paused frame draws changes
+// (level of detail, culling, a photo camera that moves), though nothing in the world does. Their middle moves with that set,
+// so it cannot say which part an ID is from one frame to the next. The first paused frame that shows a kept part finds it by
+// the middle and notes the places of its draws; for the rest of the pause the ID that draws most of the same places is that
+// part, and its streak does not change. Only the main view's draws count.
 //
 // WHAT IS KEPT. That movement in world coordinates (current point to where it was in the picture one frame earlier), about
 // its own place, so it stays right when the photo camera turns or the part stands a little further on than where the motion was
@@ -26,7 +32,9 @@
 // Pure: no Plume or ReXGlue, paused_blur_test.cpp builds on its own. Threading: render thread.
 // ===========================================================================
 
+#include <array>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "temporal_math.h"
@@ -39,6 +47,10 @@ inline constexpr double kShutterSeconds = 1.0 / 30.0;
 inline constexpr double kMaxStretch = 8.0;
 // How near a part must stand to where it is expected. A car's wheels are about 1.4 m apart at the least.
 inline constexpr double kMatchMetres = 1.0;
+// How near a paused draw stands to the same draw of an earlier paused frame: in a paused game its world matrix does not change.
+inline constexpr double kHeldMetres = 0.05;
+// How near the middle of an ID that shares no draw with a part the pause has seen must be to be that part still.
+inline constexpr double kRefindMetres = 0.5;
 // The most draws of one part that are collected.
 inline constexpr size_t kMaxDraws = 512;
 // Faster than any car (540 km/h): a part that moved more than this in the frame read was respawned or teleported.
@@ -75,7 +87,10 @@ class PausedBlur {
   // A paused frame: writes the kept motion into the slots c(69 + 4 k) of `host_bank` (256 x 4 floats in host order, the
   // slots already this frame's view-projection, as NeutralizeMotionBlur leaves them) for every part of this frame that is
   // found again. The others are not touched. Returns how many were written.
-  uint32_t Paused(float* host_bank);
+  // `held` false is the rule before "one answer a pause", for comparison: each frame's middles are matched anew.
+  uint32_t Paused(float* host_bank, bool held = true);
+  // Every ID's draws of this frame as distinct places with their counts, then the kept parts: for the blur's log.
+  std::string Describe() const;
   // How many part middles have been worked out: none by a frame of play.
   uint64_t middles() const { return middles_; }
 
@@ -92,15 +107,26 @@ class PausedBlur {
     temporal::Mat4 motion[kIds];
     Places places;
   };
+  using At = std::array<double, 3>;
   struct Part {
     double at[3] = {};     // where it stands now
     double from[3] = {};   // where it stood when the motion was read
     temporal::Mat4 motion;  // in the world: where the part went, to follow it
     temporal::Mat4 seen;    // relative to the camera: the streak
     double step = 0.0;
+    bool held = false;  // a paused frame has seen it: `paused` and `draws` stand until play goes on
+    double paused[3] = {};
+    std::vector<At> draws;  // the places of its draws when the pause first saw it
   };
-  // The middle (component-wise median) of the places of part k's draws. False when it had none. Reorders them.
-  bool Centre(Places& places, uint32_t ids, uint32_t k, double out[3]);
+  // Which kept part each ID of this paused frame draws, and where the part stands.
+  struct Found {
+    const Part* part = nullptr;
+    double at[3] = {};
+  };
+  void FindByMiddles(Found (&found)[kIds]);
+  void FindByPlaces(Found (&found)[kIds]);
+  // The middle (component-wise median) of the places of part k's draws. False when it had none.
+  bool Centre(const Places& places, uint32_t ids, uint32_t k, double out[3]);
   // The first paused frame after play: parts_ from the two frames put aside, which are then done with.
   void Settle();
 
@@ -111,6 +137,7 @@ class PausedBlur {
   Frame newest_;
   std::vector<Part> parts_;  // what a pause shows: the motion of the frame before the newest, placed where the newest has it
   uint64_t middles_ = 0;
+  std::vector<double> scratch_;  // for a middle
 };
 
 }  // namespace mcla::gpu::paused_blur
