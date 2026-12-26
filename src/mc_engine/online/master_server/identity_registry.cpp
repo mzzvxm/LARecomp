@@ -678,7 +678,20 @@ std::string Registry::Handle(const std::string& body, const std::string& peer_ip
     std::lock_guard<std::mutex> lk(mtx_);
     ++request_count_;
     ++reply_counts_[status.size() > 24 ? "other" : status];
+    // The limits count themselves where they refuse: each has its own name.
+    for (const char* reason : {"bad_clock", "bad_nick", "bad_signature", "bad_request", "replay", "storage_error"})
+        if (status == reason) ++refused_[status];
+    LogRefusals(NowUnix());
     return reply;
+}
+
+void Registry::LogRefusals(int64_t now) {
+    if (refused_.empty() || (now >= refused_logged_at_ && now - refused_logged_at_ < 60)) return;
+    std::string line;
+    for (const auto& [reason, count] : refused_) line += " " + reason + "=" + std::to_string(count);
+    online::WriteLogf("identity: refused:%s\n", line.c_str());
+    refused_.clear();
+    refused_logged_at_ = now;
 }
 
 std::string Registry::HandleRequest(const std::string& body, const std::string& peer_ip) {
@@ -686,8 +699,10 @@ std::string Registry::HandleRequest(const std::string& body, const std::string& 
     ParseFields(body, f);
     const int64_t now = NowUnix();
     std::lock_guard<std::mutex> lk(mtx_);
-    if (RateLimited(ip_rate_, peer_ip, 60, config_.requests_per_ip_per_minute, now))
+    if (RateLimited(ip_rate_, peer_ip, 60, config_.requests_per_ip_per_minute, now)) {
+        ++refused_["rate_requests"];
         return Reply({{"status", "rate_limited"}});
+    }
     const std::string op = Field(f, "op");
     if (op == "claim") return Claim(f, now, peer_ip);
     if (op == "recover") return Recover(f, now, peer_ip);
@@ -707,8 +722,10 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
 
     if (found == Found::kNo || (Expired(r, now) && std::memcmp(r.pub, pub, 32) != 0)) {
         // Squatting guard: few new nicks per caller IP per day.
-        if (RateLimitReached(register_ip_rate_, peer_ip, 86400, config_.registrations_per_ip_per_day, now))
+        if (RateLimitReached(register_ip_rate_, peer_ip, 86400, config_.registrations_per_ip_per_day, now)) {
+            ++refused_["rate_new_names"];
             return Reply({{"status", "rate_limited"}});
+        }
         if (config_.registrations_per_day > 0 &&
             RateLimitReached(register_day_rate_, "all", 86400, config_.registrations_per_day, now)) {
             const auto day = register_day_rate_.find("all");
@@ -718,6 +735,7 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
                 online::WriteLogf("identity: global new-nick cap (%d per day) reached; refusing new nicks until the window resets\n",
                                   config_.registrations_per_day);
             }
+            ++refused_["rate_new_names_all"];
             return Reply({{"status", "rate_limited"}});
         }
         if (found == Found::kYes)
@@ -784,8 +802,10 @@ std::string Registry::Recover(const std::map<std::string, std::string>& f, int64
         return err;
     const std::string norm = NormalizeNick(nick);
     if (RateLimited(recover_ip_rate_, peer_ip, 3600, config_.recover_per_ip_per_hour, now) ||
-        RateLimited(recover_nick_rate_, norm, 3600, config_.recover_per_nick_per_hour, now))
+        RateLimited(recover_nick_rate_, norm, 3600, config_.recover_per_nick_per_hour, now)) {
+        ++refused_["rate_recover"];
         return Reply({{"status", "rate_limited"}});
+    }
     Record r;
     const Found found = Find(norm, &r);
     if (found == Found::kError) return Reply({{"status", "storage_error"}});

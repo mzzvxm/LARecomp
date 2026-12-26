@@ -379,4 +379,16 @@ inline void ParseFields(const std::string& text, Map& out) {
 
 inline int64_t NowUnix() { return int64_t(std::time(nullptr)); }
 
+// The server's time out of an answer (server_time): 0 when there is none or it is not a time a server can have
+// (ten digits, after mid 2025).
+inline int64_t ParseServerTime(const std::string& text) {
+    if (text.size() != 10) return 0;
+    int64_t v = 0;
+    for (char c : text) {
+        if (c < '0' || c > '9') return 0;
+        v = v * 10 + (c - '0');
+    }
+    return v >= 1750000000 ? v : 0;
+}
+
 }  // namespace larecomp::identity

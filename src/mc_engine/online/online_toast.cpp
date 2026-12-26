@@ -16,6 +16,7 @@
 #include <rex/ui/ui_system.h>
 #define LARECOMP_TOAST_HAS_ICON 1
 
+#include "identity/identity_client.h"
 #include "larecomp_log.h"
 #include "online_enabled.h"
 #include "online_preflight.h"
@@ -34,6 +35,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 constexpr auto kShowOnChange = std::chrono::seconds(6);
+constexpr auto kShowOnNameProblem = std::chrono::seconds(12);
 constexpr auto kShowOnPoke = std::chrono::milliseconds(1500);
 constexpr auto kQueryEvery = std::chrono::seconds(3);
 
@@ -148,6 +150,10 @@ class OnlineToastDialog final : public mcla::ui::PanelDialog {
             seen_ = true;
             last_link_ = link;
         }
+        // A name the server has not verified: connected, but nothing to join and no one to see a room.
+        const std::vector<const char*> name_notice = identity::CurrentNameNotice();
+        if (!name_notice.empty() && !had_name_notice_) show_until_ = now + kShowOnNameProblem;
+        had_name_notice_ = !name_notice.empty();
         const bool poked = NowMs() < g_poke_until_ms.load();
         const bool visible = poked || now < show_until_;
         shared_->want_info.store(visible);
@@ -191,7 +197,10 @@ class OnlineToastDialog final : public mcla::ui::PanelDialog {
 
             switch (link) {
             case Link::kConnected:
-                ImGui::TextColored(mcla::ui::kColorGood, "Connected");
+                if (name_notice.empty())
+                    ImGui::TextColored(mcla::ui::kColorGood, "Connected");
+                else
+                    ImGui::TextColored(mcla::ui::kColorBad, "Name not verified");
                 break;
             case Link::kConnecting:
                 ImGui::TextColored(mcla::ui::kColorWarn, "Connecting...");
@@ -204,6 +213,10 @@ class OnlineToastDialog final : public mcla::ui::PanelDialog {
             ImGui::EndGroup();
 
             ImGui::Separator();
+            if (!name_notice.empty()) {
+                for (const char* line : name_notice) ImGui::TextUnformatted(line);
+                ImGui::Separator();
+            }
             if (info.ok) {
                 ImGui::Text("Players online: %d", info.players);
                 ImGui::SameLine();
@@ -236,6 +249,7 @@ class OnlineToastDialog final : public mcla::ui::PanelDialog {
     std::unique_ptr<mcla::ui::IconTexture> icon_;
     Link last_link_ = Link::kDisconnected;
     bool seen_ = false;
+    bool had_name_notice_ = false;
     Clock::time_point show_until_{};
 };
 

@@ -141,6 +141,9 @@ public:
 
     std::string IssueTicket(const Record& r, int64_t now) const;
     bool Expired(const Record& r, int64_t now) const;
+    // Writes what was refused, one line with a count per reason, at most once a minute (mtx_ held). The counts of a
+    // quiet minute wait for the next request.
+    void LogRefusals(int64_t now);
 
     bool OpenStore(std::string* error);
     // What a first start puts in the database: the old text file's records, and
@@ -168,6 +171,8 @@ public:
     int64_t global_cap_logged_window_ = 0;
     std::map<std::string, uint64_t> reply_counts_;  // status -> count (admin panel)
     uint64_t request_count_ = 0;
+    std::map<std::string, uint64_t> refused_;  // reason -> count since the last line
+    int64_t refused_logged_at_ = 0;
     mutable int64_t per_day_at_ = 0;
     mutable std::vector<std::pair<int64_t, int>> per_day_;
     mutable size_t pending_cache_ = 0;

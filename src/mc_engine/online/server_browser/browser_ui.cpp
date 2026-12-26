@@ -42,6 +42,7 @@
 #include "join_server.h"
 #include "../../modloader/modsbrowser/mod_browser_ui.h"
 #include "../../modloader/modsbrowser/mod_download.h"
+#include "../identity/identity_client.h"
 #include "../identity/identity_ui.h"
 #include "mc_engine/hooks/vehicle_rename_ui.h"
 #include "mc_engine/core/restart.h"
@@ -277,6 +278,7 @@ protected:
             hub::TabStrip(hub::kServers);
             DrawJoinServerFailure();
             DrawVersionNotice();
+            DrawNameNotice();
             DrawToolbar();
             ImGui::Spacing();
             const float left_w = std::max(340.0f, ImGui::GetContentRegionAvail().x * 0.44f);
@@ -340,6 +342,14 @@ private:
         ImGui::TextColored(mcla::ui::kColorBad, "Could not join: %s", failure.c_str());
         ImGui::PopTextWrapPos();
         if (ImGui::SmallButton("Dismiss")) br::JoinServerClearFailure();
+        ImGui::Separator();
+    }
+
+    // Why the rooms of the server in use stay empty: it has not verified the player's name.
+    void DrawNameNotice() {
+        const std::vector<const char*> lines = larecomp::identity::CurrentNameNotice();
+        if (lines.empty()) return;
+        for (const char* line : lines) ImGui::TextColored(mcla::ui::kColorBad, "%s", line);
         ImGui::Separator();
     }
 
