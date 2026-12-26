@@ -5,7 +5,8 @@
 // streaming descriptor per name. Group 9 ("stock") has 21 shapes no menu shows; it is
 // grown to 1000 (decal_format.h says which index is what). Every index we add streams one
 // of the game's own 512 x 512 shapes, and the pixels are replaced as the game places the
-// loaded resource (sub_82370BE0), before anything draws it.
+// loaded resource (sub_82370BE0), before anything draws it. The editor's icons work the
+// same way on the UI's streamed textures (sub_82213398 registers, sub_82213AA8 places).
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 
@@ -34,9 +35,13 @@ REX_EXTERN(__imp__rex_sub_8239A5D8);  // shape catalog: read vinyl_shapes.list
 REX_EXTERN(__imp__rex_sub_82399E08);  // shape catalog: read vinyl_aspect_ratios.list
 REX_EXTERN(__imp__rex_sub_8236E400);  // shape library: one descriptor per name
 REX_EXTERN(__imp__rex_sub_82370BE0);  // shape library: a loaded shape is placed
+REX_EXTERN(__imp__rex_sub_82213398);  // UI textures: read streamables[_n].xlist
+REX_EXTERN(__imp__rex_sub_82213AA8);  // UI textures: a loaded one is placed
 REX_EXTERN(__imp__rex_sub_82130528);  // operator new
 REX_EXTERN(__imp__rex_sub_821D2A58);  // string = text
 REX_EXTERN(__imp__rex_sub_821E2748);  // streaming descriptor constructor
+REX_EXTERN(__imp__rex_sub_823C95B0);  // UI textures: find by name
+REX_EXTERN(__imp__rex_sub_823CA788);  // UI textures: insert
 
 namespace larecomp::decals {
 namespace {
@@ -105,8 +110,13 @@ SharedBytes TexOf(uint32_t index) {
 // ------------------------------------------------------------ pixels
 
 bool g_shapes_ready = false;  // the group was grown and the descriptors made
+bool g_icons_ready = false;
 uint32_t g_names = 0;       // guest: char*[kGroupSize], the grown group
 uint32_t g_first_ours = 0;  // group indices below are the game's (or a mod's)
+std::unordered_map<uint32_t, uint32_t>& g_icon_entries =
+    larecomp::Leak<std::unordered_map<uint32_t, uint32_t>>();  // entry -> index
+std::unordered_map<uint32_t, uint32_t>& g_icon_of =
+    larecomp::Leak<std::unordered_map<uint32_t, uint32_t>>();  // index -> entry
 
 uint8_t* TexelMemory(uint32_t address) {
     auto* memory = larecomp::guest::AddressSpace();
@@ -162,6 +172,12 @@ uint32_t DescriptorOf(const uint8_t* base, uint32_t index) {
 void WriteShape(uint8_t* base, uint32_t descriptor, uint32_t index) {
     const uint32_t shape = ReadGuestU32(base, descriptor);
     if (IsPtr(shape)) WriteTexels(base, ReadGuestU32(base, shape + 8), false, TexOf(index));
+}
+
+void WriteIcon(uint8_t* base, uint32_t entry, uint32_t index) {
+    const uint32_t object = ReadGuestU32(base, entry);
+    const uint32_t list = IsPtr(object) ? ReadGuestU32(base, object + 24) : 0;
+    if (IsPtr(list)) WriteTexels(base, ReadGuestU32(base, list), true, TexOf(index));
 }
 
 // Grows group 9 to kGroupSize names. The strings are the game's own kind, so the
@@ -226,6 +242,41 @@ void MakeDescriptors(uint8_t* base, uint32_t lib) {
                       TheLibrary().pictures().string());
 }
 
+// One streamed UI texture per name of ours the editor can show.
+void MakeIcons(uint8_t* base, uint32_t manager) {
+    auto* memory = larecomp::guest::AddressSpace();
+    const uint32_t text = memory ? memory->SystemHeapAlloc(64, 16) : 0;
+    if (!text) return;
+    const uint32_t name = text + 16;  // [text] = char*, [text+4] = entry
+    WriteGuestU32(base, text, name);
+    std::snprintf(reinterpret_cast<char*>(base + name), 40, "%s", kTemplate);
+    const uint32_t found = Call<uint32_t>(__imp__rex_sub_823C95B0, manager, text);
+    const uint32_t games = IsPtr(found) ? ReadGuestU32(base, found) : 0;
+    if (!IsPtr(games)) {
+        LARECOMP_APP_ERROR("[decals] no icon {}: the CUSTOM tab has no icons", kTemplate);
+        return;
+    }
+    const auto add = [&](uint32_t index) {
+        const uint32_t entry = Call<uint32_t>(__imp__rex_sub_82130528, 20);
+        if (!IsPtr(entry)) return;
+        Call<void>(__imp__rex_sub_821E2748, entry);
+        WriteGuestU32(base, entry, 0);
+        WriteGuestU32(base, entry + 4, ReadGuestU32(base, games + 4));
+        WriteGuestU32(base, entry + 8, ReadGuestU32(base, games + 8) & ~kLoaded);
+        WriteGuestU32(base, entry + 12, 0);
+        WriteGuestU32(base, entry + 16, 0);
+        std::snprintf(reinterpret_cast<char*>(base + name), 40, "vnyl_custom_%03u", index);
+        WriteGuestU32(base, text, name);
+        WriteGuestU32(base, text + 4, entry);
+        Call<void>(__imp__rex_sub_823CA788, manager, text, text + 4);
+        g_icon_entries[entry] = index;
+        g_icon_of[index] = entry;
+    };
+    add(kPlaceholder);
+    for (uint32_t i = 0; i < kLibraryCount; ++i) add(kLibraryFirst + i);
+    g_icons_ready = true;
+}
+
 }  // namespace
 
 }  // namespace larecomp::decals
@@ -273,6 +324,21 @@ extern "C" REX_FUNC(rex_sub_82370BE0) {
         descriptor >= first + kDescriptorBytes * kGroupSize)
         return;
     WriteShape(base, descriptor, (descriptor - first) / kDescriptorBytes);
+}
+
+extern "C" REX_FUNC(rex_sub_82213398) {
+    const uint32_t manager = ctx.r3.u32;
+    const bool first = ctx.r4.u32 == 0;
+    __imp__rex_sub_82213398(ctx, base);
+    if (first && !g_icons_ready) MakeIcons(base, manager);
+}
+
+extern "C" REX_FUNC(rex_sub_82213AA8) {
+    const uint32_t entry = ctx.r3.u32;
+    __imp__rex_sub_82213AA8(ctx, base);
+    const auto it = g_icon_entries.find(entry);
+    if (it != g_icon_entries.end() && (ReadGuestU32(base, entry + 8) & kLoaded) == kLoaded)
+        WriteIcon(base, entry, it->second);
 }
 
 #endif  // REXGLUE_HAS_XEO3_TARGET
