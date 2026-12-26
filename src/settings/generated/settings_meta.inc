@@ -1209,6 +1209,7 @@
 {"wheel_ffb_rearm", "MCLA/Wheel"},
 {"wheel_ffb_selftest", "MCLA/Wheel"},
 {"wheel_ffb_sign", "MCLA/Wheel"},
+{"wheel_ffb_spring", "MCLA/Wheel"},
 {"wheel_ffb_strength", "MCLA/Wheel"},
 {"wheel_ffb_trace", "MCLA/Wheel"},
 {"wheel_ffb_watchdog_ms", "MCLA/Wheel"},
