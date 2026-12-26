@@ -145,6 +145,10 @@ class Votes {
             for (const vote::RosterEntry& e : roster)
                 if (e.vip == vip) Start(vip, vote::CleanName(e.name), true);
         }
+        if (SystemLinkSessionUp() && t >= here_next_) {
+            here_next_ = t + vote::kHereEveryMs;
+            Send(vote::HereAsk{});
+        }
         if (watching_ && SystemLinkSessionUp() && t >= roster_next_) {
             roster_next_ = t + kRosterEveryMs;
             Send(vote::RosterAsk{});
@@ -221,6 +225,7 @@ class Votes {
             case vote::Answer::kTargetWait:
                 return "A vote on this player just ended. Wait " + Wait(a.wait_sec) + ".";
             case vote::Answer::kGone: return "That player is not in your room anymore.";
+            case vote::Answer::kNoVoters: return "Nobody else here can vote. Their games need an update.";
         }
         return "The server refused the vote.";
     }
@@ -260,7 +265,7 @@ class Votes {
     int start_tries_ = 0;
     int64_t start_next_ = 0, cast_next_ = 0;
     bool watching_ = false, tab_ = false, from_list_ = false;
-    int64_t roster_next_ = 0, roster_at_ = 0, watch_from_ = 0;
+    int64_t roster_next_ = 0, roster_at_ = 0, watch_from_ = 0, here_next_ = 0;
     std::map<std::pair<uint32_t, uint8_t>, int64_t> noticed_;
 };
 
@@ -473,7 +478,7 @@ class RoomDialog final : public mcla::ui::PanelDialog {
         for (const vote::RosterEntry& e : votes.roster) Row(votes, e);
         ImGui::Separator();
         if (!votes.said.empty()) ImGui::TextWrapped("%s", votes.said.c_str());
-        Dim("A kick needs a yes from more than half of the other players. The player leaves this room and cannot "
+        Dim("A kick needs a yes from more than half of the other players who can vote. The player leaves this room and cannot "
             "come back to it for 15 minutes.");
     }
 

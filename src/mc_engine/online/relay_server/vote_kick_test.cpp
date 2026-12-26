@@ -23,6 +23,7 @@ static Player Make(uint64_t n, uint32_t room = 1) {
     p.vip = uint32_t(n);
     p.room = room;
     p.name = "P" + std::to_string(n);
+    p.votes = true;
     return p;
 }
 
@@ -50,6 +51,30 @@ static void StartRules() {
     Check(b.Start(room[1].who, 4, room, 10).answer == Answer::kBusy, "one vote per room");
     const auto other = Room(11, 14, 11);
     Check(b.Start(other[0].who, 12, other, 10).answer == Answer::kStarted, "another room votes on its own");
+}
+
+// Games from before the votes: they neither show one nor answer it.
+static void OldGames() {
+    auto room = Room(1, 6);
+    room[2].votes = room[3].votes = room[4].votes = false;
+    Book b;
+    Check(b.Start(room[0].who, 6, room, 0).answer == Answer::kStarted, "a vote among old games starts");
+    const uint32_t id = b.votes()[0].id;
+    Check(b.votes()[0].voters.size() == 2 && b.votes()[0].Needed() == 2 && b.votes()[0].RoleOf(3) == Role::kWatcher,
+          "only the games that can vote count");
+    b.Cast(2, id, true, 1);
+    Check(b.Tick(room, 1).decided.size() == 1 && b.kicks().size() == 1, "and they can pass it");
+    b.Tick(room, 6000);
+    Check(b.Between(6, 3) != nullptr, "the player is kept away from the old games too");
+
+    Book alone;
+    room[1].votes = false;
+    Check(alone.Start(room[0].who, 6, room, 0).answer == Answer::kNoVoters && alone.votes().empty(),
+          "nobody else can vote: no vote");
+    Check(alone.Start(room[0].who, 6, room, 0).answer == Answer::kNoVoters, "and no wait for it");
+    room[5].votes = false;
+    room[1].votes = true;
+    Check(alone.Start(room[0].who, 6, room, 0).answer == Answer::kStarted, "an old game can be voted out");
 }
 
 static void LateCaller() {
@@ -259,6 +284,7 @@ static void SameAddress() {
 
 int main() {
     StartRules();
+    OldGames();
     LateCaller();
     RoomBreaksUp();
     PassAndFail();
