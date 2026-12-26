@@ -48,6 +48,7 @@ constexpr int kStartTries = 8;
 constexpr int64_t kVoteStaleMs = 3000;    // the relay repeats an open vote every second
 constexpr int64_t kPadHoldMs = 700;
 constexpr int64_t kKeptOutEveryMs = 15000;
+constexpr int64_t kListGoneMs = 500;      // the game's player list is off the screen
 constexpr uint16_t kPadUp = 0x0001, kPadDown = 0x0002;
 
 int64_t NowMs() {
@@ -70,6 +71,19 @@ Incoming& In() {
 
 std::atomic<bool> g_open{false};
 std::atomic<uint32_t> g_leave{0};  // the game's own number for why it leaves, 0 = stay
+
+// The game's own player list, on the game's thread.
+std::atomic<int64_t> g_list_at{INT64_MIN / 2};  // when it was last on screen
+std::atomic<uint32_t> g_call_on{0};              // the player it calls a vote on, 0 = none
+bool ListShown() { return NowMs() - g_list_at.load(std::memory_order_relaxed) < kListGoneMs; }
+struct Votable {
+    std::mutex mutex;
+    std::vector<uint32_t> vips;
+};
+Votable& CanBeVoted() {
+    static Votable* votable = new Votable();
+    return *votable;
+}
 
 template <class T>
 void Send(const T& ask) {
@@ -105,7 +119,8 @@ class Votes {
         cast_next_ = 0;
     }
 
-    void Start(uint32_t vip, const std::string& name) {
+    void Start(uint32_t vip, const std::string& name, bool from_list = false) {
+        from_list_ = from_list;
         start_.nonce = start_.nonce ? start_.nonce + 1 : uint32_t(std::time(nullptr)) | 1u;
         start_.target_vip = vip;
         start_tries_ = kStartTries;
@@ -116,10 +131,8 @@ class Votes {
     // The ROOM tab is open.
     void Watch(bool on) {
         if (on) said.clear();
-        roster.clear();
-        roster_at_ = watch_from_ = NowMs();
-        roster_next_ = 0;
-        watching_ = on;
+        tab_ = on;
+        KeepRoster(NowMs());
     }
     bool Silent() const { return NowMs() - roster_at_ > kSilentMs; }
     bool Waiting() const { return roster_at_ == watch_from_ && !Silent(); }
@@ -127,6 +140,11 @@ class Votes {
     void Tick() {
         const int64_t t = NowMs();
         Receive(t);
+        KeepRoster(t);
+        if (const uint32_t vip = g_call_on.exchange(0); vip && !Open()) {
+            for (const vote::RosterEntry& e : roster)
+                if (e.vip == vip) Start(vip, vote::CleanName(e.name), true);
+        }
         if (watching_ && SystemLinkSessionUp() && t >= roster_next_) {
             roster_next_ = t + kRosterEveryMs;
             Send(vote::RosterAsk{});
@@ -137,7 +155,7 @@ class Votes {
             if (--start_tries_)
                 Send(start_);
             else
-                said = "No answer. This server may not have votes to kick.";
+                Answer("No answer. This server may not have votes to kick.", false);
         }
         if (choice && Open() && now.role == uint8_t(vote::Role::kVoter) && t >= cast_next_) {
             cast_next_ = t + kResendMs;
@@ -146,9 +164,28 @@ class Votes {
             ask.yes = choice > 0;
             Send(ask);
         }
+        std::vector<uint32_t> vips;
+        if (!Open() && !start_tries_)
+            for (const vote::RosterEntry& e : roster)
+                if (!(e.flags & vote::kRosterYou)) vips.push_back(e.vip);
+        std::lock_guard<std::mutex> lock(CanBeVoted().mutex);
+        CanBeVoted().vips.swap(vips);
     }
 
  private:
+    // The list of players is asked for while the tab or the game's own list shows.
+    void KeepRoster(int64_t t) {
+        const bool on = tab_ || ListShown();
+        if (on != watching_) roster.clear(), roster_at_ = watch_from_ = t, roster_next_ = 0;
+        watching_ = on;
+    }
+
+    // The tab shows the words. The game's list has no place for them; a vote that began shows itself.
+    void Answer(const std::string& words, bool started) {
+        said = words;
+        if (from_list_ && !started) OnlineToastNotice(words.c_str());
+    }
+
     void Receive(int64_t t) {
         std::optional<std::vector<vote::RosterEntry>> list;
         std::optional<vote::AnswerTell> answer;
@@ -165,7 +202,7 @@ class Votes {
         if (list) roster = std::move(*list), roster_at_ = t;
         if (answer && start_tries_ && answer->nonce == start_.nonce) {
             start_tries_ = 0;
-            said = Words(*answer);
+            Answer(Words(*answer), vote::Answer(answer->answer) == vote::Answer::kStarted);
         }
         if (vote) {
             if (!vote_at || vote->vote != now.vote) choice = 0;
@@ -222,7 +259,7 @@ class Votes {
     vote::StartAsk start_;
     int start_tries_ = 0;
     int64_t start_next_ = 0, cast_next_ = 0;
-    bool watching_ = false;
+    bool watching_ = false, tab_ = false, from_list_ = false;
     int64_t roster_next_ = 0, roster_at_ = 0, watch_from_ = 0;
     std::map<std::pair<uint32_t, uint8_t>, int64_t> noticed_;
 };
@@ -248,7 +285,10 @@ class VotePanel final : public mcla::ui::PanelDialog {
         const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.8f, 2.0f);
         ImGui::PushFont(nullptr, 20.0f * scale);
         const float width = 400.0f * scale;
-        ImGui::SetNextWindowPos(ImVec2(16.0f, io.DisplaySize.y * 0.22f));
+        if (ListShown())  // below the game's list of players, not over the names
+            ImGui::SetNextWindowPos(ImVec2(16.0f, io.DisplaySize.y - 12.0f), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
+        else
+            ImGui::SetNextWindowPos(ImVec2(16.0f, io.DisplaySize.y * 0.22f));
         ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f), ImVec2(width, io.DisplaySize.y));
         const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav |
                                        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
@@ -317,8 +357,8 @@ class VotePanel final : public mcla::ui::PanelDialog {
             if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) votes.Cast(true);
             if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) votes.Cast(false);
         }
-        // An open window has the pads, and walks its rows with the same D-pad.
-        if (hub::OpenTab() >= 0) {
+        // An open window has the pads, and walks its rows with the same D-pad. So does the game's player list.
+        if (hub::OpenTab() >= 0 || ListShown()) {
             held_ = 0;
             return;
         }
@@ -538,6 +578,16 @@ void GuestTick() {
 }
 
 bool TakesVoteKeys() { return State().Open() && State().now.role <= uint8_t(vote::Role::kSaidNo); }
+
+void PlayerListShown() { g_list_at.store(NowMs(), std::memory_order_relaxed); }
+
+bool CanCallVoteOn(uint32_t vip) {
+    std::lock_guard<std::mutex> lock(CanBeVoted().mutex);
+    const auto& vips = CanBeVoted().vips;
+    return vip && std::find(vips.begin(), vips.end(), vip) != vips.end();
+}
+
+void CallVoteOn(uint32_t vip) { g_call_on.store(vip); }
 
 bool RoomCapturesInput() { return g_open.load(std::memory_order_relaxed); }
 

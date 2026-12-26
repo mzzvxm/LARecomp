@@ -29,6 +29,16 @@ void GuestTick();
 // A vote waits for this player's F1 or F2, so those keys do nothing else. UI thread.
 bool TakesVoteKeys();
 
+// The game's own player list (gamer_list_button.cpp) is on screen: call it every
+// frame it is, so the relay is asked who can be voted on. Any thread.
+void PlayerListShown();
+
+// The relay takes a vote on this player of the room now. Any thread.
+bool CanCallVoteOn(uint32_t vip);
+
+// Calls a vote to kick this player; a refusal shows in the online pop-up. Any thread.
+void CallVoteOn(uint32_t vip);
+
 // The ROOM tab is open. Any thread.
 bool RoomCapturesInput();
 
