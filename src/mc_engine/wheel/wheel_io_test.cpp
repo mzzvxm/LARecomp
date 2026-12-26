@@ -603,6 +603,32 @@ void SilentUntilTurned() {
     g_di.erase(0x11110003);
 }
 
+// A wheel that sends nothing until it is first touched, at a start where nobody touches it: every axis and button
+// reads 0, also while the game looks for its controllers. It is left out until it sends, and then the game is told to
+// look again and force feedback is opened again. A wheel that falls silent a second time keeps it closed.
+void UntouchedAtStart() {
+    std::ofstream("wheel_profiles.ini") << "[1111:0005]\nsteer_axis = 0\n";
+    larecomp::settings::wheel_mode.Set("wheel");
+    const int opened = ffb::g_opened.load(), released = ffb::g_released.load();
+    Virtual w;
+    w.Plug(0x1111, 0x0005, "untouched wheel", SDL_JOYSTICK_TYPE_WHEEL, 4, 13, 1);
+    CHECK(Until([&] { return ffb::g_released.load() == released + 1; }));
+    CHECK(!WheelPresent() && ffb::g_opened.load() == opened + 1);
+    const uint32_t looks = WheelArrivals();
+    w.Axis(0, 9000);
+    CHECK(Until([] { return WheelPresent(); }));
+    CHECK(Until([&] { return ffb::g_opened.load() == opened + 2; }));
+    CHECK(WheelArrivals() > looks);
+    w.Axis(0, 0);
+    CHECK(Until([&] { return ffb::g_released.load() == released + 2; }));
+    w.Axis(0, 9000);
+    CHECK(Until([] { return WheelPresent(); }));
+    Wait(1500);
+    CHECK(ffb::g_opened.load() == opened + 2);
+    w.Unplug();
+    CHECK(Until([] { return !WheelPresent(); }));
+}
+
 // A path as Windows names one collection of a HID device.
 void Path(SDL_JoystickID id, const char* instance, int collection) {
     char b[160];
@@ -797,6 +823,7 @@ int main(int argc, char** argv) {
     ThreeDevices();
     ListedTwice();
     SilentUntilTurned();
+    UntouchedAtStart();
     StaysOnSdl();
     EqualDevices();
     EqualThroughDirectInput();
