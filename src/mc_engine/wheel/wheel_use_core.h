@@ -173,7 +173,7 @@ inline float SteeringLift(float dead_zone, bool game_reads_wheel) { return game_
 // is read each time), and its pad path takes a twentieth off a trigger before that. A pedal needs only enough for one
 // that does not quite come back: past that, the game's value rises evenly from nothing to full. The vehicle's own
 // pedal curve follows, as it does for a trigger.
-inline constexpr float kPedalRest = 0.025f;                        // of the pedal's travel
+inline constexpr float kPedalRest = 0.05f;                         // of the pedal's travel
 inline constexpr float kTriggerReadZone = 0.05f;                   // the pad path's first zone, at the read
 inline constexpr float kWheelPathByte = 63000.0f / (256.0f * 255.0f);  // the wheel path reads trigger x 256 / 63000
 
@@ -185,6 +185,24 @@ inline float PedalLift(float v, float game_zone, bool game_reads_wheel) {
     const float after = game_zone + (1.0f - game_zone) * (v - kPedalRest) / (1.0f - kPedalRest);
     return game_reads_wheel ? after * kWheelPathByte : kTriggerReadZone + (1.0f - kTriggerReadZone) * after;
 }
+
+// A pedal that rests further off than the play above (a load cell that drifts, a worn one, a rest the setup read wrong)
+// would hold the brake or the gas on. The lowest it has been seen is taken for its rest, up to kMostOff: a pedal that
+// is down when the wheel appears reads short until it has been let go once.
+class PedalZero {
+public:
+    static constexpr float kMostOff = 0.3f;
+
+    // v: the pedal, 0..1 from the rest the profile has or that was read when the wheel was opened.
+    float Apply(float v) {
+        low_ = v < low_ ? (v > 0.0f ? v : 0.0f) : low_;
+        const float zero = low_ < kMostOff ? low_ : kMostOff;
+        return v <= zero ? 0.0f : (v - zero) / (1.0f - zero);
+    }
+
+private:
+    float low_ = 1.0f;
+};
 
 // One analog axis as the guest is given it: nothing below the noise, and past it lifted over the game's dead zone.
 inline float Lift(float v, float noise, float dead_zone) {

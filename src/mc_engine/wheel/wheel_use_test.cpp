@@ -221,11 +221,11 @@ void Pedals() {
     for (const float zone : {0.2f, 0.1f}) {
         for (const bool wheel_path : {false, true}) {
             const auto car = [&](float v) { return GamesPedal(PedalLift(v, zone, wheel_path), zone, wheel_path); };
-            CHECK(car(0.0f) == 0.0f && car(0.02f) == 0.0f);  // rest play
-            CHECK(car(0.035f) > 0.0f && car(0.035f) < 0.02f);
+            CHECK(car(0.0f) == 0.0f && car(0.045f) == 0.0f);  // rest play
+            CHECK(car(0.06f) > 0.0f && car(0.06f) < 0.02f);
             CHECK(car(1.0f) == 1.0f);
-            float last = car(0.025f), largest = 0.0f;
-            for (int i = 26; i <= 1000; ++i) {
+            float last = car(0.05f), largest = 0.0f;
+            for (int i = 51; i <= 1000; ++i) {
                 const float now = car(i * 0.001f);
                 CHECK(now >= last);
                 largest = std::fmax(largest, now - last);
@@ -236,6 +236,18 @@ void Pedals() {
         }
     }
     CHECK(PedalLift(0.5f, -1.0f, true) == PedalLift(0.5f, 0.2f, true));  // a zone that makes no sense
+}
+
+void PedalsThatRestOff() {
+    PedalZero off;
+    CHECK(off.Apply(0.12f) == 0.0f && off.Apply(0.125f) < kPedalRest);  // its rest is nothing
+    CHECK(off.Apply(1.0f) == 1.0f && off.Apply(0.56f) > 0.49f && off.Apply(0.56f) < 0.51f);
+    PedalZero held;  // down when the wheel appears
+    CHECK(held.Apply(1.0f) == 1.0f);
+    CHECK(held.Apply(0.6f) > 0.4f);
+    CHECK(held.Apply(0.0f) == 0.0f && held.Apply(0.6f) == 0.6f);  // let go once: its own again
+    PedalZero later;
+    CHECK(later.Apply(0.0f) == 0.0f && later.Apply(0.2f) == 0.2f);  // a press is not taken for the rest
 }
 
 void ThroughTheMiddle() {
@@ -263,6 +275,7 @@ int main() {
     LateWheel();
     ThroughTheMiddle();
     Pedals();
+    PedalsThatRestOff();
     // The gamepad keeps its own path, and force feedback still finds the wheel.
     CHECK(GameSeesWheel(true, false) && GameSeesWheel(false, true) && !GameSeesWheel(false, false));
     TestNoiseAndRest();
