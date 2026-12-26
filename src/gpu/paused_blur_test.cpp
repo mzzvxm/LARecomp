@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -828,6 +829,17 @@ void TestDefault() {
         "the paused streak is on by default");
 }
 
+// A place that is not a number is kept and looked up without harm, and is near nothing.
+void TestPlaceNotANumber() {
+  paused_blur::PlaceTable table;
+  table.Clear();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  table.Add({nan, 0.0, 0.0}, 1);
+  table.Add({0.0, 0.0, 0.0}, 2);
+  Check(table.Near({0.0, 0.0, 0.0}) == 2, "a place that is not a number is near no other");
+  Check(table.Near({nan, nan, nan}) == 0, "... and nothing is near it");
+}
+
 }  // namespace
 
 int main() {
@@ -855,6 +867,7 @@ int main() {
   TestPhotoAngle();
   TestCameraCut();
   TestFollowedCarIsFound();
+  TestPlaceNotANumber();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
 }

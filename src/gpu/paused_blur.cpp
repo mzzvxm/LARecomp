@@ -58,7 +58,10 @@ bool ViewOf(const double x[4], const double y[4], const double w[4], temporal::M
 // axis.
 constexpr double kCell = 4.0 * kHeldMetres;
 
-int64_t CellOf(double value) { return int64_t(std::floor(std::clamp(value, -1e9, 1e9) / kCell)); }
+// The clamp passes a value that is not a number through, and that has no whole number to become.
+int64_t CellOf(double value) {
+  return std::isnan(value) ? 0 : int64_t(std::floor(std::clamp(value, -1e9, 1e9) / kCell));
+}
 
 }  // namespace
 
