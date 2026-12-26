@@ -814,7 +814,8 @@ void LeverInR(Virtual& wheel, Virtual& shifter) {
     CHECK(Until([&] { return drive(-1, 2.0f).rt == 255 && drive(-1, 2.0f).lt == 0; }));
     CHECK(drive(-1, 0.0f).rt == 0 && drive(-1, 0.0f).lt == 0);  // stopped: not away backwards again
     wheel.Axis(2, -32768);
-    CHECK(Until([&] { return drive(1, 0.0f).lt == 0; }));
+    Wait(200);  // long enough for the release to be read: it gives nothing either way
+    CHECK(drive(1, 0.0f).lt == 0);
     wheel.Axis(2, 32767);
     CHECK(Until([&] { return drive(1, 0.0f).lt == 255; }));
     wheel.Axis(2, -32768);
