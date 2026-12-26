@@ -2438,6 +2438,12 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
     memo.viewport = d.viewport;
     memo.shared = shared;
   }
+  // After the memo: the primitive is the draw's, not the state's.
+  if (d.primitive.conversion == PrimitiveConversion::kRectList) {
+    NudgeRectangle(s, scale, d.viewport);
+    shared.pos_offset[0] = d.viewport.ndc_offset[0];
+    shared.pos_offset[1] = d.viewport.ndc_offset[1];
+  }
   // A large guest depth offset moves the near end of the draw's depth range (depth_offset_rules.h). After the memo: it is the draw's, not the viewport's.
   // A shader that writes its depth never had the offset (a depth bias moves the interpolated depth alone), and the range would clamp what it writes.
   d.world_min_depth = d.viewport.viewport.minDepth;
