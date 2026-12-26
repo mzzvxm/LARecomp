@@ -450,6 +450,13 @@ void HitNotReplayed() {
     g.Play(4), g.Play(1);
     CHECK(g.Now().rumble == 0.0f && !g.Now().periodic);
     CHECK(Near(g.Now().steady, 25.0f / 127));  // the endless one comes back
+    // The next bare start is a hit with the same numbers as the last: it plays.
+    g.Play(4);
+    CHECK(g.Now().periodic);
+    g.in.now_ms += 1000;
+    g.Stop(4);
+    g.Play(4);
+    CHECK(!g.Now().periodic);
     // A new hit is written, then played.
     g.Write(4, 3, 150, 127, 75, true);
     g.Play(4);
