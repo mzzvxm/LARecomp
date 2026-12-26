@@ -12,6 +12,13 @@ Rooms hold up to 31 players, with up to 16 in a race. A relay only accepts onlin
 
 The master keeps player names in `identity.sqlite3` in its data directory. Older versions used `identity_db.txt`. The first start of a new master imports that file and leaves it as it was. If the text file changes after that, because an older master ran on it, the new one refuses to start: move `identity.sqlite3` (with its `-wal` and `-shm` files) aside to import the text file again, which drops the names registered since the first import, or move `identity_db.txt` aside to keep the database.
 
+The relay keeps its bans in `relay_bans.txt` in its data directory. The Bans page of its admin panel adds and lifts them, or you can stop the relay and edit the file, one ban per line:
+
+- `203.0.113.7` blocks an address until you remove the line.
+- `player <key> <address> <time> <name>` blocks a player. The key is the online identity and stays blocked at any address, until you remove the line. The address is blocked too, but only for a week, since other people may share it: `<time>` is when that ends, in seconds since 1970. A player without a proven identity has `-` for a key, and the whole ban ends with the week.
+
+Kicks are not saved. They end when their time is up, or when the relay restarts.
+
 ## Building
 
 You don't need the game or the SDK, only CMake and a C++23 compiler. From the root of the repository:
