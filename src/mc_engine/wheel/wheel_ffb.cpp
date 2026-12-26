@@ -172,6 +172,12 @@ struct Engine {
     bool no_strength = false;      // not checked because wheel_ffb_strength was 0
     int retries = 0;               // automatic checks left after two pushes that disagreed
     Clock::time_point retry_at{};  // a check of the direction is due from then; 0 = none
+    bool assumed = false;          // sign is kUsualSign because the check could not tell
+    SoftStart soft;
+    Runaway runaway;
+    int trips_seen = 0;
+    bool turned = false;           // a runaway turned the direction set by hand round
+    bool off = false;              // runaways: no game push until the wheel is opened again
 
     uint16_t dev_vid = 0, dev_pid = 0;
     bool dev_virtual = false;
@@ -760,9 +766,10 @@ void Arm(Engine& e, Clock::time_point now) {
     e.level = 0.0f;
     e.last_frame_change = now;
     // A real wheel that could not be opened keeps the reason why; a made-up one (virtual) counts as working.
-    if (!e.log_only || e.dev_virtual) SetReport(ReportArmed(e.native, e.sign));
-    LARECOMP_APP_INFO("[wheel] ffb armed (constant sign {}, strength {}%, centring {}%{})",
+    if (!e.log_only || e.dev_virtual) SetReport(e.assumed ? Report::kAssumed : ReportArmed(e.native, e.sign));
+    LARECOMP_APP_INFO("[wheel] ffb armed (constant sign {}{}, strength {}%, centring {}%{})",
                       e.sign > 0 ? "normal" : e.sign < 0 ? "inverted" : "unknown: no constant force",
+                      e.assumed ? " (assumed)" : "",
                       larecomp::settings::wheel_ffb_strength.Get(), larecomp::settings::wheel_ffb_centering.Get(), e.log_only ? ", log only" : "");
     if (larecomp::settings::wheel_ffb_selftest.Get() && !e.selftest_done) {
         e.selftest_start = now;
@@ -776,6 +783,7 @@ void Arm(Engine& e, Clock::time_point now) {
 void StartCalibration(Engine& e, Clock::time_point now) {
     e.retry_at = {};
     e.no_strength = false;
+    e.assumed = false;
     const std::string mode = larecomp::settings::wheel_ffb_sign.Get();
     if (mode == "normal" || mode == "inverted" || e.log_only) {
         e.sign = mode == "inverted" ? -1 : 1;
@@ -822,22 +830,24 @@ void CalibrationTick(Engine& e, const TickIn& in) {
         // A wheel replugged on the road must not stay limp: centring and damping now, the check at the next chance.
         // With force feedback switched off it goes on waiting, so that nothing is played.
         if (!larecomp::settings::wheel_ffb.Get()) return;
-        e.sign = 0;
+        e.sign = kUsualSign;
         e.retry_at = in.now;
         Arm(e, in.now);
+        e.assumed = true;
         SetReport(Report::kChecking);
         return;
     }
     e.sign = e.calib.sign();
     if (e.sign == 0) {
-        // Centring and damping do not need the direction, so they stay; only the constant forces are withheld.
+        // No force at all is what a player takes for a broken wheel, and the other direction runs to full lock.
+        e.sign = kUsualSign;
+        e.assumed = true;
         LARECOMP_APP_WARN(
-            "[wheel] ffb: could not tell which way a positive constant force turns the wheel ({}). The game's constant "
-            "forces stay off{}. To try again, let go of the wheel and switch wheel_ffb_rearm on, or set wheel_ffb_sign "
-            "to normal or inverted.",
-            e.calib.disagreed() ? "the two pushes did not agree" : "the nudges did not move it, or it was never still",
-            e.native ? "; centring and damping still work" : ", and this wheel plays no spring of its own");
-        if (e.calib.disagreed() && e.retries > 0) {
+            "[wheel] ffb: could not tell which way a positive constant force turns the wheel ({}). The usual direction "
+            "is used (inverted). If the wheel pushes into the turn, set wheel_ffb_sign to normal; to check again, let go "
+            "of the wheel and switch wheel_ffb_rearm on.",
+            e.calib.disagreed() ? "the two pushes did not agree" : "the nudges did not move it, or it was never still");
+        if (e.retries > 0) {
             --e.retries;
             e.retry_at = in.now + std::chrono::seconds(30);
         }
@@ -903,6 +913,12 @@ void DeviceOpened(bool virtual_device, uint16_t vid, uint16_t pid) {
     e.no_strength = false;
     e.retry_at = {};
     e.retries = 2;
+    e.assumed = false;
+    e.soft = SoftStart();
+    e.runaway = Runaway();
+    e.trips_seen = 0;
+    e.turned = false;
+    e.off = false;
     SetReport(Report::kNotStarted);
     if (!larecomp::settings::wheel_ffb.Get()) {
         e.state = State::kNoDevice;
@@ -989,6 +1005,11 @@ void Tick(const TickIn& in) {
             e.mirror.clear();
             BumpGeneration(e);
             e.consecutive_failures = 0;
+            e.off = false;
+            e.turned = false;
+            e.runaway = Runaway();
+            e.trips_seen = 0;
+            e.soft = SoftStart();
             StartCalibration(e, in.now);
         }
         e.rearm_seen = rearm;
@@ -1000,7 +1021,7 @@ void Tick(const TickIn& in) {
     }
 
     // Direction unknown: the player can say it, or have it checked again.
-    if (e.sign == 0 && larecomp::settings::wheel_ffb.Get()) {
+    if ((e.sign == 0 || e.assumed) && !e.off && larecomp::settings::wheel_ffb.Get()) {
         const std::string mode = larecomp::settings::wheel_ffb_sign.Get();
         const bool rearm = larecomp::settings::wheel_ffb_rearm.Get();
         const bool again = rearm && !e.rearm_seen;
@@ -1104,9 +1125,42 @@ void Tick(const TickIn& in) {
     if (!mix.steady_on) e.steps.Reset();
     e.steady = Smooth(e.steady, mix.steady_on ? e.steps.Feed(mix.steady, mix.half_step, dt) : 0.0f, dt);
 
+    // What can go wrong with the game's pushes: too strong too soon, and the wrong way round.
+    bool cut = false;
+    float share = 1.0f;
+    if (!Selftesting(e) && e.sign != 0) {
+        const float push = std::clamp(e.steady + mix.jolt, -1.0f, 1.0f);
+        cut = e.runaway.Feed(Millis(in.now), push, in.pos, in.speed_ms) || e.off;
+        if (e.runaway.trips() != e.trips_seen) {
+            e.trips_seen = e.runaway.trips();
+            const std::string mode = larecomp::settings::wheel_ffb_sign.Get();
+            const bool measured = mode == "auto" && !e.assumed;
+            const OnRunaway then = AfterRunaway(e.trips_seen, mode == "normal", e.turned, measured);
+            if (then == OnRunaway::kTurnRound) {
+                e.turned = true;
+                e.sign = kUsualSign;
+                LARECOMP_APP_WARN("[wheel] ffb: the wheel ran to full lock against the game's push. wheel_ffb_sign is normal: "
+                                  "inverted is used instead until the wheel is opened again");
+            } else {
+                e.off = then == OnRunaway::kStayOff;
+                LARECOMP_APP_WARN("[wheel] ffb: the wheel ran to full lock against the game's push, which is off {}",
+                                  e.off ? "until the wheel is opened again (check wheel_ffb_sign)" : "until it comes back");
+                if (e.off) SetReport(Report::kRunaway);
+            }
+        }
+        const float soft = e.soft.Apply(cut ? 0.0f : push + mix.rumble, dt);
+        share = cut ? 0.0f : soft;
+        mix.jolt *= share;
+        mix.rumble *= share;
+        if (cut) e.level = 0.0f;
+    }
+
     // Without native conditions they go into the constant force, through the measured sign.
-    float target = std::clamp(e.steady + mix.jolt, -1.0f, 1.0f);
-    if (!e.native) target = std::clamp(target + Fold(mix, in.pos, e.vel), -1.0f, 1.0f);
+    // e.steady keeps its full size: the share is applied here, once, and not fed back into the smoothing.
+    float target = std::clamp(e.steady * share + mix.jolt, -1.0f, 1.0f);
+    // A centring spring made of constant force pushes away from the middle if the direction is wrong: not on a
+    // direction that was only assumed, nor after a runaway.
+    if (!e.native && !e.assumed && !cut) target = std::clamp(target + Fold(mix, in.pos, e.vel), -1.0f, 1.0f);
 
     // Slew: full scale in about 80 ms. A collision's jolt still lands; a bug's step does not.
     const float max_step = 12.5f * dt;

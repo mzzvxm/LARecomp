@@ -11139,7 +11139,7 @@
   "type": "std::string",
   "default": "\"auto\"",
   "category": "MCLA/Wheel",
-  "help": "\"Which way a positive constant force turns the wheel (centring does not use it). auto: measured once per \"\n    \"device with short pushes both ways, with the car standing still and your hands off the wheel; normal / inverted: skip the test. If the game's \"\n    \"constant forces push into the turn instead of against it, set the other one.\"",
+  "help": "\"Which way a positive constant force turns the wheel (centring does not use it). auto: measured once per \"\n    \"device with short pushes both ways, with the car standing still and your hands off the wheel, and inverted, the usual direction, when it can't tell; normal / inverted: skip the test. If the game's \"\n    \"constant forces push into the turn instead of against it, set the other one.\"",
   "traits": [
    "rex::Allowed(\"auto\", \"normal\", \"inverted\")"
   ],
