@@ -288,12 +288,23 @@ bool GameReadsWheel(uint8_t* base, uint32_t user) {
 // Capabilities and state
 // ---------------------------------------------------------------------------
 
+// The game's force feedback set-up (sub_82466BE8) is running on this thread.
+thread_local bool t_ffb_setup = false;
+REX_EXTERN(__imp__rex_sub_82466BE8);
+extern "C" REX_FUNC(rex_sub_82466BE8) {
+    t_ffb_setup = true;
+    __imp__rex_sub_82466BE8(ctx, base);
+    t_ffb_setup = false;
+}
+
 extern "C" REX_FUNC(rex_sub_8275CB70) {
     const uint32_t user = ctx.r3.u32;
     const uint32_t caps = ctx.r5.u32;
     __imp__rex_sub_8275CB70(ctx, base);
     larecomp::input::PadLossCaps(base, user, caps, ctx.r3.u64);  // the controller in use was removed: "not connected" for a few polls (input_state.h)
     if (!WheelOn() || !IsWheelUser(user) || caps == 0) return;
+    // A gamepad that has taken over is read as one.
+    if (RealWheel() && !larecomp::wheel::use::GameSeesWheel(larecomp::wheel::WheelDrives(), t_ffb_setup)) return;
 
     // Whatever the SDK answered, user 0 now has a wheel: success, gamepad type, wheel subtype,
     // force feedback. The rest of the structure (gamepad mask, vibration) is left as the
@@ -374,6 +385,8 @@ extern "C" REX_FUNC(rex_sub_8275CB78) {
             WrU16(base, state + kStRx, uint16_t(pad.rx));
             WrU16(base, state + kStRy, uint16_t(pad.ry));
         }
+        // The player's stick dead zones are the gamepad's while it drives.
+        if (!larecomp::wheel::WheelDrives() && (user & 0xFF) == 0) ApplyStickDeadzones(base, state);
         return;
     }
 

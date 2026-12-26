@@ -33,6 +33,9 @@ void EarlyInit();
 // the capabilities hook every frame, so it is cheap and never blocks.
 bool WheelPresent();
 
+// False while the gamepad has taken over from a wheel that is present. Never blocks.
+bool WheelDrives();
+
 // True while the triggers the guest reads are the wheel's pedals. Never blocks.
 bool PedalsFromWheel();
 
