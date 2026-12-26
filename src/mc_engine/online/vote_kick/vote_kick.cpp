@@ -31,6 +31,8 @@
 #include "mc_engine/online/online_toast.h"
 #include "mc_engine/online/protocol/vote_protocol.h"
 #include "mc_engine/online/system_link.h"
+#include "mc_engine/ui/gamepad.h"
+#include "mc_engine/ui/hub.h"
 #include "mc_engine/ui/imgui_theme.h"
 #include "mc_engine/ui/overlay_support.h"
 
@@ -39,7 +41,9 @@ namespace {
 
 constexpr int64_t kResendMs = 500;
 constexpr int64_t kVoteStaleMs = 3000;    // the relay repeats an open vote every second
+constexpr int64_t kPadHoldMs = 700;
 constexpr int64_t kKeptOutEveryMs = 15000;
+constexpr uint16_t kPadUp = 0x0001, kPadDown = 0x0002;
 
 int64_t NowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
@@ -166,7 +170,10 @@ class VotePanel final : public mcla::ui::PanelDialog {
     void OnDraw(ImGuiIO& io) override {
         Votes& votes = State();
         votes.Tick();
-        if (!votes.Showing()) return;
+        if (!votes.Showing()) {
+            LetPadsGo();
+            return;
+        }
         ReadChoice(io, votes);
 
         const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.8f, 2.0f);
@@ -215,6 +222,7 @@ class VotePanel final : public mcla::ui::PanelDialog {
             ImGui::TextDisabled("You joined after the vote began.");
         else
             ImGui::TextDisabled("%d yes needed", int(v.needed));
+        if (votes.CanVote()) ImGui::TextDisabled("Controller: hold D-pad up or down");
     }
 
     static void Side(const char* key, const char* word, int count, const ImVec4& color, bool mine) {
@@ -231,11 +239,38 @@ class VotePanel final : public mcla::ui::PanelDialog {
         ImGui::TextUnformatted(number);
     }
 
-    static void ReadChoice(const ImGuiIO& io, Votes& votes) {
-        if (!votes.CanVote() || io.WantTextInput) return;
-        if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) votes.Cast(true);
-        if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) votes.Cast(false);
+    void ReadChoice(const ImGuiIO& io, Votes& votes) {
+        if (!votes.CanVote()) {
+            LetPadsGo();
+            return;
+        }
+        if (!io.WantTextInput) {
+            if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) votes.Cast(true);
+            if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) votes.Cast(false);
+        }
+        // An open window has the pads, and walks its rows with the same D-pad.
+        if (hub::OpenTab() >= 0) {
+            held_ = 0;
+            return;
+        }
+        pads_ = true;
+        const uint16_t dpad = mcla::ui::ReadOverlayPads().buttons & (kPadUp | kPadDown);
+        if (dpad != held_) {
+            held_ = dpad;
+            held_since_ = NowMs();
+        }
+        if ((held_ == kPadUp || held_ == kPadDown) && NowMs() - held_since_ >= kPadHoldMs) votes.Cast(held_ == kPadUp);
     }
+
+    void LetPadsGo() {
+        held_ = 0;
+        if (!std::exchange(pads_, false) || hub::OpenTab() >= 0) return;
+        mcla::ui::ReleaseOverlayPads();
+    }
+
+    bool pads_ = false;
+    uint16_t held_ = 0;
+    int64_t held_since_ = 0;
 };
 
 }  // namespace

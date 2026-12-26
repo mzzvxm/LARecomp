@@ -2,7 +2,8 @@
 #pragma once
 //
 // Vote to kick, the game's side (protocol/vote_protocol.h): the panel every
-// player of the room votes in (F1 yes, F2 no), and leaving the room when the vote, or the server's owner, says so. The relay
+// player of the room votes in (F1 yes, F2 no, or a hold of the D-pad up or down),
+// and leaving the room when the vote, or the server's owner, says so. The relay
 // counts the votes and keeps a kicked player out; a game that ignores it gains
 // nothing.
 //
