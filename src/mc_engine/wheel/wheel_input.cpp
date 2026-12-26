@@ -1796,7 +1796,7 @@ void WheelThread() {
                  (used && !on_the_road && d.use.StillFor(use::kSettleMs, now_ms)))) {
                 d.ffb_opened = true;
                 sh.ffb_id = d.id;
-                ffb::DeviceOpened(d.virt, d.vid, d.pid);
+                ffb::DeviceOpened(d.virt, d.vid, d.pid, SDL_GetJoystickPathForID(d.id));
             }
         }
         WheelFrame frame_now;

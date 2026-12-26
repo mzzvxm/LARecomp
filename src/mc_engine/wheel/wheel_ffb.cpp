@@ -181,6 +181,10 @@ struct Engine {
     bool spring_push_on = false;
     int spring_percent = 0;
     bool by_wheel = false;         // centring and damping are the device's own effects (CentringByWheel)
+    std::string steering_path;     // of the entry the wheel's steering is read from
+    int entry = 0, entries = 1;    // which of the system's entries for this wheel is open (EntryOrder), of how many
+    int reopened = 0;              // times it was opened again because no push moved the wheel
+    bool kick = false;             // at the next open: reset the device and switch its motor on
     Clock::time_point retry_at{};  // a check of the direction is due from then; 0 = none
     std::string sign_mode;         // wheel_ffb_sign as it was last taken up
     bool assumed = false;          // sign is kUsualSign because the check could not tell
@@ -279,20 +283,29 @@ struct Di {
 
 struct FindCtx {
     DWORD product = 0;  // MAKELONG(vendor, product), how DirectInput builds a product GUID
-    GUID instance{};
-    bool found = false;
-    wchar_t name[MAX_PATH] = {};
+    std::vector<DIDEVICEINSTANCEW> found;
 };
 
 BOOL CALLBACK FindDevice(LPCDIDEVICEINSTANCEW inst, LPVOID ref) {
     auto* ctx = static_cast<FindCtx*>(ref);
-    if (inst->guidProduct.Data1 == ctx->product) {
-        ctx->instance = inst->guidInstance;
-        ctx->found = true;
-        std::wcsncpy(ctx->name, inst->tszProductName, MAX_PATH - 1);
-        return DIENUM_STOP;
-    }
+    if (inst->guidProduct.Data1 == ctx->product) ctx->found.push_back(*inst);
     return DIENUM_CONTINUE;
+}
+
+// The system's path for a DirectInput device, as SDL reports it for a joystick (ASCII); empty when it will not say.
+std::string EntryPath(IDirectInput8W* di, const GUID& instance) {
+    IDirectInputDevice8W* dev = nullptr;
+    if (FAILED(di->CreateDevice(instance, &dev, nullptr)) || !dev) return {};
+    DIPROPGUIDANDPATH p = {};
+    p.diph.dwSize = sizeof(p);
+    p.diph.dwHeaderSize = sizeof(DIPROPHEADER);
+    p.diph.dwHow = DIPH_DEVICE;
+    std::string out;
+    if (SUCCEEDED(dev->GetProperty(DIPROP_GUIDANDPATH, &p.diph))) {
+        for (const wchar_t* c = p.wszPath; *c; ++c) out += static_cast<char>(*c);
+    }
+    dev->Release();
+    return out;
 }
 
 typedef HRESULT(WINAPI* DirectInput8CreateFn)(HINSTANCE, DWORD, REFIID, LPVOID*, LPUNKNOWN);
@@ -381,12 +394,23 @@ bool DiOpen(Engine& e, Di& d, uint16_t vid, uint16_t pid) {
     FindCtx ctx;
     ctx.product = MAKELONG(vid, pid);
     d.di->EnumDevices(DI8DEVCLASS_GAMECTRL, FindDevice, &ctx, DIEDFL_ATTACHEDONLY | DIEDFL_FORCEFEEDBACK);
-    if (!ctx.found) {
+    if (ctx.found.empty()) {
         LARECOMP_APP_INFO("[wheel] ffb: DirectInput lists no force-feedback device for {:04x}:{:04x}", vid, pid);
         SetReport(Report::kNoDevice);
         return false;
     }
-    if (!Hr(e, "CreateDevice", d.di->CreateDevice(ctx.instance, &d.dev, nullptr))) return false;
+    size_t pick = 0;
+    e.entries = int(ctx.found.size());
+    if (e.entries > 1) {
+        std::vector<std::string> paths;
+        for (const DIDEVICEINSTANCEW& i : ctx.found) paths.push_back(EntryPath(d.di, i.guidInstance));
+        pick = size_t(EntryOrder(paths, e.steering_path)[size_t(e.entry % e.entries)]);
+        LARECOMP_APP_INFO("[wheel] ffb: {} force-feedback entries for this wheel; using '{}' (the steering is read "
+                          "from '{}')", e.entries, paths[pick], e.steering_path);
+    }
+    const DIDEVICEINSTANCEW& chosen = ctx.found[pick];
+    const wchar_t* name = chosen.tszProductName;
+    if (!Hr(e, "CreateDevice", d.di->CreateDevice(chosen.guidInstance, &d.dev, nullptr))) return false;
 
     // One axis, absolute, at offset 0.
     static DIOBJECTDATAFORMAT obj = {&GUID_XAxis, 0, DIDFT_AXIS | DIDFT_ANYINSTANCE, 0};
@@ -431,9 +455,12 @@ bool DiOpen(Engine& e, Di& d, uint16_t vid, uint16_t pid) {
         return false;
     }
 
-    // Start from a clean device with its motor enabled, before any effect exists: some bases wait to be told.
-    Hr(e, "SendForceFeedbackCommand(reset)", d.dev->SendForceFeedbackCommand(DISFFC_RESET));
-    Hr(e, "SendForceFeedbackCommand(actuators on)", d.dev->SendForceFeedbackCommand(DISFFC_SETACTUATORSON));
+    // A wheel that no push moved: start it clean with its motor on, before any effect exists. Some bases may wait to
+    // be told. Not done for a wheel that answers.
+    if (e.kick) {
+        Hr(e, "SendForceFeedbackCommand(reset)", d.dev->SendForceFeedbackCommand(DISFFC_RESET));
+        Hr(e, "SendForceFeedbackCommand(actuators on)", d.dev->SendForceFeedbackCommand(DISFFC_SETACTUATORSON));
+    }
 
     DIDEVCAPS caps = {};
     caps.dwSize = sizeof(caps);
@@ -442,7 +469,7 @@ bool DiOpen(Engine& e, Di& d, uint16_t vid, uint16_t pid) {
         d.ff_step_us = caps.dwFFMinTimeResolution;
         LARECOMP_APP_INFO("[wheel] ffb: DirectInput force-feedback device '{}' open: axes {}, buttons {}, "
                           "sample period {} us, min time resolution {} us, driver spring {}",
-                          std::string(ctx.name, ctx.name + std::wcslen(ctx.name)), caps.dwAxes, caps.dwButtons,
+                          std::string(name, name + std::wcslen(name)), caps.dwAxes, caps.dwButtons,
                           caps.dwFFSamplePeriod, caps.dwFFMinTimeResolution, driver_spring ? "on" : "off");
     }
 
@@ -914,6 +941,15 @@ bool NudgeAllowed(const TickIn& in) {
     return larecomp::settings::wheel_ffb.Get() && in.focused && in.driving && in.reading && !in.car_moving;
 }
 
+// Closes the device and opens the entry `entry`. False when it would not open.
+bool Reopen(Engine& e, int entry) {
+    NormalStop(e);
+    CloseDevice(e);
+    e.entry = entry;
+    OpenDevice(e, e.dev_virtual, e.dev_vid, e.dev_pid);
+    return !e.log_only;
+}
+
 // The wheel moved for a constant force: now its own spring, with the next push up of the same ladder.
 void StartSpringCheck(Engine& e, Clock::time_point now, float pos) {
     e.state = State::kCalibrating;
@@ -1002,9 +1038,22 @@ void CalibrationTick(Engine& e, const TickIn& in) {
             LARECOMP_APP_WARN("[wheel] ffb: the wheel doesn't answer: no test push moved it. Check that force feedback "
                               "is on in the wheel's own software.");
         }
-        if (e.retries > 0) {
-            --e.retries;
-            e.retry_at = in.now + std::chrono::seconds(30);
+        switch (AfterNoDirection(e.calib.unanswered(), e.reopened, e.entries, e.retries)) {
+            case Next::kReopen: {
+                const int was = e.entry;
+                ++e.reopened;
+                e.kick = true;
+                if (!Reopen(e, (was + 1) % e.entries) && !Reopen(e, was)) break;  // neither: log only, as at first
+                StartCalibration(e, in.now);
+                return;
+            }
+            case Next::kRetry:
+                --e.retries;
+                e.retry_at = in.now + std::chrono::seconds(30);
+                break;
+            case Next::kStop:
+                if (e.entry != 0) Reopen(e, 0);  // none moved it: the one the steering is read from
+                break;
         }
     } else {
         LARECOMP_APP_INFO("[wheel] ffb: sign {}", e.sign > 0 ? "normal" : "inverted");
@@ -1061,7 +1110,7 @@ void PostReset() {
 // Public: wheel thread
 // ---------------------------------------------------------------------------
 
-void DeviceOpened(bool virtual_device, uint16_t vid, uint16_t pid) {
+void DeviceOpened(bool virtual_device, uint16_t vid, uint16_t pid, const char* steering_path) {
     Engine& e = E();
     if (g_exit_asked.load(std::memory_order_acquire)) return;  // the process is ending: no device is opened for the last moments of it
     e.mirror.clear();
@@ -1088,6 +1137,12 @@ void DeviceOpened(bool virtual_device, uint16_t vid, uint16_t pid) {
     e.spring_silent = false;
     e.spring_due = false;
     e.springing = false;
+    e.steering_path = steering_path ? steering_path : "";
+    e.entry = 0;
+    e.entries = 1;
+    e.reopened = 0;
+    e.kick = false;
+    e.assumed = false;
     SetReport(Report::kNotStarted);
     if (!larecomp::settings::wheel_ffb.Get()) {
         e.state = State::kNoDevice;
