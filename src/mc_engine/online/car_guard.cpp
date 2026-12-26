@@ -89,7 +89,10 @@
 // check only spares the player their own crashes and tells them why; offline the
 // save is the player's own business and is left exactly as it is.
 //
-// The player is told through one of the game's own message boxes,
+// Another player's car is told about in the chat box, with the player's name: a
+// message box has to be answered, and they are racing.
+//
+// The owner is told through one of the game's own message boxes,
 // "UnsupportedGamerChars" (tune/ui/net/dialog.sc.xml: title msg_ol_warning,
 // description msg_ol_unsupportedgamerchars, OK closes it), with what was changed
 // listed under the warning ("rim size: 92 -> 28"). A garage car's notice waits
@@ -103,6 +106,8 @@
 #include "car_guard.h"
 #include "settings/immortal.h"
 #include "online_common.h"
+#include "remote_players.h"
+#include "mc_engine/online/chat/chat.h"
 #include "mc_engine/hooks/owned_cars.h"
 #include "mc_engine/keyboard_native.h"  // MenuScreenUp
 
@@ -112,6 +117,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -125,6 +131,8 @@
 #include "larecomp_guest.h"
 #include <rex/kernel/title_runtime.h>
 #include <rex/kernel/function_dispatcher.h>
+
+REX_EXTERN(__imp__rex_sub_8229B4F0);
 
 namespace larecomp::car_guard {
 namespace {
@@ -247,6 +255,14 @@ struct Report {
     for (const std::string& l : lines) s += (s.empty() ? "" : ", ") + l;
     return s;
   }
+  // For one line of chat.
+  std::string Short() const {
+    constexpr size_t kMost = 2;
+    std::string s;
+    for (size_t i = 0; i < lines.size() && i < kMost; ++i) s += (i ? ", " : "") + lines[i];
+    if (lines.size() > kMost) s += " and " + std::to_string(lines.size() - kMost) + " more";
+    return s;
+  }
 };
 
 // A garage car fixed when the save was read, told about once it is driven.
@@ -263,13 +279,10 @@ std::atomic<bool> g_garage_unchecked{false};
 
 std::mutex g_mutex;
 std::vector<Pending>& g_garage = larecomp::Leak<std::vector<Pending>>();      // under g_mutex
-bool g_theirs_pending = false;      // under g_mutex
-uint32_t g_theirs_cfg = 0;          // under g_mutex: the imported CarConfig
-Report& g_theirs = larecomp::Leak<Report>();                    // under g_mutex
-using GuestMemory = rex::kernel::GuestAddressSpace;
 
-int g_theirs_more = 0;              // under g_mutex: rigged cars after the first
-Clock::time_point g_last_theirs{};  // under g_mutex
+// Game thread: what the car being imported had wrong, for the call that asked for it.
+Report* g_importing = nullptr;
+using GuestMemory = rex::kernel::GuestAddressSpace;
 
 GuestMemory* Mem() {
   return larecomp::guest::AddressSpace();
@@ -549,19 +562,15 @@ bool KeyCached(GuestMemory* mem, uint32_t hash) {
 constexpr char kBreak = '\r';
 
 // The warning, then what was changed, one line each, inside `room` bytes.
-std::string Compose(std::string_view head, const Report& r, int more_cars, size_t room) {
+std::string Compose(std::string_view head, const Report& r, size_t room) {
   std::string text(head);
   if (text.size() > room) text.resize(room);
-  const std::string tail_cars =
-      more_cars > 0 ? kBreak + ("+" + std::to_string(more_cars)) + " more rigged car" +
-                          (more_cars == 1 ? "" : "s")
-                    : "";
   size_t shown = 0;
   for (const std::string& line : r.lines) {
     if (shown == kMaxLines) break;
     const size_t rest = r.lines.size() - shown - 1;
     // Keep room for a "+N more" line after this one when lines are left.
-    const size_t reserve = (rest ? 12 : 0) + tail_cars.size();
+    const size_t reserve = rest ? 12 : 0;
     if (text.size() + 1 + line.size() + reserve > room) break;
     text += kBreak + line;
     ++shown;
@@ -570,7 +579,6 @@ std::string Compose(std::string_view head, const Report& r, int more_cars, size_
     const std::string more = kBreak + ("+" + std::to_string(r.lines.size() - shown)) + " more";
     if (text.size() + more.size() <= room) text += more;
   }
-  if (text.size() + tail_cars.size() <= room) text += tail_cars;
   return text;
 }
 
@@ -592,7 +600,7 @@ void RestoreText(GuestMemory* mem) {
 
 // Opens the message box with `head` and the report under it. False when the
 // dialog is not there to open.
-bool Show(GuestMemory* mem, std::string_view head, const Report& r, int more_cars) {
+bool Show(GuestMemory* mem, std::string_view head, const Report& r) {
   const uint32_t hsm = Hsm(mem);
   const uint32_t name = GuestName(mem);
   const uint32_t state = (hsm && name) ? CallGuest(kFindStateFn, hsm, name) : 0;
@@ -603,7 +611,7 @@ bool Show(GuestMemory* mem, std::string_view head, const Report& r, int more_car
     return false;
   }
   const size_t room = KeyCached(mem, hash) ? kCachedTextMax : kTextMax;
-  const std::string text = Compose(head, r, more_cars, room);
+  const std::string text = Compose(head, r, room);
   const uint32_t mine = GuestCopy(mem, text);
   if (!mine) return false;
   g_show.original = GuestRead32(mem, entry + kEntryText);
@@ -690,6 +698,30 @@ void CheckGarageIfOnline(GuestMemory* mem) {
   g_garage = std::move(found);
 }
 
+// Another player's car had to be fixed. Said once per car, and not more often than every half minute per player.
+void TellAboutTheirs(const std::string& player, const std::string& car, const Report& report) {
+  struct Told {
+    std::string text;
+    Clock::time_point at;
+  };
+  static std::map<std::string, Told>& told = larecomp::Leak<std::map<std::string, Told>>();  // game thread only
+  const std::string text = (player.empty() ? std::string("Someone") : player) + ": rigged " + car +
+                           ", fixed before it got to you (" + report.Short() + ")";
+  LARECOMP_APP_INFO("[car-guard] {}", text);
+  if (!larecomp::settings::online_car_guard_notice.Get()) return;
+  const auto now = Clock::now();
+  const auto last = told.find(player);
+  if (last != told.end()) {
+    const auto passed = now - last->second.at;
+    if (passed < std::chrono::seconds(30) ||
+        (last->second.text == text && passed < std::chrono::minutes(10)))
+      return;
+  }
+  if (told.size() > 256) told.clear();
+  told[player] = {text, now};
+  larecomp::ChatNote(text);
+}
+
 }  // namespace
 
 void AfterSaveLoad(uint8_t* /*base*/) {
@@ -745,33 +777,11 @@ void Tick() {
   if (Clock::now() - road_since < std::chrono::seconds(3)) return;
   if (!larecomp::settings::online_car_guard_notice.Get()) return;
 
-  // Another player's car first: it is in the session right now.
-  {
-    std::unique_lock<std::mutex> lock(g_mutex);
-    if (g_theirs_pending) {
-      g_theirs_pending = false;
-      const Report r = g_theirs;
-      const int more = g_theirs_more;
-      const uint32_t cfg = g_theirs_cfg;
-      g_theirs = Report{};
-      g_theirs_more = 0;
-      lock.unlock();
-      // The import read the vehicle's names after our check, so they are read now.
-      const std::string name = CarName(mem, cfg);
-      LARECOMP_APP_INFO("[car-guard] the rigged car was '{}'", name);
-      const std::string head =
-          "Someone rolled in with a rigged " + (name.empty() ? std::string("car") : name) +
-          ". Fixed before it got to you:";
-      Show(mem, head, r, more);
-      return;
-    }
-  }
   Pending p;
   if (TakeCurrentCarReport(mem, p)) {
-    const std::string name = CarName(mem, owned_cars::CarAddress(p.slot));
-    const std::string head = "Sus ride, huh? Your " + (name.empty() ? std::string("car") : name) +
+    const std::string head = "Sus ride, huh? Your " + CarNameOr(mem, owned_cars::CarAddress(p.slot)) +
                              " had values the game can't make. Back to street legal:";
-    Show(mem, head, p.report, 0);
+    Show(mem, head, p.report);
   }
 }
 
@@ -787,18 +797,20 @@ void Hook_CarGuardImport(PPCRegister& r30) {
   auto r = larecomp::car_guard::Scrub(mem, r30.u32);
   if (!r) return;
   LARECOMP_APP_WARN("[car-guard] imported car: {}", r.Joined());
-  // One notice per half minute, however many cars a session hands over.
-  std::lock_guard<std::mutex> lock(larecomp::car_guard::g_mutex);
-  const auto now = std::chrono::steady_clock::now();
-  if (larecomp::car_guard::g_theirs_pending) {
-    ++larecomp::car_guard::g_theirs_more;
-  } else if (now - larecomp::car_guard::g_last_theirs > std::chrono::seconds(30)) {
-    larecomp::car_guard::g_last_theirs = now;
-    larecomp::car_guard::g_theirs_pending = true;
-    larecomp::car_guard::g_theirs_cfg = r30.u32;
-    larecomp::car_guard::g_theirs = std::move(r);
-    larecomp::car_guard::g_theirs_more = 0;
-  }
+  if (larecomp::car_guard::g_importing) *larecomp::car_guard::g_importing = std::move(r);
+}
+
+// Reads the car another player sent: r3 = the received description, r4 = the CarConfig it goes into (sub_82390940 inside).
+extern "C" REX_FUNC(rex_sub_8229B4F0) {
+  const uint32_t description = ctx.r3.u32, cfg = ctx.r4.u32;
+  Report report;
+  Report* const outer = g_importing;
+  g_importing = &report;
+  __imp__rex_sub_8229B4F0(ctx, base);
+  g_importing = outer;
+  auto* mem = larecomp::car_guard::Mem();
+  if (report && mem)
+    TellAboutTheirs(larecomp::online::PlayerOfCar(description), CarNameOr(mem, cfg), report);
 }
 
 #else  // REXGLUE_HAS_XEO3_TARGET

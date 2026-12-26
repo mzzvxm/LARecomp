@@ -78,9 +78,9 @@ class MultiplayerSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, server_browser_show_icons, true, "Server browser: show each server's icon.");
 
-  REX_SETTING(bool, online_car_guard_notice, true, "Show a message box when a rigged car was fixed (broken vinyl layers, or "
-    "tuning values the game cannot produce) -- another player's, a Rate My "
-    "Ride ride or your own garage car once you drive it. The car is fixed "
+  REX_SETTING(bool, online_car_guard_notice, true, "Say when a rigged car was fixed (broken vinyl layers, or tuning values "
+    "the game cannot produce): a message box for your own garage car once "
+    "you drive it, a line in the chat for another player's. The car is fixed "
     "either way.");
 
 };
