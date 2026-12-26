@@ -21,9 +21,14 @@ inline constexpr int64_t kResendAfterMs[] = {0, 250, 1000};
 
 class FocusGate {
  public:
+  // Every "focused" counts as a return, also one after another "focused": the window's events carry no direction, so a quick
+  // loss and gain is read as two of those, and what was written in between was dropped all the same.
   void SetFocus(bool focused) {
-    if (focused_.exchange(focused) != focused && focused) returns_.fetch_add(1);
+    focused_.store(focused);
+    if (focused) returns_.fetch_add(1);
   }
+
+  uint32_t Returns() const { return returns_.load(); }
 
   // The game asks for `level`: returns what to write now.
   uint32_t GameAsks(uint32_t user, uint32_t level, bool enabled) {
@@ -91,6 +96,24 @@ class FocusGate {
   uint32_t seen_returns_ = 0;
   int64_t returned_ms_ = 0;
   uint32_t resends_ = kResends;  // nothing to resend before the first return
+};
+
+// The trigger motors have their own writer (impulse_triggers.cpp), whose release in the background is dropped the same way. Due()
+// says to write the release again, pad shaking or not: for a while after each return, as long as the motors' own rewrites go on.
+class ReleaseAfterReturn {
+ public:
+  bool Due(uint32_t returns, int64_t now_ms) {
+    if (returns != seen_) {
+      seen_ = returns;
+      until_ms_ = now_ms + kResendAfterMs[2];
+      return true;
+    }
+    return now_ms <= until_ms_;
+  }
+
+ private:
+  uint32_t seen_ = 0;
+  int64_t until_ms_ = -1;
 };
 
 }  // namespace larecomp::vibration

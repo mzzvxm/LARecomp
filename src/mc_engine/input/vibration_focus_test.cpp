@@ -147,6 +147,33 @@ int main() {
     gate.Stop([&](uint32_t, uint32_t) { ++writes; });
     Check(writes == 0, "closing without a rumble writes nothing");
   }
+  {
+    // A loss and a gain so close that both events read "focused": the stop written in between was dropped.
+    Rig r;
+    r.gate.SetFocus(true);
+    r.Run(1200);
+    r.Ask(kRumble);
+    r.pad.foreground = false;
+    r.Ask(0);
+    r.pad.foreground = true;
+    r.gate.SetFocus(true);
+    r.gate.SetFocus(true);
+    r.Run(100);
+    Check(Silent(r.pad.Motors()), "a quick loss and gain: silent");
+  }
+  {
+    larecomp::vibration::FocusGate gate;
+    larecomp::vibration::ReleaseAfterReturn release;
+    Check(!release.Due(gate.Returns(), 0), "no release to repeat before a return");
+    gate.SetFocus(false);
+    Check(!release.Due(gate.Returns(), 10), "none while the window is away");
+    gate.SetFocus(true);
+    Check(release.Due(gate.Returns(), 1000), "the trigger release is repeated on return");
+    Check(release.Due(gate.Returns(), 2000), "and for as long as the motors' rewrites");
+    Check(!release.Due(gate.Returns(), 2001), "and then no more");
+    gate.SetFocus(true);
+    Check(release.Due(gate.Returns(), 3000), "every further return repeats it");
+  }
   std::printf(g_failed ? "%d failed\n" : "passed\n", g_failed);
   return g_failed ? 1 : 0;
 }

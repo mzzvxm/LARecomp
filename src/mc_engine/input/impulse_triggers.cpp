@@ -108,6 +108,7 @@
 #include "adaptive_triggers.h"
 #include "mc_engine/hooks/hooks_internal.h"
 #include "larecomp_log.h"
+#include "vibration_focus_core.h"
 #if defined(_WIN32)
 #include "impulse_wgi.h"
 #else
@@ -166,6 +167,9 @@ bool g_sdl_up = false;
 #endif
 int64_t g_next_scan_ms = 0;
 float g_level[2] = {0.0f, 0.0f};  // the motors' smoothed power, 0 to 1: left, right
+#if defined(_WIN32)
+larecomp::vibration::ReleaseAfterReturn g_release_after_return;
+#endif
 
 // The motor power for a slip amount.
 float Motor(float amount) {
@@ -351,7 +355,9 @@ int Step(int64_t now) {
     const uint16_t left = ToMotor(g_level[0]);
     const uint16_t right = ToMotor(g_level[1]);
 #if defined(_WIN32)
-    larecomp::impulse::wgi::Apply(left, right, VibrationDriven(0));
+    // Windows drops what a window in the background writes, the release included: written again once the window is back.
+    const bool rewrite = larecomp::triggers::IsWindowInFront() && g_release_after_return.Due(VibrationReturns(), now);
+    larecomp::impulse::wgi::Apply(left, right, VibrationDriven(0), rewrite);
 #else
     for (Pad& pad : g_pads) Apply(pad, left, right);
 #endif
