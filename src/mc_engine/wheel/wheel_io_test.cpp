@@ -251,6 +251,17 @@ void ThreeDevices() {
     pedals.Unplug();
     rim.Unplug();
     CHECK(Until([] { return !WheelPresent(); }));
+
+    // Plugged back in and turned: it has come into use once more, which the game is told.
+    const uint32_t before = WheelArrivals();
+    CHECK(before > 0);
+    base.Plug(0x0483, 0xa355, "test base", SDL_JOYSTICK_TYPE_WHEEL, 2, 0);
+    base.Axis(0, 8000);
+    Wait(3500);
+    base.Axis(0, 20000);
+    CHECK(Until([before] { return WheelPresent() && WheelArrivals() == before + 1; }));
+    base.Unplug();
+    CHECK(Until([] { return !WheelPresent(); }));
 }
 
 // One device made by a mapping tool: no known type, eight axes, pedals resting at the top of their range or in the
