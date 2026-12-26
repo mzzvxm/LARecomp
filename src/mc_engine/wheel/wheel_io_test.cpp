@@ -776,11 +776,39 @@ void ThroughDirectInput() {
     base.Unplug();
 }
 
+// The shifter's R, on a manual car: standing, the gas goes to the game's brake input, which is what drives it backwards.
+void LeverInR(Virtual& wheel, Virtual& shifter) {
+    larecomp::settings::wheel_mode.Set("wheel");
+    const auto drive = [](int gear, float speed) {
+        NoteHudGear(gear, speed);
+        PadIn pad;
+        ApplyToState(pad, true);
+        return pad;
+    };
+    wheel.Axis(2, -32768);
+    wheel.Axis(1, 32767);  // gas down
+    CHECK(Until([&] { return drive(1, 0.0f).rt == 255; }));
+    shifter.Button(7, true);
+    CHECK(Until([&] { return drive(1, 0.0f).lt == 255 && drive(1, 0.0f).rt == 0; }));
+    CHECK(drive(-1, 5.0f).lt == 255 && drive(-1, 5.0f).rt == 0);
+    wheel.Axis(1, -32768);
+    wheel.Axis(2, 32767);  // brake down, while backing
+    CHECK(Until([&] { return drive(-1, 5.0f).rt == 255 && drive(-1, 5.0f).lt == 0; }));
+    CHECK(drive(-1, 0.0f).rt == 0 && drive(-1, 0.0f).lt == 0);
+    wheel.Axis(2, -32768);
+    wheel.Axis(1, 32767);
+    shifter.Button(7, false);
+    CHECK(Until([&] { return drive(-1, 2.0f).rt == 255 && drive(-1, 2.0f).lt == 0; }));
+    wheel.Axis(1, -32768);
+    larecomp::settings::wheel_mode.Set("auto");
+}
+
 // A shifter with its own USB plug that SDL calls nothing in particular and that has buttons only, beside a wheel.
 // The file also holds a section someone wrote by hand for the shifter alone, gears and no steering.
 void ShifterOfItsOwn() {
     const std::string by_hand = "[044f:b660]\ngear.1 = 0\ngear.2 = 1\ngear.r = 7\n";
-    std::ofstream("wheel_profiles.ini") << by_hand + "\n[044f:b66e]\nsteer_axis = 0\n";
+    std::ofstream("wheel_profiles.ini") << by_hand + "\n[044f:b66e]\nsteer_axis = 0\nthrottle_axis = 1\n"
+                                                      "brake_axis = 2\nthrottle_rest = -32768\nbrake_rest = -32768\n";
     Virtual wheel, shifter;
     shifter.Plug(0x044f, 0xb660, "test shifter", SDL_JOYSTICK_TYPE_UNKNOWN, 0, 8);
     Wait(1200);
@@ -821,6 +849,7 @@ void ShifterOfItsOwn() {
     shifter.Button(0, false);
     SendSetup(SetupCommand::kCancel);
     CHECK(Until([] { return !SetupIsOpen(); }));
+    LeverInR(wheel, shifter);
     shifter.Unplug();
     wheel.Unplug();
     CHECK(Until([] { return !WheelPresent(); }));

@@ -238,6 +238,7 @@ struct Shared {
     Clock::time_point tele_stamp{};
 
     // H-shifter emulation (guest input thread, under policy_mutex).
+    use::LeverReverse lever_reverse;
     int sh_request = kNoGear;          // the lever position being waited on
     Clock::time_point sh_request_since{};
     int sh_pulse = 0;                  // 0 idle, 1 pressed, 2 released
@@ -2069,6 +2070,11 @@ uint16_t ShifterBits(Shared& sh, const WheelFrame& f, bool manual, Clock::time_p
         idle();
         return 0;
     }
+    // Presses made while the car was reversing may not have been taken: they do not count against the gear wanted now.
+    if (sh.sh_gear_at_press < 0 && gear >= 0) {
+        sh.sh_gear_at_press = gear;
+        sh.sh_pulses_sent = 0;
+    }
     // Reverse from speed would be a mistake the lever makes easy; the game does not forbid it.
     if (want < 0 && gear >= 0 && speed > 3.0f) return 0;
     if (sh.sh_pulses_sent >= 9) return 0;  // something refuses the shift; wait for the lever to move
@@ -2147,6 +2153,19 @@ bool ApplyToState(PadIn& pad, bool manual_transmission) {
 
     uint16_t shift_bits = 0;
     if (sh.wheel_active) shift_bits = ShifterBits(sh, f, manual_transmission, now);
+    {
+        int gear;
+        float speed;
+        bool fresh;
+        {
+            std::lock_guard<std::mutex> l(sh.tele_mutex);
+            gear = sh.tele_gear;
+            speed = sh.tele_speed;
+            fresh = now - sh.tele_stamp < std::chrono::milliseconds(400);
+        }
+        sh.lever_reverse.Apply(sh.wheel_active && manual_transmission && f.shifter < 0, fresh, gear,
+                               speed, &f.throttle, &f.brake);
+    }
     if (sh.wheel_active) {
         // A wheel shows no left stick Y or right stick.
         pad.ly = pad.rx = pad.ry = 0;
