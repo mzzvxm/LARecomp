@@ -340,6 +340,7 @@ std::string Serialize(const Facts& facts, bool probe, std::string_view written_u
   Field(out, "rt_gi_update_built", gpu.gi_update);
   out.EndObject().Key("install").BeginObject();
   Field(out, "portuguese_text", facts.portuguese_text);
+  Field(out, "korean_text", facts.korean_text);
   Field(out, "fidelityfx_files", gpu.fidelityfx_files);
   Field(out, "dlss_files", gpu.dlss_files);
   Field(out, "streamline_files", gpu.dlss_files);  // Compatibility alias for version 1 launchers.

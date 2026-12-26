@@ -116,6 +116,7 @@ int main(int argc, char** argv) {
   facts.exclusive_sizes = {{3840, 2160, 240}};
   facts.hdr_capable = true;
   facts.portuguese_text = false;
+  facts.korean_text = false;
   facts.city_pack = "current";
   facts.city_hit = "stale";
   facts.shader_pack = "missing";

@@ -37,8 +37,10 @@ class LocalizationSettings final : public rex::SettingOwner {
     "log, and the setting stays in larecomp.toml for when the mod is installed. pt "
     "leaves user_language alone: only the text changes, the game's own language "
     "code stays what auto gives.\n"
+    "ko (Korean) works the same way using block 9 of ui/mc4stringtable*.strtbl when "
+    "supplied by a mod, while leaving English and user_language untouched.\n"
     "Not offered: Japanese (its UI movies, jp_*.xsf, are not on the disc, and asking "
-    "for them is a hard crash).", rex::Allowed("auto", "en", "es", "fr", "de", "it", "pt"));
+    "for them is a hard crash).", rex::Allowed("auto", "en", "es", "fr", "de", "it", "pt", "ko"));
 
 };
 

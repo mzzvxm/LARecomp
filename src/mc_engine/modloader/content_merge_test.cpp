@@ -177,6 +177,26 @@ int main(int argc, char** argv) {
               "no pt slot, nothing to fill");
         Check(!merge::FillEmptyPortuguese(Text("junk"), again, why) && !why.empty(),
               "junk is reported");
+
+        // Eleven languages with English alone: the layout FillEmptyKorean reads (slot 9).
+        const uint32_t grow11 = 9 * 4;
+        Bytes eleven;
+        Put32(eleven, 11);
+        Put32(eleven, at(4) + grow11);
+        for (int i = 1; i < 11; ++i) Put32(eleven, at(8) + grow11);
+        eleven.insert(eleven.end(), two_languages.begin() + 12, two_languages.begin() + head);
+        eleven.insert(eleven.end(), two_languages.begin() + head, two_languages.end());
+        Bytes ko_filled, ko_again;
+        const bool ko_ran = merge::FillEmptyKorean(eleven, ko_filled, why);
+        Check(ko_ran && ko_filled.size() == eleven.size() + block &&
+                  std::equal(ko_filled.end() - block, ko_filled.end(), eleven.end() - block),
+              "empty ko takes the English block");
+        Check(ko_ran && !merge::FillEmptyKorean(ko_filled, ko_again, why) && why.empty(),
+              "a filled ko is left alone");
+        Check(!merge::FillEmptyKorean(six, ko_again, why) && why.empty(),
+              "no ko slot, nothing to fill");
+        Check(!merge::FillEmptyKorean(Text("junk"), ko_again, why) && !why.empty(),
+              "ko junk is reported");
     }
 
     {

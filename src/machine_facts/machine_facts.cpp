@@ -29,6 +29,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <format>
+#include <fstream>
 #include <thread>
 
 #if defined(_WIN32)
@@ -197,6 +198,65 @@ void ReadPaths(Facts& out, const Paths& paths) {
   out.strings_replace = mc::strings::DefaultStringsDir(paths.game_root) / "replace";
 }
 
+bool StrtblBlockHasText(const fs::path& file, int lang_index) {
+  std::ifstream in(file, std::ios::binary);
+  if (!in) return false;
+  in.seekg(0, std::ios::end);
+  const uint64_t size = uint64_t(in.tellg());
+  auto u32_at = [&](uint64_t at, uint32_t& value) {
+    uint8_t b[4] = {};
+    in.clear();
+    in.seekg(std::streamoff(at));
+    if (!in.read(reinterpret_cast<char*>(b), 4)) return false;
+    value = uint32_t(b[0]) | uint32_t(b[1]) << 8 | uint32_t(b[2]) << 16 | uint32_t(b[3]) << 24;
+    return true;
+  };
+  uint32_t n = 0, start = 0, next = 0, count = 0;
+  if (!u32_at(0, n) || n <= uint32_t(lang_index) || n > 64 || !u32_at(4 + 4 * lang_index, start))
+    return false;
+  if (start == 0) return false;
+  uint64_t end = size;
+  if (n > uint32_t(lang_index) + 1 && u32_at(4 + 4 * (lang_index + 1), next) && next != 0)
+    end = next;
+  if (start >= end || end > size) return false;
+  return u32_at(start, count) && count > 0 && start + 4 <= end;
+}
+
+bool ProbeModLanguageText(const fs::path& mod_root, int lang_index) {
+  std::error_code ec;
+  if (mod_root.empty() || !fs::is_directory(mod_root, ec)) return false;
+  constexpr const char* kRequired[] = {
+      "mc4stringtable.strtbl",      "mc4stringtable_0001.strtbl",
+      "mc4stringtable_0002.strtbl", "mc4stringtable_0003.strtbl",
+      "mc4stringtable_tms.strtbl",
+  };
+  bool found[5] = {};
+  for (const auto& entry : fs::directory_iterator(mod_root, ec)) {
+    if (ec) break;
+    if (!entry.is_directory()) continue;
+    const std::string name = PathText(entry.path().filename());
+    if (name.empty() || name.front() == '.' || mc::modloader::EqualsNoCase(name, "dumps") ||
+        mc::modloader::EqualsNoCase(name, "disabled"))
+      continue;
+    std::error_code sub_ec;
+    const fs::path files_dir = mc::modloader::FindDirNoCase(entry.path(), "files");
+    if (!fs::is_directory(files_dir, sub_ec)) continue;
+    const fs::path ui_dir = mc::modloader::FindDirNoCase(files_dir, "ui");
+    if (!fs::is_directory(ui_dir, sub_ec)) continue;
+    for (const auto& f : fs::directory_iterator(ui_dir, sub_ec)) {
+      if (sub_ec) break;
+      if (!f.is_regular_file()) continue;
+      const std::string fname = PathText(f.path().filename());
+      for (size_t i = 0; i < 5; ++i) {
+        if (!found[i] && mc::modloader::EqualsNoCase(fname, kRequired[i])) {
+          if (StrtblBlockHasText(f.path(), lang_index)) found[i] = true;
+        }
+      }
+    }
+  }
+  return found[0] && found[1] && found[2] && found[3] && found[4];
+}
+
 void ReadPackFacts(Facts& out, bool probe) {
 #if defined(LARECOMP_HAS_GPU)
   const auto present = [](const fs::path& path) {
@@ -273,8 +333,8 @@ Facts ReadFacts(const Paths& paths, bool probe) {
 #else
   out.gpu.gi_update = false;
 #endif
-  // CHECK: the language probe belongs to the pause-menu migration. Its result is private to that
-  // module today, and the headless probe does not run the mods or load the title.
+  out.portuguese_text = ProbeModLanguageText(out.mod_root, 5);
+  out.korean_text = ProbeModLanguageText(out.mod_root, 9);
   return out;
 }
 
@@ -330,6 +390,8 @@ void GamePublisher::Tick(const Paths* paths) {
       if (paths) {
         ReadPaths(facts_, *paths);
         ReadPackFacts(facts_, false);
+        facts_.portuguese_text = ProbeModLanguageText(facts_.mod_root, 5);
+        facts_.korean_text = ProbeModLanguageText(facts_.mod_root, 9);
       }
 #if defined(LARECOMP_HAS_GPU)
       RefreshGpuFacts(facts_.gpu);

@@ -305,17 +305,29 @@ bool MergeSampleList(const Bytes& under, const Bytes& over, Bytes& out, std::str
     return true;
 }
 
-bool FillEmptyPortuguese(const Bytes& in, Bytes& out, std::string& error) {
-    constexpr size_t kEnglish = 0, kPortuguese = 5;
+namespace {
+
+bool FillEmptyLanguage(const Bytes& in, size_t target_lang, Bytes& out, std::string& error) {
+    constexpr size_t kEnglish = 0;
     error.clear();
     Table table;
     if (!Parse(in, table, error)) return false;
-    if (table.languages.size() <= kPortuguese || !table.languages[kPortuguese].empty() ||
+    if (table.languages.size() <= target_lang || !table.languages[target_lang].empty() ||
         table.languages[kEnglish].empty())
         return false;
-    table.languages[kPortuguese] = table.languages[kEnglish];
+    table.languages[target_lang] = table.languages[kEnglish];
     out = Build(table);
     return true;
+}
+
+}  // namespace
+
+bool FillEmptyPortuguese(const Bytes& in, Bytes& out, std::string& error) {
+    return FillEmptyLanguage(in, 5, out, error);
+}
+
+bool FillEmptyKorean(const Bytes& in, Bytes& out, std::string& error) {
+    return FillEmptyLanguage(in, 9, out, error);
 }
 
 namespace {

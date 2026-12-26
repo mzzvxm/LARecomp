@@ -285,6 +285,7 @@ machine::Facts MakeFacts(const Spec& s, std::string* class_name, std::string* ti
   gpu.dlss_files = s.vendor_id == 0x10DE;
   facts.hdr_capable = s.hdr;
   facts.portuguese_text = false;
+  facts.korean_text = false;
   facts.city_pack = "current";
   facts.city_hit = "current";
   facts.shader_pack = "current";
