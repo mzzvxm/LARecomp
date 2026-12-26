@@ -1007,6 +1007,15 @@ void TestRoadMessage() {
     both.form = true;
     view.view = true;
     CHECK(!RoadMessageUp(true, box, false, "HUDMOVIE") && !RoadMessageUp(true, both, false, "") && !RoadMessageUp(true, view, false, ""));
+    // The box itself: up over the running road, whatever form is under it; not on a screen, a pause, the phone or the car view.
+    UiSignals album = box, garage = box;
+    album.movie = true;
+    garage.view = true;
+    CHECK(RoadBoxUp(true, box, false, "") && RoadBoxUp(true, both, false, "HUDMOVIE") && !RoadBoxUp(true, form, false, ""));
+    CHECK(!RoadBoxUp(true, box, true, "") && !RoadBoxUp(false, box, false, "") && !RoadBoxUp(true, album, false, "") && !RoadBoxUp(true, garage, false, ""));
+    CHECK(!RoadBoxUp(true, box, false, "SIDEKICKMOVIE"));
+    // There the handbrake does not accept: the other accept keys stay, and a list of the handbrake alone stays whole.
+    CHECK(KeysWithout("Return,Space", "Space") == "Return" && KeysWithout("Space", "Space") == "Space");
     CHECK(!RoadMessageUp(true, form, false, "SIDEKICKMOVIE"));
     CHECK(!RoadMessageUp(true, form, true, "") && !RoadMessageUp(false, form, false, ""));
     CHECK(!RoadMessageUp(true, screen, false, "") && !RoadMessageUp(true, UiSignals{}, false, ""));

@@ -772,6 +772,7 @@ struct NavKey {
     bool start;        // a Start key (title screen only)
     uint32_t value;    // what the entry currently holds: sc, or 0 = off
     bool replay_off;       // a key Start takes from this button on the replay page (ReplayAcceptKeys, ReplayBackKeys)
+    bool road_box_off;     // an accept key that is also the handbrake: off while a box waits over the running road (RoadBoxUp)
     uint8_t photo_action;  // 0 none, 1..4 pan up/down/left/right, 5 zoom-in key, 6 zoom-out key
     bool photo_latch;  // held while photo mode or the map's pan suppressed this key; off until released
     bool map_pan;      // a letter that pans the full map (map_mouse_core.h: MapPanLetters): no menu key while the map listens
@@ -785,6 +786,7 @@ std::atomic<bool> g_vinyl_edit{false};          // a vinyl is being edited: the 
 std::atomic<larecomp::prompts::VinylPage> g_vinyl_page{larecomp::prompts::VinylPage::None};
 
 std::atomic<bool> g_road_message{false};         // only a form is up over the road, no message box (ScreenContext)
+std::atomic<bool> g_road_box{false};             // a message box waits over the running road (the nav keys)
 std::atomic<bool> g_replay_viewer{false};        // the replay viewer is in front, no menu over it (ScreenContext, the nav keys)
 std::atomic<int16_t> g_replay_x{0};              // the menu's left and right as the stick there: SLOW reads it
 
@@ -877,7 +879,8 @@ void UpdateNavEntries(uint8_t* b, uint64_t camera_clicks) {
             : k.photo_action <= 4 ? larecomp::prompts::PhotoNavKey::Pan
                                   : larecomp::prompts::PhotoNavKey::ZoomTrigger;
         if (larecomp::prompts::PhotoSuppressesNav(photo_front, kind, g_photo_routing) || (k.map_pan && MapScreenTakesInput()) ||
-            (vinyl && kind == larecomp::prompts::PhotoNavKey::Pan) || (replay && k.replay_off)) {
+            (vinyl && kind == larecomp::prompts::PhotoNavKey::Pan) || (replay && k.replay_off) ||
+            (k.road_box_off && g_road_box.load(std::memory_order_relaxed))) {
             if (KeyDown(b, k.sc)) k.photo_latch = true;
             live = false;
         } else if (k.photo_latch) {
@@ -927,6 +930,7 @@ void EnsureNavKeys(uint8_t* b) {
     const std::string accept = larecomp::settings::kb_ui_accept.Get(), start = larecomp::settings::kb_ui_start.Get();
     const std::vector<KeyRef> replay_accept = ParseKeyList(larecomp::prompts::ReplayAcceptKeys(accept, start));
     const std::vector<KeyRef> replay_back = ParseKeyList(larecomp::prompts::ReplayBackKeys(larecomp::settings::kb_ui_back.Get(), start));
+    const std::vector<KeyRef> box_accept = ParseKeyList(larecomp::prompts::KeysWithout(accept, larecomp::settings::kb_drive_handbrake.Get()));
     const auto has = [](const std::vector<KeyRef>& keys, const KeyRef& k) {
         return std::any_of(keys.begin(), keys.end(), [&](const KeyRef& other) { return other.vk == k.vk; });
     };
@@ -936,7 +940,7 @@ void EnsureNavKeys(uint8_t* b) {
         const uint32_t idx = ReadGuestU32(b, mapper);
         if (out && MapperAppend(b, mapper, kTypeKey, def.scancode, out)) {
             ++added;
-            g_nav_keys.push_back({idx, def.scancode, false, def.scancode, false, 0, false, false});
+            g_nav_keys.push_back({idx, def.scancode, false, def.scancode, false, false, 0, false, false});
         }
     }
     for (const UiBind& bind : kUiBinds) {
@@ -959,7 +963,8 @@ void EnsureNavKeys(uint8_t* b) {
                 for (size_t i = 0; i < pans.size(); ++i)
                     map_pan = map_pan || (pans[i] && photo >= 1 && photo <= 4 && k.vk == larecomp::mapmouse::kMapPanKeys[i]);
                 const bool replay_off = (bind.button == kBtnA && !has(replay_accept, k)) || (bind.button == kBtnB && !has(replay_back, k));
-                g_nav_keys.push_back({idx, sc, bind.button == kBtnStart, sc, replay_off, photo, false, map_pan});
+                const bool road_box_off = bind.button == kBtnA && !has(box_accept, k);
+                g_nav_keys.push_back({idx, sc, bind.button == kBtnStart, sc, replay_off, road_box_off, photo, false, map_pan});
                 if (larecomp::kbm::FindMouseKeyByScancode(sc))
                     MC_INFO("[kbnative] menu button 0x{:X} <- {} (scancode 0x{:02X})", bind.button, k.name, sc);
             }
@@ -2028,6 +2033,7 @@ void PollPrompts(uint8_t* b) {
     g_screen_menu.store(!road_message && larecomp::prompts::ContextForScreen(g_game_entered, pointer_ui, g_ui_movie_name) != larecomp::prompts::Context::Drive, std::memory_order_relaxed);
     g_steer_stopped.store(larecomp::prompts::ScreenStopsSteering(g_game_entered, pointer_ui, menu.paused, g_ui_movie_name), std::memory_order_relaxed);
     g_road_message.store(road_message, std::memory_order_relaxed);
+    g_road_box.store(larecomp::prompts::RoadBoxUp(g_game_entered, ui, menu.paused, g_ui_movie_name), std::memory_order_relaxed);
     g_screen_phone.store(g_ui_movie_name.compare(0, 8, "SIDEKICK") == 0, std::memory_order_relaxed);
     g_entered_flag.store(g_game_entered, std::memory_order_relaxed);
     if (g_glyph_tex.empty()) return;  // no dictionary yet: stays dirty
