@@ -200,7 +200,20 @@ void Files() {
 
 }  // namespace
 
+void SameDevice() {
+    const char* one = "\\\\?\\HID#VID_0EB7&PID_0020&COL01#9&C48D813&0&0000#{4D1E55B2}";
+    const char* two = "\\\\?\\HID#VID_0EB7&PID_0020&COL02#9&C48D813&0&0001#{4D1E55B2}";
+    const char* other = "\\\\?\\HID#VID_0EB7&PID_0020&COL01#9&1F00AA2&0&0000#{4D1E55B2}";
+    const char* plain = "\\\\?\\HID#VID_0079&PID_0006#7&11AA&0&0000#{4D1E55B2}";
+    const char* plain2 = "\\\\?\\HID#VID_0079&PID_0006#7&22BB&0&0000#{4D1E55B2}";
+    CHECK(MaybeSameDevice(one, two) && MaybeSameDevice(one, one));
+    CHECK(!MaybeSameDevice(one, other) && !MaybeSameDevice(two, other));
+    CHECK(!MaybeSameDevice(plain, plain2));
+    CHECK(MaybeSameDevice(nullptr, one) && MaybeSameDevice("/dev/input/event5", "/dev/input/event6"));
+}
+
 int main() {
+    SameDevice();
     Profile();
     Pedals();
     Moved();

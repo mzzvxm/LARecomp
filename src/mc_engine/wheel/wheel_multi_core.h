@@ -24,6 +24,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <cctype>
 
 namespace larecomp::wheel::multi {
 
@@ -37,6 +38,33 @@ struct Id {
     bool Empty() const { return vid == 0 && pid == 0; }
     bool operator==(const Id& o) const { return vid == o.vid && pid == o.pid; }
 };
+
+// Whether two joysticks with the same ids may be one device listed twice, by their paths. Windows names each
+// collection of a HID device apart: "&COLnn" after the ids and a last "&nnnn" of the instance differ, the rest is the
+// same. Two equal devices have instances of their own. A path of any other shape (Linux, no path) does not say, and
+// counts as maybe.
+inline bool MaybeSameDevice(const char* a, const char* b) {
+    const auto parent = [](const char* path, std::string& out) {
+        std::string s = path ? path : "";
+        for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+        const size_t hid = s.find("hid#");
+        if (hid == std::string::npos) return false;
+        const size_t instance = s.find('#', hid + 4);
+        const size_t end = instance == std::string::npos ? std::string::npos : s.find('#', instance + 1);
+        if (end == std::string::npos) return false;
+        std::string ids = s.substr(hid + 4, instance - hid - 4), inst = s.substr(instance + 1, end - instance - 1);
+        const size_t col = ids.find("&col");
+        if (col != std::string::npos) {
+            ids.erase(col, 6);
+            const size_t last = inst.rfind('&');
+            if (last != std::string::npos) inst.erase(last);
+        }
+        out = ids + "#" + inst;
+        return true;
+    };
+    std::string x, y;
+    return !parent(a, x) || !parent(b, y) || x == y;
+}
 
 inline std::string Format(Id id) {
     char b[16];
