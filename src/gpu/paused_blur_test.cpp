@@ -9,6 +9,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -583,9 +586,19 @@ void TestOption() {
   Check(!paused_blur::Keeps(false, false), "the comparison switch off: none");
 }
 
+// The kept streak can come and go from frame to frame, so it is off until that is solved: a paused car is sharp.
+void TestDefault() {
+  const auto header = std::filesystem::path(__FILE__).parent_path() / ".." / "settings" / "generated" / "settings_gpu.h";
+  std::ifstream file(header, std::ios::binary);
+  const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+  Check(text.find("REX_SETTING(bool, mcla_gpu_pause_car_blur_keep, false,") != std::string::npos,
+        "the paused streak is off by default");
+}
+
 }  // namespace
 
 int main() {
+  TestDefault();
   TestStreakIsKept();
   TestShutter();
   TestFastCar();
