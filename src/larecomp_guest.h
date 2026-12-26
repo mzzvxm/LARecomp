@@ -106,8 +106,10 @@ struct ThreadFileScope {
 
 // Runs a recompiled function with the given arguments on the calling guest thread, on the thread's own register file with the
 // registers cleared (see ThreadFileScope). Nothing runs, and R{} comes back, for a null function or a non-guest thread.
+// The arguments are taken by value: a hook passes its own registers (ctx.r3.u32), which are the file that gets cleared, so
+// they have to be copied first. Taken by reference, every one of them arrived as 0 (issue 153: nothing counted as bought).
 template <typename R, typename Function, typename... Args>
-R Call(Function&& function, Args&&... args) {
+R Call(Function&& function, Args... args) {
   ::PPCFunc* target = function;
   const rex::ppc::BoundThread bound = rex::ppc::GetBoundThread();
   if (!target || bound.ctx == nullptr) {
@@ -120,7 +122,7 @@ R Call(Function&& function, Args&&... args) {
   // rex::ppc::Call opens the call frame under r1 (back chain, linkage area, stack arguments), sets lr to the host return
   // address and puts the arguments in place; the scope restores the thread's registers afterwards.
   detail::ThreadFileScope scope(*bound.ctx);
-  return rex::ppc::Call<R>(*bound.ctx, bound.base, *target, std::forward<Args>(args)...);
+  return rex::ppc::Call<R>(*bound.ctx, bound.base, *target, args...);
 }
 
 // The thread's own register file for a call into recompiled code made by a caller that sets the registers by hand (what
