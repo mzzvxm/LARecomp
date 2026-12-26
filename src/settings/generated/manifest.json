@@ -5202,7 +5202,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"In a menu that stops the game a car that was moving keeps the motion blur of its last frame of play, at the length of a 30 fps frame, with MOTION BLUR on. Off, for A/B pictures: paused cars are sharp. Needs mcla_gpu_pause_car_blur_fix. Live.\"",
+  "help": "\"In a menu that stops the game each part of a car keeps the motion blur play last drew for it, as the camera saw it and at the length of a 30 fps frame, with MOTION BLUR on, so a car the camera was following stays sharp. Off, for A/B pictures: paused cars are sharp. Needs mcla_gpu_pause_car_blur_fix. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
