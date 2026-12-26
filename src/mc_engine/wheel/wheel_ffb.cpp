@@ -118,6 +118,9 @@ std::atomic<bool> g_exit_stopped{false};   // the wheel thread did it
 std::atomic<bool> g_device_open{false};    // a real force-feedback device is open (not log only), set by the wheel thread
 std::atomic<int64_t> g_driven_ms{-1};       // NoteCarDriven; -1: never, and then no force is held back for it
 std::atomic<int> g_pull{kNoPull};           // NoteCarDriven
+#ifdef WHEEL_TEST_KEEPS_LOG
+bool g_test_check = false;
+#endif
 std::atomic<Report> g_report{Report::kNotStarted};  // what the setup's test page says; outlives the device
 
 void SetReport(Report r) { g_report.store(r, std::memory_order_release); }
@@ -190,8 +193,11 @@ struct Engine {
     bool assumed = false;          // sign is kUsualSign because the check could not tell
     SoftStart soft;
     Runaway runaway;
+    Return back;
     int trips_seen = 0;
-    bool turned = false;           // a runaway turned the direction set by hand round
+    bool was_cut = false;
+    float share = 0.0f;            // of the game's push that reaches the wheel, as of the last tick
+    int last_out = 0;              // the constant force last worked out, in device units
     bool off = false;              // runaways: no game push until the wheel is opened again
 
     uint16_t dev_vid = 0, dev_pid = 0;
@@ -641,6 +647,7 @@ void EndSpringPush(Engine& e) {
 
 // Every effect to zero and stopped, nothing destroyed.
 void NormalStop(Engine& e) {
+    e.last_out = 0;
     EndNudge(e);
     EndSpringPush(e);
     if (e.state == State::kEmergency) return;
@@ -915,7 +922,11 @@ void StartCalibration(Engine& e, Clock::time_point now) {
     e.spring_due = false;
     const std::string mode = larecomp::settings::wheel_ffb_sign.Get();
     e.sign_mode = mode;
-    if (mode == "normal" || mode == "inverted" || e.log_only) {
+    bool checks = !e.log_only;
+#ifdef WHEEL_TEST_KEEPS_LOG
+    checks = checks || g_test_check;  // the made-up wheel is checked like a real one, and never moves
+#endif
+    if (mode == "normal" || mode == "inverted" || !checks) {
         e.sign = mode == "inverted" ? -1 : 1;
         Arm(e, now);
         return;
@@ -1094,10 +1105,15 @@ void PostOperation(int32_t id, bool start) {
     Push(c);
 }
 
-void NoteCarDriven(int pull) {
+void NoteCarDriven(int pull, Clock::time_point at) {
     g_pull.store(std::clamp(pull, -100, 100), std::memory_order_relaxed);
-    g_driven_ms.store(Millis(Clock::now()), std::memory_order_relaxed);
+    g_driven_ms.store(Millis(at), std::memory_order_relaxed);
 }
+
+#ifdef WHEEL_TEST_KEEPS_LOG
+void TestCheckDirection(bool on) { g_test_check = on; }
+int TestOutput() { return E().last_out; }
+#endif
 
 void PostReset() {
     Cmd c;
@@ -1131,7 +1147,9 @@ void DeviceOpened(bool virtual_device, uint16_t vid, uint16_t pid, const char* s
     e.soft = SoftStart();
     e.runaway = Runaway();
     e.trips_seen = 0;
-    e.turned = false;
+    e.back = Return();
+    e.share = 0.0f;
+    e.was_cut = false;
     e.off = false;
     e.unanswered = false;
     e.spring_silent = false;
@@ -1230,7 +1248,9 @@ void Tick(const TickIn& in) {
             BumpGeneration(e);
             e.consecutive_failures = 0;
             e.off = false;
-            e.turned = false;
+            e.back = Return();
+            e.share = 0.0f;
+            e.was_cut = false;
             e.runaway = Runaway();
             e.trips_seen = 0;
             e.soft = SoftStart();
@@ -1250,7 +1270,9 @@ void Tick(const TickIn& in) {
         e.soft = SoftStart();
         e.runaway = Runaway();
         e.trips_seen = 0;
-        e.turned = false;
+        e.back = Return();
+        e.share = 0.0f;
+        e.was_cut = false;
         e.off = false;
         e.retries = 2;
         e.state = State::kCalibrating;
@@ -1385,26 +1407,32 @@ void Tick(const TickIn& in) {
     float share = 1.0f;
     if (!Selftesting(e) && e.sign != 0) {
         const float push = std::clamp(e.steady + mix.jolt, -1.0f, 1.0f);
-        cut = e.runaway.Feed(Millis(in.now), push, in.pos, in.speed_ms) || e.off;
+        // "Applied": not while the soft start still holds the pushes near nothing.
+        const bool applied = e.share >= 0.25f && larecomp::settings::wheel_ffb_strength.Get() > 0;
+        const bool ran = e.runaway.Feed(Millis(in.now), push, in.pos, in.speed_ms, applied);
+        if (ran && !e.was_cut && !e.off) {
+            LARECOMP_APP_INFO("[wheel] ffb: the wheel is at full lock against the game's push, which stops until the "
+                              "wheel comes back");
+        }
+        e.was_cut = ran;
+        cut = ran || e.off;
         if (e.runaway.trips() != e.trips_seen) {
             e.trips_seen = e.runaway.trips();
-            const std::string mode = larecomp::settings::wheel_ffb_sign.Get();
-            const bool measured = mode == "auto" && !e.assumed;
-            const OnRunaway then = AfterRunaway(e.trips_seen, mode == "normal", e.turned, measured);
-            if (then == OnRunaway::kTurnRound) {
-                e.turned = true;
-                e.sign = kUsualSign;
-                LARECOMP_APP_WARN("[wheel] ffb: the wheel ran to full lock against the game's push. wheel_ffb_sign is normal: "
-                                  "inverted is used instead until the wheel is opened again");
-            } else {
-                e.off = then == OnRunaway::kStayOff;
-                LARECOMP_APP_WARN("[wheel] ffb: the wheel ran to full lock against the game's push, which is off {}",
-                                  e.off ? "until the wheel is opened again (check wheel_ffb_sign)" : "until it comes back");
-                if (e.off) SetReport(Report::kRunaway);
+            // A measured direction is right, so those were the driver's hands. A direction from the setting or
+            // assumed may be wrong: after several runaways close together its pushes stay off.
+            const bool measured = std::string(larecomp::settings::wheel_ffb_sign.Get()) == "auto" && !e.assumed;
+            if (!measured && !e.off && e.runaway.Often(Millis(in.now))) {
+                e.off = true;
+                cut = true;
+                LARECOMP_APP_WARN("[wheel] ffb: the wheel ran to full lock against the game's push several times. The "
+                                  "game's pushes are off until the wheel is opened again: check FORCE DIRECTION in the "
+                                  "launcher (wheel_ffb_sign)");
+                SetReport(Report::kRunaway);
             }
         }
         const float soft = e.soft.Apply(cut ? 0.0f : push + mix.rumble, dt);
-        share = cut ? 0.0f : soft;
+        share = soft * e.back.Apply(cut, dt);
+        e.share = share;
         mix.jolt *= share;
         mix.rumble *= share;
         if (cut) e.level = 0.0f;
@@ -1425,6 +1453,7 @@ void Tick(const TickIn& in) {
     // The square waves go on top, after the limiter, which would otherwise bend them by its own rule.
     const float level = std::clamp(e.level + mix.rumble, -1.0f, 1.0f);
     const int out = ConstantOut(level, strength, e.sign, kFull);
+    e.last_out = out;
     float peak = std::fabs(e.sign != 0 ? level * (strength / 100.0f) : 0.0f);
     if (e.by_wheel) {
         peak = std::max(peak, std::max(mix.spring.on ? mix.spring.sat * strength / 100.0f : 0.0f,

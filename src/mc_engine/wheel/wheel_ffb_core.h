@@ -308,19 +308,24 @@ private:
 };
 
 // A push the wrong way round feeds itself: the game pushes back towards the middle, the wheel goes the other way, to
-// full lock. That is what is looked for: the wheel goes from near the middle to the stop in under a second, at road
-// speed, while the game has been pushing towards the middle all the way, and stays there. A driver turning in slowly,
-// a slide caught with opposite lock (the game then pushes the way the wheel went), a donut (too slow) and a hit (the
-// wheel comes back) are not it.
+// full lock. Two things give it away, both only while a force of ours was really on the wheel:
+//  - fast: the wheel goes from near the middle to the stop in under a second, at road speed, the game pushing towards
+//    the middle all the way, and stays there. These are counted (Often).
+//  - slow: the wheel sits at the stop for a second while the game pushes back, however it got there. A driver holding
+//    lock looks the same, so this one is never counted: the push goes for as long as the wheel is there.
+// Either way the game's pushes are cut until the wheel comes back from the stop. A driver yanking the wheel over looks
+// like the fast one, so one of them proves nothing: the caller only gives up after several close together.
 class Runaway {
 public:
     static constexpr float kNear = 0.35f, kLock = 0.95f, kBack = 0.6f, kPull = 0.15f, kAway = 0.05f;
     static constexpr float kRoadSpeed = 11.0f;  // m/s
-    static constexpr int64_t kTravelMs = 1000, kHoldMs = 200, kCutMs = 1000;
+    static constexpr int64_t kTravelMs = 1000, kHoldMs = 200, kCutMs = 1000, kStallMs = 1000;
+    static constexpr int kMany = 6;
+    static constexpr int64_t kManyMs = 30000;
 
     // level: the game's push before the direction is applied, positive towards positive steering. pos: -1..1.
-    // True while the game's pushes must stay off.
-    bool Feed(int64_t now_ms, float level, float pos, float speed_ms) {
+    // applied: that push is reaching the wheel. True while the game's pushes must stay off.
+    bool Feed(int64_t now_ms, float level, float pos, float speed_ms, bool applied = true) {
         const float out = std::fabs(pos);
         if (cut_) {
             if (out <= kBack && now_ms - cut_at_ >= kCutMs) cut_ = false;
@@ -328,6 +333,14 @@ public:
         }
         const int side = pos < 0.0f ? -1 : 1;
         const float away = level * side;  // above 0: the game pushes away from the middle
+        const bool back = applied && away <= -kPull;
+        if (out < kLock || !back) {
+            stall_ = -1;
+        } else if (stall_ < 0) {
+            stall_ = now_ms;
+        } else if (now_ms - stall_ >= kStallMs) {
+            return Cut(now_ms);
+        }
         if (out <= kNear) {
             armed_ = true;
             left_ = now_ms;
@@ -344,7 +357,7 @@ public:
             if (now_ms - left_ > kTravelMs) armed_ = false;
             return false;
         }
-        if (away > -kPull) {
+        if (!back) {
             held_ = -1;
             return false;
         }
@@ -354,32 +367,46 @@ public:
             return false;
         }
         if (now_ms - held_ >= kHoldMs) {
-            cut_ = true;
-            cut_at_ = now_ms;
-            armed_ = false;
+            at_[trips_ % kMany] = now_ms;
             ++trips_;
+            return Cut(now_ms);
         }
-        return cut_;
+        return false;
     }
 
     int trips() const { return trips_; }
+    // The last kMany fast trips came within kManyMs.
+    bool Often(int64_t now_ms) const { return trips_ >= kMany && now_ms - at_[trips_ % kMany] <= kManyMs; }
 
 private:
-    int64_t left_ = 0, held_ = -1, cut_at_ = 0;
+    bool Cut(int64_t now_ms) {
+        cut_ = true;
+        cut_at_ = now_ms;
+        armed_ = false;
+        stall_ = -1;
+        return true;
+    }
+
+    int64_t left_ = 0, held_ = -1, stall_ = -1, cut_at_ = 0;
+    int64_t at_[kMany] = {};
     float far_ = 0.0f;
     int side_ = 0, trips_ = 0;
     bool armed_ = false, cut_ = false;
 };
 
-// What follows a runaway. A direction the player set by hand to normal is tried the other way round once. A second
-// runaway with nothing left to try leaves the game's pushes off until the wheel is opened again, unless the direction
-// was measured on this wheel: then it was the driver's own hands, and the pushes only stop for that moment.
-enum class OnRunaway { kCut, kTurnRound, kStayOff };
-inline OnRunaway AfterRunaway(int trips, bool hand_normal, bool turned, bool measured) {
-    if (measured) return OnRunaway::kCut;
-    if (hand_normal && !turned) return OnRunaway::kTurnRound;
-    return trips >= 2 ? OnRunaway::kStayOff : OnRunaway::kCut;
-}
+// The game's pushes after a cut: nothing while it lasts, then back to full over kSeconds.
+class Return {
+public:
+    static constexpr float kSeconds = 1.0f;
+
+    float Apply(bool cut, float dt) {
+        done_ = cut ? 0.0f : std::fmin(1.0f, done_ + dt / kSeconds);
+        return done_;
+    }
+
+private:
+    float done_ = 1.0f;
+};
 
 // The constant force in device units. A sign of 0 (direction unknown) gives no force at all: a push the wrong way
 // is the one thing that could work against the driver.

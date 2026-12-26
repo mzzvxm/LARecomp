@@ -7,6 +7,7 @@
 #include "settings/larecomp_settings.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 using namespace larecomp::wheel::ffb;
@@ -25,18 +26,35 @@ int g_failed = 0;
 
 Clock::time_point g_now = Clock::now();
 uint64_t g_frame = 0;
+float g_pos = 0.0f, g_speed = 20.0f;
+int g_pull = 0;         // what the game works out each frame a car is driven
+bool g_driven = true;   // a car is being driven
+
+void Step() {
+    g_now += std::chrono::milliseconds(4);
+    if (g_driven) NoteCarDriven(g_pull, g_now);
+    TickIn in{};
+    in.now = g_now;
+    in.pos = in.pos_raw = g_pos;
+    in.focused = true;
+    in.driving = true;
+    in.frame = ++g_frame;
+    in.speed_ms = g_speed;
+    Tick(in);
+}
 
 void Run(int ms) {
-    for (int t = 0; t < ms; t += 4) {
-        g_now += std::chrono::milliseconds(4);
-        TickIn in{};
-        in.now = g_now;
-        in.focused = true;
-        in.driving = true;
-        in.frame = ++g_frame;
-        in.speed_ms = 20.0f;
-        Tick(in);
+    for (int t = 0; t < ms; t += 4) Step();
+}
+
+// The wheel goes to `to` over `ms`.
+void Move(float to, int ms) {
+    const float from = g_pos;
+    for (int t = 4; t <= ms; t += 4) {
+        g_pos = from + (to - from) * float(t) / float(ms);
+        Step();
     }
+    g_pos = to;
 }
 
 int Count(const char* part) {
@@ -62,10 +80,130 @@ void SignTakenLive() {
     DeviceClosing();
 }
 
+// A constant force with no end, as the game keeps one for the pull against the tyres. `pull` > 0 pushes towards
+// negative steering.
+void Drive(const char* sign, int pull) {
+    settings::wheel_ffb_sign.Set(sign);
+    g_pos = 0.0f, g_speed = 20.0f, g_pull = 0, g_driven = true;
+    DeviceOpened(true, 0, 0);
+    int32_t words[kEffectWords] = {};
+    words[0] = 1, words[1] = 1, words[4] = -1, words[11] = 60;
+    PostEffect(false, words);
+    PostOperation(1, true);
+    g_pull = pull;
+}
+
+// The force comes in gently on a wheel just opened, and only while a car is driven.
+void SoftAndOnlyDriven() {
+    Drive("normal", 60);
+    Run(200);
+    CHECK(std::abs(TestOutput()) < 500);
+    Run(14000);
+    const int full = TestOutput();
+    CHECK(full < -3000);
+    g_driven = false;
+    Run(600);
+    CHECK(std::abs(TestOutput()) < 100);
+    g_driven = true;
+    Run(600);
+    CHECK(TestOutput() == full);
+    DeviceClosing();
+}
+
+// A wheel whose direction cannot be checked still gets the game's pushes, the usual way round.
+void NoDirectionStillPlays() {
+    TestCheckDirection(true);
+    const int assumed = Count("could not tell which way");
+    Drive("auto", 60);
+    g_speed = 0.0f;  // parked: a check may be made
+    Run(20000);
+    g_speed = 20.0f;
+    Run(14000);
+    CHECK(Count("could not tell which way") > assumed);
+    CHECK(TestOutput() > 3000);  // inverted
+    DeviceClosing();
+    TestCheckDirection(false);
+}
+
+// Turns a driver makes: quick to full lock and held, the game pushing back, several in a row. The direction stays and
+// the pushes keep coming back. `sign` empty: an assumed direction.
+void QuickTurns(const char* sign, int travel_ms) {
+    const bool assumed = !*sign;
+    TestCheckDirection(assumed);
+    const int off = Count("off until the wheel is opened again");
+    Drive(assumed ? "auto" : sign, 0);
+    if (assumed) {
+        g_speed = 0.0f;
+        Run(20000);
+        g_speed = 20.0f;
+    }
+    g_pull = 60;
+    Run(12000);  // the soft start is over
+    const int straight = TestOutput();
+    CHECK(std::abs(straight) > 3000);
+    for (int i = 0; i < 4; ++i) {
+        Move(1.0f, travel_ms);
+        Run(600);
+        Move(0.0f, 500);
+        Run(1500);
+        CHECK(TestOutput() == straight);
+    }
+    CHECK(Count("off until the wheel is opened again") == off);
+    DeviceClosing();
+    TestCheckDirection(false);
+}
+
+// The wheel walks to the stop and stays, slowly or losing speed on the way: the push goes, and comes back with the
+// wheel. It never counts towards staying off.
+void SlowRunaway(float speed_at_lock) {
+    const int off = Count("off until the wheel is opened again");
+    Drive("normal", 60);
+    Run(12000);
+    for (int i = 0; i < 8; ++i) {
+        Move(0.5f, 1500);
+        g_speed = speed_at_lock;
+        Move(1.0f, 1500);
+        Run(1500);
+        CHECK(TestOutput() == 0);
+        g_speed = 20.0f;
+        Move(0.0f, 500);
+        Run(1500);
+        CHECK(TestOutput() < -3000);
+    }
+    CHECK(Count("off until the wheel is opened again") == off);
+    DeviceClosing();
+}
+
+// Runaway after runaway with a direction that was set by hand: off in the end, said once, never turned round.
+void OffAfterMany() {
+    const int off = Count("off until the wheel is opened again");
+    Drive("normal", 60);
+    Run(12000);
+    for (int i = 0; i < 9; ++i) {
+        Move(1.0f, 500);
+        Run(600);
+        CHECK(TestOutput() == 0);
+        Move(0.0f, 500);
+        Run(1500);
+        CHECK(TestOutput() <= 0);
+    }
+    CHECK(Count("off until the wheel is opened again") == off + 1);
+    CHECK(TestOutput() == 0 && LastReport() == Report::kRunaway);
+    DeviceClosing();
+}
+
 }  // namespace
 
 int main() {
     SignTakenLive();
+    SoftAndOnlyDriven();
+    NoDirectionStillPlays();
+    for (const int travel : {600, 1500}) {
+        for (const char* sign : {"normal", "inverted", ""}) QuickTurns(sign, travel);
+    }
+    SlowRunaway(20.0f);
+    SlowRunaway(8.0f);
+    OffAfterMany();
     if (g_failed) {
         std::printf("%d check(s) failed\n", g_failed);
         return 1;
