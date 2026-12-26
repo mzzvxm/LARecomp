@@ -85,8 +85,8 @@ REX_EXTERN(__imp__rex_sub_82187F40);  // grmShader: begin it
 
 // There is no cvar for the part selection on purpose. The mask is per car —
 // it lives in that car's own customization data and rides along in the save,
-// exactly like paint or rims — so the menus edit the car in front of you, not
-// a global setting. See CarbonGetMask / CarbonSetMask at the bottom.
+// exactly like paint or rims — so the paint shop edits the car in front of
+// you, not a global setting.
 
 namespace {
 
@@ -214,10 +214,6 @@ constexpr const char* kPresetNames[kNumPresets] = {
     "+doors", "+bumpers+body", "full carbon",
 };
 
-// The live config (CustomData) is one block the player keeps across cars: the
-// pointer does not change on a car swap, the game copies the next car's
-// config into it. The draw loop caches its address for the menus.
-std::atomic<uint32_t> g_player_custom{0};
 std::atomic<uint32_t> g_player_car{0};   // model data of the player's car, for the log
 
 uint8_t* GetMembase() {
@@ -297,11 +293,8 @@ bool SlotWantsCarbon(uint8_t* base, uint32_t sp, int slot, uint32_t veh) {
     const uint32_t custom = ReadGuestBE32(base, sp + kSpCustomData);
     if (!IsPlausibleGuestPtr(custom)) return false;
 
-    // Remember the player's live config for the menus. The byte itself is
-    // left alone: the game loads it from the car's own save record.
+    // One log line when the player's car changes, with what it has on.
     if (veh && veh == ReadGuestBE32(base, kPlayerVehicle)) {
-        g_player_custom.store(custom, std::memory_order_relaxed);
-
         const uint32_t holder = ReadGuestBE32(base, veh + 20);
         const uint32_t car = holder ? ReadGuestBE32(base, holder + 80) : 0;
         if (car && g_player_car.exchange(car, std::memory_order_relaxed) != car) {
@@ -330,40 +323,6 @@ void CustomDataStoreInOwnedRecord(uint32_t custom, uint32_t offset, uint32_t siz
 uint8_t CarbonBitForSlot(int slot) {
     if (slot < 0 || slot >= int(sizeof(kSlotGroup))) return 0;
     return kSlotGroup[slot];
-}
-
-// ── Per-car mask ────────────────────────────────────────────────────────
-
-bool CarbonHaveCar() {
-    return g_player_custom.load(std::memory_order_relaxed) != 0 &&
-           GetMembase() != nullptr;
-}
-
-uint8_t CarbonGetMask() {
-    uint8_t* base = GetMembase();
-    const uint32_t custom = g_player_custom.load(std::memory_order_relaxed);
-    if (!base || !IsPlausibleGuestPtr(custom)) return 0;
-    return base[custom + kCustomCarbonMask];
-}
-
-void CarbonSetMask(uint8_t mask) {
-    uint8_t* base = GetMembase();
-    const uint32_t custom = g_player_custom.load(std::memory_order_relaxed);
-    const uint32_t car = g_player_car.load(std::memory_order_relaxed);
-    if (!base || !IsPlausibleGuestPtr(custom)) return;
-
-    // Live config for the renderer, owned record for the save.
-    base[custom + kCustomCarbonMask] = mask;
-    StoreInOwnedRecord(base, custom, kCustomCarbonMask, 1);
-    LARECOMP_APP_INFO("[Carbon] mask 0x{:02X} on car 0x{:08X}", mask, car);
-}
-
-bool CarbonHasGroup(uint8_t group) {
-    return (CarbonGetMask() & group) != 0;
-}
-
-void CarbonToggleGroup(uint8_t group) {
-    CarbonSetMask(uint8_t(CarbonGetMask() ^ group));
 }
 
 // 0x8235DED0 — replaces `slot == 2 || slot == 40` + flag test + the call to
@@ -646,15 +605,6 @@ constexpr const char* kOpenRow =
 
 }  // namespace
 
-uint8_t CarbonAvailableGroups() {
-    uint8_t* base = GetMembase();
-    if (!base) return 0;
-    const uint32_t model = ReadGuestBE32(base, kPlayerVehicle);
-    const uint32_t entity = model ? ReadGuestBE32(base, model + 20) : 0;
-    const uint32_t config = entity ? ReadGuestBE32(base, entity + 132) : 0;
-    return config ? AvailableGroups(base, config, entity) : 0;
-}
-
 bool AmendCarbonMenu(std::string& text) {
     // ColorPicker is PartColorMenu's next sibling: the row goes last inside
     // PartColorMenu, the submenu right after it.
@@ -722,11 +672,4 @@ bool AmendCarbonMenu(std::string&) { return false; }
 bool CarbonMenuCommand(uint8_t*, uint32_t, uint32_t, uint32_t) { return false; }
 void CustomDataStoreInOwnedRecord(uint32_t, uint32_t, uint32_t) {}
 uint8_t CarbonBitForSlot(int slot) { return 0; }
-uint8_t CarbonAvailableGroups() { return 0; }
-bool CarbonHaveCar() { return false; }
-uint8_t CarbonGetMask() { return 0; }
-void CarbonSetMask(uint8_t mask) {}
-bool CarbonHasGroup(uint8_t group) { return false; }
-void CarbonToggleGroup(uint8_t group) {}
-
 #endif  // REXGLUE_HAS_XEO3_TARGET

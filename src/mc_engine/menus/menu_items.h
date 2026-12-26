@@ -20,7 +20,7 @@ namespace mcla_menu {
 // Puts `text` under `key` in the game's string table (pause_menu.cpp). Game thread.
 void SetGameText(const char* key, const char* text);
 
-enum class ItemKind { kBool, kStrCycle, kDblCycle, kCarbonBit, kAction, kColor, kSubmenu };
+enum class ItemKind { kBool, kStrCycle, kDblCycle, kAction, kColor, kSubmenu };
 
 // Action ids for ItemKind::kAction, carried in ItemDef::nvals.
 enum ActionId {
@@ -47,7 +47,7 @@ enum RendererMask : uint8_t { kRendXenia = 1, kRendNative = 2, kRendAny = 3 };
 struct ItemDef {
     const char* key;      // guest state name + string-table key (unique!)
     ItemKind kind;
-    const char* cvar;     // ignored for kCarbonBit
+    const char* cvar;
     const char* prefix;   // label prefix, e.g. "FULLSCREEN: "
     const char* suffix;   // e.g. " (RESTART)"
     bool inverted;        // kBool: cvar true renders as OFF (disable_* cvars)
@@ -121,16 +121,6 @@ constexpr ItemDef Color(const char* key, const char* cvar, const char* prefix,
 constexpr ItemDef Submenu(const char* key, const char* label, const char* menu_key) {
     return {key, ItemKind::kSubmenu, menu_key, label, "", false,
             nullptr, nullptr, 0, nullptr, nullptr};
-}
-
-// Carbon fiber part group. Unlike every other item here this one is NOT
-// backed by a cvar: it flips a bit in the customization data of the car the
-// player is driving, so each car carries its own selection and it persists
-// in the save on its own. `nvals` carries the group bit.
-constexpr ItemDef Carbon(const char* key, uint8_t group, const char* prefix,
-                         const char* suffix = "") {
-    return {key, ItemKind::kCarbonBit, nullptr, prefix, suffix, false,
-            nullptr, nullptr, group, nullptr, nullptr};
 }
 
 // What RESET on a page changes: `reset` is called with the setting of every row of `rows` that holds one. A row that runs an action
