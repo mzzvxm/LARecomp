@@ -332,6 +332,12 @@ bool SaveCvarsToConfig(const std::filesystem::path& path, const HeldCvars& held,
                                                         : from_hold->second.value;
   gp::Preset custom_base = gp::Preset::kCustom;
   gp::Parse(gp::MigrateId(from), &custom_base);
+  // The held hour. While the day runs, time_of_day.cpp keeps time_of_day at the world's hour and marks that as a startup
+  // value, so a save leaves it out. Once HOLD TIME is on, that hour is what the next start must have. A scene's own hold
+  // is not the player's: the switch is judged by what it was before the scene took it.
+  const auto switch_hold = scene_holds.find("time_of_day_hold");
+  const bool hour_held = (switch_hold == scene_holds.end() ? larecomp::cvar::GetFlagByName("time_of_day_hold")
+                                                           : switch_hold->second.value) == "true";
   for (const std::string& name : larecomp::cvar::ListFlags()) {
     if (exclude && exclude(name)) continue;
     if (IsLaunchOnlyModSwitch(name)) continue;
@@ -372,7 +378,9 @@ bool SaveCvarsToConfig(const std::filesystem::path& path, const HeldCvars& held,
     // A covered row changed back to its registered default can still override CUSTOM's base.
     const std::string_view inherited = gp::CellOf(name, custom_base);
     const bool overrides_base = !inherited.empty() && value != inherited;
+    const bool held_hour = hour_held && name == "time_of_day";
     const bool unchanged = name != "mcla_gpu_vendor_denoiser" && name != gp::kPresetSetting && !facts.kept && !overrides_base &&
+                           !held_hour &&
                            (value == info->default_value || AtStartupValue(name, value));
     Put(edits, name, CvarTomlValue(name, value), unchanged);
   }

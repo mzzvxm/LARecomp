@@ -134,7 +134,8 @@ bool RestoreCvarForPreset(std::string_view name, bool keep);
 // from the command line or the environment are not written. A changed value that
 // is back at its default, or at its startup value (NoteStartupCvar), only rewrites
 // an existing line unless it overrides a legacy value, the first-start preset, or a
-// row inherited from CUSTOM's origin. Debug-only cvars leave their file lines alone,
+// row inherited from CUSTOM's origin. time_of_day is also written while time_of_day_hold
+// is on, when this run gave it a value: that is the hour being held. Debug-only cvars leave their file lines alone,
 // except for the CUSTOM origin, which is saved as preset bookkeeping. A cvar a scene
 // holds (SetCvarForScene) counts as what it was
 // before the scene took it: the scene's value is never written. `held` is the exception: a
