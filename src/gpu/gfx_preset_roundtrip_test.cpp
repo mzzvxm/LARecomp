@@ -2,6 +2,7 @@
 // the same setting layers as a real game restart.
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -259,6 +260,60 @@ void SaveWithoutKeyboard(const std::filesystem::path& path) {
   ls::UnregisterAll();
 }
 
+// HOLD TIME switched on over a running day. time_of_day.cpp keeps the setting at the world's hour and marks that write as a
+// startup value, which a save leaves out; while the hour is held it is what the next start must have.
+struct HourCase {
+  const char* name;
+  const char* file;
+  const char* saved;  // the file's time_of_day after the save; nullptr: no line
+  const char* next;   // the hour of the next start
+};
+constexpr HourCase kHourCases[] = {
+    {"held", "", "17.4", "17.4"},
+    {"held-over-a-line", "time_of_day = 9.0\n", "17.4", "17.4"},
+    {"held-at-the-default", "", "12", "12"},
+    {"not-held", "", nullptr, "12"},
+    // A scene holds the switch and the player never did.
+    {"scene-holds", "", nullptr, "12"},
+    // A scene has another hour while the player's own is held.
+    {"held-under-a-scene", "", "17.4", "17.4"},
+    // Held by the file, and nothing gave the hour this run.
+    {"held-by-the-file", "time_of_day_hold = true\n", nullptr, "12"},
+};
+
+void Hour(std::string_view phase, const HourCase& c, const std::filesystem::path& path) {
+  auto& registry = rex::GetSettingsRegistry();
+  Check(static_cast<bool>(ls::RegisterAll(registry)), "register player settings");
+  (void)ls::ApplyPlayerConfig(registry, path);
+  Check(static_cast<bool>(registry.Load(path, rex::SettingLayer::kFile)), "load hour fixture");
+  const std::string_view name = c.name;
+  if (phase == "hour-save") {
+    if (name != "held-by-the-file") {
+      Check(cv::SetFlagByName("time_of_day", name == "held-at-the-default" ? "12.0000" : "17.4000"), "the world's hour");
+      larecomp::NoteStartupCvar("time_of_day");
+      if (name == "scene-holds") {
+        Check(larecomp::SetCvarForScene("time_of_day_hold", "true"), "a scene holds the hour");
+      } else if (name != "not-held") {
+        Check(cv::SetFlagByName("time_of_day_hold", "true"), "switch HOLD TIME on");
+      }
+      if (name == "held-under-a-scene") Check(larecomp::SetCvarForScene("time_of_day", "3"), "a scene's hour");
+    }
+    Check(cv::SetFlagByName("detailed_logs", "true"), "change an unrelated setting");
+    Check(larecomp::SaveCvarsToConfig(path), "save hour fixture");
+    const auto saved = toml::parse_file(path.string());
+    const auto hour = saved["time_of_day"].value<double>();
+    if (!c.saved) {
+      Check(!hour, "no hour line is added");
+    } else {
+      if (!hour) std::fprintf(stderr, "  %s: no hour in the file\n", c.name);
+      Check(hour && std::abs(*hour - std::stod(c.saved)) < 0.001, "the file has the held hour");
+    }
+  } else {
+    Check(std::abs(ls::time_of_day.Get() - std::stod(c.next)) < 0.001, "the next start has the hour");
+  }
+  ls::UnregisterAll();
+}
+
 int RunFixtures(const char* self) {
   const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
   const auto dir = std::filesystem::temp_directory_path() / ("larecomp_preset_roundtrip_" + std::to_string(stamp));
@@ -304,6 +359,12 @@ int RunFixtures(const char* self) {
       Check(RunPhase(self, "old-check", c.name, path) == 0, "keep it after a restart");
     }
   }
+  for (const HourCase& c : kHourCases) {
+    if (WriteFixture(path, c.file)) {
+      Check(RunPhase(self, "hour-save", c.name, path) == 0, c.name);
+      Check(RunPhase(self, "hour-read", c.name, path) == 0, c.name);
+    }
+  }
   for (const char* fixture : {"flat", "scoped", "absent"}) {
     Check(RunPhase(self, "mod-save", fixture, path) == 0, "the clean-launch switch is not written by either game save");
   }
@@ -334,6 +395,14 @@ int main(int argc, char** argv) {
     for (const OldKeyCase& c : kOldKeyCases) {
       if (std::string_view(argv[2]) != c.name) continue;
       OldKey(argv[1], c, argv[3]);
+      return g_failed == 0 ? 0 : 1;
+    }
+    return 2;
+  }
+  if (argc == 4 && std::string_view(argv[1]).starts_with("hour-")) {
+    for (const HourCase& c : kHourCases) {
+      if (std::string_view(argv[2]) != c.name) continue;
+      Hour(argv[1], c, argv[3]);
       return g_failed == 0 ? 0 : 1;
     }
     return 2;
