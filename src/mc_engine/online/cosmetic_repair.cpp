@@ -12,6 +12,7 @@
 #include "larecomp_guest.h"
 #include "larecomp_log.h"
 #include "mc_engine/online/online_common.h"
+#include "mc_engine/online/online_toast.h"
 #include "mc_engine/sdk_access.h"
 
 namespace larecomp::cosmetic_repair {
@@ -86,6 +87,7 @@ void RepairLocalCar() {
     const float value = std::bit_cast<float>(GuestRead32(mem, damage + 36));
     if (GuestRead32(mem, simulation + 592) & kWreckedBits) {
         LARECOMP_APP_INFO("[repair] looks: not while the car is wrecked (damage {:.1f})", value);
+        OnlineToastNotice("You can't repair a wrecked car.");
         return;
     }
 
@@ -97,6 +99,7 @@ void RepairLocalCar() {
 
     CallAt(kPlaySound, kQuickFixSound);
     TellOthers(mem, damage);
+    OnlineToastNotice("Bodywork repaired. Damage and nitro stay the same.");
     LARECOMP_APP_INFO("[repair] looks: done, damage {:.1f} before and {:.1f} after", value,
                       std::bit_cast<float>(GuestRead32(mem, damage + 36)));
 }
