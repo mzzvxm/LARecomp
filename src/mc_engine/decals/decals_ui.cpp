@@ -3,6 +3,7 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -25,6 +26,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <rex/platform/file.h>
 #include <rex/ui/ui_system.h>
 
 #ifdef _WIN32
@@ -47,6 +49,8 @@
 #include "mc_engine/ui/hub.h"
 #include "mc_engine/ui/imgui_theme.h"
 #include "mc_engine/ui/overlay_support.h"
+#include "profile/larecomp_profile_store.h"
+#include "settings/larecomp_settings.h"
 
 namespace fs = std::filesystem;
 
@@ -102,6 +106,13 @@ bool Contains(std::string text, std::string part) {
     };
     lower(text), lower(part);
     return text.find(part) != std::string::npos;
+}
+
+// The live setting and larecomp.toml together, like the server browser's.
+void SaveSetting(const char* name, const std::string& toml_value, const std::string& live_value) {
+    larecomp::cvar::SetFlagByName(name, live_value);
+    if (!profiles::EditConfig(rex::platform::GetExecutableFolder() / "larecomp.toml", {{name, toml_value}}))
+        LARECOMP_APP_WARN("[decals] could not write {} to larecomp.toml", name);
 }
 
 #ifdef _WIN32
@@ -397,6 +408,7 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
             switch (page_) {
                 case Page::kMine: DrawMine(); break;
                 case Page::kRoom: DrawRoom(); break;
+                case Page::kOptions: DrawOptions(); break;
             }
             DrawFooter();
             DrawToast();
@@ -423,7 +435,7 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
     }
 
  private:
-    enum class Page { kMine, kRoom };
+    enum class Page { kMine, kRoom, kOptions };
 
     void Open_() {
         g_open.store(true);
@@ -476,6 +488,7 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
             friends_.clear();
             if (!view_.room.empty())
                 for (const auto& f : friends::GetView().friends) friends_.insert(f.xuid);
+            if (page_ == Page::kOptions) AskDownloadedSize();
         }
     }
     void LookAgain() { next_look_ = {}; }
@@ -490,6 +503,17 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
         selected_ = index;
         asking_ = renaming_ = false;
         LookAgain();
+    }
+
+    void AskDownloadedSize() {
+        if (std::exchange(size_asked_, true)) return;
+        worker_.Do([this]() -> Worker::Result {
+            const uint64_t size = decals::DownloadedSize();
+            return [this, size] {
+                downloaded_ = size;
+                size_asked_ = false;
+            };
+        });
     }
 
     void Say(std::string text) {
@@ -610,6 +634,15 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
         });
     }
 
+    void OpenFolder() {
+#ifdef _WIN32
+        const fs::path folder = decals::MyDecals().pictures();
+        std::error_code ec;
+        fs::create_directories(folder, ec);
+        ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#endif
+    }
+
     // ---- the pages
 
     void DrawPages() {
@@ -618,6 +651,8 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
         PageTab("My decals", int(listed_.size()), Page::kMine);
         ImGui::SameLine(0.0f, 4.0f);
         PageTab("In this room", int(worn), Page::kRoom);
+        ImGui::SameLine(0.0f, 4.0f);
+        PageTab("Options", -1, Page::kOptions);
         if (page_ == Page::kMine && !listed_.empty()) {
             ImGui::SameLine();
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - kSideWidth + 16.0f);
@@ -1069,15 +1104,108 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
         ImGui::Dummy(ImVec2(1, 1));
     }
 
+    // A setting: what it is on the left, `width` of controls on the right.
+    template <class Controls>
+    static void Option(const char* title, const char* note, float width, Controls controls, bool last = false) {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float w = ImGui::GetContentRegionAvail().x, h = 71.0f;
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->AddText(ImVec2(at.x, at.y + 11), kLight, title);
+        ImGui::PushFont(nullptr, kNote);
+        draw->AddText(ImVec2(at.x, at.y + 39), kGray, note);
+        ImGui::PopFont();
+        ImGui::SetCursorScreenPos(ImVec2(at.x + w - width, at.y + (h - ImGui::GetFrameHeight()) * 0.5f));
+        controls();
+        if (!last) draw->AddLine(ImVec2(at.x, at.y + h), ImVec2(at.x + w, at.y + h), kLine);
+        ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + h + 1.0f));
+        ImGui::Dummy(ImVec2(1, 0));
+        ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + h + 1.0f));
+    }
+
+    static void OnOff(const char* id, bool on, const char* setting) {
+        ImGui::PushID(id);
+        if (LitButton(on ? "On" : "Off", on, ImVec2(76, 0)))
+            SaveSetting(setting, on ? "false" : "true", on ? "false" : "true");
+        ImGui::PopID();
+    }
+
+    void DrawOptions() {
+        namespace set = larecomp::settings;
+        hub::BeginColumn("##options", 900.0f, ContentHeight());
+        Option("Show decals from", "Whose custom decals are downloaded and shown on their cars.", 390.0f, [] {
+            static constexpr std::array<std::pair<const char*, const char*>, 3> kWho{
+                {{"Everyone", "everyone"}, {"Friends only", "friends"}, {"Nobody", "nobody"}}};
+            const std::string now = set::decals_show.Get();
+            for (size_t i = 0; i < kWho.size(); ++i) {
+                if (i) ImGui::SameLine(0.0f, 2.0f);
+                if (LitButton(kWho[i].first, now == kWho[i].second, ImVec2(i == 1 ? 146.0f : 120.0f, 0)))
+                    SaveSetting("decals_show", profiles::QuoteTomlString(kWho[i].second), kWho[i].second);
+            }
+        });
+        Option("Keep downloaded", "Cars you meet again show their decals at once. These never appear in your garage.",
+               76.0f, [] { OnOff("keep", set::decals_keep.Get(), "decals_keep"); });
+        const int limit = int(set::decals_cache_mb.Get());
+        Option("Space limit", "The ones not seen for longest are deleted first.", 190.0f, [&] {
+            const auto step = [&](const char* label, int by) {
+                ImGui::PushItemFlag(ImGuiItemFlags_ButtonRepeat, true);
+                if (ImGui::Button(label, ImVec2(40, 0))) {
+                    const std::string to = std::to_string(std::clamp(limit + by, 50, 4000));
+                    SaveSetting("decals_cache_mb", to, to);
+                }
+                ImGui::PopItemFlag();
+            };
+            step("-", -50);
+            ImGui::SameLine(0.0f, 0.0f);
+            const std::string text = std::to_string(limit) + " MB";
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            DrawCentered(ImGui::GetWindowDrawList(), at.x + 55.0f, at.y + ImGui::GetStyle().FramePadding.y, kTeal,
+                         text.c_str());
+            ImGui::Dummy(ImVec2(110, 1));
+            ImGui::SameLine(0.0f, 0.0f);
+            step("+", 50);
+        });
+        const uint64_t used = (downloaded_ + (1 << 20) - 1) >> 20;
+        const std::string of = std::to_string(used) + " of " + std::to_string(limit) + " MB";
+        Option("Used now", of.c_str(), 392.0f, [&] {
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + ImGui::GetFrameHeight() * 0.5f - 4.0f));
+            mcla::ui::SegmentMeter(float(downloaded_) / float(uint64_t(limit) << 20), 296.0f, 20);
+            ImGui::SetCursorScreenPos(ImVec2(at.x + 312.0f, at.y));
+            ImGui::BeginDisabled(downloaded_ == 0);
+            if (RedButton("Clear", ImVec2(80, 0)))
+                worker_.Do([this]() -> Worker::Result {
+                    decals::ClearDownloaded();
+                    const uint64_t size = decals::DownloadedSize();
+                    return [this, size] {
+                        downloaded_ = size;
+                        Say(size ? "Deleted. The ones on cars around you stay." : "Downloaded decals deleted");
+                    };
+                });
+            ImGui::EndDisabled();
+        });
+        Option("Let others save mine", "Off: players still see your decals, but cannot save them from the game.", 76.0f,
+               [] { OnOff("allow", set::decals_allow_saving.Get(), "decals_allow_saving"); });
+        const std::string kinds = std::string(kKinds) + ". New files show up by themselves.";
+#ifdef _WIN32
+        Option("Decals folder", kinds.c_str(), 140.0f,
+               [this] { if (ImGui::Button("Open folder", ImVec2(140, 0))) OpenFolder(); }, true);
+#else
+        Option("Decals folder", kinds.c_str(), 0.0f, [] {}, true);
+#endif
+        ImGui::EndChild();
+    }
+
     // The left end of the prompts' bar.
     void DrawFooter() {
         std::string text;
         if (page_ == Page::kMine)
             text = std::to_string(listed_.size()) + " of " + std::to_string(decals::kLibraryCount) + " decals";
-        else
+        else if (page_ == Page::kRoom)
             text = view_.room.empty()       ? ""
                    : view_.room.size() == 1 ? "1 other player in the room"
                                             : std::to_string(view_.room.size()) + " other players in the room";
+        else
+            text = "Saved as you change them";
         ImGui::PushFont(nullptr, kNote);
         const ImVec2 low = ImGui::GetWindowPos();
         ImGui::GetWindowDrawList()->AddText(
@@ -1115,6 +1243,8 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
     Hash reporting_{};  // the picture whose Report waits for a yes
     std::map<Hash, std::string> sizes_;
     Clock::time_point next_look_{}, next_slow_look_{};
+    uint64_t downloaded_ = 0;
+    bool size_asked_ = false;
 
     uint32_t selected_ = 0;
     size_t selected_at_ = 0;

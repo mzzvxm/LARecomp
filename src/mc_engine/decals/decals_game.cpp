@@ -780,6 +780,8 @@ bool SaveWorn(uint32_t index, const std::string& player) {
 }
 
 void ReportWorn(uint32_t index) { TheOnline().Report(index); }
+uint64_t DownloadedSize() { return TheOnline().CacheSize(); }
+void ClearDownloaded() { TheOnline().ClearCache(); }
 
 // ------------------------------------------------------------ vinyl files
 

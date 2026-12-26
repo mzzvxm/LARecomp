@@ -36,5 +36,7 @@ SharedBytes WornPicture(uint32_t index);  // packed; null: not here (yet)
 // The picture becomes one of the player's own, if its owner lets it. Writes a file.
 bool SaveWorn(uint32_t index, const std::string& player);
 void ReportWorn(uint32_t index);
+uint64_t DownloadedSize();  // reads the folder
+void ClearDownloaded();
 
 }  // namespace larecomp::decals
