@@ -142,7 +142,7 @@ Help
   Rate My Ride   https://github.com/mzzvxm/LARecomp/wiki/Rate-My-Ride-Server
   Server list    https://github.com/mzzvxm/LARecomp/wiki/Master-Server
   Playing        https://github.com/mzzvxm/LARecomp/wiki/Online-Play
-  Discord        https://discord.gg/ARdmCzT8e4
+  Discord        https://discord.gg/LARecomp
 
 The licences are in LICENSE, LICENSE-ADDITIONAL-TERMS.md, NOTICE and the
 licenses folder. SOURCE.txt says where to find the source code.
