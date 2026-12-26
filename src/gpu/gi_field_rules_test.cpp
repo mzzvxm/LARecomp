@@ -1149,6 +1149,60 @@ void TestTraversal() {
         "a ray that misses the window, or ends before the first probe, hits nothing");
 }
 
+// GiField::BeginFrame's order: the hold, then the make (retried every 30 frames), then the count.
+struct IdleRun {
+  gf::IdleRelease idle;
+  bool made = false;
+  uint64_t frame = 0, next_try = 0;
+  int makes = 0, drops = 0;
+
+  void Frames(int count, bool usable, gi::Layout wanted = gi::Layout::kStandard) {
+    for (int i = 0; i < count; ++i) {
+      ++frame;
+      if (idle.Holds(wanted, usable)) continue;
+      if (!made && frame >= next_try) {
+        next_try = frame + 30;
+        made = true;
+        ++makes;
+      }
+      if (made && idle.GiveBack(wanted, usable)) {
+        made = false;
+        ++drops;
+      }
+    }
+  }
+};
+
+void TestIdleRelease() {
+  constexpr int kMinute = int(gf::kReleaseAfterIdleFrames);
+  IdleRun r;
+  r.Frames(1, false);
+  Check(r.made && r.makes == 1, "idle: the field is made ahead of its first use");
+  r.Frames(kMinute - 2, false);
+  Check(r.made && r.drops == 0, "idle: kept for just under a minute");
+  r.Frames(1, false);
+  Check(!r.made && r.drops == 1, "idle: given back after a minute");
+  r.Frames(20 * kMinute, false);
+  Check(r.makes == 1 && r.drops == 1, "idle: a long stay makes nothing");
+  r.Frames(1, true);
+  Check(r.made && r.makes == 2, "idle: coming back makes it at once");
+  r.Frames(600, true);
+  r.Frames(kMinute - 1, false);
+  Check(r.made && r.makes == 2 && r.drops == 1, "idle: coming back makes it once, and the minute starts over");
+  r.Frames(1, false);
+  Check(!r.made && r.drops == 2, "idle: given back again after another minute");
+
+  r.Frames(100, false, gi::Layout::kExtended);
+  Check(r.made && r.makes == 3, "idle: another layout is made ahead, once");
+  r.Frames(kMinute, false, gi::Layout::kExtended);
+  r.Frames(kMinute, false, gi::Layout::kExtended);
+  Check(!r.made && r.makes == 3 && r.drops == 3, "idle: and given back once");
+
+  r.idle.Reset();  // the setting went off and on again
+  r.Frames(100, false, gi::Layout::kExtended);
+  Check(r.made && r.makes == 4, "idle: a setting switched on again is made ahead");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1174,6 +1228,7 @@ int main(int argc, char** argv) {
   TestHourJump();
   TestWorldBox();
   TestFade();
+  TestIdleRelease();
   TestResetList();
   TestBindings(dir);
   TestHlsliTwin();

@@ -37,9 +37,8 @@ static_assert(gi::TexelBytes(gi::kIrradianceFormat) == 8 && gi::TexelBytes(gi::k
 // The upload buffers' size: 320 bytes of rows and 400 of reset list, each rounded up to 512.
 constexpr uint64_t kUploadBytes = 512;
 static_assert(gi::kGpuFrameBytes <= kUploadBytes && rules::kResetListBytes <= kUploadBytes, "the rows and the reset list fit their upload buffers");
-// A field that has nothing to show (the setting is off) is given back after this many frames (2 s at 60); one that idles for a long time (the pause menu, the garage) after this many (a minute).
+// A field that has nothing to show (the setting is off) is given back after this many frames (2 s at 60); one that idles: gi_field_rules.h IdleRelease.
 constexpr uint32_t kReleaseAfterOffFrames = 120;
-constexpr uint32_t kReleaseAfterIdleFrames = 3600;
 // Retry the selected layout at this interval after an allocation failure.
 constexpr uint64_t kRefitFrames = 30;
 // Under this the structures stand too near for the field to mean anything (the same line city_rt_shadow.cpp draws).
@@ -373,6 +372,7 @@ void GiField::BeginFrame(const Inputs& in) {
   if (wanted == gi::Layout::kNone) {
     gi_setting::NoteResourcePressure(false);
     memory_warned_ = false;
+    idle_.Reset();
     // The setting is off (or the card has no ray tracing): a field that was on fades out (the screen-space bounce light crossfades in), then goes back after a while.
     if (!resources_made_) {
       fit_ = rules::FitAt(gi::Layout::kNone, rules::Step::kNone);
@@ -389,6 +389,10 @@ void GiField::BeginFrame(const Inputs& in) {
     off_frames_ = 0;
     if (!PipelinesReady()) {
       return;  // the pipelines are made in the background: the field starts from the frame they are done
+    }
+    const bool usable = in.world_ok && in.safe_range_m >= kMinSafeRangeM;
+    if (idle_.Holds(wanted, usable)) {
+      return;  // given back for idling: nothing is made until the world can use it
     }
     const bool layout_changed = resources_made_ && fit_.wanted != wanted;
     if (resources_made_ && !layout_changed && memory_warned_ && frame_count_ >= next_refit_frame_ && device_) {
@@ -423,9 +427,9 @@ void GiField::BeginFrame(const Inputs& in) {
     if (!resources_made_) {
       return;
     }
-    usable_ = in.world_ok && in.safe_range_m >= kMinSafeRangeM;
+    usable_ = usable;
+    const bool give_back = idle_.GiveBack(wanted, usable_);
     if (usable_) {
-      idle_frames_ = 0;
       safe_range_kept_ = in.safe_range_m;
       shown_level_ = in.level;
       if (in.cut != rules::CutKind::kNone) {
@@ -439,7 +443,7 @@ void GiField::BeginFrame(const Inputs& in) {
       cuts_ += move_.cut ? 1u : 0u;
       relights_ += move_.relight ? 1u : 0u;
       exposed_ += move_.exposed;
-    } else if (++idle_frames_ >= kReleaseAfterIdleFrames) {
+    } else if (give_back) {
       ReleaseResources("the world has had no field for a minute");
       return;
     }
