@@ -12,8 +12,8 @@
 // online on included. The model, the wheels and the rest of the mod are not touched.
 //
 // In an event the side is picked once, by whether online is on when it begins, and kept to its end: online can be switched
-// at any time (F4). An event begun offline keeps the mods' physics. A restart from the race menu is
-// still the same event.
+// at any time (F4). An event begun offline keeps the mods' physics, and its time stays off the leaderboard of the server
+// when online is on by the finish. A restart from the race menu is still the same event.
 //
 // The performance samples are the game's all the time online is on: a room and the tournament look at the car's class before
 // the session or the event is there.
@@ -53,6 +53,7 @@
 #include "mc_engine/modloader/stock_cars.h"
 #include "online_common.h"
 #include "online_enabled.h"
+#include "online_toast.h"
 #include "settings/immortal.h"
 #include "stock_physics_rules.h"
 #include "system_link.h"
@@ -63,6 +64,7 @@ REX_EXTERN(__imp__rex_sub_823618E8);
 REX_EXTERN(__imp__rex_sub_82361988);
 REX_EXTERN(__imp__rex_sub_82336128);
 REX_EXTERN(__imp__rex_sub_8239C698);
+REX_EXTERN(__imp__rex_sub_8229D2E0);
 
 namespace larecomp::stock_physics {
 namespace {
@@ -76,6 +78,7 @@ constexpr uint32_t kCarConfig = 132;
 constexpr uint32_t kCarApplyAgain = 116;   // byte
 constexpr uint32_t kSamplesAt = 4;
 constexpr uint32_t kVehicleNameMax = 32;
+constexpr uint32_t kCarManager = 0x82874374;  // +8 the local racer, +48 of it the car
 constexpr uint32_t kEventsRoot = 0x8286F1D8;
 constexpr uint32_t kGoalAttack = 796;      // byte
 constexpr uint32_t kTournament = 797;      // byte
@@ -133,6 +136,17 @@ bool InForceNow() { return SystemLinkSessionUp() || g_event.load() == EventSide:
 // Until the first frame the switches themselves are asked, so a car loaded before it is right too.
 bool Online() { return g_ticked.load() ? g_online.load() : OnlineNow(); }
 bool InForce() { return g_ticked.load() ? g_in_force.load() : InForceNow(); }
+
+// Whether the car the player drives has physics a mod changed.
+bool PlayerCarModded(GuestMemory* memory) {
+    uint32_t object = GuestRead32(memory, kCarManager);
+    for (const uint32_t next : {8u, 48u}) {
+        if (!IsGuestPtr(object)) return false;
+        object = GuestRead32(memory, object + next);
+    }
+    std::lock_guard<std::mutex> lock(g_state.mutex);
+    return g_state.live.contains(object);
+}
 
 Samples ReadGuestSamples(GuestMemory* memory, uint32_t object) {
     Samples samples;
@@ -361,6 +375,18 @@ extern "C" REX_FUNC(rex_sub_82336128) {
         }
     }
     __imp__rex_sub_82336128(ctx, base);
+}
+
+// Posts a time: r3 = the stats worker in the object with the event bytes.
+extern "C" REX_FUNC(rex_sub_8229D2E0) {
+    auto* memory = larecomp::guest::AddressSpace();
+    if (!memory || g_event.load() != EventSide::kMods || !larecomp::OnlineEnabled() || !PlayerCarModded(memory)) {
+        __imp__rex_sub_8229D2E0(ctx, base);
+        return;
+    }
+    LARECOMP_APP_INFO("[stock-physics] time not posted: the event began offline, on the mods' physics");
+    larecomp::OnlineToastNotice("Time not posted: this event began offline on modded physics.");
+    ctx.r3.u64 = 0;
 }
 
 extern "C" REX_FUNC(rex_sub_8239C698) {
