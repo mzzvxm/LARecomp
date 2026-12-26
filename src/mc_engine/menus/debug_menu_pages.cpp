@@ -209,7 +209,7 @@ const ItemDef kDebugFixesItems[] = {
     // Button prompts follow the device in use on every screen (hooks/ui.cpp, keyboard_native.cpp): the glyph bitmaps are painted, the movies' platform flag stays on Xbox. Off = the
     // older way (the flag shows the PlayStation set; screens already open keep their glyphs until reopened; only the key caps are painted).
     Bool("PM_RxDbgPromptsLive", "prompts_live",             "LIVE BUTTON PROMPTS: "),
-    // Keyboard steering builds up to full lock and comes back over a short time (keyboard_native.cpp KeySteerScope); off = the old on / off key pair, full lock at once.
+    // Quick keyboard steering (keyboard_native.cpp KeySteerScope): the keys ramp to full lock and back. Off = like a stick pushed all the way, at the game's own speed.
     Bool("PM_RxDbgSteerRamp",  "kb_steer_ramp",             "KEYBOARD STEER RAMP: "),
     Bool("PM_RxDbgGuestDensity", "mcla_fix_guest_density_work", "DENSITY LOOKUP: "),
     Bool("PM_RxDbgGuestMirror", "mcla_fix_guest_mirror_work", "MIRROR CAR LOOKUP: "),
