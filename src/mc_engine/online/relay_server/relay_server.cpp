@@ -318,6 +318,9 @@ constexpr size_t kRoomListMaxBytes = 1232;
 constexpr int kRoomListMax = static_cast<int>((kRoomListMaxBytes - sizeof(ListMsg)) / sizeof(SessionInfo));
 static_assert(kRoomListMax == 3, "the host list holds three rooms");
 
+// How long a picked room stays first in a player's host lists.
+constexpr int64_t kTargetHintMs = 60000;
+
 // Which rooms go in one player's host list. A room with company and a place
 // left gets a player into a game soonest, a player alone is next, and a full
 // room can't be joined.
@@ -534,6 +537,7 @@ struct Peer {
   int query_n = 0;
   uint32_t list_turn = 0;    // host lists sent: moves this player on through the rooms
   bool list_seeded = false;  // list_turn has its starting point
+  int64_t hinted_join = -1;  // number of the friends join that last picked a room
   // Relayed traffic per class (TrafficClass): budgets, and the packets offered
   // in the current second and the busiest second since connect.
   Bucket budget[kClassCount];
@@ -4314,6 +4318,21 @@ int main(int argc, char** argv) {
     if (friends.Action(id, body, len, friends_online(now), now, answer)) reply(nf::kReply, &answer, sizeof(answer));
   };
 
+  // A friends join answered with a room: the game then looks for that room in its host list, which holds only
+  // a few, so it goes first. Once for each join, so that an answer sent again does not undo a later pick.
+  auto hint_join = [&](Peer& p, uint8_t kind, const void* data, size_t size) {
+    namespace nf = larecomp::friends;
+    if (kind != nf::kReply || size != sizeof(nf::ReplyBody)) return;
+    nf::ReplyBody answer;
+    std::memcpy(&answer, data, sizeof(answer));
+    if (answer.op != static_cast<uint8_t>(nf::Op::kJoin) || !answer.ok || !answer.host_vip ||
+        p.hinted_join == static_cast<int64_t>(answer.seq))
+      return;
+    p.hinted_join = answer.seq;
+    if (target_hints.size() > 4096) target_hints.clear();
+    target_hints[p.addr.sin_addr.s_addr] = {answer.host_vip, NowMs() + kTargetHintMs};
+  };
+
   auto friends_message = [&](uint8_t type, const uint8_t* body, size_t len, const sockaddr_in& src) {
     namespace nf = larecomp::friends;
     Peer* sp = peer_by_addr(src);  // only an address that echoed a ping
@@ -4321,6 +4340,7 @@ int main(int argc, char** argv) {
     const int64_t now = NowMs();
     if (len > nf::kBodyMax || !sp->friends_budget.Take(20, now)) return;
     auto reply = [&](uint8_t kind, const void* data, size_t size) {
+      hint_join(*sp, kind, data, size);
       std::vector<uint8_t> out(sizeof(MsgHeader) + size);
       auto* h = reinterpret_cast<MsgHeader*>(out.data());
       h->magic = kMagic;
@@ -4489,9 +4509,10 @@ int main(int argc, char** argv) {
       // Only to a player here, still the one who wrote.
       const auto at = link_players.find(id);
       if (at == link_players.end()) return;
-      const Peer* p = peer_by_addr(at->second.addr);
+      Peer* p = peer_by_addr(at->second.addr);
       larecomp::friends::Id still{};
       if (!p || !friend_id(*p, now, still) || still != id) return;
+      hint_join(*p, type, what, len);
       std::vector<uint8_t> out(sizeof(MsgHeader) + len);
       auto* h = reinterpret_cast<MsgHeader*>(out.data());
       h->magic = kMagic;
@@ -4996,7 +5017,7 @@ int main(int argc, char** argv) {
               IpToStr(sip, ip, sizeof(ip));
               LogInfo("target hint from %s: %s\n", larecomp::online::LogAddress(ip, g_log_full_addresses.load()).c_str(), VipStr(a.host_vip).c_str());
             }
-            th = {a.host_vip, NowMs() + 60000};
+            th = {a.host_vip, NowMs() + kTargetHintMs};
           }
           a.hdr.type = br::kTargetHint;
           send_to(&a, static_cast<int>(sizeof(a)), src);
