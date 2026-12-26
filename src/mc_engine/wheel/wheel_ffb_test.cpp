@@ -254,7 +254,7 @@ void Smoothed() {
     CHECK(level > 0.11f && level < 0.14f);  // 40 ms: about two thirds
     for (int i = 0; i < 15; ++i) level = Smooth(level, 0.2f, 0.004f);
     CHECK(level > 0.17f && level < 0.2f);
-    // Steps that come and go every frame stay small.
+    // A push that comes and goes faster than a frame stays small.
     float low = 1.0f, high = -1.0f;
     for (int i = 0; i < 400; ++i) {
         level = Smooth(level, (i / 8) % 2 ? 0.2f : -0.2f, 0.004f);
@@ -263,38 +263,27 @@ void Smoothed() {
     CHECK(high - low < 0.2f && high > 0.0f && low < 0.0f);
 }
 
-// What one drive's log had the game send in a corner, in the game's own units (127 is full), at these
-// milliseconds: two neighbouring steps in turn, and later a push that comes and goes on both sides.
-struct At {
-    int ms, value;
-};
-
-void Chatter() {
-    auto play = [](std::initializer_list<At> sent, int from_ms, int to_ms, float& low, float& high) {
-        StepFilter steps;
-        float level = 0.0f, value = 0.0f;
-        low = 1.0f, high = -1.0f;
-        const At* next = sent.begin();
-        for (int ms = 0; ms <= to_ms; ms += 4) {
-            while (next != sent.end() && next->ms <= ms) value = next++->value / 127.0f;
-            level = Smooth(level, steps.Feed(value, 0.5f * kGameStep, 0.004f), 0.004f);
-            if (ms >= from_ms) low = std::fmin(low, level), high = std::fmax(high, level);
-        }
-        return level;
-    };
-    float low, high;
-    // 77, 51, 77, 51 ... ten changes a second between 40 and 60 of 100.
-    play({{0, 51}, {183, 77}, {350, 51}, {366, 77}, {450, 51}, {499, 77}, {566, 51}}, 250, 600, low, high);
-    CHECK(high - low < 0.06f);  // sent as it comes, it is 0.2
-    CHECK(low > 0.35f && high < 0.62f);
-    // Both sides of straight ahead.
-    play({{0, 26}, {17, 0}, {365, -25}, {383, 0}}, 0, 600, low, high);
-    CHECK(high < 0.08f && low > -0.08f);
-    // A real change is not held back: straight ahead to three steps is nearly there in a tenth of a second ...
-    CHECK(play({{0, 76}}, 0, 100, low, high) > 0.45f);
-    // ... and all there when it holds.
-    CHECK(play({{0, 76}}, 0, 1500, low, high) > 0.58f);
-    CHECK(std::fabs(play({{0, 76}, {1500, 0}}, 0, 3000, low, high)) < 0.02f);
+// The game rounds the pull down to a fifth before it sends it (25 of 127): a corner that hovers around three
+// fifths makes it go to and fro, and nothing at all comes through below one fifth. The value before the rounding is
+// played instead.
+void PullUnrounded() {
+    Game g;
+    g.Write(1, 1, -1, -76);
+    g.Play(1);
+    CHECK(Near(g.Now().steady, -76.0f / 127));  // without the value, what was sent
+    for (int pull : {0, 1, 7, 19, 59, 61, -33, 100}) {
+        g.in.pull = pull;
+        CHECK(Near(g.Now().steady, -pull / 100.0f));
+    }
+    g.in.pull = 140;
+    CHECK(g.Now().steady == -1.0f);
+    g.in.pull = 30, g.in.boost = 200;
+    CHECK(Near(g.Now().steady, -0.6f));
+    g.Write(2, 1, 150, 127);  // a hit is as sent
+    g.Play(2);
+    CHECK(g.Now().jolt == 1.0f);
+    g.Stop(1);  // the game stopped the effect: nothing, whatever it last worked out
+    CHECK(g.Now().steady == 0.0f);
 }
 
 void Rumble() {
@@ -455,7 +444,7 @@ int main() {
     Words();
     GameLevels();
     Smoothed();
-    Chatter();
+    PullUnrounded();
     Rumble();
     HitNotReplayed();
     NotDriven();

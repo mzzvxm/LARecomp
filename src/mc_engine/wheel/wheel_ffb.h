@@ -30,7 +30,7 @@ using Clock = std::chrono::steady_clock;
 void PostEffect(bool update, const int32_t* words);
 void PostOperation(int32_t id, bool start);
 void PostReset();  // DeviceControl: drop every effect
-void NoteCarDriven();  // the game has just worked out the pull against a driven car's tyres
+void NoteCarDriven(int pull);  // the game has just worked out the pull against a driven car's tyres, -100..100
 
 // What became of force feedback the last time the device was open. Any thread.
 Report LastReport();
