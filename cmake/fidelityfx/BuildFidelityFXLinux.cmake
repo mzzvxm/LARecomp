@@ -55,6 +55,14 @@ ffx_replace(backend "if (requestedProperties == VK_MEMORY_PROPERTY_DEVICE_LOCAL_
 # RADV's uncached copies of its memory types come last, where the backend's search would take them.
 ffx_replace(backend "uint32_t bestCandidate = UINT32_MAX;"
                     "memRequirements.memoryTypeBits = FfxLinuxCachedMemoryTypes(memProperties, memRequirements.memoryTypeBits, requestedProperties);\n    uint32_t bestCandidate = UINT32_MAX;")
+# Size the descriptor pool by what one set can bind, not by the backend's whole resource table. The
+# sets themselves are counted above it: FFX_MAX_PASS_COUNT pipelines per context, 40 sets each.
+set(sets "backendContext->maxEffectContexts * FFX_MAX_RESOURCE_COUNT * FFX_MAX_PASS_COUNT")
+# A set's buffers to read and to write share one descriptor type.
+ffx_replace(backend "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ${sets}"
+                    "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, backendContext->maxEffectContexts * (FFX_MAX_NUM_SRVS + FFX_MAX_NUM_UAVS) * FFX_MAX_PASS_COUNT")
+ffx_replace(backend "${sets} * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME }"
+                    "backendContext->maxEffectContexts * FFX_MAX_NUM_SRVS * FFX_MAX_PASS_COUNT * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME }")
 file(CONFIGURE OUTPUT "${ffx_backend}/ffx_vk.cpp" CONTENT "${backend}" @ONLY)
 # The patched search alone, for ffx_memory_types_check.cpp.
 string(FIND "${backend}" "uint32_t findMemoryTypeIndex(" begin)
