@@ -204,6 +204,36 @@ private:
     float low_ = 1.0f;
 };
 
+// An H-shifter's R. The game has no press that selects reverse: it reverses when the brake is held by a car standing
+// still, and then drives back on the brake input and brakes on the gas input. So with the lever in R, from the moment the
+// car has (nearly) stood still, the two are exchanged: gas drives backwards, the brake brakes.
+class LeverReverse {
+public:
+    static constexpr float kStill = 1.0f;  // m/s
+
+    // gear: the car's, -1 reverse. speed: m/s, either way. fresh: both are current.
+    void Apply(bool lever_r, bool fresh, int gear, float speed, float* throttle, float* brake) {
+        if (!lever_r) on_ = false;
+        if (!lever_r || !fresh) return;
+        if (speed <= kStill) on_ = true;
+        if (!on_) return;
+        const float gas = *throttle, stop = *brake;
+        if (speed <= kStill) {
+            // Standing: what the brake pedal sends would drive the car one way or the other, so it sends nothing.
+            *throttle = 0.0f;
+            *brake = gas;
+        } else if (gear < 0) {
+            *throttle = stop;
+            *brake = gas;
+        } else {
+            *throttle = 0.0f;  // rolling forwards: the brake brakes, the gas waits for it to stop
+        }
+    }
+
+private:
+    bool on_ = false;
+};
+
 // One analog axis as the guest is given it: nothing below the noise, and past it lifted over the game's dead zone.
 inline float Lift(float v, float noise, float dead_zone) {
     const float a = v < 0.0f ? -v : v;

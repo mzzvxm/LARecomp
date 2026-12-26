@@ -250,6 +250,35 @@ void PedalsThatRestOff() {
     CHECK(later.Apply(0.0f) == 0.0f && later.Apply(0.2f) == 0.2f);  // a press is not taken for the rest
 }
 
+void LeverInReverse() {
+    LeverReverse lever;
+    float gas = 0.0f, brake = 0.0f;
+    const auto feed = [&](bool r, bool fresh, int gear, float speed, float g, float b) {
+        gas = g, brake = b;
+        lever.Apply(r, fresh, gear, speed, &gas, &brake);
+    };
+    feed(true, true, 2, 15.0f, 0.5f, 0.0f);  // R taken at speed: nothing changes until the car has stood
+    CHECK(gas == 0.5f && brake == 0.0f);
+    feed(true, true, 1, 0.3f, 0.7f, 0.0f);  // standing: the gas goes to the input that reverses
+    CHECK(gas == 0.0f && brake == 0.7f);
+    feed(true, true, 1, 0.3f, 0.0f, 1.0f);  // standing on the brake drives nowhere
+    CHECK(gas == 0.0f && brake == 0.0f);
+    feed(true, true, -1, 4.0f, 0.7f, 0.0f);  // backing
+    CHECK(gas == 0.0f && brake == 0.7f);
+    feed(true, true, -1, 4.0f, 0.0f, 0.9f);  // braking while backing
+    CHECK(gas == 0.9f && brake == 0.0f);
+    feed(true, true, -1, 0.4f, 0.0f, 0.9f);  // and the car is not then driven forwards
+    CHECK(gas == 0.0f && brake == 0.0f);
+    feed(true, true, 1, 3.0f, 0.8f, 0.6f);  // pushed forwards: the brake brakes, the gas waits
+    CHECK(gas == 0.0f && brake == 0.6f);
+    feed(true, false, -1, 4.0f, 0.7f, 0.1f);  // the car is not known: as they are
+    CHECK(gas == 0.7f && brake == 0.1f);
+    feed(false, true, -1, 4.0f, 0.7f, 0.0f);  // out of R: the pedals are themselves at once
+    CHECK(gas == 0.7f && brake == 0.0f);
+    feed(true, true, -1, 4.0f, 0.7f, 0.0f);  // back in R while still rolling: waits for the car to stand again
+    CHECK(gas == 0.7f && brake == 0.0f);
+}
+
 void ThroughTheMiddle() {
     constexpr float kZone = 0.05f, kStep = 0.001f;
     for (bool wheel_path : {false, true}) {
@@ -276,6 +305,7 @@ int main() {
     ThroughTheMiddle();
     Pedals();
     PedalsThatRestOff();
+    LeverInReverse();
     // The gamepad keeps its own path, and force feedback still finds the wheel.
     CHECK(GameSeesWheel(true, false) && GameSeesWheel(false, true) && !GameSeesWheel(false, false));
     TestNoiseAndRest();
