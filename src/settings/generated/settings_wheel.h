@@ -19,7 +19,7 @@ class WheelSettings final : public rex::SettingOwner {
     "now (in the setup window). 'Don't ask again' writes a marker so it is not asked "
     "again; the setup can always be started with wheel_learn. Off: never ask.", rex::kDebugOnly);
 
-  REX_SETTING(f64, wheel_cancel_game_deadzone, 0.05, "The game takes a dead zone off what it reads from its sticks and pedals, written for a thumb on a pad. A wheel is precise, so the wheel's output is lifted over it. This value is the steering's, where the game takes one (not on its wheel path); the pedals use the game's own value, read from the game, and keep 2.5% of rest play. 0 gives nothing back.", rex::kDebugOnly);
+  REX_SETTING(f64, wheel_cancel_game_deadzone, 0.05, "The game takes a dead zone off what it reads from its sticks and pedals, written for a thumb on a pad. A wheel is precise, so the wheel's output is lifted over it. This value is the steering's, where the game takes one (not on its wheel path); the pedals use the game's own value, read from the game, and keep 5% of rest play. 0 gives nothing back.", rex::kDebugOnly);
 
   REX_SETTING(std::string, wheel_device, "auto", "Which joystick is the wheel. auto: the first one SDL calls a wheel or a known wheel model. off: "
     "none. Anything else is matched against the device name (part of it, any case) or written as "

@@ -603,6 +603,28 @@ void SilentUntilTurned() {
     g_di.erase(0x11110003);
 }
 
+// A brake that rests an eighth off where the setup read it must not hold the car's brake on, and still reaches full.
+void BrakeThatRestsOff() {
+    std::ofstream("wheel_profiles.ini") << "[1111:0006]\nsteer_axis = 0\nthrottle_axis = 1\nbrake_axis = 2\n"
+                                           "throttle_rest = -32768\nbrake_rest = -32768\n";
+    larecomp::settings::wheel_mode.Set("wheel");
+    larecomp::settings::wheel_cancel_game_deadzone.Set(0.05);
+    Virtual w;
+    w.Plug(0x1111, 0x0006, "off pedal", SDL_JOYSTICK_TYPE_WHEEL, 3, 13, 1);
+    w.Axis(1, -32768);
+    w.Axis(2, -24576);
+    CHECK(Until([] { return WheelPresent(); }));
+    Wait(600);
+    CHECK(Drive().lt == 0 && Drive().rt == 0);
+    w.Axis(2, 32767);
+    CHECK(Until([] { return Drive().lt == 255; }));
+    w.Axis(2, -24576);
+    CHECK(Until([] { return Drive().lt == 0; }));
+    w.Unplug();
+    CHECK(Until([] { return !WheelPresent(); }));
+    larecomp::settings::wheel_cancel_game_deadzone.Set(0.0);
+}
+
 // A wheel that sends nothing until it is first touched, at a start where nobody touches it: every axis and button
 // reads 0, also while the game looks for its controllers. It is left out until it sends, and then the game is told to
 // look again and force feedback is opened again. A wheel that falls silent a second time keeps it closed.
@@ -824,6 +846,7 @@ int main(int argc, char** argv) {
     ListedTwice();
     SilentUntilTurned();
     UntouchedAtStart();
+    BrakeThatRestsOff();
     StaysOnSdl();
     EqualDevices();
     EqualThroughDirectInput();
