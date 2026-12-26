@@ -21,22 +21,28 @@ constexpr double kLongestStep = 0.1;            // a hitch counts as this much a
 constexpr double kLongestStart = 1.0 / 30.0;    // and the first updates as this much
 constexpr double kShortestStart = 1.0 / 360.0;  // one very short frame does not set the average below this
 
-// The lengths of the last two updates and their average.
+// The lengths of the last two updates, the time scale each ran at, and the average length before the time scale. Averaging before the
+// scale means slow motion, and the way into and out of it, does not count as uneven frames.
 struct Steps {
-    double last = 0.0;     // this update's length in seconds
+    double last = 0.0;     // this update's length in seconds, after the time scale
     double before = 0.0;   // the update before: what the positions drawn now moved by
-    double average = 0.0;  // 0 before the first update
+    double last_scale = 1.0;
+    double before_scale = 1.0;
+    double average = 0.0;  // before the time scale; 0 before the first update
     bool second = false;
 
-    // Once per update. A length of zero (the game is held) starts the average again.
-    void Take(double dt) {
+    // Once per update, with its length after and before the time scale. A length of zero (the game is held) starts the average again.
+    void Take(double dt, double unscaled) {
         before = last;
+        before_scale = last_scale;
         last = dt > 0.0 ? std::min(dt, kLongestStep) : 0.0;
+        last_scale = dt > 0.0 && unscaled > 0.0 ? dt / unscaled : 1.0;
         if (!(last > 0.0)) {
             average = 0.0;
             return;
         }
-        const double start = std::clamp(last, kShortestStart, kLongestStart);
+        const double real = std::min(dt / last_scale, kLongestStep);
+        const double start = std::clamp(real, kShortestStart, kLongestStart);
         if (!(average > 0.0)) {
             average = start;
             second = true;
@@ -44,7 +50,7 @@ struct Steps {
             average = std::min(average, start);
             second = false;
         } else {
-            average += (last - average) * (1.0 - std::exp(-average / kAverageSeconds));
+            average += (real - average) * (1.0 - std::exp(-average / kAverageSeconds));
         }
     }
 };
@@ -62,7 +68,7 @@ inline bool DrawOffset(const float (&now)[3], const float (&previous)[3], const 
     }
     const double limit = kMostSpeed * steps.before;
     if (!(square <= limit * limit)) return false;
-    const double share = (steps.last + steps.before - 2.0 * steps.average) / steps.before;
+    const double share = (steps.last - steps.average * steps.last_scale + steps.before - steps.average * steps.before_scale) / steps.before;
     for (int i = 0; i < 3; ++i) add[i] = static_cast<float>(moved[i] * share);
     return true;
 }
