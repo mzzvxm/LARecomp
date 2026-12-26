@@ -188,6 +188,37 @@ static larecomp::keyboard_steering::SteeringSnapshot GoodSnapshot() {
     return good;
 }
 
+// The keys at the game's speed: they hand over full lock and the car approaches it at the game's own rate, so a held key and a stick
+// pushed all the way give the same curve, and a tap is a small correction without a ramp of ours.
+void TestGameSpeed() {
+    auto keys = GoodSnapshot();
+    keys.ramp_enabled = false;
+    const float rate = float(larecomp::keyboard_steering::ApplyRate(1.6, keys));
+    Check(rate == 1.6f && !larecomp::keyboard_steering::KeyboardOwnsRate(larecomp::keyboard_steering::InputsFromSnapshot(keys)),
+          "game speed keys leave the rate alone, so nothing is noted for the replay");
+    larecomp::mouselook::SteerParams game;
+    game.game_speed = true;
+    float axis = 0, car = 0, stick = 0;
+    bool same = true;
+    for (int ms = 0; ms < 700; ++ms) {
+        axis = larecomp::mouselook::StepSteer(axis, 1, .001f, game);
+        car = Approach(car, axis, rate, .001f);
+        stick = Approach(stick, 1.0f, 1.6f, .001f);
+        same = same && car == stick;
+    }
+    Check(same && car > .99f, "a held key follows the curve of a stick pushed fully");
+    const float held = car;
+    axis = larecomp::mouselook::StepSteer(axis, -1, .001f, game);
+    car = Approach(car, axis, rate, .001f);
+    Check(axis == -1.f && std::fabs(car - (held - .0016f)) < .00001f, "the opposite key goes across from where the wheels are");
+    axis = car = 0;
+    for (int ms = 0; ms < 50; ++ms) {
+        axis = larecomp::mouselook::StepSteer(axis, 1, .001f, game);
+        car = Approach(car, axis, rate, .001f);
+    }
+    Check(std::fabs(car - .08f) < .001f, "a 50 ms tap turns the wheels a little");
+}
+
 void TestRawSnapshot() {
     using namespace larecomp::keyboard_steering;
     const auto good = GoodSnapshot();
@@ -289,6 +320,7 @@ int main() {
     TestUncorrectedPath();
     TestRateOwnershipInputs();
     TestRawSnapshot();
+    TestGameSpeed();
     TestGuestBranches();
     TestOwnershipAndLifetime();
     TestSyntheticPadSignal();

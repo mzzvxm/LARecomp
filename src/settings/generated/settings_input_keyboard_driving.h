@@ -87,13 +87,13 @@ class InputKeyboardDrivingSettings final : public rex::SettingOwner {
   REX_SETTING(bool, kb_air_lean, true, "Weight transfer with the throttle or brake key leans the car in the air. Off = the keys never move the left stick up or down.", rex::kDebugOnly);
   REX_SETTING(bool, kb_radio_log, false, "Log the radio: its station, song and state each time one of them changes.", rex::kDebugOnly);
 
-  REX_SETTING(bool, kb_steer_ramp, true, "Debug: the steering ramp above. Off = the old key pair, full lock at once and centre at once (it rebuilds the driving mapper).", rex::kDebugOnly);
+  REX_SETTING(bool, kb_steer_ramp, false, "Debug: quick keyboard steering. On = the keys ramp to full lock and back in kb_steer_rise and kb_steer_return seconds. Off = the keys steer like a stick pushed all the way, at the game's own speed.", rex::kDebugOnly);
 
-  REX_SETTING(f64, kb_steer_return, 0.25, "Keyboard steering: seconds from full lock back to centre when the steering key is let go. Shorter = the car straightens up quicker.", rex::Range{0.05, 2.0});
+  REX_SETTING(f64, kb_steer_return, 0.25, "Keyboard steering: seconds from full lock back to centre when the steering key is let go. Shorter = the car straightens up quicker. Used by quick steering only (kb_steer_ramp).", rex::Range{0.05, 2.0});
 
-  // Keyboard steering builds to full lock while a key is held and returns to centre when it is let go (mouse_look_core.h StepSteer). The ramp
-  // maps onto the responsive range of the left stick's X axis (KeySteerScope, XamInputGetState wrapper).
-  REX_SETTING(f64, kb_steer_rise, 0.20, "Keyboard steering: seconds from centre to full lock while a steering key is held (a tap is a small correction). Shorter = twitchier; 0 gives full lock immediately.", rex::Range{0.0, 2.0});
+  // A steering key asks for full lock and the game's own steering turns the wheels. In quick steering the key instead builds to full lock
+  // while it is held and returns to centre when it is let go (mouse_look_core.h StepSteer). Either value maps onto the responsive range of the left stick's X axis (KeySteerScope, XamInputGetState wrapper).
+  REX_SETTING(f64, kb_steer_rise, 0.20, "Keyboard steering: seconds from centre to full lock while a steering key is held (a tap is a small correction). Shorter = twitchier; 0 gives full lock immediately. Used by quick steering only (kb_steer_ramp).", rex::Range{0.0, 2.0});
 
 };
 

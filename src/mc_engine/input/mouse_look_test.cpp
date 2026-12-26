@@ -1069,6 +1069,14 @@ void TestSteerRamp() {
     CHECK(StepSteer(0.0f, +1, 1.0f / 240.0f, zero) == 1.0f);
     CHECK(StepSteer(1.0f, -1, 1.0f / 240.0f, zero) == -1.0f);
 
+    // At the game's speed there is no ramp of ours: full lock, the other full lock and centre, each in one step.
+    SteerParams game;
+    game.game_speed = true;
+    CHECK(StepSteer(0.0f, +1, 0.001f, game) == 1.0f);
+    CHECK(StepSteer(1.0f, -1, 0.001f, game) == -1.0f);
+    CHECK(StepSteer(1.0f, 0, 0.001f, game) == 0.0f);
+    CHECK(StepSteer(-1.0f, 0, 0.0f, game) == 0.0f);
+
     // At every frame rate the value is the same function of time (a game at 30 FPS steers like one at 240).
     const float at240 = Run(0.0f, +1, 0.3f, 1.0f / 240.0f, p);
     const float at60 = Run(0.0f, +1, 0.3f, 1.0f / 60.0f, p);
@@ -1143,7 +1151,7 @@ void TestSteerGateBehavior() {
     const auto capture = [&] { return KeyboardOverlayCapturesInput(browser_input, ui_input); };
     const auto feed = [&] {
         const bool overlay = KeyboardOverlayCapturesInput(browser_input, ui_input);
-        gate.Advance(1, .1f, p, true, false, overlay);
+        gate.Advance(1, .1f, p, false, overlay);
     };
     CHECK(!capture());
     feed(); CHECK(gate.Axis(capture()) > 0);
@@ -1153,32 +1161,39 @@ void TestSteerGateBehavior() {
     CHECK(capture()); feed(); CHECK(gate.Axis(false) == 0);
     browser = true; CHECK(capture());
     browser = false; ui = false;
-    CHECK(gate.Enabled(true, false, false));
-    CHECK(gate.Advance(1, .1f, p, true, false, false).axis > 0);
+    CHECK(gate.Enabled(false, false));
+    CHECK(gate.Advance(1, .1f, p, false, false).axis > 0);
     CHECK(gate.Axis(false) > 0);
     gate.Focus(false);
     CHECK(!gate.Focused() && gate.Axis(false) == 0);
-    CHECK(gate.Advance(1, .1f, p, true, false, false).axis == 0);
+    CHECK(gate.Advance(1, .1f, p, false, false).axis == 0);
     gate.Focus(true);
-    CHECK(gate.Advance(1, .01f, p, true, false, false).value < .06f);
+    CHECK(gate.Advance(1, .01f, p, false, false).value < .06f);
     CHECK(gate.Axis(false) > 0);  // the new epoch must be published with the axis
     CHECK(gate.Axis(true) == 0);
     browser = true; CHECK(gate.Axis(capture()) == 0);
     browser = false; ui = true; CHECK(gate.Axis(capture()) == 0);
     ui = false;
-    CHECK(gate.Advance(1, .1f, p, true, false, true).axis == 0);
-    CHECK(gate.Advance(1, .1f, p, true, true, false).axis == 0);
-    CHECK(gate.Advance(1, .1f, p, false, false, false).axis == 0);
-    CHECK(gate.Advance(1, .1f, p, true, false, false).axis > 0);
+    CHECK(gate.Advance(1, .1f, p, false, true).axis == 0);
+    CHECK(gate.Advance(1, .1f, p, true, false).axis == 0);
+    // At the game's speed the gate hands over the whole axis on the first step and takes it back on the first step without a key.
+    SteerParams game;
+    game.game_speed = true;
+    CHECK(gate.Advance(1, .001f, game, false, false).axis == 32767);
+    CHECK(gate.Advance(-1, .001f, game, false, false).axis == -32767);
+    CHECK(gate.Advance(0, .001f, game, false, false).axis == 0);
+    CHECK(gate.Advance(1, .001f, game, true, false).axis == 0);
+    CHECK(gate.Advance(1, .001f, game, false, true).axis == 0);
+    CHECK(gate.Advance(1, .1f, p, false, false).axis > 0);
     gate.Focus(false);
     gate.Focus(true);  // focus can return between polls
-    CHECK(gate.Advance(1, .01f, p, true, false, false).value < .06f);
+    CHECK(gate.Advance(1, .01f, p, false, false).value < .06f);
     CHECK(gate.Axis(false) > 0);
 
     // A poll started before focus loss must not publish into the new epoch.
-    gate.AdvanceWith(1, .1f, p, true, false, false, [&] { gate.Focus(false); gate.Focus(true); });
+    gate.AdvanceWith(1, .1f, p, false, false, [&] { gate.Focus(false); gate.Focus(true); });
     CHECK(gate.Axis(false) == 0);
-    CHECK(gate.Advance(1, .01f, p, true, false, false).axis > 0);
+    CHECK(gate.Advance(1, .01f, p, false, false).axis > 0);
     CHECK(gate.Axis(false) > 0);
 }
 
@@ -1194,6 +1209,7 @@ void TestSteerSettingDefault() {
     const auto pos = row.find(prefix);
     CHECK(bool(setting) && pos != std::string::npos);
     if (pos != std::string::npos) CHECK(Near(std::stod(row.substr(pos + prefix.size())), SteerParams{}.rise_s, 1e-6));
+    CHECK(row.find("REX_SETTING(bool, kb_steer_ramp, false,") != std::string::npos);  // quick steering is off unless asked for
     std::ifstream exposure(here + "../../../tools/settings_exposure.toml");
     std::stringstream text;
     text << exposure.rdbuf();

@@ -17,6 +17,85 @@ def section(source, start, end):
     return source[at:source.index(end, at)]
 
 
+def input_poll():
+    # The input poll's steering step from keyboard_native.cpp, with the real key latch and gate, in the order a player presses keys.
+    native = (ROOT / NATIVE).read_text(encoding='utf-8')
+    step = section(native, 'std::vector<uint8_t>& g_steer_left_ids', '\n}  // namespace')
+    harness = r'''
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <vector>
+#include "mc_engine/input/kbm_input.h"
+#include "mc_engine/input/mouse_look_core.h"
+namespace larecomp {
+template <typename T> T& Leak() { return *new T(); }
+namespace settings {
+struct Bool { bool value; bool Get() { return value; } } kb_steer_ramp{false}, kb_steer_log{false};
+struct Text { std::string value; std::string Get() { return value; } } kb_drive_steer_left{"A"}, kb_drive_steer_right{"D"};
+struct Number { double value; double Get() { return value; } } kb_steer_rise{0.20}, kb_steer_return{0.25};
+}
+}
+struct KeyRef { uint8_t vk; };
+std::vector<KeyRef> ParseKeyList(const std::string& s) { return {{uint8_t(s[0])}}; }
+uint32_t BindingsGen() { return 1; }
+larecomp::mouselook::SteerGate g_steer_gate;
+std::atomic<bool> g_steer_pressed{false}, g_steer_stopped{false};
+std::atomic<uint64_t> g_steer_poll_seq{0};
+std::array<std::atomic<uint64_t>, 4> g_steer_binding_bits{};
+#define MC_INFO(...) ((void)0)
+'''
+    tail = r'''
+int main() {
+    int fails = 0;
+    auto check = [&](bool ok, const char* name) { if (!ok) { std::printf("FAIL %s\n", name); ++fails; } };
+    larecomp::kbm::KeyLatch keys;
+    auto poll = [&](bool overlay = false) {
+        UpdateSteerRamp(keys.Poll(), overlay, 0);
+        return int(g_steer_gate.Axis(false));
+    };
+    check(poll() == 0, "no key, no axis");
+    keys.Down('A', false);
+    check(poll() == -32767, "a held key asks for full lock on its first poll");
+    keys.Down('D', false);
+    check(poll() == 0 && !g_steer_pressed.load(), "both sides cancel");
+    keys.Up('A');
+    check(poll() == 32767, "the other key steers again");
+    keys.Up('D');
+    keys.Down('A', false);
+    check(poll() == -32767, "the opposite key is full lock the other way at once");
+    keys.Up('A');
+    check(poll() == 0, "letting go asks for the centre at once");
+    keys.Down('D', false); keys.Up('D');
+    check(poll() == 32767, "a tap between two polls is full lock for one poll");
+    check(poll() == 0, "and then the centre");
+    keys.Down('A', false);
+    g_steer_stopped = true;
+    check(poll() == 0, "a screen that stops the steering");
+    g_steer_stopped = false;
+    check(poll(true) == 0, "an overlay with the keyboard");
+    g_steer_gate.Focus(false);
+    check(poll() == 0, "focus loss");
+    g_steer_gate.Focus(true);
+    check(poll() == -32767, "and back");
+    keys.ReleaseAll();
+    poll();
+    larecomp::settings::kb_steer_ramp.value = true;
+    keys.Down('A', false);
+    const int first = poll();
+    check(first <= 0 && first > -32767, "quick steering still ramps");
+    keys.Down('D', false);
+    check(poll() > 0, "quick steering still lets the later key win");
+    std::printf("keyboard_steering_wiring_test input poll: %d failed\n", fails);
+    return fails != 0;
+}
+'''
+    return build_and_run(harness + 'namespace {\n' + step + '\n}\n' + tail)
+
+
 def main():
     native, wheel, device, frame = [(ROOT / name).read_text(encoding='utf-8') for name in (NATIVE, WHEEL, DEVICE, FRAME)]
     release = section(native, 'void NoteSteerRelease(int id) {', '\n}\n') + '\n}\n'
@@ -350,9 +429,13 @@ int main() {
     tail = tail.replace('<SCOPES_TEST>', scopes)
     parts = [harness, replay_reader, release, keyup_wrapper, 'namespace larecomp::wheel {\n', getters, '}\n',
              'namespace larecomp::keyboard {\n', snapshot, merge, axis, '}\n', owner, 'namespace {\n', code, update, tail]
+    return build_and_run(''.join(parts))
+
+
+def build_and_run(text):
     with tempfile.TemporaryDirectory() as temp:
         source, exe = Path(temp) / 'wiring.cpp', Path(temp) / 'wiring.exe'
-        source.write_text(''.join(parts), encoding='utf-8', newline='\n')
+        source.write_text(text, encoding='utf-8', newline='\n')
         compiler = os.environ.get('CXX', 'c++')
         if Path(compiler).name.lower() in ('cl', 'cl.exe', 'clang-cl', 'clang-cl.exe'):
             command = [compiler, '/nologo', '/std:c++20', '/EHsc', '/I' + str(ROOT / 'src'), str(source), '/Fe:' + str(exe)]
@@ -366,6 +449,9 @@ int main() {
 class SteeringWiringTest(unittest.TestCase):
     def test_hooks(self):
         self.assertEqual(main(), 0)
+
+    def test_input_poll(self):
+        self.assertEqual(input_poll(), 0)
 
 
 if __name__ == '__main__':
