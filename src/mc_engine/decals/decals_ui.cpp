@@ -27,6 +27,18 @@
 
 #include <rex/ui/ui_system.h>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <objbase.h>
+#include <shellapi.h>
+#endif
+
 #include "decal_image.h"
 #include "decals_window.h"
 #include "larecomp_log.h"
@@ -64,6 +76,10 @@ constexpr ImU32 kYellow = IM_COL32(242, 227, 5, 255);
 constexpr ImU32 kLight = IM_COL32(232, 232, 224, 255);
 constexpr ImU32 kLine = IM_COL32(255, 255, 255, 36);
 
+std::string Utf8(const fs::path& p) {
+    const auto u = p.generic_u8string();
+    return std::string(u.begin(), u.end());
+}
 fs::path FromUtf8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
 
 // "sub/my car.png" -> "my car", "PNG"
@@ -85,6 +101,30 @@ bool Contains(std::string text, std::string part) {
     lower(text), lower(part);
     return text.find(part) != std::string::npos;
 }
+
+#ifdef _WIN32
+constexpr const char* kWhereDeleted = "The picture file goes to the Recycle Bin.";
+bool RemoveFile(const fs::path& path) {
+    std::error_code ec;
+    if (!fs::exists(path, ec)) return !ec;
+    std::wstring from = fs::path(path).make_preferred().wstring();
+    from.push_back(L'\0');  // a list of names, ended by an empty one
+    SHFILEOPSTRUCTW op{};
+    op.wFunc = FO_DELETE;
+    op.pFrom = from.c_str();
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+    const int failed = SHFileOperationW(&op);
+    if (failed) LARECOMP_APP_WARN("[decals] cannot delete {} ({:#x})", Utf8(path), failed);
+    return !failed && !op.fAnyOperationsAborted;
+}
+#else
+constexpr const char* kWhereDeleted = "The picture file is removed from your PC.";
+bool RemoveFile(const fs::path& path) {
+    std::error_code ec;
+    fs::remove(path, ec);
+    return !ec;
+}
+#endif
 
 // Files and pictures are read here, never while drawing. What a job returns runs on the
 // thread that draws, at TakeResults.
@@ -127,6 +167,10 @@ class Worker {
         wake_.notify_all();
     }
     void Run() {
+#ifdef _WIN32
+        // The shell wants it for the Recycle Bin.
+        const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+#endif
         std::unique_lock<std::mutex> lock(mutex_);
         for (;;) {
             wake_.wait(lock, [this] { return stop_ || !asked_.empty() || !later_.empty(); });
@@ -140,6 +184,10 @@ class Worker {
             lock.lock();
             if (result) results_.push_back(std::move(result));
         }
+#ifdef _WIN32
+        lock.unlock();
+        if (com) CoUninitialize();
+#endif
     }
 
     std::mutex mutex_;
@@ -254,6 +302,16 @@ void DrawDashes(ImDrawList* draw, ImVec2 low, ImVec2 high, ImU32 color) {
     }
 }
 
+bool RedButton(const char* label, ImVec2 size = ImVec2(0, 0)) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.62f, 0.58f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.0f, 0.42f, 0.38f, 0.65f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.55f, 0.12f, 0.10f, 0.90f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.75f, 0.16f, 0.14f, 1.00f));
+    const bool pressed = ImGui::Button(label, size);
+    ImGui::PopStyleColor(4);
+    return pressed;
+}
+
 float ContentHeight() { return ImGui::GetContentRegionAvail().y - mcla::ui::PanelBottomReserve(); }
 
 // ------------------------------------------------------------ the window
@@ -306,10 +364,14 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
         const bool keyboard = std::string_view(close_key) == "ESC";
         // On a pad the tile and the button are a press away; the keys have names only on a keyboard.
         std::vector<mcla::ui::Prompt> prompts;
-        int add_at = -1;
+        int add_at = -1, delete_at = -1;
         if (keyboard) {
             add_at = int(prompts.size());
             prompts.push_back({"ADD", "INS", mcla::ui::kPromptX});
+            if (Selected()) {
+                delete_at = int(prompts.size());
+                prompts.push_back({"DELETE", "DEL", IM_COL32(93, 93, 88, 255)});
+            }
         }
         prompts.push_back({"CLOSE", close_key, mcla::ui::kPromptBack});
 
@@ -330,9 +392,13 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
 
         const bool typing = ImGui::GetIO().WantTextInput;
         const auto pressed = [&](ImGuiKey key) { return !typing && ImGui::IsKeyPressed(key, false); };
-        if ((clicked >= 0 && clicked == add_at) || pressed(ImGuiKey_Insert)) PickFiles();
+        if ((clicked >= 0 && clicked == add_at) || pressed(ImGuiKey_Insert)) PickFiles(0);
+        if (((clicked >= 0 && clicked == delete_at) || pressed(ImGuiKey_Delete)) && Selected())
+            asking_ = true, renaming_ = false;
         const bool back = (b_pressed && !typing) || pressed(ImGuiKey_Escape);
-        if (hub::CloseKeyPressed() || clicked + 1 == int(prompts.size()) || back)
+        if (back && (asking_ || renaming_))
+            asking_ = renaming_ = false;
+        else if (hub::CloseKeyPressed() || clicked + 1 == int(prompts.size()) || back)
             Close_();
         else
             hub::Apply();
@@ -344,6 +410,7 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
         pad_block_.Set(true);
         first_frame_ = true;
         next_look_ = {};
+        asking_ = renaming_ = false;
         LARECOMP_APP_INFO("[decals] window opened");
     }
 
@@ -371,6 +438,7 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
         view_ = decals::GetWindowView();
         if (!Selected()) {
             selected_ = listed_.empty() ? 0 : listed_[std::min(selected_at_, listed_.size() - 1)].index;
+            asking_ = renaming_ = false;
         }
         for (size_t i = 0; i < listed_.size(); ++i)
             if (listed_[i].index == selected_) selected_at_ = i;
@@ -385,6 +453,7 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
 
     void Select(uint32_t index) {
         selected_ = index;
+        asking_ = renaming_ = false;
         LookAgain();
     }
 
@@ -440,13 +509,26 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
         });
     }
 
-    // The system's dialog waits on this thread, so it is opened between frames.
-    void PickFiles() {
+    void ReplaceWith(uint32_t index, const fs::path& file) {
+        worker_.Do([this, index, file]() -> Worker::Result {
+            const Library::Added a = decals::MyDecals().Replace(index, file, RemoveFile);
+            decals::MyDecalsChanged();
+            return [this, a] {
+                LookAgain();
+                Say(a == Library::Added::kYes ? "Picture replaced. Cars that wear it follow." : Refusal(a));
+            };
+        });
+    }
+
+    // `replace`: one picture for that decal instead of new ones. The system's dialog waits
+    // on this thread, so it is opened between frames.
+    void PickFiles(uint32_t replace) {
         if (std::exchange(picking_, true)) return;
-        ui_->PostTask([ui = ui_] {
+        ui_->PostTask([ui = ui_, replace] {
             rex::ui::FileDialogConfig config;
-            config.mode = rex::ui::FileDialogConfig::Mode::kOpenFiles;
-            config.title = "Add pictures";
+            config.mode = replace ? rex::ui::FileDialogConfig::Mode::kOpenFile
+                                  : rex::ui::FileDialogConfig::Mode::kOpenFiles;
+            config.title = replace ? "Replace picture" : "Add pictures";
             config.filters = {{"Pictures", "png;jpg;jpeg;bmp;tga;dds;gif;psd"}};
             auto files = ui->ShowFileDialog(config);
             if (!g_dialog) return;
@@ -455,8 +537,31 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
                 LARECOMP_APP_WARN("[decals] no file dialog");
                 g_dialog->Say("The file window could not be opened. Drop the pictures here instead.");
             } else if (!files->empty()) {
-                g_dialog->AddFiles(std::move(*files));
+                if (replace) g_dialog->ReplaceWith(replace, files->front());
+                else g_dialog->AddFiles(std::move(*files));
             }
+        });
+    }
+
+    void Rename(uint32_t index, std::string name) {
+        worker_.Do([this, index, name = std::move(name)]() -> Worker::Result {
+            const Library::Renamed r = decals::MyDecals().Rename(index, name);
+            return [this, r] {
+                LookAgain();
+                if (r == Library::Renamed::kBadName) Say("A file cannot have this name.");
+                if (r == Library::Renamed::kTaken) Say("Another picture has this name.");
+                if (r == Library::Renamed::kDisk) Say("The file could not be renamed.");
+            };
+        });
+    }
+
+    void Delete(const Decal& d) {
+        worker_.Do([this, index = d.index, name = NameOf(d.file)]() -> Worker::Result {
+            const bool gone = decals::MyDecals().Remove(index, RemoveFile);
+            return [this, gone, name] {
+                LookAgain();
+                Say(gone ? "Deleted " + name : "The file could not be deleted.");
+            };
         });
     }
 
@@ -480,7 +585,7 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
                       "or pick them from your PC. No restart needed.");
             const float w = 180.0f;
             ImGui::SetCursorPosX((ImGui::GetWindowWidth() - w) * 0.5f);
-            if (ImGui::Button("Add pictures", ImVec2(w, 0))) PickFiles();
+            if (ImGui::Button("Add pictures", ImVec2(w, 0))) PickFiles(0);
             return;
         }
         const float gap = 16.0f;
@@ -528,7 +633,7 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
         {
             const ImVec2 at = grid.Place();
             const ImVec2 end(at.x + grid.tile.x, at.y + grid.tile.y);
-            if (ImGui::InvisibleButton("##add", grid.tile, ImGuiButtonFlags_EnableNav)) PickFiles();
+            if (ImGui::InvisibleButton("##add", grid.tile, ImGuiButtonFlags_EnableNav)) PickFiles(0);
             const bool hot = ImGui::IsItemHovered();
             draw->AddRectFilled(at, end, hot ? IM_COL32(242, 227, 5, 31) : IM_COL32(242, 227, 5, 13), 6.0f);
             DrawDashes(draw, ImVec2(at.x + 2, at.y + 2), ImVec2(end.x - 2, end.y - 2),
@@ -632,20 +737,81 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
 
     void DrawSide(const Decal& d) {
         DrawPreview(d);
-        const float w = ImGui::GetContentRegionAvail().x;
-        ImGui::PushFont(nullptr, mcla::ui::kBodySize);
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        DrawLine(ImGui::GetWindowDrawList(), at, at.x + w, kYellow, NameOf(d.file));
-        ImGui::Dummy(ImVec2(w, ImGui::GetFontSize()));
-        ImGui::PopFont();
+        const float w = ImGui::GetContentRegionAvail().x, gap = 8.0f, half = std::floor((w - gap) * 0.5f);
+        if (renaming_) {
+            ImGui::SetNextItemWidth(w - 64.0f - gap);
+            if (std::exchange(focus_name_, false)) ImGui::SetKeyboardFocusHere();
+            const bool enter = ImGui::InputText("##name", name_, sizeof(name_),
+                                                ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+            const bool escaped = ImGui::IsItemDeactivated() && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+            ImGui::SameLine(0.0f, gap);
+            if (ImGui::Button("OK", ImVec2(64, 0)) || enter) {
+                if (NameOf(d.file) != name_) Rename(d.index, name_);
+                renaming_ = false;
+            }
+            if (escaped) renaming_ = false;
+        } else {
+            ImGui::PushFont(nullptr, mcla::ui::kBodySize);
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            DrawLine(ImGui::GetWindowDrawList(), at, at.x + w, kYellow, NameOf(d.file));
+            ImGui::Dummy(ImVec2(w, ImGui::GetFontSize()));
+            ImGui::PopFont();
+        }
         const auto worn = view_.mine.find(d.index);
         const uint32_t layers = worn == view_.mine.end() ? 0 : worn->second;
         ImGui::PushFont(nullptr, 18.0f);
-        Row("File", KindOf(d.file));
-        Row("Size", SizeOf(d));
+        if (!asking_) {
+            Row("File", KindOf(d.file));
+            Row("Size", SizeOf(d));
+        }
         Row("On this car", layers ? std::to_string(layers) + (layers > 1 ? " layers" : " layer") : "Not used",
             layers ? kTeal : kLight);
         ImGui::PopFont();
+
+        const float line = ImGui::GetFrameHeight();
+        const float bottom = ImGui::GetWindowHeight();
+        if (asking_) {
+            const float h = 168.0f;
+            ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), bottom - h));
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            draw->AddRectFilled(at, ImVec2(at.x + w, at.y + h), IM_COL32(120, 25, 20, 56), 6.0f);
+            draw->AddRect(at, ImVec2(at.x + w, at.y + h), IM_COL32(255, 106, 96, 153), 6.0f);
+            const float left = ImGui::GetCursorPosX() + 12.0f, top = ImGui::GetCursorPosY();
+            ImGui::SetCursorPos(ImVec2(left, top + 11.0f));
+            ImGui::TextColored(mcla::ui::kColorBad, "Delete this decal?");
+            ImGui::PushFont(nullptr, kNote);
+            if (layers) {
+                ImGui::SetCursorPosX(left);
+                ImGui::TextUnformatted("This car keeps wearing it.");
+            }
+            ImGui::SetCursorPosX(left);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w - 24.0f);
+            ImGui::TextUnformatted(kWhereDeleted);
+            ImGui::PopTextWrapPos();
+            ImGui::PopFont();
+            ImGui::SetCursorPos(ImVec2(left, top + h - line - 12.0f));
+            const float each = std::floor((w - 24.0f - gap) * 0.5f);
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.62f, 0.13f, 0.11f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.78f, 0.17f, 0.15f, 1.0f));
+            const bool yes = ImGui::Button("Delete##yes", ImVec2(each, 0));
+            ImGui::PopStyleColor(2);
+            ImGui::SameLine(0.0f, gap);
+            const bool no = ImGui::Button("Keep it", ImVec2(each, 0));
+            ImGui::SetItemDefaultFocus();
+            if (yes) Delete(d);
+            if (yes || no) asking_ = false;
+            return;
+        }
+        ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), bottom - 2.0f * line - gap));
+        if (ImGui::Button("Rename", ImVec2(half, 0))) {
+            std::snprintf(name_, sizeof(name_), "%s", NameOf(d.file).c_str());
+            renaming_ = focus_name_ = true;
+        }
+        ImGui::SameLine(0.0f, gap);
+        if (ImGui::Button("Replace picture", ImVec2(half, 0))) PickFiles(d.index);
+        ImGui::SetCursorPosY(bottom - line);
+        if (RedButton("Delete", ImVec2(w, 0))) asking_ = true;
     }
 
     // Of the file the player gave, read once per picture.
@@ -722,7 +888,8 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
     uint32_t selected_ = 0;
     size_t selected_at_ = 0;
     int ground_ = 0;
-    bool to_top_ = false, picking_ = false;
+    bool asking_ = false, renaming_ = false, focus_name_ = false, to_top_ = false, picking_ = false;
+    char name_[128] = {};
     char search_[64] = {};
 
     std::vector<fs::path> dropped_;
