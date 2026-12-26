@@ -71,6 +71,8 @@
 #include <csignal>
 #include <condition_variable>
 #include <cstdio>
+#include <sstream>
+#include <charconv>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -966,11 +968,41 @@ std::string Ipv4NetToText(uint32_t net_ip) {
   return b;
 }
 
-// One IPv4 address per line; blank lines, # comments and unreadable lines are
-// ignored with a warning. Missing file = no bans yet.
-bool LoadBansFile(const std::string& path, std::unordered_set<uint32_t>& banned) {
+// A player the owner banned: the identity key, which follows them to any address,
+// and the address they had, which a new identity would come back from.
+struct PlayerBan {
+  uint32_t id = 0;  // for the panel, new at every start
+  larecomp::friends::Id key{};
+  uint32_t ip_net = 0;
+  std::string nick;
+};
+
+// "player <64 hex digits> <ip> <nick>"
+bool ParsePlayerBan(const std::string& text, PlayerBan& out) {
+  std::istringstream in(text);
+  std::string word, key, ip;
+  if (!(in >> word >> key >> ip) || word != "player" || key.size() != out.key.size() * 2) return false;
+  for (size_t i = 0; i < out.key.size(); ++i) {
+    unsigned byte = 0;
+    const char* at = key.data() + i * 2;
+    const auto parsed = std::from_chars(at, at + 2, byte, 16);
+    if (parsed.ec != std::errc() || parsed.ptr != at + 2) return false;
+    out.key[i] = static_cast<uint8_t>(byte);
+  }
+  uint32_t host = 0;
+  if (!larecomp::online::bind_detail::ParseDottedQuad(ip, &host)) return false;
+  out.ip_net = htonl(host);
+  std::getline(in >> std::ws, out.nick);
+  return true;
+}
+
+// One IPv4 address or one player per line; blank lines, # comments and unreadable
+// lines are ignored with a warning. Missing file = no bans yet.
+bool LoadBansFile(const std::string& path, std::unordered_set<uint32_t>& banned,
+                  std::vector<PlayerBan>* players = nullptr) {
   namespace bd = larecomp::online::bind_detail;
   banned.clear();
+  if (players) players->clear();
   std::error_code ec;
   const bool exists = std::filesystem::exists(path, ec);
   if (ec) return false;
@@ -984,8 +1016,11 @@ bool LoadBansFile(const std::string& path, std::unordered_set<uint32_t>& banned)
     const std::string text(bd::Trim(line));
     if (text.empty() || text[0] == '#') continue;
     uint32_t host = 0;
+    PlayerBan player;
     if (bd::ParseDottedQuad(text, &host))
       banned.insert(htonl(host));
+    else if (players && ParsePlayerBan(text, player))
+      players->push_back(std::move(player));
     else
       ++bad;
   }
@@ -994,13 +1029,23 @@ bool LoadBansFile(const std::string& path, std::unordered_set<uint32_t>& banned)
   return true;
 }
 
-bool SaveBansFile(const std::string& path, const std::unordered_set<uint32_t>& banned) {
+bool SaveBansFile(const std::string& path, const std::unordered_set<uint32_t>& banned,
+                  const std::vector<PlayerBan>& players = {}) {
   std::vector<std::string> ips;
   ips.reserve(banned.size());
   for (uint32_t ip : banned) ips.push_back(Ipv4NetToText(ip));
   std::sort(ips.begin(), ips.end());
   std::string text;
   for (const auto& ip : ips) text += ip + "\n";
+  for (const PlayerBan& p : players) {
+    text += "player ";
+    for (const uint8_t byte : p.key) {
+      char hex[3];
+      std::snprintf(hex, sizeof(hex), "%02x", byte);
+      text += hex;
+    }
+    text += " " + Ipv4NetToText(p.ip_net) + " " + p.nick + "\n";
+  }
   return larecomp::online::DurableWrite(path, text);
 }
 
@@ -1055,6 +1100,10 @@ struct AdminCmd {
   std::string text;  // say: the line, already checked
   uint32_t room = 0;  // say: the room, or 0 for every room
   std::shared_ptr<std::promise<SayResult>> said;  // say: the answer for the panel
+  // One player instead of an address: 5 = ban the one of the session `sid`,
+  // 6 = lift the ban numbered `id`.
+  uint64_t sid = 0;
+  uint32_t id = 0;
 };
 
 // The line a drain sends. The players stay connected and are served until they leave.
@@ -2726,7 +2775,29 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
     } else if (path == "/api/kick" || path == "/api/ban" || path == "/api/unban") {
       in_addr ia{};
       std::string ips = QueryParam(query, "ip");
-      if (inet_pton(AF_INET, ips.c_str(), &ia) == 1) {
+      // One player: ban by session (sid=), unban by number (id=).
+      const std::string who = path == "/api/kick" ? "" : QueryParam(query, path == "/api/unban" ? "id" : "sid");
+      if (!who.empty()) {
+        AdminCmd cmd{};
+        uint64_t number = 0;
+        auto parse = [](const std::string& text, auto& out, int base) {
+          const auto got = std::from_chars(text.data(), text.data() + text.size(), out, base);
+          return got.ec == std::errc() && got.ptr == text.data() + text.size();
+        };
+        const bool unban = path == "/api/unban";
+        if (!parse(who, number, unban ? 10 : 16) || (unban && number > 0xFFFFFFFFu)) {
+          reply("400 Bad Request", "text/plain", "bad player");
+          return false;
+        }
+        cmd.type = unban ? 6 : 5;
+        cmd.sid = unban ? 0 : number;
+        cmd.id = unban ? static_cast<uint32_t>(number) : 0;
+        {
+          std::lock_guard<std::mutex> lk(g_mtx);
+          g_cmds.push_back(cmd);
+        }
+        reply("200 OK", "application/json", "{\"ok\":true}");
+      } else if (inet_pton(AF_INET, ips.c_str(), &ia) == 1) {
         AdminCmd cmd;
         cmd.type = path == "/api/kick" ? 0 : (path == "/api/ban" ? 1 : 2);
         cmd.ip_net = ia.s_addr;
@@ -3386,11 +3457,15 @@ int main(int argc, char** argv) {
   // pushes commands into g_cmds; we drain them here.
   std::unordered_set<uint32_t> banned_ips;           // network-order IPs, blocked
   std::unordered_map<uint32_t, int64_t> kick_until;  // ip -> cooldown end (ms)
-  if (!LoadBansFile(BansPath(), banned_ips))
+  std::vector<PlayerBan> player_bans;
+  if (!LoadBansFile(BansPath(), banned_ips, &player_bans))
     LogInfo("WARNING cannot read relay bans file %s\n", BansPath().c_str());
-  if (!banned_ips.empty()) LogInfo("bans: %zu loaded from %s\n", banned_ips.size(), BansPath().c_str());
+  if (!banned_ips.empty() || !player_bans.empty())
+    LogInfo("bans: %zu loaded from %s\n", banned_ips.size() + player_bans.size(), BansPath().c_str());
   // A game shows a notice once per number, so a new run must not repeat them.
-  const uint32_t address_notice_id = static_cast<uint32_t>(std::time(nullptr));
+  uint32_t next_notice_id = static_cast<uint32_t>(std::time(nullptr));
+  for (PlayerBan& ban : player_bans) ban.id = ++next_notice_id;
+  const uint32_t address_notice_id = ++next_notice_id;
   // Observed game-traffic edges for the topology graph: key=(src_vip<<32|dst_vip),
   // value=last_seen_ms. Discovery (port 1001) is excluded -- only real per-peer
   // game data, so the graph shows star (bug) vs full mesh (ok).
@@ -3818,12 +3893,47 @@ int main(int argc, char** argv) {
     tell(body, dst);
   };
 
+  auto who_of = [&](const sockaddr_in& src, const SessionInfo& s, uint64_t sid, int64_t now) {
+    namespace ident = larecomp::identity;
+    larecomp::vote::Who who;
+    who.sid = sid;
+    who.ip = src.sin_addr.s_addr;
+    who.nick = ident::NormalizeNick(ident::NickFromField(s.gamertag, sizeof(s.gamertag)));
+    const std::pair<uint32_t, std::string> at{who.ip, who.nick};
+    const auto ad = admitted.find(at);
+    const auto key = proven.find(at);
+    if (ad != admitted.end() && ad->second >= now && key != proven.end()) {
+      who.has_key = true;
+      std::copy(key->second.id.begin(), key->second.id.end(), who.key.begin());
+    }
+    return who;
+  };
+
+  // Sent away by the owner: true, and the player is told why.
+  auto shut_out = [&](const larecomp::vote::Who& who, const sockaddr_in& src, int64_t now) {
+    for (const PlayerBan& ban : player_bans) {
+      if (ban.ip_net != who.ip && !(who.has_key && std::equal(who.key.begin(), who.key.end(), ban.key.begin())))
+        continue;
+      notice(larecomp::vote::Reason::kRelayBan, ban.id, 0, src);
+      return true;
+    }
+    return false;
+  };
+
   // The accepted register / heartbeat: nick check, then identify(), store the
   // session and ack. `proven` = the address just echoed a ping for it, and
   // that client is waiting for an ack.
   auto accept_register = [&](const sockaddr_in& src, const SessionInfo& s, bool is_register,
                              bool proven) {
     if (!version_allowed(src, s, NowMs())) return;
+    if (!player_bans.empty()) {
+      if (shut_out(who_of(src, s, s.session_id, NowMs()), src, NowMs())) {
+        const auto known = peers.find(s.session_id);
+        if (known != peers.end() && KeyOf(known->second.addr) == KeyOf(src))
+          remove_peer(known->first, "sent away by admin");
+        return;
+      }
+    }
     bool enforce;
     int grace_sec;
     {
@@ -5650,12 +5760,47 @@ int main(int argc, char** argv) {
           cm.said->set_value(say(cm.text, cm.room, now));
           continue;
         }
-        ApplyAdminCommand(cm, now, peers, banned_ips, kick_until, remove_peer);
-        if (cm.type == 1 || cm.type == 2) bans_changed = true;
+        if (cm.type <= 2) {
+          ApplyAdminCommand(cm, now, peers, banned_ips, kick_until, remove_peer);
+          if (cm.type == 1 || cm.type == 2) bans_changed = true;
+          continue;
+        }
+        if (cm.type == 6) {
+          bans_changed |= std::erase_if(player_bans, [&](const PlayerBan& b) { return b.id == cm.id; }) != 0;
+          continue;
+        }
+        const auto it = peers.find(cm.sid);
+        if (it == peers.end()) continue;
+        const Peer& p = it->second;
+        const auto who = who_of(p.addr, p.info, p.sid, now);
+        if (who.has_key) {
+          PlayerBan ban;
+          ban.id = ++next_notice_id;
+          std::copy(who.key.begin(), who.key.end(), ban.key.begin());
+          ban.ip_net = who.ip;
+          ban.nick = Safe(p.info.gamertag).c_str();
+          player_bans.push_back(std::move(ban));
+          bans_changed = true;
+        } else {  // no identity to ban on this relay: the address
+          banned_ips.insert(who.ip);
+          notice(larecomp::vote::Reason::kRelayBan, address_notice_id, 0, p.addr);
+          bans_changed = true;
+        }
+        LogAdminAction(true, Ipv4NetToText(who.ip));
+      }
+      // Whoever is connected and was just banned, or has just proved to be
+      // somebody who was, goes now and not at the next heartbeat.
+      if ((!cmds.empty() || now - last_sweep >= 1000) &&
+          (!player_bans.empty() || !cmds.empty())) {
+        std::vector<uint64_t> gone;
+        for (const auto& [sid, p] : peers)
+          if (banned_ips.count(p.addr.sin_addr.s_addr) || shut_out(who_of(p.addr, p.info, sid, now), p.addr, now))
+            gone.push_back(sid);
+        for (const uint64_t sid : gone) remove_peer(sid, "sent away by admin");
       }
       if (bans_changed && now >= bans_save_ms) {
         // On Windows a program reading the file is enough to refuse the write.
-        bans_changed = !SaveBansFile(BansPath(), banned_ips);
+        bans_changed = !SaveBansFile(BansPath(), banned_ips, player_bans);
         bans_save_ms = bans_changed ? now + 1000 : 0;
         if (bans_changed) LogInfo("ERROR cannot save relay bans file %s, trying again\n", BansPath().c_str());
       }
