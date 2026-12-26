@@ -1954,7 +1954,7 @@ const ItemDef kLightItems[] = {
                    kOnOffVals, kOnOffNames, 2)),
     NativeOnly(Str("PM_RxGpuLightBounce", "mcla_gpu_light_bounce", "LIGHT BOUNCE: ",
                    kOnOffVals, kOnOffNames, 2)),
-    NativeOnly(Str("PM_RxGpuSunShafts", "mcla_gpu_sun_shafts", "SUNBEAMS: ",
+    NativeOnly(Str("PM_RxGpuSunShafts", "mcla_gpu_sun_shafts", "SUNBEAM STRENGTH: ",
                    kNativeShaftsVals, kNativeShaftsNames, 6)),
     NativeOnly(Str("PM_RxGpuVolumetrics", "mcla_gpu_volumetrics", "LIGHT BEAMS: ",
                    kNativeVolumetricsVals, kNativeVolumetricsNames, 4)),
