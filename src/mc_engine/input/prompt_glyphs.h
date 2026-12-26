@@ -154,6 +154,10 @@ inline bool OverRunningRoad(bool game_entered, UiSignals ui, bool paused, std::s
 inline bool RoadMessageUp(bool game_entered, UiSignals ui, bool paused, std::string_view movie_name) {
   return ui.form && !ui.layer && OverRunningRoad(game_entered, ui, paused, movie_name);
 }
+// A message box waiting over the road while the steering keys still drive: a key that is also the handbrake must not answer it.
+inline bool RoadBoxUp(bool game_entered, UiSignals ui, bool paused, std::string_view movie_name) {
+  return ui.layer && OverRunningRoad(game_entered, ui, paused, movie_name);
+}
 
 // Does the key caps' context have to be painted again? Only the keyboard family has context-dependent art.
 inline bool ContextNeedsRepaint(Family family, Context now, Context painted) {
