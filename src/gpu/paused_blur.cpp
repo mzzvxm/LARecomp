@@ -48,16 +48,17 @@ void PausedBlur::NoteDraw(uint32_t ids, const double at[3]) {
   }
 }
 
-bool PausedBlur::Centre(uint32_t k, double out[3]) const {
-  if (!(ids_ & (1u << k))) {
+bool PausedBlur::Centre(Places& places, uint32_t ids, uint32_t k, double out[3]) {
+  if (!(ids & (1u << k))) {
     return false;
   }
   for (int c = 0; c < 3; ++c) {
-    std::vector<double> values = places_[k][c];
+    std::vector<double>& values = places[k][c];
     const auto middle = values.begin() + std::ptrdiff_t(values.size() / 2);
     std::nth_element(values.begin(), middle, values.end());
     out[c] = *middle;
   }
+  ++middles_;
   return true;
 }
 
@@ -65,46 +66,99 @@ void PausedBlur::Play(uint32_t valid, const temporal::Mat4* motion, double step)
   if (!(step > 0.0)) {
     return;
   }
-  // The frame before this one now has a frame of play after it, so its motion is one to keep: follow its parts to where
-  // they stand in this frame.
-  parts_ = std::move(newest_);
-  for (Part& part : parts_) {
-    double before[3];
-    Apply(part.motion, part.from, before);
-    double expected[3];
-    for (int c = 0; c < 3; ++c) {
-      expected[c] = part.at[c] + (part.from[c] - before[c]) * (step / part.step);
-    }
-    double best = kMatchMetres;
-    double found[3];
-    std::copy(expected, expected + 3, found);
-    for (uint32_t k = 1; k < kIds; ++k) {
-      double at[3];
-      if (!Centre(k, at)) {
-        continue;
-      }
-      const double d = std::min(Distance(at, expected), Distance(at, part.at));
-      if (d < best) {
-        best = d;
-        std::copy(at, at + 3, found);
+  // The buffers change hands, nothing is copied or computed but the matrices. This frame's draws are used up.
+  const auto swap = [](Places& a, Places& b) {
+    for (uint32_t k = 0; k < kIds; ++k) {
+      for (int c = 0; c < 3; ++c) {
+        a[k][c].swap(b[k][c]);
       }
     }
-    std::copy(found, found + 3, part.at);
-  }
-  newest_.clear();
-  for (uint32_t k = 1; k < kIds; ++k) {
-    Part part;
-    if (!(valid & (1u << k)) || !Centre(k, part.at)) {
-      continue;
-    }
-    part.motion = motion[k];
-    part.step = step;
-    std::copy(part.at, part.at + 3, part.from);
-    newest_.push_back(part);
-  }
+  };
+  swap(older_.places, newest_.places);
+  older_.held = newest_.held;
+  older_.ids = newest_.ids;
+  older_.valid = newest_.valid;
+  older_.step = newest_.step;
+  std::copy(newest_.motion, newest_.motion + kIds, older_.motion);
+  swap(newest_.places, places_);
+  newest_.held = true;
+  newest_.ids = ids_;
+  newest_.valid = valid;
+  newest_.step = step;
+  std::copy(motion, motion + kIds, newest_.motion);
+  done_ = true;
 }
 
-uint32_t PausedBlur::Paused(float* host_bank) const {
+void PausedBlur::Forget() {
+  older_.held = false;
+  newest_.held = false;
+  parts_.clear();
+}
+
+void PausedBlur::Settle() {
+  // The newest frame's motion is never used: the last one before a menu holds the paused matrices. The frame before it
+  // has a frame of play after it. With no such frame (one frame of play between two menus) the parts of the last pause
+  // stand.
+  if (older_.held) {
+    parts_.clear();
+    for (uint32_t k = 1; k < kIds; ++k) {
+      Part part;
+      if (!(older_.valid & (1u << k)) || !Centre(older_.places, older_.ids, k, part.at)) {
+        continue;
+      }
+      part.motion = older_.motion[k];
+      part.step = older_.step;
+      std::copy(part.at, part.at + 3, part.from);
+      double before[3];
+      Apply(part.motion, part.from, before);
+      if (Distance(part.from, before) <= kTopSpeed * part.step) {
+        parts_.push_back(part);
+      }
+    }
+  }
+  if (newest_.held && !parts_.empty()) {
+    // Follow the parts to where they stand in the newest frame.
+    double at[kIds][3];
+    uint32_t found_ids = 0;
+    for (uint32_t k = 1; k < kIds; ++k) {
+      if (Centre(newest_.places, newest_.ids, k, at[k])) {
+        found_ids |= 1u << k;
+      }
+    }
+    for (Part& part : parts_) {
+      double before[3];
+      Apply(part.motion, part.from, before);
+      double expected[3];
+      for (int c = 0; c < 3; ++c) {
+        expected[c] = part.at[c] + (part.from[c] - before[c]) * (newest_.step / part.step);
+      }
+      double best = kMatchMetres;
+      double found[3];
+      std::copy(expected, expected + 3, found);
+      for (uint32_t k = 1; k < kIds; ++k) {
+        if (!(found_ids & (1u << k))) {
+          continue;
+        }
+        const double d = std::min(Distance(at[k], expected), Distance(at[k], part.at));
+        if (d < best) {
+          best = d;
+          std::copy(at[k], at[k] + 3, found);
+        }
+      }
+      std::copy(found, found + 3, part.at);
+    }
+  }
+  older_.held = false;
+  newest_.held = false;
+}
+
+uint32_t PausedBlur::Paused(float* host_bank) {
+  if (older_.held || newest_.held) {
+    Settle();
+  }
+  if (parts_.empty()) {
+    return 0;
+  }
   struct Pair {
     double distance;
     uint32_t id;
@@ -113,7 +167,7 @@ uint32_t PausedBlur::Paused(float* host_bank) const {
   std::vector<Pair> pairs;
   double at[kIds][3] = {};
   for (uint32_t k = 1; k < kIds; ++k) {
-    if (!Centre(k, at[k])) {
+    if (!Centre(places_, ids_, k, at[k])) {
       continue;
     }
     for (size_t i = 0; i < parts_.size(); ++i) {
