@@ -328,6 +328,7 @@ RUNTIME_PATH_PREFIXES = ('/proc/', '/tmp/larecomp-', '/run/user/')
 RUNTIME_PATHS = (
     '/sys/devices/cpu_core/cpus',
     '/sys/devices/cpu_atom/cpus',
+    '/sys/fs/cgroup',
     '/dev/urandom',
     '/dev/hidraw*',
     '/proc/meminfo',

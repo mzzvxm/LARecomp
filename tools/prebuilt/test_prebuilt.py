@@ -533,6 +533,7 @@ class Fixture(unittest.TestCase):
                         b'@.runtime = c\"/run/user/1000/discord-ipc-0\\00\"\\n'
                         b'@.runtime = c\"/sys/devices/cpu_core/cpus\\00\"\\n'
                         b'@.runtime = c\"/sys/devices/cpu_atom/cpus\\00\"\\n'
+                        b'@.runtime = c\"/sys/fs/cgroup\\00\"\\n'
                         b'@.runtime = c\"/dev/urandom\\00\"\\n'
                         b'@.runtime = c\"/proc/meminfo\\00\"\\n'
                         b'@.runtime = c\"/bin/sh\\00\"\\n'
