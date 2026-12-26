@@ -72,11 +72,18 @@ struct Line {
     std::string text;
 };
 
+// A line on its way to the relay.
+struct Say {
+    std::string text;
+    bool typed = true;  // by the player, who is told when it does not arrive
+};
+
 // What the receive thread and the game leave for the UI thread.
 struct Incoming {
     std::mutex mutex;
     std::deque<Line> lines;
-    std::deque<Line> notes;  // of this game
+    std::deque<Line> notes;        // of this game
+    std::deque<std::string> says;  // car notices to send
     std::deque<uint32_t> acked;
     uint32_t last_id = 0;
     bool has_last = false;
@@ -149,7 +156,9 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const bool enabled = Settings().online_chat.Get();
         const bool in_session = SystemLinkOnlineConnected() && SystemLinkSessionUp();
         if (in_session) session_seen_ms_ = now;
-        if (!enabled || now - session_seen_ms_ > kSessionGoneMs) Forget();
+        const bool session_gone = now - session_seen_ms_ > kSessionGoneMs;
+        if (session_gone) outbox_.Clear();
+        if (!enabled || session_gone) Forget();
         Receive(now, enabled && in_session);
         Send(now);
 
@@ -188,7 +197,6 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     void Forget() {
         Close();
         lines_.clear();
-        outbox_.Clear();
         popup_until_ms_ = 0;
     }
 
@@ -211,16 +219,19 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     void Receive(int64_t now, bool keep) {
         std::deque<Line> lines;
         std::deque<Line> notes;
+        std::deque<std::string> says;
         std::deque<uint32_t> acked;
         {
             Incoming& in = In();
             std::lock_guard<std::mutex> lock(in.mutex);
             lines.swap(in.lines);
             acked.swap(in.acked);
+            says.swap(in.says);
             if (keep) notes.swap(in.notes);
             while (!in.notes.empty() && now - in.notes.front().at > kNoteWaitMs) in.notes.pop_front();
         }
         for (const uint32_t id : acked) outbox_.Ack(id);
+        for (std::string& text : says) outbox_.Push({std::move(text), false});
         if (keep) {
             for (Line& line : notes) AddNote(std::move(line), now);
             for (Line& line : lines) {
@@ -237,14 +248,16 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     }
 
     void Send(int64_t now) {
-        const bool gave_up = outbox_.Tick(now, [](uint32_t id, const std::string& text) {
+        const bool gave_up = outbox_.Tick(now, [this](uint32_t id, const Say& say) {
+            const std::string& text = say.text;
+            sending_typed_ = say.typed;
             uint8_t body[sizeof(chat::SendBody) + chat::kTextMax];
             const chat::SendBody head{id, static_cast<uint16_t>(text.size())};
             std::memcpy(body, &head, sizeof(head));
             std::memcpy(body + sizeof(head), text.data(), text.size());
             rex::xam::SendTitleMessage(chat::kChatSend, body, sizeof(head) + text.size());
         });
-        if (gave_up) Add({now, {}, "Message not delivered. This server may not have chat."}, now);
+        if (gave_up && sending_typed_) Add({now, {}, "Message not delivered. This server may not have chat."}, now);
     }
 
     static int DropOpeningKey(ImGuiInputTextCallbackData* data) {
@@ -329,12 +342,13 @@ class ChatDialog final : public mcla::ui::PanelDialog {
                                      ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackCharFilter,
                                      &DropOpeningKey, this)) {
             // A full queue keeps the draft for another try.
-            if (chat::ValidText(draft_) && outbox_.Push(draft_)) std::memset(draft_, 0, sizeof(draft_));
+            if (chat::ValidText(draft_) && outbox_.Push({draft_})) std::memset(draft_, 0, sizeof(draft_));
             focus_ = true;
         }
     }
 
-    chat::Outbox<std::string> outbox_;
+    chat::Outbox<Say> outbox_;
+    bool sending_typed_ = true;  // the line in flight
     std::deque<Line> lines_;
     std::set<std::string> muted_;
     char draft_[chat::kTextMax + 1] = {};
@@ -359,6 +373,14 @@ void ChatNote(std::string text) {
     Incoming& in = In();
     std::lock_guard<std::mutex> lock(in.mutex);
     if (in.notes.size() < chat::kQueueMax) in.notes.push_back({NowMs(), {}, std::move(text)});
+}
+
+void ChatCarNotice(const std::string& text) {
+    const std::string line = std::string(chat::kCarNotice) + text.substr(0, chat::kTextMax - chat::kCarNotice.size());
+    if (!chat::ValidText(line)) return;
+    Incoming& in = In();
+    std::lock_guard<std::mutex> lock(in.mutex);
+    if (in.says.size() < chat::kQueueMax) in.says.push_back(line);
 }
 
 }  // namespace larecomp
