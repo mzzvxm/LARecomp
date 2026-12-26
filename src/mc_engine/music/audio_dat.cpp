@@ -224,6 +224,18 @@ AudioDat::MergeResult AudioDat::Merge(const AudioDat* stock, const AudioDat& oth
         str_bytes_.push_back(0);
     }
 
+    std::vector<uint32_t> from_a = other.fixup_a_, from_b = other.fixup_b_;
+    std::sort(from_a.begin(), from_a.end());
+    std::sort(from_b.begin(), from_b.end());
+    // A fixup is the payload offset of its dword plus 8.
+    const auto move_fixups = [](const std::vector<uint32_t>& from, const Object& object,
+                                uint32_t to, std::vector<uint32_t>& out) {
+        const uint32_t first = object.offset + 8;
+        for (auto it = std::lower_bound(from.begin(), from.end(), first);
+             it != from.end() && *it - first < object.size; ++it)
+            out.push_back(*it - first + to + 8);
+    };
+
     MergeResult result;
     auto mine = index_names(*this);
     const auto shipped =
@@ -233,8 +245,9 @@ AudioDat::MergeResult AudioDat::Merge(const AudioDat* stock, const AudioDat& oth
         if (record.size() < kRecordHead) continue;
         const std::string key = HashKey(object.name);
         const auto here = mine.find(key);
+        uint32_t offset = 0;
         if (here == mine.end()) {
-            AddObject(object.name, std::move(record));
+            offset = AddObject(object.name, std::move(record));
             mine.emplace(key, objects_.size() - 1);
             ++result.added;
         } else {
@@ -250,9 +263,11 @@ AudioDat::MergeResult AudioDat::Merge(const AudioDat* stock, const AudioDat& oth
                 result.kept.push_back(object.name);
                 continue;
             }
-            ReplaceObject(own.name, std::move(record));
+            offset = ReplaceObject(own.name, std::move(record));
             ++result.replaced;
         }
+        move_fixups(from_a, object, offset, fixup_a_);
+        move_fixups(from_b, object, offset, fixup_b_);
     }
     return result;
 }
