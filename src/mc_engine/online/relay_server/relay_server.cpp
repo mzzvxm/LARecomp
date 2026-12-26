@@ -61,6 +61,7 @@
 #include "relay_admin_key.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cctype>
@@ -83,6 +84,7 @@
 #include <cstdarg>
 #include <ctime>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <random>
 #include <set>
@@ -309,6 +311,59 @@ constexpr int64_t kIncumbentFreshMs = 7000;
 constexpr int64_t kReplacedMemoryMs = 60000;   // a replaced game may come back and undo it
 constexpr int64_t kContestedMs = 300000;       // after that, only its session id is taken there
 constexpr int kQueriesPerPeerPerSec = 10;
+
+// The host list is one datagram. Games up to 1.0.3 receive into 1489 bytes, so
+// three rooms (1232 bytes) is the most they can take.
+constexpr size_t kRoomListMaxBytes = 1232;
+constexpr int kRoomListMax = static_cast<int>((kRoomListMaxBytes - sizeof(ListMsg)) / sizeof(SessionInfo));
+static_assert(kRoomListMax == 3, "the host list holds three rooms");
+
+// Which rooms go in one player's host list. A room with company and a place
+// left gets a player into a game soonest, a player alone is next, and a full
+// room can't be joined.
+enum RoomTier { kRoomActive = 0, kRoomAlone = 1, kRoomFull = 2, kRoomTiers = 3 };
+// Every this many lists, one place goes to a player alone even when active
+// rooms could fill them all.
+constexpr uint32_t kRoomListAloneEvery = 3;
+
+// Scatters a number, so that the turns below have no period a caller can fall into step with.
+inline uint32_t ScatterTurn(uint32_t x) {
+  x = (x ^ (x >> 16)) * 0x85EBCA6Bu;
+  x = (x ^ (x >> 13)) * 0xC2B2AE35u;
+  return x ^ (x >> 16);
+}
+
+// Appends up to `count` of `rooms`, starting further along at each turn.
+template <class T>
+void TakeInTurn(const std::vector<T>& rooms, size_t count, uint32_t turn, std::vector<T>& out) {
+  const size_t n = rooms.size();
+  count = (std::min)(count, n);
+  if (!count) return;
+  // A step of `count` shows other rooms on the next search, and when they all
+  // fit, a step of one changes which is first. Each round through
+  // the rooms starts somewhere else, so a caller that asks only every few turns
+  // (a game may ask for the list for more than its search) still sees them all.
+  const size_t step = count < n ? count : 1;
+  const uint32_t round = static_cast<uint32_t>(n / std::gcd(n, step));
+  const size_t start = (static_cast<size_t>(turn % round) * step + ScatterTurn(turn / round)) % n;
+  for (size_t i = 0; i < count; ++i) out.push_back(rooms[(start + i) % n]);
+}
+
+// The list, best first: up to `places` rooms of the three tiers. `turn` counts
+// the lists this player has been sent.
+template <class T>
+std::vector<T> PickRooms(const std::array<std::vector<T>, kRoomTiers>& tiers, size_t places,
+                         uint32_t turn) {
+  std::vector<T> out;
+  const uint32_t block = turn / kRoomListAloneEvery;  // one kept place in each
+  const bool keep_one = places > 1 && tiers[kRoomActive].size() >= places &&
+                        !tiers[kRoomAlone].empty() &&
+                        turn % kRoomListAloneEvery == ScatterTurn(block) % kRoomListAloneEvery;
+  TakeInTurn(tiers[kRoomActive], places - (keep_one ? 1 : 0), turn, out);
+  TakeInTurn(tiers[kRoomAlone], places - out.size(), keep_one ? block : turn, out);
+  TakeInTurn(tiers[kRoomFull], places - out.size(), turn, out);
+  return out;
+}
 constexpr size_t kMaxSeenFlows = 2048;
 constexpr int64_t kBudgetLogMs = 5000;
 
@@ -477,6 +532,8 @@ struct Peer {
   int64_t last_hb_ms = 0;   // last accepted register / heartbeat carrying this sid
   int64_t query_sec = 0;    // host-list answers in the current second
   int query_n = 0;
+  uint32_t list_turn = 0;    // host lists sent: moves this player on through the rooms
+  bool list_seeded = false;  // list_turn has its starting point
   // Relayed traffic per class (TrafficClass): budgets, and the packets offered
   // in the current second and the busiest second since connect.
   Bucket budget[kClassCount];
@@ -3973,6 +4030,7 @@ int main(int argc, char** argv) {
   // How many peers each room holds, read from room_members (kept current by
   // every join, leave and merge) instead of counting all peers per query.
   auto room_sizes = [&]() { return RoomSizes{&room_members}; };
+  uint32_t list_seed = 0;  // players new to the host list start at different rooms
 
   // A game packet can join two whole rooms. Check before forwarding it,
   // including the first packet of a join and any temporary broadcast reach.
@@ -5110,9 +5168,7 @@ int main(int argc, char** argv) {
             // Host list in ONE datagram (cap so it never fragments). Lobby
             // browse only -- not the game-data path, and not what System Link
             // uses to find games (that is the LAN broadcast on port 1001).
-            constexpr int kMaxList =
-                static_cast<int>((1200 - sizeof(ListMsg)) / sizeof(SessionInfo));
-            uint8_t out[sizeof(ListMsg) + kMaxList * sizeof(SessionInfo)];
+            uint8_t out[sizeof(ListMsg) + kRoomListMax * sizeof(SessionInfo)];
             auto* lm = reinterpret_cast<ListMsg*>(out);
             lm->hdr.magic = kMagic;
             lm->hdr.version = kProtocolVersion;
@@ -5147,7 +5203,7 @@ int main(int argc, char** argv) {
               ++count;
             };
             // The host the browser on this IP picked goes first: the list only
-            // holds kMaxList hosts, so with more it might never show up.
+            // holds kRoomListMax hosts, so with more it might not show up.
             bool has_hint = false;
             uint64_t hinted = 0;
             auto th = target_hints.find(src.sin_addr.s_addr);
@@ -5164,6 +5220,7 @@ int main(int argc, char** argv) {
                 }
               }
             }
+            std::array<std::vector<const Peer*>, kRoomTiers> tiers;
             for (auto& [sid, pr] : peers) {
               if (!pr.info.is_host)
                 continue;
@@ -5171,10 +5228,24 @@ int main(int argc, char** argv) {
                 continue;  // never return the requester's own session to itself
               if (has_hint && sid == hinted)
                 continue;  // already first
-              if (count >= kMaxList)
-                break;
-              add(pr);
+              auto it = sizes.find(pr.room);
+              const int cur = it == sizes.end() ? 1 : it->second;
+              const int limit = room_limit(pr.info.max_players);
+              tiers[limit && cur >= limit ? kRoomFull : cur > 1 ? kRoomActive : kRoomAlone]
+                  .push_back(&pr);
             }
+            // A turn only means something over an order that stays the same.
+            for (auto& tier : tiers)
+              std::sort(tier.begin(), tier.end(), [](const Peer* a, const Peer* b) {
+                return a->virtual_ip < b->virtual_ip;
+              });
+            if (!requester->list_seeded) {
+              requester->list_seeded = true;
+              requester->list_turn = list_seed++;
+            }
+            for (const Peer* pr : PickRooms(tiers, static_cast<size_t>(kRoomListMax - count),
+                                            requester->list_turn++))
+              add(*pr);
             lm->count = static_cast<uint16_t>(count);
             send_to(out, static_cast<int>(sizeof(ListMsg) + count * sizeof(SessionInfo)), src);
             break;
