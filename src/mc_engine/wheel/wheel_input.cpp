@@ -602,10 +602,27 @@ bool Sends(SDL_Joystick* js) {
 // lands between the two reads of one tick shows in DirectInput alone, and in SDL a tick later.
 constexpr int kDiTicks = 25;
 
-bool DirectInputSends(dinput::Pad* wait, int& sends) {
+// Whether another device with the same ids as `js` is listed. DirectInput is opened by the ids alone, so what it
+// reads could then be the other one's: it is neither opened nor switched to while that one is there.
+bool HasEqualOther(SDL_Joystick* js) {
+    const SDL_JoystickID own = SDL_GetJoystickID(js);
+    int n = 0;
+    SDL_JoystickID* ids = SDL_GetJoysticks(&n);
+    bool found = false;
+    for (int i = 0; ids && i < n && !found; ++i) {
+        found = ids[i] != own && !SDL_IsJoystickVirtual(ids[i]) &&
+                SDL_GetJoystickVendorForID(ids[i]) == SDL_GetJoystickVendorForID(own) &&
+                SDL_GetJoystickProductForID(ids[i]) == SDL_GetJoystickProductForID(own) &&
+                !multi::MaybeSameDevice(SDL_GetJoystickPathForID(own), SDL_GetJoystickPathForID(ids[i]));
+    }
+    SDL_free(ids);
+    return found;
+}
+
+bool DirectInputSends(SDL_Joystick* js, dinput::Pad* wait, int& sends) {
     dinput::Poll(wait);
     sends = dinput::Live(wait) ? sends + 1 : 0;
-    return sends >= kDiTicks;
+    return sends >= kDiTicks && !HasEqualOther(js);
 }
 
 void CloseTwins(std::vector<SDL_Joystick*>& twins) {
@@ -1039,12 +1056,12 @@ void ReadExtra(Extra& x, Clock::time_point now) {
         return;
     }
     if (x.zero_since.time_since_epoch().count() == 0) x.zero_since = now;
-    if (!x.di_tried && now - x.zero_since > std::chrono::seconds(2)) {
+    if (!x.di_tried && now - x.zero_since > std::chrono::seconds(2) && !HasEqualOther(x.js)) {
         x.di_tried = true;
         x.di_wait = dinput::Open(x.ids.vid, x.ids.pid);
     }
     if (x.di_wait) {  // kept until something comes: a wheel held straight may send exactly zero
-        if (DirectInputSends(x.di_wait, x.di_sends)) {
+        if (DirectInputSends(x.js, x.di_wait, x.di_sends)) {
             x.di = x.di_wait;
             x.di_wait = nullptr;
             LARECOMP_APP_WARN("[wheel] SDL reads nothing from '{}' but DirectInput does: reading it through "
@@ -1707,14 +1724,15 @@ void WheelThread() {
                 }
             } else {
                 if (sh.zero_since.time_since_epoch().count() == 0) sh.zero_since = now;
-                if (!sh.input_dead && !sh.dev.virt && !sh.dev.di_tried && now - sh.zero_since > std::chrono::seconds(2)) {
+                if (!sh.dev.virt && !sh.dev.di_tried && now - sh.zero_since > std::chrono::seconds(2) &&
+                    !HasEqualOther(sh.dev.js)) {
                     // SDL's DirectInput driver gets nothing: read the wheel ourselves, the same way, and log
                     // what each step returned.
                     sh.dev.di_tried = true;
                     sh.dev.di_wait = dinput::Open(sh.dev.vid, sh.dev.pid);
                 }
                 if (sh.dev.di_wait) {  // kept until something comes: a wheel held straight may send exactly zero
-                    if (DirectInputSends(sh.dev.di_wait, sh.dev.di_sends)) {
+                    if (DirectInputSends(sh.dev.js, sh.dev.di_wait, sh.dev.di_sends)) {
                         sh.dev.di = sh.dev.di_wait;
                         sh.dev.di_wait = nullptr;
                         LARECOMP_APP_WARN("[wheel] SDL reads nothing from '{}' but DirectInput does: reading the "
