@@ -4,6 +4,9 @@
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "settings/larecomp_settings.h"
+#include "mc_engine/decals/decals.h"
+#include "mc_engine/decals/decal_format.h"
+#include <map>
 #include <rex/ppc/recompiled_code.h>
 #include <rex/ppc/context.h>
 #include <rex/kernel/title_runtime.h>
@@ -751,7 +754,14 @@ struct VgpLayer {
 struct VgpPackage {
     std::string car;  // the car it was exported from
     std::vector<VgpLayer> layers[kVinylSurfaces];
+    std::string name;
+    std::vector<uint8_t> decals;  // the pictures of the player-made ones, after the layers
 };
+
+uint16_t LayerShape(const uint8_t* layer) { return uint16_t((uint32_t(layer[16]) << 8) | layer[17]); }
+bool LayerIsDecal(const uint8_t* layer) {
+    return !layer[19] && larecomp::decals::IsOurShape(LayerShape(layer));
+}
 
 // Whether a layer names a shape the game has. A file that holds anything else
 // (an export taken from memory that was no longer the car's) crashes the regen.
@@ -822,7 +832,7 @@ bool ReadVgp(const std::filesystem::path& file, VgpPackage& out) {
             }
             std::memcpy(layer.bytes, buf.data() + o, kLayerStride);
             o += kLayerStride;
-            if (!LayerShapeValid(layer.bytes)) {
+            if (!LayerIsDecal(layer.bytes) && !LayerShapeValid(layer.bytes)) {
                 LARECOMP_APP_ERROR("[Vinyl] {} is damaged (surface {}, layer {}); not used.", shown,
                                    s, layer.idx);
                 return false;
@@ -830,6 +840,9 @@ bool ReadVgp(const std::filesystem::path& file, VgpPackage& out) {
             out.layers[s].push_back(layer);
         }
     }
+    const auto stem = file.stem().u8string();
+    out.name.assign(stem.begin(), stem.end());
+    out.decals.assign(buf.begin() + o, buf.end());
     return true;
 }
 
@@ -1042,11 +1055,26 @@ bool ApplyVgpPackage(uint8_t* base, const VgpPackage& package) {
     for (uint32_t slot = 0; slot < kBlockLayers; ++slot)  // shape 0xFFFF = empty
         std::memset(base + g_block + 4 + kLayerStride * slot + 16, 0xFF, 2);
 
+    // The numbers of player-made decals are the exporter's: their pictures come along,
+    // and one that does not is left out rather than shown as some other picture.
+    std::map<uint16_t, uint16_t> decals;
+    if (!package.decals.empty())
+        decals = larecomp::decals::ReadFileSection(package.decals.data(), package.decals.size(),
+                                                   package.name);
     uint32_t written = 0, dropped = 0;
     for (uint32_t s = 0; s < kVinylSurfaces; ++s) {
         const uint32_t cap = ReadGuestU32(base, kCapsTable + s * 4);
         const uint32_t off = ReadGuestU32(base, kOffsetsTable + s * 4);
-        for (const auto& layer : package.layers[s]) {
+        for (VgpLayer layer : package.layers[s]) {
+            if (LayerIsDecal(layer.bytes)) {
+                const auto it = decals.find(LayerShape(layer.bytes));
+                if (it == decals.end()) {
+                    ++dropped;
+                    continue;
+                }
+                layer.bytes[16] = uint8_t(it->second >> 8);
+                layer.bytes[17] = uint8_t(it->second);
+            }
             if (layer.idx >= cap || off + layer.idx >= kBlockLayers) {
                 ++dropped;
                 continue;
@@ -1057,7 +1085,7 @@ bool ApplyVgpPackage(uint8_t* base, const VgpPackage& package) {
         }
     }
     larecomp::guest::Call<void>(__imp__rex_sub_8269CA20, g_block);
-    LARECOMP_APP_INFO("[Vinyl] Applied {} layers ({} over-cap dropped), made for '{}'.", written,
+    LARECOMP_APP_INFO("[Vinyl] Applied {} layers ({} dropped: over the cap, or a decal without its picture), made for '{}'.", written,
                       dropped, package.car);
     return true;
 }
@@ -1130,6 +1158,7 @@ void StartExport(uint8_t* base) {
 
     // Per surface {cap, used, [localIdx u32 + 20 raw bytes]...}.
     uint32_t total = 0, unknown = 0, per_surface[kVinylSurfaces] = {};
+    std::vector<uint16_t> decals;
     for (uint32_t s = 0; s < kVinylSurfaces; ++s) {
         const uint32_t cap = ReadGuestU32(base, kCapsTable + s * 4);
         const uint32_t off = ReadGuestU32(base, kOffsetsTable + s * 4);
@@ -1148,10 +1177,12 @@ void StartExport(uint8_t* base) {
             const uint8_t* layer = base + g_block + 4 + kLayerStride * (off + k);
             put32(k);
             out.insert(out.end(), layer, layer + kLayerStride);
+            if (LayerIsDecal(layer)) decals.push_back(LayerShape(layer));
         }
         per_surface[s] = static_cast<uint32_t>(used.size());
         total += per_surface[s];
     }
+    larecomp::decals::FileSection(decals, out);
     // Top, sides, front bumper, rear bumper.
     LARECOMP_APP_INFO("[Vinyl] Export: {} layers on the car ({}/{}/{}/{}/{}), {} left out as unknown.",
                       total, per_surface[0], per_surface[1], per_surface[2], per_surface[3],

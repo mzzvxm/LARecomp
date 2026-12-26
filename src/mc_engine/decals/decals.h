@@ -26,4 +26,12 @@ void ImportDone(uint8_t* base, uint32_t block);
 // A car's model is being drawn (hooks/car_damage_texture.cpp).
 void ModelSeen(uint8_t* base, uint32_t model);
 
+// The decals a vinyl file carries after its layers. Export: the section for the shapes
+// used. Import: every shape number of the file that is ours -> the number to use here,
+// 0xFFFF when the picture is not in the file. Import adds missing pictures to the
+// player's own decals.
+void FileSection(const std::vector<uint16_t>& shapes, std::vector<uint8_t>& out);
+std::map<uint16_t, uint16_t> ReadFileSection(const uint8_t* data, size_t size,
+                                             const std::string& name);
+
 }  // namespace larecomp::decals

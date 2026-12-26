@@ -730,6 +730,63 @@ void MyDecalsChanged() {
     for (const uint32_t index : changed) PictureChanged(index);
 }
 
+// ------------------------------------------------------------ vinyl files
+
+namespace {
+constexpr uint32_t kSectionMagic = 0x534C4344;  // "DCLS"
+void Put32(std::vector<uint8_t>& out, uint32_t v) {
+    for (int i = 0; i < 4; ++i) out.push_back(uint8_t(v >> (8 * i)));
+}
+bool Get32(const uint8_t* data, size_t size, size_t& at, uint32_t& v) {
+    if (size - at < 4) return false;
+    v = uint32_t(data[at]) | (uint32_t(data[at + 1]) << 8) | (uint32_t(data[at + 2]) << 16) |
+        (uint32_t(data[at + 3]) << 24);
+    at += 4;
+    return true;
+}
+}  // namespace
+
+void FileSection(const std::vector<uint16_t>& shapes, std::vector<uint8_t>& out) {
+    std::map<uint16_t, SharedBytes> pictures;
+    for (const uint16_t shape : shapes) {
+        if (!IsOurShape(shape) || pictures.contains(shape)) continue;
+        const uint32_t index = shape - kShapeBase;
+        Decal d;
+        SharedBytes packed;
+        if (IsOnlineIndex(index))
+            packed = TheOnline().Packed(index);
+        else if (TheLibrary().ByIndex(index, d))
+            packed = TheLibrary().store().Packed(d.hash);
+        if (packed) pictures[shape] = packed;
+    }
+    if (pictures.empty()) return;
+    Put32(out, kSectionMagic);
+    Put32(out, uint32_t(pictures.size()));
+    for (const auto& [shape, packed] : pictures) {
+        Put32(out, shape);
+        Put32(out, uint32_t(packed->size()));
+        out.insert(out.end(), packed->begin(), packed->end());
+    }
+}
+
+std::map<uint16_t, uint16_t> ReadFileSection(const uint8_t* data, size_t size, const std::string& name) {
+    std::map<uint16_t, uint16_t> out;
+    size_t at = 0;
+    uint32_t magic = 0, count = 0;
+    if (!Get32(data, size, at, magic) || magic != kSectionMagic || !Get32(data, size, at, count)) return out;
+    for (uint32_t i = 0; i < count && i < kLayerSlots; ++i) {
+        uint32_t shape = 0, bytes = 0;
+        if (!Get32(data, size, at, shape) || !Get32(data, size, at, bytes) || bytes > size - at) break;
+        std::vector<uint8_t> picture;
+        Decal d;
+        if (IsOurShape(shape) && UnpackBlocks(data + at, bytes, kPictureBytes, picture) &&
+            TheLibrary().Save(picture, name, d))
+            out[uint16_t(shape)] = uint16_t(kShapeBase + d.index);
+        at += bytes;
+    }
+    return out;
+}
+
 }  // namespace larecomp::decals
 
 // ------------------------------------------------------------ hooks
@@ -878,5 +935,7 @@ void ExportBegin(uint8_t*, uint32_t) {}
 void ExportEnd(uint8_t*, uint32_t) {}
 void ImportDone(uint8_t*, uint32_t) {}
 void ModelSeen(uint8_t*, uint32_t) {}
+void FileSection(const std::vector<uint16_t>&, std::vector<uint8_t>&) {}
+std::map<uint16_t, uint16_t> ReadFileSection(const uint8_t*, size_t, const std::string&) { return {}; }
 }  // namespace larecomp::decals
 #endif  // REXGLUE_HAS_XEO3_TARGET
