@@ -154,6 +154,99 @@ private:
     bool pushing_ = false, disagreed_ = false;
 };
 
+// The direction used when the check can't tell. DirectInput says which way a force comes FROM, so a positive one
+// turns the wheel towards negative: "inverted" in our words is what a wheel that follows it does.
+inline constexpr int kUsualSign = -1;
+
+// The game's pushes come in gently on a wheel that has just been opened: nothing is known yet about how strong it
+// is or how high the settings were left. They reach full after this much time with a push under way.
+class SoftStart {
+public:
+    static constexpr float kSeconds = 10.0f;
+
+    float Apply(float level, float dt) {
+        if (std::fabs(level) > 0.02f) done_ = std::fmin(1.0f, done_ + dt / kSeconds);
+        return done_;
+    }
+
+private:
+    float done_ = 0.0f;
+};
+
+// A push the wrong way round feeds itself: the game pushes back towards the middle, the wheel goes the other way, to
+// full lock. That is what is looked for: the wheel goes from near the middle to the stop in under a second, at road
+// speed, while the game has been pushing towards the middle all the way, and stays there. A driver turning in slowly,
+// a slide caught with opposite lock (the game then pushes the way the wheel went), a donut (too slow) and a hit (the
+// wheel comes back) are not it.
+class Runaway {
+public:
+    static constexpr float kNear = 0.35f, kLock = 0.95f, kBack = 0.6f, kPull = 0.15f, kAway = 0.05f;
+    static constexpr float kRoadSpeed = 11.0f;  // m/s
+    static constexpr int64_t kTravelMs = 1000, kHoldMs = 200, kCutMs = 1000;
+
+    // level: the game's push before the direction is applied, positive towards positive steering. pos: -1..1.
+    // True while the game's pushes must stay off.
+    bool Feed(int64_t now_ms, float level, float pos, float speed_ms) {
+        const float out = std::fabs(pos);
+        if (cut_) {
+            if (out <= kBack && now_ms - cut_at_ >= kCutMs) cut_ = false;
+            return cut_;
+        }
+        const int side = pos < 0.0f ? -1 : 1;
+        const float away = level * side;  // above 0: the game pushes away from the middle
+        if (out <= kNear) {
+            armed_ = true;
+            left_ = now_ms;
+            far_ = out;
+            side_ = 0;
+            held_ = -1;
+            return false;
+        }
+        if (side_ == 0) side_ = side;
+        if (side != side_ || speed_ms < kRoadSpeed || away > kAway || out < far_ - 0.05f) armed_ = false;
+        far_ = std::fmax(far_, out);
+        if (!armed_) return false;
+        if (out < kLock) {
+            if (now_ms - left_ > kTravelMs) armed_ = false;
+            return false;
+        }
+        if (away > -kPull) {
+            held_ = -1;
+            return false;
+        }
+        if (held_ < 0) {
+            if (now_ms - left_ > kTravelMs) armed_ = false;
+            held_ = now_ms;
+            return false;
+        }
+        if (now_ms - held_ >= kHoldMs) {
+            cut_ = true;
+            cut_at_ = now_ms;
+            armed_ = false;
+            ++trips_;
+        }
+        return cut_;
+    }
+
+    int trips() const { return trips_; }
+
+private:
+    int64_t left_ = 0, held_ = -1, cut_at_ = 0;
+    float far_ = 0.0f;
+    int side_ = 0, trips_ = 0;
+    bool armed_ = false, cut_ = false;
+};
+
+// What follows a runaway. A direction the player set by hand to normal is tried the other way round once. A second
+// runaway with nothing left to try leaves the game's pushes off until the wheel is opened again, unless the direction
+// was measured on this wheel: then it was the driver's own hands, and the pushes only stop for that moment.
+enum class OnRunaway { kCut, kTurnRound, kStayOff };
+inline OnRunaway AfterRunaway(int trips, bool hand_normal, bool turned, bool measured) {
+    if (measured) return OnRunaway::kCut;
+    if (hand_normal && !turned) return OnRunaway::kTurnRound;
+    return trips >= 2 ? OnRunaway::kStayOff : OnRunaway::kCut;
+}
+
 // The constant force in device units. A sign of 0 (direction unknown) gives no force at all: a push the wrong way
 // is the one thing that could work against the driver.
 inline int ConstantOut(float level, int strength, int sign, int full) {
@@ -172,6 +265,8 @@ enum class Report : uint8_t {
     kNoConstant,    // the wheel cannot play the one force this needs
     kStopped,       // an emergency stop: the wheel is opened afresh when the setup closes
     kNotHere,       // not Windows
+    kAssumed,       // the check could not tell: the usual direction is used
+    kRunaway,       // the wheel ran to full lock: the game's pushes are off
     kPanic,         // wheel_ffb_panic
 };
 
@@ -184,7 +279,8 @@ inline Report ReportArmed(bool native_spring, int sign) {
 // wheel_ffb_centering settings.
 inline const char* ReportText(Report report, bool enabled, int strength = kDefaultStrength, int centring = 40) {
     if (!enabled) return "Force feedback is turned off in the settings.";
-    if (strength <= 0 && (report == Report::kWorking || report == Report::kCentringOnly || report == Report::kNoDirection)) {
+    if (strength <= 0 && (report == Report::kWorking || report == Report::kAssumed || report == Report::kCentringOnly ||
+                          report == Report::kNoDirection)) {
         return "Force feedback strength is 0 in the settings.";
     }
     if (report == Report::kCentringOnly && centring <= 0) report = Report::kNoDirection;
@@ -207,6 +303,12 @@ inline const char* ReportText(Report report, bool enabled, int strength = kDefau
         case Report::kStopped: return "Force feedback stopped after a problem. Close this window, and it tries again.";
         case Report::kPanic: return "Force feedback is off: the emergency stop setting was used. Turn it off, then close this window.";
         case Report::kNotHere: return "Force feedback works on Windows only.";
+        case Report::kAssumed:
+            return "Force feedback works. The game couldn't check the wheel's direction and uses the usual one. If the "
+                   "wheel pushes the wrong way, set FORCE DIRECTION in the launcher to NORMAL.";
+        case Report::kRunaway:
+            return "The wheel ran to full lock, so the game's pushes are off. Check FORCE DIRECTION in the launcher, "
+                   "then restart the game.";
     }
     return "";
 }
