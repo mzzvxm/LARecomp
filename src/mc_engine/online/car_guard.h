@@ -5,7 +5,6 @@
 //
 
 #include <cstdint>
-#include <string>
 
 namespace larecomp::car_guard {
 
@@ -19,9 +18,5 @@ void AfterSaveLoad(uint8_t* base);
 // player's car, or the garage car being driven), and puts the borrowed dialog
 // text back after the dialog closes.
 void Tick();
-
-// `vehicle` ("vp_vw_golf_83") was put back on the game's physics because online is on (stock_physics.cpp). The player is
-// told once they drive it, unless online is off again by then.
-void StockPhysicsOnline(const std::string& vehicle);
 
 }  // namespace larecomp::car_guard

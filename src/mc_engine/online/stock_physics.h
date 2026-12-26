@@ -11,9 +11,9 @@ namespace larecomp::stock_physics {
 // Game thread, once a frame: notices the rule coming into force or going out of it.
 void Tick();
 
-// Whether a mod changed this car's physics and online holds them back. `vehicle` in lower case ("vp_vw_golf_83"). False
-// until the car was loaded once.
-bool HeldBack(const std::string& vehicle);
+// Whether a mod changed this car's physics, in force or not. `vehicle` in lower case ("vp_vw_golf_83"). False until the car
+// was loaded once.
+bool Modded(const std::string& vehicle);
 
 // Whether the player is in Goal Attack or the tournament. Game thread.
 bool InTimedEvent();
