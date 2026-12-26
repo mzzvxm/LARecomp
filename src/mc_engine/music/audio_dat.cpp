@@ -205,6 +205,25 @@ AudioDat::MergeResult AudioDat::Merge(const AudioDat* stock, const AudioDat& oth
                                     dat.payload_.begin() + object.offset + object.size);
     };
 
+    // The dwords fixup B rewrites hold the hash of a string, so the string has
+    // to be here under any index.
+    std::unordered_map<std::string, uint32_t> strings;
+    const auto text_at = [](const AudioDat& dat, uint32_t offset) {
+        if (offset >= dat.str_bytes_.size()) return std::string{};
+        const auto begin = dat.str_bytes_.begin() + offset;
+        return std::string(begin, std::find(begin, dat.str_bytes_.end(), uint8_t{0}));
+    };
+    for (uint32_t offset : str_offsets_) strings.emplace(HashKey(text_at(*this, offset)), offset);
+    for (uint32_t offset : other.str_offsets_) {
+        const std::string text = text_at(other, offset);
+        if (text.empty()) continue;
+        const uint32_t end = static_cast<uint32_t>(str_bytes_.size());
+        if (!strings.emplace(HashKey(text), end).second) continue;
+        str_offsets_.push_back(end);
+        str_bytes_.insert(str_bytes_.end(), text.begin(), text.end());
+        str_bytes_.push_back(0);
+    }
+
     MergeResult result;
     auto mine = index_names(*this);
     const auto shipped =

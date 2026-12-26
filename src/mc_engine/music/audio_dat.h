@@ -60,7 +60,7 @@ class AudioDat {
     };
 
     // Brings in what `other` adds to or changes in `stock`, the shipped file
-    // both were made from: its records. A
+    // both were made from: its records and its strings. A
     // record both changed stays as it is here. A null `stock` means there is no
     // shipped file to tell a change by, so only new records come in. Names
     // compare as the game's hash does, without case.
