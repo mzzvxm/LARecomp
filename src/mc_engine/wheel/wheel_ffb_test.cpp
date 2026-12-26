@@ -33,6 +33,7 @@ struct Wheel {
     float shake = 0.0f;
     bool one_way = false;
     float pos = 0.0f;
+    bool spring = true;  // false: it accepts a spring and does nothing with it
 };
 
 struct Run {
@@ -193,6 +194,86 @@ void Output() {
     CHECK(ConstantOut(1.0f, 100, -1, 32767) == -32767);
     CHECK(ConstantOut(1.0f, 100, 0, 32767) == 0);
     CHECK(ConstantOut(-0.5f, 50, 1, 32767) == -8192);
+}
+
+// The wheel's own spring, tried after a constant force has moved it.
+struct SpringRun {
+    SpringCheck c;
+    SpringCheck::Result result = SpringCheck::Result::kRunning;
+    int force = 0, pushes = 0, strongest = 0;
+    float targets[4] = {};
+
+    SpringRun(Wheel w, int percent) {
+        float target = 0.0f;
+        c.Start(0, w.pos, percent);
+        for (int64_t now = 4; now < 60000 && result == SpringCheck::Result::kRunning; now += 4) {
+            if (w.spring && force > w.friction) w.pos += (target > w.pos ? 1.0f : -1.0f) * w.speed * float(force - w.friction);
+            w.pos += w.hand;
+            const SpringCheck::Out out = c.Tick(now, w.pos, true);
+            if (out.set) {
+                force = out.percent;
+                target = out.target;
+                if (force && pushes < 4) targets[pushes++] = target;
+                if (force > strongest) strongest = force;
+            }
+            result = out.result;
+        }
+    }
+};
+
+void Spring() {
+    using R = SpringCheck::Result;
+    Wheel good;
+    good.pos = -0.057f;
+    const SpringRun yes(good, 10);
+    CHECK(yes.result == R::kAnswers && yes.pushes == 1 && yes.strongest == 10 && yes.force == 0);
+    CHECK(yes.targets[0] > good.pos);
+    Wheel deaf = good;
+    deaf.spring = false;
+    const SpringRun no(deaf, 10);
+    CHECK(no.result == R::kSilent && no.pushes == 2 && no.strongest == 10 && no.force == 0);
+    CHECK(no.targets[0] > deaf.pos && no.targets[1] < deaf.pos);
+    Wheel near_end;
+    near_end.pos = 0.8f;
+    CHECK(SpringRun(near_end, 10).targets[0] < 0.8f);
+    Wheel turned;
+    turned.hand = -0.001f;
+    const SpringRun hand(turned, 10);
+    CHECK(hand.result == R::kUnknown && hand.pushes == 0);
+    CHECK(SpringRun(good, 0).pushes == 0);
+    // Stopped while pushing: the push ends on that tick.
+    SpringCheck c;
+    c.Start(0, 0.0f, 10);
+    int64_t now = 0;
+    while (!c.Tick(now += 4, 0.0f, true).set && now < 5000) {}
+    const SpringCheck::Out out = c.Tick(now += 4, 0.0f, false);
+    CHECK(out.set && out.percent == 0 && out.result == R::kLater);
+}
+
+void Unanswered() {
+    Wheel dead;
+    dead.friction = 100;
+    CHECK(Run(dead).c.unanswered());
+    CHECK(Run(dead, true).c.unanswered());
+    Wheel hand;
+    hand.one_way = true;
+    hand.speed = 0.002f;
+    CHECK(!Run(hand).c.unanswered());
+    Wheel held;
+    held.hand = -0.001f;  // never still: nothing was asked of it
+    CHECK(!Run(held).c.unanswered());
+    CHECK(!Run(Wheel{}).c.unanswered());
+}
+
+void TimedPush() {
+    CHECK(NudgeDurationUs(0) == 400000 && NudgeDurationUs(1000) == 400000 && NudgeDurationUs(400000) == 400000);
+    CHECK(NudgeDurationUs(1000000) == 1000000 && NudgeDurationUs(0xFFFFFFFFu) == 2000000);
+}
+
+void WhoCentres() {
+    CHECK(CentringByWheel(true, "auto", false) && !CentringByWheel(true, "auto", true));
+    CHECK(CentringByWheel(true, "native", true) && !CentringByWheel(true, "own", false));
+    CHECK(!CentringByWheel(false, "native", false) && !CentringByWheel(false, "auto", false));
 }
 
 void Words() {
@@ -441,6 +522,10 @@ int main() {
     HeldBack();
     BeingTurned();
     Output();
+    Spring();
+    Unanswered();
+    TimedPush();
+    WhoCentres();
     Words();
     GameLevels();
     Smoothed();
