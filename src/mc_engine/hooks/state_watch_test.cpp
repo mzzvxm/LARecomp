@@ -96,6 +96,9 @@ int main() {
     Check(!log.Poll(1, 62.0f, RepairLog::kWatchMs + 1), "a crash long after is not the repair's business");
     Check(!log.Watching(), "the watch ends");
 
+    Check(log.Repaired(RepairBy::kRaceMenuQuick, 1, 62.0f, 0.0f, 0) ==
+              "asked by a race menu (quick repair): damage 62.0 before, 0.0 after",
+          "the quick repair says it is one");
     Check(log.Repaired(RepairBy::kJoiningOnline, 0, std::nullopt, std::nullopt, 0) ==
               "asked by joining an online game: damage unknown before, unknown after",
           "a repair with no readable car is still logged");
