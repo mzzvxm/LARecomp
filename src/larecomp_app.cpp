@@ -38,6 +38,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include <rex/platform/process.h>
 #include <rex/ui/dialog.h>
 #include <rex/xam/achievement_manager.h>
+#include <rex/xam/content_manager.h>
 #include <rex/xam/title_channel.h>
 
 #include "settings/cli_rules.h"
@@ -94,6 +95,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "mc_engine/ui/overlay_support.h"
 #include "mc_engine/ui_events.h"
 #include "os/thread_qos.h"
+#include "mc_engine/modloader/dlc_content.h"
 #include "mc_engine/modloader/modloader.h"
 #include "mc_engine/modloader/mod_session_active.h"
 #include "mc_engine/online/identity/identity_store.h"
@@ -1211,6 +1213,9 @@ rex::Result<void> LarecompApp::OnTitleLaunch(rex::kernel::TitleRuntime& title) {
 
   // No OnTitleExit listener here: TitleRuntime holds one, TitleApp registers it just before this call, and it brings the event to
   // LarecompApp::OnTitleExit. A second registration replaces it, and the game's own request to start again went nowhere.
+
+  // After the SDK has installed what the DLC folder holds, before the boot build and the game read the content.
+  mc::modloader::HideUnplayableContent(title.GetContentManager(), rex::GetPathSettings().user_root.Get());
 
   if (!RunBootBuild(title)) {
     // RunBootBuild ends this way only when the player closed the window or pressed QUIT on the dialog that said why the build

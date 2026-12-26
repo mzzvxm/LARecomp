@@ -1184,6 +1184,11 @@ endif()
 add_executable(larecomp_mod_paths_test EXCLUDE_FROM_ALL
     src/mc_engine/modloader/mod_paths_test.cpp)
 
+# Which installed content folders the game is handed (src/mc_engine/modloader/dlc_packages.h) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_dlc_packages_test, then run <build dir>/larecomp_dlc_packages_test (exit 0 = passed).
+add_executable(larecomp_dlc_packages_test EXCLUDE_FROM_ALL
+    src/mc_engine/modloader/dlc_packages_test.cpp)
+
 # What LARecomp does with each option of the command line (src/settings/cli_rules.h: which options the SDK keeps, which setting
 # belongs to a driver that is not loaded this run, what a name nothing knows costs) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_cli_rules_test, then run <build dir>/larecomp_cli_rules_test (exit 0 = passed).
