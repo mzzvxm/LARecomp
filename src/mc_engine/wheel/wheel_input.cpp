@@ -225,6 +225,7 @@ struct Shared {
     Clock::time_point zero_since{};   // when every axis and button of the wheel started reading exactly 0
     bool input_dead = false;          // ... for long enough that the wheel is taken for silent
     bool ffb_released = false;        // the force-feedback handle was closed to see if it was starving the input
+    bool ffb_returned = false;        // ... and was opened again once the wheel sent: a second release is for good
     bool was_present = false;
     Clock::time_point last_switch{};
     use::Handover handover;
@@ -812,6 +813,7 @@ void CloseDevice(Shared& sh) {
     sh.dev = Device{};
     sh.have_dev = false;
     sh.ffb_released = false;  // the next device opened gets its force feedback again
+    sh.ffb_returned = false;
 }
 
 #ifdef _WIN32
@@ -1722,6 +1724,15 @@ void WheelThread() {
                 if (sh.input_dead) {
                     sh.input_dead = false;
                     LARECOMP_APP_INFO("[wheel] the wheel's input is alive again");
+                    // Some wheels send nothing until they are first touched, so this can be a start like any other.
+                    // The game may have looked for controllers while the wheel was taken for silent: it looks again.
+                    if (sh.dev.in_use) sh.arrivals.fetch_add(1, std::memory_order_release);
+                    if (sh.ffb_released && !sh.ffb_returned) {
+                        sh.ffb_returned = true;
+                        sh.ffb_released = false;
+                        sh.dev.ffb_opened = false;
+                        LARECOMP_APP_INFO("[wheel] ffb: the wheel sends again: force feedback is opened again");
+                    }
                 }
             } else {
                 if (sh.zero_since.time_since_epoch().count() == 0) sh.zero_since = now;
@@ -1755,7 +1766,8 @@ void WheelThread() {
                     if (!sh.dev.virt && !sh.ffb_released && sh.dev.ffb_opened) {
                         sh.ffb_released = true;
                         LARECOMP_APP_WARN("[wheel] ffb: releasing the force-feedback handle to see if it was starving "
-                                          "the input; force feedback stays off for this session");
+                                          "the input{}", sh.ffb_returned ? "; force feedback stays off for this session"
+                                                                          : " until the wheel sends");
                         ffb::DeviceClosing();
                         ffb::NoteReleased();
                     }
@@ -1765,6 +1777,7 @@ void WheelThread() {
             sh.zero_since = {};
             sh.input_dead = false;
             sh.ffb_released = false;
+            sh.ffb_returned = false;
         }
         const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
         if (sh.have_dev) {
