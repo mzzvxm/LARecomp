@@ -157,7 +157,10 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const bool in_session = SystemLinkOnlineConnected() && SystemLinkSessionUp();
         if (in_session) session_seen_ms_ = now;
         const bool session_gone = now - session_seen_ms_ > kSessionGoneMs;
-        if (session_gone) outbox_.Clear();
+        if (session_gone) {
+            outbox_.Clear();
+            own_notices_.clear();
+        }
         if (!enabled || session_gone) Forget();
         Receive(now, enabled && in_session);
         Send(now);
@@ -231,7 +234,9 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             while (!in.notes.empty() && now - in.notes.front().at > kNoteWaitMs) in.notes.pop_front();
         }
         for (const uint32_t id : acked) outbox_.Ack(id);
-        for (std::string& text : says) outbox_.Push({std::move(text), false});
+        for (std::string& text : says) {
+            if (outbox_.Push({text, false})) own_notices_.insert(std::move(text));
+        }
         if (keep) {
             for (Line& line : notes) AddNote(std::move(line), now);
             for (Line& line : lines) {
@@ -239,6 +244,8 @@ class ChatDialog final : public mcla::ui::PanelDialog {
                 std::string note = chat::CarNoticeNote(line.name, line.text);
                 if (note.empty()) {
                     Add(std::move(line), now);
+                } else if (const auto own = own_notices_.find(line.text); own != own_notices_.end()) {
+                    own_notices_.erase(own);  // the player has a message box for it, and this would cover it
                 } else {
                     AddNote({line.at, {}, std::move(note)}, now);
                 }
@@ -351,6 +358,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     bool sending_typed_ = true;  // the line in flight
     std::deque<Line> lines_;
     std::set<std::string> muted_;
+    std::multiset<std::string> own_notices_;  // sent, and not back from the relay yet
     char draft_[chat::kTextMax + 1] = {};
     bool open_ = false;
     bool focus_ = false;
