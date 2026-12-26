@@ -62,54 +62,22 @@ bool PausedBlur::Centre(uint32_t k, double out[3]) const {
 }
 
 void PausedBlur::Play(uint32_t valid, const temporal::Mat4* motion, double step) {
-  std::vector<Part> now;
-  bool common = true;  // one motion for every part
-  double first_at[3] = {};
-  double first_to[3] = {};
-  const temporal::Mat4* first = nullptr;
-  bool moved = false;
-  for (uint32_t k = 1; k < kIds; ++k) {
-    Part part;
-    if (!(valid & (1u << k)) || !Centre(k, part.at)) {
-      continue;
-    }
-    part.motion = motion[k];
-    part.step = step;
-    std::copy(part.at, part.at + 3, part.from);
-    if (!first) {
-      first = &motion[k];
-      std::copy(part.at, part.at + 3, first_at);
-      Apply(*first, first_at, first_to);
-      moved = Distance(first_at, first_to) > 0.01;
-    } else {
-      double to[3];
-      Apply(motion[k], first_at, to);
-      double turn = 0.0;
-      for (int r = 0; r < 3; ++r) {
-        for (int c = 0; c < 3; ++c) {
-          turn = std::max(turn, std::fabs(motion[k].m[r][c] - first->m[r][c]));
-        }
-      }
-      common = common && turn < 1e-3 && Distance(to, first_to) < 0.005;
-    }
-    now.push_back(part);
-  }
-  const bool paused_matrices = now.size() >= 2 && common && moved;
-  if (!paused_matrices && step > 0.0) {
-    parts_ = std::move(now);
+  if (!(step > 0.0)) {
     return;
   }
-  // Follow the kept parts to where they stand now.
+  // The frame before this one now has a frame of play after it, so its motion is one to keep: follow its parts to where
+  // they stand in this frame.
+  parts_ = std::move(newest_);
   for (Part& part : parts_) {
     double before[3];
     Apply(part.motion, part.from, before);
     double expected[3];
     for (int c = 0; c < 3; ++c) {
-      expected[c] = part.at[c] + (part.from[c] - before[c]) * (part.step > 0.0 ? step / part.step : 0.0);
+      expected[c] = part.at[c] + (part.from[c] - before[c]) * (step / part.step);
     }
     double best = kMatchMetres;
     double found[3];
-    bool any = false;
+    std::copy(expected, expected + 3, found);
     for (uint32_t k = 1; k < kIds; ++k) {
       double at[3];
       if (!Centre(k, at)) {
@@ -118,11 +86,21 @@ void PausedBlur::Play(uint32_t valid, const temporal::Mat4* motion, double step)
       const double d = std::min(Distance(at, expected), Distance(at, part.at));
       if (d < best) {
         best = d;
-        any = true;
         std::copy(at, at + 3, found);
       }
     }
-    std::copy(any ? found : expected, (any ? found : expected) + 3, part.at);
+    std::copy(found, found + 3, part.at);
+  }
+  newest_.clear();
+  for (uint32_t k = 1; k < kIds; ++k) {
+    Part part;
+    if (!(valid & (1u << k)) || !Centre(k, part.at)) {
+      continue;
+    }
+    part.motion = motion[k];
+    part.step = step;
+    std::copy(part.at, part.at + 3, part.from);
+    newest_.push_back(part);
   }
 }
 
@@ -156,9 +134,6 @@ uint32_t PausedBlur::Paused(float* host_bank) const {
     ids_taken |= 1u << pair.id;
     taken[pair.part] = 1;
     const Part& part = parts_[pair.part];
-    if (!(part.step > 0.0)) {
-      continue;
-    }
     const double stretch = std::min(kShutterSeconds / part.step, kMaxStretch);
     // The motion about the place it was read at, moved to where the part stands now, its displacements stretched.
     temporal::Mat4 there = temporal::Identity();
