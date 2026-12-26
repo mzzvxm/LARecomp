@@ -2,6 +2,7 @@
 // The rules of the votes to kick (vote_kick.h), without a relay or a network.
 #include "vote_kick.h"
 
+#include <algorithm>
 #include <cstdio>
 
 using namespace larecomp::vote;
@@ -92,6 +93,23 @@ static void LateCaller() {
     auto elsewhere = Room(21, 23, 21);
     elsewhere.push_back(Make(4, 21));
     Check(b.Start(elsewhere[0].who, 4, elsewhere, 38'000).answer == Answer::kStarted, "another room has its own say");
+}
+
+// Somebody who came in just before the vote passed is not of the room yet, but plays with the kicked one.
+static void Newcomer() {
+    Book b;
+    auto room = Room(1, 4);
+    room.push_back(Make(9, 9));
+    room.push_back(Make(10, 10));  // plays with 1 for a moment, not with 4
+    const auto linked = [](uint32_t a, uint32_t b) {
+        return (std::min(a, b) == 4 && std::max(a, b) == 9) || (std::min(a, b) == 1 && std::max(a, b) == 10);
+    };
+    b.Start(room[0].who, 4, Room(1, 4), 0);
+    b.Cast(2, b.votes()[0].id, true, 0);
+    b.Tick(room, 0, linked);
+    b.Tick(room, 6000);
+    Check(!b.Between(4, 10), "whoever only knocked on that room may play with the kicked one");
+    Check(b.Between(4, 9) && b.kicks()[0].members.size() == 3, "whoever just came in is kept apart from the start");
 }
 
 // The room that kicked breaks up, and its players meet the kicked one elsewhere.
@@ -287,6 +305,7 @@ int main() {
     OldGames();
     LateCaller();
     RoomBreaksUp();
+    Newcomer();
     PassAndFail();
     Leaving();
     KeepingOut();
