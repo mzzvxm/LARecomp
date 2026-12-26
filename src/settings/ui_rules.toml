@@ -773,6 +773,7 @@ states = [
   { when = "s.mcla_gpu_frame_generation == 'xess' && !(live.xell_fg ?? (features.latency.xell_fg ?? false))", suffix = " (XeLL N/A)", label = "FRAME GEN", reason = "XeLL is unavailable." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && !d.xess_fg_supported", suffix = " (N/A)", label = "FRAME GEN", reason = "XeSS frame generation is unavailable." },
   { when = "s.mcla_gpu_frame_generation == 'dlss' && features.frame_generation.dlss_after_restart", suffix = " (RESTART)", label = "FRAME GEN", needs_restart = true },
+  { when = "live.frame_generation_resting ?? false", suffix = " (NOT IN MENUS)", label = "FRAME GEN" },
   { when = "live.frame_generation_applying ?? false", suffix = " (APPLYING)", label = "FRAME GEN" },
 ]
 values = [

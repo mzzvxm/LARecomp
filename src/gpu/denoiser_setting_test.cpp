@@ -565,6 +565,7 @@ void PageWidthChecks(const std::string& dir) {
       {"SHARPNESS (FSR ONLY)", "ui_rules.toml", " (FSR ONLY)"},
       {"FRAME GENERATION", "frame_generation_menu.cpp", "FRAME GENERATION: "},
       {"FRAME GEN (APPLYING)", "ui_rules.toml", "live.frame_generation_applying"},
+      {"FRAME GEN (NOT IN MENUS)", "ui_rules.toml", "live.frame_generation_resting"},
       {"FRAME GEN (RESTART)", "ui_rules.toml", "features.frame_generation.dlss_after_restart"},
       {"FRAME GEN MULTIPLIER", "frame_generation_menu.cpp", "\"FRAME GEN MULTIPLIER: \""},
       {"FRAME GEN FPS LIMIT", "frame_generation_menu.cpp", "\"FRAME GEN FPS LIMIT: \""},
