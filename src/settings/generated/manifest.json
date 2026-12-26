@@ -365,7 +365,18 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic: use the combined screen-space AO filter and rotating half-size samples. Off uses the original passes. Live.\"",
+  "help": "\"Diagnostic: use the combined screen-space AO filter. Off uses the original passes. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_gpu_ao_rotating_grid": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"Diagnostic: the half-size ambient occlusion takes another of its four depth samples each frame (with no other effect reading the depth chain). Off keeps the centred sample, which does not flicker on thin cutouts. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],

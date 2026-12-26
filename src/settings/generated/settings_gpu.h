@@ -103,7 +103,8 @@ class GPUSettings final : public rex::SettingOwner {
     "Ray Traced uses geometry and falls back to screen space where rays are unavailable. "
     "Existing high and ultra settings select On. Also drawn behind the pause menu and on the map. Live.", rex::Allowed("auto", "off", "on", "rt", "high", "ultra"));
 
-  REX_SETTING(bool, mcla_gpu_ao_cheap, true, "Diagnostic: use the combined screen-space AO filter and rotating half-size samples. Off uses the original passes. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_ao_cheap, true, "Diagnostic: use the combined screen-space AO filter. Off uses the original passes. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_ao_rotating_grid, false, "Diagnostic: the half-size ambient occlusion takes another of its four depth samples each frame (with no other effect reading the depth chain). Off keeps the centred sample, which does not flicker on thin cutouts. Live.", rex::kDebugOnly);
   REX_SETTING(bool, mcla_gpu_ao_bitmask, true, "Diagnostic: use finite-thickness visibility sectors for screen-space ambient occlusion. Off uses the horizon search. Live.", rex::kDebugOnly);
 
   REX_SETTING(f64, mcla_gpu_ao_car_reach, 0.4, "Diagnostic: how far what a car blocks of the sky light reaches on the road and the other things "
@@ -2222,6 +2223,7 @@ constinit inline auto& mcla_gpu_adapter = g_gpu.mcla_gpu_adapter;
 constinit inline auto& mcla_gpu_anisotropy = g_gpu.mcla_gpu_anisotropy;
 constinit inline auto& mcla_gpu_ao = g_gpu.mcla_gpu_ao;
 constinit inline auto& mcla_gpu_ao_cheap = g_gpu.mcla_gpu_ao_cheap;
+constinit inline auto& mcla_gpu_ao_rotating_grid = g_gpu.mcla_gpu_ao_rotating_grid;
 constinit inline auto& mcla_gpu_ao_bitmask = g_gpu.mcla_gpu_ao_bitmask;
 constinit inline auto& mcla_gpu_ao_blue_noise = g_gpu.mcla_gpu_ao_blue_noise;
 constinit inline auto& mcla_gpu_ao_car_reach = g_gpu.mcla_gpu_ao_car_reach;

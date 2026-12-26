@@ -3020,7 +3020,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     return false;  // the depth chain, the normals and the colour chain are the shared screen products' (no owner: no occlusion)
   }
   // Depth consumers outside the AO family use centred sample coordinates.
-  plan.rotating = ao_rate::RotatingGrid(plan.cheap, plan.low, plan.rtao.on, screen_->NeedsDepthChain());
+  plan.rotating = ao_rate::RotatingGrid(larecomp::settings::mcla_gpu_ao_rotating_grid.Get(), plan.cheap, plan.low, plan.rtao.on, screen_->NeedsDepthChain());
   // The depth chain is recorded by the shared screen products (ScreenShared::RecordDepth, with their own pipelines) unless mcla_gpu_screen_extract is off: then by this class with its own.
   const bool extract = Extracting();
   plume::RenderPipeline* depth_pipeline = extract ? nullptr : Pipeline(ms ? kVDepthMs : kVDepth);

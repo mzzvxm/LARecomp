@@ -909,7 +909,7 @@ class AmbientOcclusion {
     bool occlusion = true;         // the occlusion's term is computed (the AO setting is not off)
     bool body_shadow = false;
     bool low = false;              // the occlusion's and the bounce light's passes run at half the picture's size (the trace; a size, not a quality level)
-    bool cheap = false;           // shared screen AO filter and rotating half-size grid
+    bool cheap = false;           // shared screen AO filter
     bool rotating = false;
     uint32_t phase = 0;
     bool by_height = false;        // ... only because of the height rule (above 1080 lines: ao_size.h), not the old one
