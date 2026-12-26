@@ -4,6 +4,14 @@
 include("${CMAKE_CURRENT_LIST_DIR}/ReadDeps.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/ReadXess.cmake")
 
+# For files that are still wrong straight after unpacking them from a ZIP that passed its check.
+function(_larecomp_xess_stop problem)
+    message(FATAL_ERROR "XeSS: ${problem}\n"
+        "The file was unpacked again from the checked download and is still not right. Something on this PC "
+        "removes or changes it, often an antivirus. Look in its quarantine or history, allow the LARecomp "
+        "install folder, then try again.")
+endfunction()
+
 function(larecomp_fetch_xess local_zip out)
     set(${out} "" PARENT_SCOPE)
     larecomp_read_kit(xess kit)
@@ -47,16 +55,34 @@ function(larecomp_fetch_xess local_zip out)
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${zip}")
     endif()
 
+    # An earlier unpacking that no longer matches is thrown away once. A link is left for the check below to refuse.
+    if(EXISTS "${members}" AND NOT IS_SYMLINK "${members}")
+        larecomp_check_xess_members("${members}" "${pins}" problem ${pins_paths})
+        if(problem)
+            message(STATUS "XeSS: unpacking the SDK again (${problem})")
+            file(REMOVE_RECURSE "${members}")
+            if(EXISTS "${members}")
+                message(FATAL_ERROR "XeSS: ${problem}\n"
+                    "The folder ${members} could not be removed to unpack the SDK again. Delete it, then try again.")
+            endif()
+        endif()
+    endif()
+
     if(NOT EXISTS "${members}")
         string(RANDOM LENGTH 12 ALPHABET "0123456789abcdef" nonce)
         set(scratch "${root}/extract-${nonce}")
         file(MAKE_DIRECTORY "${scratch}")
         # TOUCH: the archive's dates are not restored (see FetchDxcHost.cmake).
         file(ARCHIVE_EXTRACT INPUT "${zip}" DESTINATION "${scratch}" TOUCH PATTERNS ${pins_paths})
-        larecomp_verify_xess_members("${scratch}" "${pins}" ${pins_paths})
+        larecomp_check_xess_members("${scratch}" "${pins}" problem ${pins_paths})
+        if(problem)
+            _larecomp_xess_stop("${problem}")
+        endif()
         file(RENAME "${scratch}" "${members}")
-    else()
-        larecomp_verify_xess_members("${members}" "${pins}" ${pins_paths})
+    endif()
+    larecomp_check_xess_members("${members}" "${pins}" problem ${pins_paths})
+    if(problem)
+        _larecomp_xess_stop("${problem}")
     endif()
 
     foreach(path IN LISTS pins_paths)
