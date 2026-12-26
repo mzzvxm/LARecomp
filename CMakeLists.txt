@@ -436,6 +436,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/modloader/content_merge.cpp
     src/mc_engine/modloader/gtr_lists.cpp
     src/mc_engine/modloader/gtr_restore.cpp
+    src/mc_engine/modloader/stock_cars.cpp
     src/mc_engine/modloader/dlc_content.cpp
     src/mc_engine/modloader/archive_mount.cpp
     src/mc_engine/modloader/archive_build.cpp
