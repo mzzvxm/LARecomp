@@ -558,6 +558,7 @@ struct Peer {
   int64_t chat_hold_ms = 0;  // nothing is sent before this: spreads a line to many players
   Bucket friends_budget;  // friends messages (protocol/friends_protocol.h)
   Bucket vote_budget;     // votes to kick (protocol/vote_protocol.h)
+  bool has_votes = false; // its game said it can show a vote and answer it
   int64_t kept_out_told_ms = 0;  // last time it was told a room keeps it out
 };
 
@@ -4236,7 +4237,7 @@ int main(int argc, char** argv) {
   auto vote_players = [&](const std::vector<Peer*>* only, int64_t now) {
     std::vector<larecomp::vote::Player> out;
     auto add = [&](const Peer& p) {
-      out.push_back({who_of(p.addr, p.info, p.sid, now), p.virtual_ip, p.room, Safe(p.info.gamertag).c_str()});
+      out.push_back({who_of(p.addr, p.info, p.sid, now), p.virtual_ip, p.room, Safe(p.info.gamertag).c_str(), p.has_votes});
     };
     if (only)
       for (const Peer* p : *only) add(*p);
@@ -4319,6 +4320,7 @@ int main(int argc, char** argv) {
     if (!sp || !len) return;
     const int64_t now = NowMs();
     if (!sp->vote_budget.Take(10, now)) return;
+    sp->has_votes = true;
     const auto members = room_members.find(sp->room);
     if (members == room_members.end()) return;
     switch (static_cast<vk::Ask>(body[0])) {
@@ -4372,6 +4374,8 @@ int main(int argc, char** argv) {
         if (votes.Cast(sp->sid, ask.vote, ask.yes != 0, now)) vote_tick(now);
         return;
       }
+      case vk::Ask::kHere:
+        return;
     }
   };
 

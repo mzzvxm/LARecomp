@@ -48,6 +48,7 @@ struct Player {
     uint32_t vip = 0;
     uint32_t room = 0;
     std::string name;
+    bool votes = false;  // its game can show a vote and answer it
 };
 
 struct Times {
@@ -148,16 +149,19 @@ public:
         v.ends_ms = now + times_.vote;
         v.room = from->room;
         // The caller first: one vote per person, however many games they run.
-        v.people.push_back(from->who);
+        std::vector<Who> counted{from->who};
         v.voters[caller.sid] = 1;
         for (const Player& p : room) {
-            if (p.who.sid == target->who.sid || p.who.sid == caller.sid) continue;
-            if (std::any_of(v.people.begin(), v.people.end(),
+            if (p.who.sid == target->who.sid) continue;
+            v.people.push_back(p.who);
+            if (p.who.sid == caller.sid || !p.votes) continue;
+            if (std::any_of(counted.begin(), counted.end(),
                             [&](const Who& w) { return w.has_key && p.who.has_key && w.key == p.who.key; }))
                 continue;
-            v.people.push_back(p.who);
+            counted.push_back(p.who);
             v.voters[p.who.sid] = 0;
         }
+        if (v.voters.size() < 2) return {Answer::kNoVoters};
         waits_.push_back({caller, false, now + times_.caller_wait, {}});
         votes_.push_back(std::move(v));
         return {Answer::kStarted};
