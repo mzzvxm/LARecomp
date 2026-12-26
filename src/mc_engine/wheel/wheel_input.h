@@ -21,6 +21,7 @@ struct PadIn {
     int16_t rx = 0;
     int16_t ry = 0;
     bool game_reads_wheel = false;  // the game reads steering through its wheel path, with no dead zone
+    float pedal_zone = 0.2f;        // the dead zone the game takes off a pedal, as it holds it now
 };
 
 // Hooks up the wheel settings and starts the wheel thread. Called once at the start of
@@ -31,6 +32,9 @@ void EarlyInit();
 // "gamepad"). The guest sees a wheel exactly when this is true; it is sampled by
 // the capabilities hook every frame, so it is cheap and never blocks.
 bool WheelPresent();
+
+// True while the triggers the guest reads are the wheel's pedals. Never blocks.
+bool PedalsFromWheel();
 
 // How often a wheel has come into use: used for the first time, plugged back in, set up, or allowed again by
 // wheel_mode. Never blocks.

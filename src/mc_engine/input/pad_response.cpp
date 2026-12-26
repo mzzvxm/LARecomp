@@ -20,6 +20,7 @@
 #include "mc_engine/core/logging.h"
 #include "mc_engine/hooks/hooks_internal.h"
 #include "mc_engine/keyboard_native.h"
+#include "mc_engine/wheel/wheel_input.h"
 #include "pad_response_core.h"
 #include "settings/larecomp_settings.h"
 
@@ -57,7 +58,8 @@ const Settings& Now() {
         const Facts facts{.player = ReadGuestU32(base, g_update.control + kControlIndex) == 0,
                           .wheel = ReadGuestU32(base, g_update.control + kControlWheel) != 0xFFFFFFFFu,
                           .keyboard_steers = larecomp::keyboard::SteeringKeysHoldAxis(),
-                          .replay = recorder && (base[recorder + kRecorderMode] & kPlaying)};
+                          .replay = recorder && (base[recorder + kRecorderMode] & kPlaying),
+                          .wheel_pedals = larecomp::wheel::PedalsFromWheel()};
         g_update.settings = Resolve({SteeringFrom(larecomp::settings::steering_response.Get()),
                                      TriggerFrom(larecomp::settings::trigger_response.Get())}, facts);
     }

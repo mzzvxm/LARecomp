@@ -11317,7 +11317,7 @@
   "type": "f64",
   "default": "0.05",
   "category": "MCLA/Wheel",
-  "help": "\"The game puts a dead zone of about 5% on its stick and pedal axes (measured: steering comes out as \"\n    \"(x - 0.05) / 0.95), written for a thumb stick. A wheel is precise, so the first few degrees would do nothing. \"\n    \"This lifts the wheel's output by that amount, so the game's own dead zone cancels and the response is \"\n    \"linear. 0 turns it off. Set it to what you measure if a wheel still feels dead around centre.\"",
+  "help": "\"The game takes a dead zone off what it reads from its sticks and pedals, written for a thumb on a pad. A wheel is precise, so the wheel's output is lifted over it. This value is the steering's, where the game takes one (not on its wheel path); the pedals use the game's own value, read from the game, and keep 2.5% of rest play. 0 gives nothing back.\"",
   "traits": [
    "rex::kDebugOnly"
   ],

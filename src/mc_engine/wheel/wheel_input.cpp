@@ -249,6 +249,7 @@ struct Shared {
     std::atomic<int> transmission{-1};  // 1 Manual, 0 Automatic, -1 the game has not said
     bool lever_moved = false;           // a shifter position was read during this setup
     std::atomic<bool> driving{true};    // the wheel (not the pad) is driving; read by the FFB engine
+    std::atomic<bool> pedals_given{false};  // the last poll put the wheel's pedals on the guest's triggers
     std::atomic<uint64_t> frame{0};     // guest input frames, from NoteInputFrame()
     uint64_t sh_press_frame = 0;        // the frame a shift press began on
     uint64_t sh_release_frame = 0;      // the frame it was let go on
@@ -2065,11 +2066,14 @@ uint16_t ShifterBits(Shared& sh, const WheelFrame& f, bool manual, Clock::time_p
 
 }  // namespace
 
+bool PedalsFromWheel() { return S().pedals_given.load(std::memory_order_relaxed); }
+
 bool ApplyToState(PadIn& pad, bool manual_transmission) {
     EnsureThread();
     Shared& sh = S();
     if (Lower(larecomp::settings::wheel_mode.Get()) == "gamepad") {
         sh.driving.store(false, std::memory_order_relaxed);
+        sh.pedals_given.store(false, std::memory_order_relaxed);
         return false;
     }
     WheelFrame f;
@@ -2078,6 +2082,7 @@ bool ApplyToState(PadIn& pad, bool manual_transmission) {
     std::lock_guard<std::mutex> lock(sh.policy_mutex);
     if (!present) {
         sh.was_present = false;
+        sh.pedals_given.store(false, std::memory_order_relaxed);
         return false;
     }
     const std::string mode = Lower(larecomp::settings::wheel_mode.Get());
@@ -2109,13 +2114,15 @@ bool ApplyToState(PadIn& pad, bool manual_transmission) {
         }
     }
     sh.driving.store(sh.wheel_active, std::memory_order_relaxed);
+    sh.pedals_given.store(sh.wheel_active, std::memory_order_relaxed);
 
-    // Where the game takes a dead zone off an axis, give it back (wheel_cancel_game_deadzone). Its wheel path takes
-    // none off the steering; the pedals have one there too.
+    // Where the game takes a dead zone off an axis, give it back (wheel_cancel_game_deadzone, 0 = give nothing back).
+    // Its wheel path takes none off the steering; the pedals have one there too, larger than the stick's.
     const float dz = float(std::clamp(larecomp::settings::wheel_cancel_game_deadzone.Get(), 0.0, 0.3));
     f.steer = use::Lift(f.steer, 0.0005f, use::SteeringLift(dz, pad.game_reads_wheel));
-    f.throttle = use::Lift(f.throttle, 0.004f, dz);
-    f.brake = use::Lift(f.brake, 0.004f, dz);
+    f.throttle = dz > 0.0f ? use::PedalLift(f.throttle, pad.pedal_zone, pad.game_reads_wheel)
+                           : use::Lift(f.throttle, 0.004f, 0.0f);
+    f.brake = dz > 0.0f ? use::PedalLift(f.brake, pad.pedal_zone, pad.game_reads_wheel) : use::Lift(f.brake, 0.004f, 0.0f);
 
     uint16_t shift_bits = 0;
     if (sh.wheel_active) shift_bits = ShifterBits(sh, f, manual_transmission, now);

@@ -126,6 +126,7 @@ void When() {
     const Settings chosen{Steering::kLinear, Trigger::kLinear};
     const auto is = [](const Settings& s, Steering steering, Trigger trigger) { return s.steering == steering && s.trigger == trigger; };
     Check(is(Resolve(chosen, {.player = true}), Steering::kLinear, Trigger::kLinear), "the player's pad in the car");
+    Check(is(Resolve(chosen, {.player = true, .wheel_pedals = true}), Steering::kLinear, Trigger::kOriginal), "a wheel's pedals");
     Check(is(Resolve(chosen, {}), Steering::kOriginal, Trigger::kOriginal), "another car's control");
     Check(is(Resolve(chosen, {.player = true, .wheel = true}), Steering::kOriginal, Trigger::kOriginal), "a wheel");
     Check(is(Resolve(chosen, {.player = true, .replay = true}), Steering::kOriginal, Trigger::kOriginal), "a replay playing");

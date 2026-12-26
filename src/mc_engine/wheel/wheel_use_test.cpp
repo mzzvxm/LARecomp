@@ -209,6 +209,35 @@ void LateWheel() {
 
 // The wheel turned slowly through the middle must reach the car as smoothly as it was turned, on both of the game's
 // reads: as a pad's stick, with a dead zone of 5% taken off, and as a wheel, with none.
+// What the game makes of the trigger it is given, on each path, before the vehicle's pedal curve.
+float GamesPedal(float trigger, float zone, bool wheel_path) {
+    const int byte = int(std::lround(trigger * 255.0f));
+    float v = wheel_path ? std::fmin(1.0f, byte * 256 / 63000.0f) : byte / 255.0f;
+    if (!wheel_path) v = v > kTriggerReadZone ? (v - kTriggerReadZone) / (1.0f - kTriggerReadZone) : 0.0f;
+    return v > zone ? (v - zone) / (1.0f - zone) : 0.0f;
+}
+
+void Pedals() {
+    for (const float zone : {0.2f, 0.1f}) {
+        for (const bool wheel_path : {false, true}) {
+            const auto car = [&](float v) { return GamesPedal(PedalLift(v, zone, wheel_path), zone, wheel_path); };
+            CHECK(car(0.0f) == 0.0f && car(0.02f) == 0.0f);  // rest play
+            CHECK(car(0.035f) > 0.0f && car(0.035f) < 0.02f);
+            CHECK(car(1.0f) == 1.0f);
+            float last = car(0.025f), largest = 0.0f;
+            for (int i = 26; i <= 1000; ++i) {
+                const float now = car(i * 0.001f);
+                CHECK(now >= last);
+                largest = std::fmax(largest, now - last);
+                CHECK(std::fabs(now - (i * 0.001f - kPedalRest) / (1.0f - kPedalRest)) < 0.01f);  // even
+                last = now;
+            }
+            CHECK(largest < 0.008f);  // one step of the trigger's byte
+        }
+    }
+    CHECK(PedalLift(0.5f, -1.0f, true) == PedalLift(0.5f, 0.2f, true));  // a zone that makes no sense
+}
+
 void ThroughTheMiddle() {
     constexpr float kZone = 0.05f, kStep = 0.001f;
     for (bool wheel_path : {false, true}) {
@@ -233,6 +262,7 @@ void ThroughTheMiddle() {
 int main() {
     LateWheel();
     ThroughTheMiddle();
+    Pedals();
     TestNoiseAndRest();
     TestLateFirstReport();
     TestTurnedAtStartAndSelfCentring();
