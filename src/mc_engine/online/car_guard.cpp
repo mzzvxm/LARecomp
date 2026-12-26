@@ -89,9 +89,11 @@
 // check only spares the player their own crashes and tells them why; offline the
 // save is the player's own business and is left exactly as it is.
 //
-// Another player's car is told about in the chat box, with the player's name, once
-// in a room session: a message box has to be answered, and they are racing. Only
-// values that take a save editor are told about (car_guard_rules.h).
+// Another player's car is told about in the chat box, with the player's name: a
+// message box has to be answered, and they are racing. The owner's game says so
+// itself as well, about a garage car it fixed, because what it sends is already
+// clean and nobody else can see it: a line of the player's own over the relay,
+// which every game shows as a note.
 //
 // The owner is told through one of the game's own message boxes,
 // "UnsupportedGamerChars" (tune/ui/net/dialog.sc.xml: title msg_ol_warning,
@@ -263,6 +265,7 @@ std::atomic<bool> g_garage_unchecked{false};
 std::mutex g_mutex;
 std::vector<Pending>& g_garage = larecomp::Leak<std::vector<Pending>>();      // under g_mutex
 std::set<std::string>& g_stock_physics = larecomp::Leak<std::set<std::string>>();  // under g_mutex: vehicle names
+std::vector<Pending>& g_fixed = larecomp::Leak<std::vector<Pending>>();  // under g_mutex: every garage car fixed, told or not
 
 // Game thread: what the car being imported had wrong, for the call that asked for it.
 thread_local Report* g_importing = nullptr;  // a Rate My Ride import may run beside the net update
@@ -706,6 +709,7 @@ void CheckGarageIfOnline(GuestMemory* mem) {
     found.push_back(std::move(p));
   }
   std::lock_guard<std::mutex> lock(g_mutex);
+  g_fixed = found;
   g_garage = std::move(found);
 }
 
@@ -747,6 +751,50 @@ bool Racing(GuestMemory* mem) {
   return IsGuestPtr(race) && *mem->TranslateVirtual<const uint8_t*>(race + 3764) != 0;
 }
 
+// Tells the room what this game fixed of the car being driven, once per car, and again when players joined
+// since. A few seconds after the last one came, so that their game is there to hear it.
+void TellAboutOurs(GuestMemory* mem) {
+  static std::vector<std::string>& said = larecomp::Leak<std::vector<std::string>>();
+  static int said_to = 0, players = 0;
+  static Clock::time_point said_at{}, joined_at{};
+  const int now_players = SystemLinkSessionUp() ? larecomp::online::RemotePlayers() : 0;
+  const auto now = Clock::now();
+  if (now_players > players) joined_at = now;
+  players = now_players;
+  if (!players) {
+    said.clear();
+    said_to = 0;
+    return;
+  }
+  if (players < said_to) said_to = players;
+  if (now - joined_at < std::chrono::seconds(8)) return;
+
+  const uint32_t slot = GuestRead32(mem, kCurrentSlot);
+  if (slot >= OwnedSlots(mem)) return;
+  const uint32_t cfg = owned_cars::CarAddress(slot);
+  if (!IsGuestPtr(cfg)) return;
+  const std::string car = CarNameOr(mem, cfg);
+  std::vector<std::string> say;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    for (const Pending& fixed : g_fixed) {
+      if (!fixed.report.Spoken() || !SameCar(mem, cfg, fixed)) continue;
+      say.push_back("rigged " + car + ", back to street legal (" + fixed.report.Short() + ")");
+      break;
+    }
+  }
+  if (say == said) {
+    if (players <= said_to || now - said_at < std::chrono::seconds(60)) return;
+  }
+  said = say;
+  said_to = players;
+  said_at = now;
+  for (const std::string& text : say) {
+    LARECOMP_APP_INFO("[car-guard] telling the room: {}", text);
+    larecomp::ChatCarNotice(text);
+  }
+}
+
 }  // namespace
 
 void AfterSaveLoad(uint8_t* /*base*/) {
@@ -756,6 +804,7 @@ void AfterSaveLoad(uint8_t* /*base*/) {
     // A save read again replaces what the last one found.
     std::lock_guard<std::mutex> lock(g_mutex);
     g_garage.clear();
+    g_fixed.clear();
   }
   g_garage_unchecked.store(true);
   CheckGarageIfOnline(mem);
@@ -772,6 +821,7 @@ void Tick() {
   CheckGarageIfOnline(mem);  // online switched on after the save was read
   const bool in_room = SystemLinkSessionUp();
   Said().Session(in_room, NowMs());
+  TellAboutOurs(mem);
   if (g_show.active) {
     const bool up = OpenMessageBoxes(mem) != 0;
     if (up && !g_show.seen) {
