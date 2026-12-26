@@ -42,7 +42,10 @@ int main() {
     same(JoinSetupStepName(4), "unknown");
     same(JoinStepName(2), "the request to join was not sent");
     same(JoinStepName(3), "no acceptance from the host");
-    same(JoinStepName(1), "unknown");
+    same(JoinStepName(1), "the game could not get ready for the room");
+    same(JoinStepName(4), "the game refused the host's acceptance");
+    same(JoinStepName(5), "the acceptance was not taken over");
+    same(JoinStepName(6), "unknown");
     larecomp::online::JoinLogBudget budget;
     auto check = [&](bool ok, const char* what) {
         if (ok) return;
