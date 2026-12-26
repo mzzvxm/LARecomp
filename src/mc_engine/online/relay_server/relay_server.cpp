@@ -50,6 +50,7 @@
 #include "../protocol/identity_protocol.h"
 #include "friends_service.h"
 #include "relay_link.h"
+#include "vote_kick.h"
 #include "relay_dashboard.h"
 #include "../protocol/browser_protocol.h"
 #include "../online_version.h"
@@ -3388,6 +3389,8 @@ int main(int argc, char** argv) {
   if (!LoadBansFile(BansPath(), banned_ips))
     LogInfo("WARNING cannot read relay bans file %s\n", BansPath().c_str());
   if (!banned_ips.empty()) LogInfo("bans: %zu loaded from %s\n", banned_ips.size(), BansPath().c_str());
+  // A game shows a notice once per number, so a new run must not repeat them.
+  const uint32_t address_notice_id = static_cast<uint32_t>(std::time(nullptr));
   // Observed game-traffic edges for the topology graph: key=(src_vip<<32|dst_vip),
   // value=last_seen_ms. Discovery (port 1001) is excluded -- only real per-peer
   // game data, so the graph shows star (bug) vs full mesh (ok).
@@ -3795,6 +3798,24 @@ int main(int argc, char** argv) {
               Safe(s.gamertag).c_str(), AddrStr(src).c_str(), version, range.min, range.max);
     }
     return false;
+  };
+
+  auto tell = [&](const auto& body, const sockaddr_in& dst) {
+    uint8_t out[sizeof(MsgHeader) + sizeof(body)];
+    MsgHeader h{};
+    h.magic = kMagic;
+    h.version = kProtocolVersion;
+    h.type = larecomp::vote::kFromRelay;
+    std::memcpy(out, &h, sizeof(h));
+    std::memcpy(out + sizeof(h), &body, sizeof(body));
+    send_to(out, static_cast<int>(sizeof(out)), dst);
+  };
+  auto notice = [&](larecomp::vote::Reason reason, uint32_t id, int64_t left_ms, const sockaddr_in& dst) {
+    larecomp::vote::NoticeTell body;
+    body.id = id;
+    body.reason = static_cast<uint8_t>(reason);
+    body.left_sec = left_ms > 0 ? static_cast<uint32_t>((left_ms + 999) / 1000) : 0;
+    tell(body, dst);
   };
 
   // The accepted register / heartbeat: nick check, then identify(), store the
@@ -4758,10 +4779,26 @@ int main(int argc, char** argv) {
         // Admin enforcement: drop anything from a banned or freshly-kicked IP.
         {
           uint32_t sip = src.sin_addr.s_addr;
-          if (banned_ips.count(sip)) continue;
+          // Told why, in answer to its register only (larger than the notice).
+          auto refuse = [&](larecomp::vote::Reason reason, int64_t left_ms) {
+            if (n < static_cast<int>(sizeof(RegisterMsg))) return;
+            const auto* h = reinterpret_cast<const MsgHeader*>(rbuf);
+            const auto type = static_cast<MsgType>(h->type);
+            if (h->magic == kMagic && h->version == kProtocolVersion &&
+                (type == MsgType::kRegister || type == MsgType::kHeartbeat))
+              notice(reason, address_notice_id, left_ms, src);
+          };
+          if (banned_ips.count(sip)) {
+            refuse(larecomp::vote::Reason::kRelayBan, 0);
+            continue;
+          }
           auto kc = kick_until.find(sip);
           if (kc != kick_until.end()) {
-            if (NowMs() < kc->second) continue;
+            const int64_t left = kc->second - NowMs();
+            if (left > 0) {
+              refuse(larecomp::vote::Reason::kRelayKick, left);
+              continue;
+            }
             kick_until.erase(kc);
           }
         }
