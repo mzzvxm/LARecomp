@@ -105,6 +105,22 @@ inline bool FeedbackAtOnce(bool test_wheel, bool setup_done, bool own_profile, b
     return test_wheel || setup_done || own_profile || !listed;
 }
 
+// The game builds its force feedback for a wheel only when it looks at the controllers: once while it starts, and
+// again when it is told that the devices changed. A wheel that counts only later has to tell it so, or the game never
+// asks for a single force. Once per input frame: true when the game is to be told. `arrivals` counts the times a wheel
+// came into use; `present`: the game sees one now; `ready`: the game's force feedback has been started.
+class GameLook {
+public:
+    bool Again(uint32_t arrivals, bool present, bool ready) {
+        if (!ready || !present || arrivals == seen_) return false;
+        seen_ = arrivals;
+        return true;
+    }
+
+private:
+    uint32_t seen_ = 0;
+};
+
 // Which of two used controllers drives (wheel_mode auto). Judged by what the wheel does, not where it is.
 class Handover {
 public:

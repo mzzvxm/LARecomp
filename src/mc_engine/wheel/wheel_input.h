@@ -31,6 +31,10 @@ void EarlyInit();
 // the capabilities hook every frame, so it is cheap and never blocks.
 bool WheelPresent();
 
+// How often a wheel has come into use: used for the first time, plugged back in, set up, or allowed again by
+// wheel_mode. Never blocks.
+uint32_t WheelArrivals();
+
 // Lock-free snapshots for the keyboard steering rate's hot path. Updated by
 // the wheel thread and setting callbacks; stale wheel samples expire.
 bool SteeringWheelPresent();
