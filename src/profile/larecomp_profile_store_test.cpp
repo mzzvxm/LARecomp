@@ -74,6 +74,16 @@ static void Run(const fs::path& base) {
   CHECK(pf::WholeCharacters("") == "");
 }
 
+void Remembering() {
+  CHECK(!pf::RememberTickedAtStart(false, true));
+  CHECK(!pf::RememberTickedAtStart(true, true));
+  CHECK(pf::RememberTickedAtStart(true, false));
+  CHECK(!pf::RememberTickedAtStart(false, false));
+  CHECK(pf::KeepsChosenName(false, true));
+  CHECK(!pf::KeepsChosenName(false, false));
+  CHECK(pf::KeepsChosenName(true, false));
+}
+
 int main() {
   const fs::path base = fs::current_path() / "profile_store_test_files";
   std::error_code ec;
@@ -81,6 +91,7 @@ int main() {
   fs::create_directories(base);
   try {
     Run(base);
+    Remembering();
   } catch (const std::exception& error) {
     std::printf("FAIL an exception escaped: %s\n", error.what());
     ++g_failures;

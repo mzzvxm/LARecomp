@@ -164,7 +164,7 @@ class ProfilePickerDialog final : public ui::ImGuiDialog {
       : plan_(std::move(plan)),
         config_path_(std::move(config_path)),
         on_finished_(std::move(on_finished)),
-        remember_(plan_.remember || plan_.first_run) {
+        remember_(pf::RememberTickedAtStart(plan_.remember, plan_.first_run)) {
     selected_ = std::max(0, IndexOf(plan_.choices, plan_.preselect));
     focus_name_ = selected_ == NewRow();  // the first run opens on the empty name field
   }
@@ -511,14 +511,15 @@ class ProfilePickerDialog final : public ui::ImGuiDialog {
 
     // Only the two lines this dialog owns. SaveConfig would persist every cvar
     // that differs from its default whatever set it, and drop the lines of cvars
-    // this process has not registered. Without the tick nothing about the choice
-    // is written, so the next launch asks again.
+    // this process has not registered. Without the tick the next launch asks
+    // again; only a first start still writes the name.
     std::vector<pf::ConfigEdit> edits;
     if (remember_) {
       edits.push_back({kUserName, pf::QuoteTomlString(name)});
       edits.push_back({"profile_auto_select", std::string("true")});
-    } else if (plan_.remember) {
-      edits.push_back({"profile_auto_select", std::nullopt});
+    } else {
+      if (pf::KeepsChosenName(remember_, plan_.first_run)) edits.push_back({kUserName, pf::QuoteTomlString(name)});
+      if (plan_.remember) edits.push_back({"profile_auto_select", std::nullopt});
     }
     if (!edits.empty() && !config_path_.empty() && !pf::EditConfig(config_path_, edits)) {
       REXLOG_WARN("Save picker: could not update {}", pf::DisplayPath(config_path_));
@@ -618,8 +619,8 @@ void PrepareProfileChoice(const fs::path& user_data_root, bool continue_last) {
   } else if (saves == 0) {
     // First run. The SDK would ask here too (TitleApp::LaunchTitle, "Choose a profile name") and then save the config file
     // in its own scoped format, with every setting that differs from its default: larecomp.toml has to stay the flat file
-    // the player and the launcher edit. So this dialog asks, and the choice is written as two flat lines (remember is
-    // ticked by default for the same reason: it is the name the SDK's prompt would have saved).
+    // the player and the launcher edit. So this dialog asks, and writes the name as a flat line whether or not the box
+    // is ticked: it is the name the SDK's prompt would have saved.
     ask = true;
     first_run = true;
     reason = "no saves yet and no user_name: the first-run name prompt";

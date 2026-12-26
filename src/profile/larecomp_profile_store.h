@@ -99,4 +99,12 @@ bool WriteWhole(std::ostream& out, std::string_view data);
 fs::path PathFromUtf8(std::string_view utf8);
 std::string Utf8FromPath(const fs::path& path);
 
+// The picker's ALWAYS USE THIS SAVE box as it opens. A first start never ticks it by
+// itself: a player would not know why the picker never came back.
+inline bool RememberTickedAtStart(bool saved_choice, bool first_run) { return saved_choice && !first_run; }
+
+// Whether the chosen name is written to the config: with the box ticked, and on a
+// first start in any case, so that a game closed before its first save keeps the name.
+inline bool KeepsChosenName(bool ticked, bool first_run) { return ticked || first_run; }
+
 }  // namespace larecomp::profiles
