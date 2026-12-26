@@ -137,7 +137,8 @@ struct Extra : multi::Input {
     SDL_JoystickID id = 0;
     SDL_Joystick* js = nullptr;
     dinput::Pad* di = nullptr;
-    dinput::Pad* di_wait = nullptr;  // opened, and nothing has come through it yet
+    dinput::Pad* di_wait = nullptr;  // opened once and kept, read only while SDL sends nothing
+    int di_sends = 0;                // ticks in a row it sent while SDL did not
     bool di_tried = false;
     std::vector<SDL_Joystick*> twins;  // the other joysticks listed with the same ids, open beside js
     std::string name;
@@ -164,7 +165,8 @@ struct Device {
     int throttle = -1, brake = -1, clutch = -1;  // resolved
     std::array<int, kMaxAxes> seen{};            // farthest pedal travel seen (auto-range); INT_MIN = none yet
     dinput::Pad* di = nullptr;  // when set, the state is read through DirectInput instead of SDL
-    dinput::Pad* di_wait = nullptr;    // opened, and nothing has come through it yet
+    dinput::Pad* di_wait = nullptr;    // opened once and kept, read only while SDL sends nothing
+    int di_sends = 0;                  // ticks in a row it sent while SDL did not
     bool di_tried = false;
     std::vector<SDL_Joystick*> twins;  // the other joysticks listed with the same ids, open beside js
     use::Use use;             // whether the player has used this wheel (wheel_use_core.h)
@@ -596,6 +598,16 @@ bool Sends(SDL_Joystick* js) {
     return false;
 }
 
+// DirectInput takes over only after it has sent for this many ticks in a row with SDL still at zero: a movement that
+// lands between the two reads of one tick shows in DirectInput alone, and in SDL a tick later.
+constexpr int kDiTicks = 25;
+
+bool DirectInputSends(dinput::Pad* wait, int& sends) {
+    dinput::Poll(wait);
+    sends = dinput::Live(wait) ? sends + 1 : 0;
+    return sends >= kDiTicks;
+}
+
 void CloseTwins(std::vector<SDL_Joystick*>& twins) {
     for (SDL_Joystick* t : twins) SDL_CloseJoystick(t);
     twins.clear();
@@ -615,7 +627,8 @@ void KeepTwins(std::vector<SDL_Joystick*>& twins, SDL_JoystickID own, const SDL_
     const uint16_t vid = SDL_GetJoystickVendorForID(own), pid = SDL_GetJoystickProductForID(own);
     for (int i = 0; i < n; ++i) {
         if (ids[i] == own || SDL_IsJoystickVirtual(ids[i]) || SDL_GetJoystickVendorForID(ids[i]) != vid ||
-            SDL_GetJoystickProductForID(ids[i]) != pid) {
+            SDL_GetJoystickProductForID(ids[i]) != pid ||
+            !multi::MaybeSameDevice(SDL_GetJoystickPathForID(own), SDL_GetJoystickPathForID(ids[i]))) {
             continue;
         }
         bool have = false;
@@ -629,7 +642,7 @@ void KeepTwins(std::vector<SDL_Joystick*>& twins, SDL_JoystickID own, const SDL_
 int FedTwin(SDL_Joystick* js, const std::vector<SDL_Joystick*>& twins) {
     if (Sends(js)) return -1;
     for (size_t i = 0; i < twins.size(); ++i) {
-        if (Sends(twins[i])) return int(i);
+        if (SDL_JoystickConnected(twins[i]) && Sends(twins[i])) return int(i);
     }
     return -1;
 }
@@ -653,6 +666,7 @@ void CloseExtras(Shared& sh) {
 // The twin that has sent something in this run, by vid:pid. Its path tells it from the other; where there is none,
 // its number of axes. Wheel thread only.
 std::map<uint32_t, std::string> g_fed_twin;
+std::map<uint32_t, SDL_JoystickID> g_fed_id;  // whose key that is, so that it is built once
 
 std::string TwinKey(SDL_JoystickID id) {
     const char* path = SDL_GetJoystickPathForID(id);
@@ -669,6 +683,9 @@ uint32_t VidPid(SDL_JoystickID id) {
 void RememberFed(SDL_Joystick* js, const std::vector<SDL_Joystick*>& twins) {
     if (twins.empty() || !Sends(js)) return;
     const SDL_JoystickID id = SDL_GetJoystickID(js);
+    SDL_JoystickID& last = g_fed_id[VidPid(id)];
+    if (last == id) return;
+    last = id;
     g_fed_twin[VidPid(id)] = TwinKey(id);
 }
 
@@ -1018,11 +1035,7 @@ void ReadExtra(Extra& x, Clock::time_point now) {
     for (int i = 0; i < x.nbuttons && all_zero; ++i) all_zero = !x.Button(i);
     if (!all_zero) {
         x.zero_since = {};
-        if (x.di_wait) {  // SDL sends after all
-            dinput::Close(x.di_wait);
-            x.di_wait = nullptr;
-            x.di_tried = false;
-        }
+        x.di_sends = 0;
         return;
     }
     if (x.zero_since.time_since_epoch().count() == 0) x.zero_since = now;
@@ -1031,8 +1044,7 @@ void ReadExtra(Extra& x, Clock::time_point now) {
         x.di_wait = dinput::Open(x.ids.vid, x.ids.pid);
     }
     if (x.di_wait) {  // kept until something comes: a wheel held straight may send exactly zero
-        dinput::Poll(x.di_wait);
-        if (dinput::Live(x.di_wait)) {
+        if (DirectInputSends(x.di_wait, x.di_sends)) {
             x.di = x.di_wait;
             x.di_wait = nullptr;
             LARECOMP_APP_WARN("[wheel] SDL reads nothing from '{}' but DirectInput does: reading it through "
@@ -1688,11 +1700,7 @@ void WheelThread() {
             heard = !all_zero;
             if (!all_zero) {
                 sh.zero_since = {};
-                if (sh.dev.di_wait) {  // SDL sends after all
-                    dinput::Close(sh.dev.di_wait);
-                    sh.dev.di_wait = nullptr;
-                    sh.dev.di_tried = false;
-                }
+                sh.dev.di_sends = 0;
                 if (sh.input_dead) {
                     sh.input_dead = false;
                     LARECOMP_APP_INFO("[wheel] the wheel's input is alive again");
@@ -1706,8 +1714,7 @@ void WheelThread() {
                     sh.dev.di_wait = dinput::Open(sh.dev.vid, sh.dev.pid);
                 }
                 if (sh.dev.di_wait) {  // kept until something comes: a wheel held straight may send exactly zero
-                    dinput::Poll(sh.dev.di_wait);
-                    if (dinput::Live(sh.dev.di_wait)) {
+                    if (DirectInputSends(sh.dev.di_wait, sh.dev.di_sends)) {
                         sh.dev.di = sh.dev.di_wait;
                         sh.dev.di_wait = nullptr;
                         LARECOMP_APP_WARN("[wheel] SDL reads nothing from '{}' but DirectInput does: reading the "

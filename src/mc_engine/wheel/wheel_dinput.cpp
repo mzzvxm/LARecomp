@@ -254,12 +254,9 @@ const State* Fed(const Pad* p) { return p && p->fed >= 0 ? &p->listed[size_t(p->
 
 void Poll(Pad* p) {
     if (!p) return;
-    if (p->fed >= 0) {
-        Read(p->listed[size_t(p->fed)]);
-        return;
-    }
+    for (Listed& l : p->listed) Read(l);
+    if (p->fed >= 0 && !Zero(p->listed[size_t(p->fed)].st)) return;
     for (size_t i = 0; i < p->listed.size(); ++i) {
-        Read(p->listed[i]);
         if (!Zero(p->listed[i].st)) {
             p->fed = int(i);
             return;
@@ -267,7 +264,7 @@ void Poll(Pad* p) {
     }
 }
 
-bool Live(const Pad* p) { return Fed(p) != nullptr; }
+bool Live(const Pad* p) { return Fed(p) && !Zero(*Fed(p)); }
 
 int Axis(const Pad* p, int index) {
     const State* s = Fed(p);

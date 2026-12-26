@@ -2072,7 +2072,7 @@ else()
         src/mc_engine/wheel/wheel_input.cpp
         src/mc_engine/wheel/wheel_io_test.cpp)
     target_include_directories(larecomp_wheel_io_test BEFORE PRIVATE src/mc_engine/wheel/io_test src/mc_engine/wheel src)
-    target_compile_definitions(larecomp_wheel_io_test PRIVATE SDL_IsJoystickVirtual=TestIsVirtual)
+    target_compile_definitions(larecomp_wheel_io_test PRIVATE SDL_IsJoystickVirtual=TestIsVirtual SDL_GetJoystickPathForID=TestPath)
     target_link_libraries(larecomp_wheel_io_test PRIVATE larecomp_sdl3)
 
     # wheel_ffb_engine_test runs the force feedback engine on a made-up wheel, with the same stand-ins.

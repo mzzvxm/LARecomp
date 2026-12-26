@@ -17,7 +17,7 @@ struct Pad;
 // listed twice with one of the two fed, and a fed one may rest at exactly zero, so all that open are kept and the
 // first to send something is the one read from then on. nullptr when nothing opens.
 Pad* Open(uint16_t vid, uint16_t pid);
-bool Live(const Pad* p);  // one of them has sent something
+bool Live(const Pad* p);  // one of them sends something now, as of the last Poll
 
 void Poll(Pad* p);  // reads the state; call once per tick before Axis / Button / Hat
 int Axis(const Pad* p, int index);     // -32768..32767, 0 for an axis the data format does not carry
