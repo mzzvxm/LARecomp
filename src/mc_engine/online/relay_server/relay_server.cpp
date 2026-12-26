@@ -558,6 +558,7 @@ struct Peer {
   int64_t chat_hold_ms = 0;  // nothing is sent before this: spreads a line to many players
   Bucket friends_budget;  // friends messages (protocol/friends_protocol.h)
   Bucket vote_budget;     // votes to kick (protocol/vote_protocol.h)
+  int64_t kept_out_told_ms = 0;  // last time it was told a room keeps it out
 };
 
 // A register / heartbeat from an address that has not echoed a ping yet.
@@ -4009,6 +4010,7 @@ int main(int argc, char** argv) {
     if (!pp) return;
     Peer& p = *pp;
     store_session(p, s, src, now);
+    if (votes.HasKicks()) votes.Seen(who_of(src, s, p.sid, now));
     if (is_register) {
       LogInfo("REGISTER vip=%s gt=\"%s\" \"%s\" port=%u host=%u %u/%u\n",
               VipStr(p.virtual_ip).c_str(), Safe(p.info.gamertag).c_str(),
@@ -4197,6 +4199,7 @@ int main(int argc, char** argv) {
   // A game packet can join two whole rooms. Check before forwarding it,
   // including the first packet of a join and any temporary broadcast reach.
   auto can_link = [&](const Peer& a, const Peer& b) {
+    if (votes.HasKicks() && votes.Between(a.sid, b.sid)) return false;
     if (!small_rooms() || a.room == b.room) return true;
     return room_sizes().find(a.room)->second + room_sizes().find(b.room)->second <= 16;
   };
@@ -4234,6 +4237,24 @@ int main(int argc, char** argv) {
     }
   };
 
+  // Drops whatever ties two players that a kick now keeps apart.
+  auto cut_links = [&] {
+    auto apart = [&](uint32_t a, uint32_t b) {
+      const auto sa = vip_to_sid.find(a), sb = vip_to_sid.find(b);
+      return sa != vip_to_sid.end() && sb != vip_to_sid.end() && votes.Between(sa->second, sb->second);
+    };
+    auto apart_key = [&](const auto& kv) {
+      return apart(static_cast<uint32_t>(kv.first >> 32), static_cast<uint32_t>(kv.first & 0xFFFFFFFFu));
+    };
+    std::erase_if(links, apart_key);
+    std::erase_if(dir_seen, apart_key);
+    for (auto* reach : {&lan_reach, &bcast_reach})
+      for (auto& [from, to] : *reach) {
+        const uint32_t vip = from;
+        std::erase_if(to, [&](const auto& kv) { return apart(vip, kv.first); });
+      }
+  };
+
   auto vote_tick = [&](int64_t now) {
     namespace vk = larecomp::vote;
     if (votes.Idle()) return;
@@ -4258,6 +4279,10 @@ int main(int argc, char** argv) {
       }
     }
     std::erase_if(voted_out_next, [&](const auto& n) { return now > n.second + 10000; });
+    if (!events.active.empty()) {
+      cut_links();
+      recompute_rooms(now);
+    }
   };
 
   auto vote_message = [&](const uint8_t* body, size_t len, const sockaddr_in& src) {
@@ -4320,6 +4345,16 @@ int main(int argc, char** argv) {
         return;
       }
     }
+  };
+
+  // A player a room keeps out tried to reach it.
+  auto tell_kept_out = [&](uint64_t a, uint64_t b, int64_t now) {
+    uint64_t sid = 0;
+    const auto* kick = votes.Between(a, b, &sid);
+    const auto it = peers.find(sid);
+    if (!kick || it == peers.end() || now - it->second.kept_out_told_ms < 5000) return;
+    it->second.kept_out_told_ms = now;
+    notice(larecomp::vote::Reason::kKeptOut, kick->id, kick->until_ms - now, it->second.addr);
   };
 
   // Lobby chat. A player's text is forwarded and dropped: never logged, never stored.
@@ -5629,6 +5664,10 @@ int main(int argc, char** argv) {
               auto pit = vit == vip_to_sid.end() ? peers.end() : peers.find(vit->second);
               if (pit != peers.end()) {
                 dstp = &pit->second;
+                if (votes.HasKicks() && votes.Between(sender.sid, dstp->sid)) {
+                  tell_kept_out(sender.sid, dstp->sid, now);
+                  break;
+                }
                 if (!discovery && !can_link(sender, *dstp)) break;
                 auto ds = dir_seen.find((static_cast<uint64_t>(dstp->virtual_ip) << 32) |
                                         sender.virtual_ip);
@@ -5756,6 +5795,9 @@ int main(int argc, char** argv) {
                       if (now < expiry) add_reach_peer(other_vip);
                   }
                 }
+                if (votes.HasKicks())
+                  std::erase_if(broadcast_targets,
+                                [&](const Peer* pr) { return votes.Between(sender.sid, pr->sid) != nullptr; });
                 const uint32_t copies =
                     static_cast<uint32_t>(broadcast_targets.empty() ? 1 : broadcast_targets.size());
                 if (copies > 1 &&
