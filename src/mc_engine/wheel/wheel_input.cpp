@@ -171,6 +171,7 @@ struct Device {
     std::vector<SDL_Joystick*> twins;  // the other joysticks listed with the same ids, open beside js
     use::Use use;             // whether the player has used this wheel (wheel_use_core.h)
     bool setup_done = false;  // its setup was finished this session
+    use::PedalZero pedal_zero[2];  // throttle, brake
     bool in_use = false;
     bool at_start = false;    // found while the game was starting
     bool ffb_opened = false;
@@ -1265,6 +1266,10 @@ WheelFrame ReadFrame(Device& d) {
         if (h & SDL_HAT_RIGHT) f.buttons |= kDpadRight;
     }
     ReadOthers(d, f);
+    if (!d.prof.combined_pedals) {
+        f.throttle = d.pedal_zero[0].Apply(f.throttle);
+        f.brake = d.pedal_zero[1].Apply(f.brake);
+    }
     return f;
 }
 
