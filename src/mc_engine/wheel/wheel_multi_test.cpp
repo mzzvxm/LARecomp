@@ -209,7 +209,9 @@ void SameDevice() {
     CHECK(MaybeSameDevice(one, two) && MaybeSameDevice(one, one));
     CHECK(!MaybeSameDevice(one, other) && !MaybeSameDevice(two, other));
     CHECK(!MaybeSameDevice(plain, plain2));
-    CHECK(MaybeSameDevice(nullptr, one) && MaybeSameDevice("/dev/input/event5", "/dev/input/event6"));
+    CHECK(MaybeSameDevice(nullptr, one));
+    CHECK(!MaybeSameDevice("/dev/input/event5", "/dev/input/event6"));
+    CHECK(MaybeSameDevice("/dev/input/event5", "/dev/input/event5"));
 }
 
 int main() {
