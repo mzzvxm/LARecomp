@@ -125,6 +125,17 @@ constexpr bool VehiclesStandStill(bool menu_open, bool online_session) { return 
 // The first vehicle slot: slot 0 is the world's.
 inline constexpr uint32_t kFirstVehicleSlot = 1;
 
+// What a frame's blur draw is given: the first slot from which NeutralizeMotionBlur replaces the matrices, or kBlurKept for the
+// game's own. With MOTION BLUR off (disable_motion_blur) every frame loses every streak; otherwise a camera cut's frame loses
+// every streak and a menu's still vehicles lose theirs.
+inline constexpr int kBlurKept = -1;
+constexpr int BlurFirstSlot(bool switched_off, bool cut_frame, bool still_vehicles) {
+  if (switched_off || cut_frame) {
+    return 0;
+  }
+  return still_vehicles ? int(kFirstVehicleSlot) : kBlurKept;
+}
+
 // Makes the bank's previous-frame matrices this frame's own, for a cut: every slot from `first_slot` on becomes the view-projection c8 to c11 times the
 // pixel matrix of the frame size in c62, as the game's own c69 is on a still camera (x_pix = w/2 x + w/2 w, y_pix = h/2 w - h/2 y,
 // depth and w kept). `host_bank`: 256 x 4 floats in host order, what SwapBankToHost wrote. False, and nothing written, when c8 to

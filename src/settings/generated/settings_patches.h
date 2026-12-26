@@ -48,10 +48,9 @@ class PatchesSettings final : public rex::SettingOwner {
     "False refreshes those silhouettes, so far trees cast shadows; true skips the refresh, so they cast none. "
     "Daylight only, and only while perf_no_shadows is false (the pause menu's SHADOWS is on).");
 
-  // Live: Patch_DisableMotionBlur reads this at the two sites that load the blur's enable flag, on
-  // every pass through them (nothing keeps a copy), and the pause menu's MOTION BLUR row flips it
-  // without a restart. It was tagged kRequiresRestart, which made the F4 panel and the launcher show
-  // it as a restart setting.
+  // Live with our renderer: it reads this at every frame's motion blur draw and takes every streak out while the blur is off
+  // (cut::BlurFirstSlot), so the switch holds from the next frame on, both ways. The game's own blur stays set up. With the
+  // Xenia renderer it is read once, when the game sets its picture effects up (Patch_DisableMotionBlur).
   REX_SETTING(bool, disable_motion_blur, false, "Disable Motion Blur completely.");
 
   REX_SETTING(bool, disable_msaa, false, "Disable Anti-Aliasing (MSAA).", rex::kRequiresRestart);

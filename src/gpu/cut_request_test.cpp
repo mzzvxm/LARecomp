@@ -381,6 +381,17 @@ void TestPausedVehicles() {
   Check(BlurStreakPixels(bank.data(), 2) == 0.0, "the other slots are their own");
 }
 
+// The switch and the two other reasons a frame's blur is changed.
+void TestBlurFirstSlot() {
+  Check(BlurFirstSlot(false, false, false) == kBlurKept, "MOTION BLUR on, a frame of play: the game's own blur");
+  Check(BlurFirstSlot(true, false, false) == 0, "MOTION BLUR off, a frame of play: no streak, the world's included");
+  Check(BlurFirstSlot(true, false, true) == 0, "MOTION BLUR off in a menu: the world's streak goes too");
+  Check(BlurFirstSlot(true, true, false) == 0, "MOTION BLUR off on a cut: no streak");
+  Check(BlurFirstSlot(false, true, false) == 0, "a cut: no streak");
+  Check(BlurFirstSlot(false, true, true) == 0, "a cut in a menu: no streak");
+  Check(BlurFirstSlot(false, false, true) == int(kFirstVehicleSlot), "a menu's still vehicles: the world keeps its own");
+}
+
 int main() {
   TestPausedVehicles();
   TestSameCamera();
@@ -389,6 +400,7 @@ int main() {
   TestCameraFromBank();
   TestHookRowsAreTheAnchorsRows();
   TestNeutralize();
+  TestBlurFirstSlot();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
 }

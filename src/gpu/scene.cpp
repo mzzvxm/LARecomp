@@ -2708,9 +2708,7 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
     const bool held = still_vehicles_pending_;
     NotePlayMotion(banks);
     paused_blur_written_ = 0;
-    if (cut_blur_pending_ || still_vehicles_pending_) {
-      NeutralizeAnchorBlur(banks, d);
-    }
+    NeutralizeAnchorBlur(banks, d);
     if (larecomp::settings::mcla_gpu_motion_blur_log.Get()) {
       LogAnchorBlur(d, held);
     }
@@ -3108,13 +3106,14 @@ void Scene::NoteAnchorCut(const ConstantBanks::Banks& banks) {
 void Scene::NeutralizeAnchorBlur(const ConstantBanks::Banks& banks, PreparedDraw& d) {
   const bool cut_frame = std::exchange(cut_blur_pending_, false) && larecomp::settings::mcla_cam_cut_blur_fix.Get();
   const bool still_vehicles = std::exchange(still_vehicles_pending_, false);
-  if (!cut_frame && !still_vehicles) {
+  const int first_slot = cut::BlurFirstSlot(larecomp::settings::disable_motion_blur.Get(), cut_frame, still_vehicles);
+  if (first_slot == cut::kBlurKept) {
     return;
   }
   static_assert(sizeof(float) * 256 * 4 == guest::kConstantBankBytes, "the pixel bank is 256 registers of 4 floats");
   alignas(16) float host[256 * 4];
   SwapBankToHost(banks.ps.data(), reinterpret_cast<uint8_t*>(host));
-  if (!cut::NeutralizeMotionBlur(host, cut_frame ? 0 : cut::kFirstVehicleSlot)) {
+  if (!cut::NeutralizeMotionBlur(host, uint32_t(first_slot))) {
     if (cut_blur_refused_++ < 4) {
       REXLOG_WARN("[gpu] the anchor's view-projection or frame size (c8 to c11, c62) is not usable: the motion blur keeps the game's "
                   "own matrices on this frame");
