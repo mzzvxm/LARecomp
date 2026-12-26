@@ -29,6 +29,9 @@ jobs:
       entry: ${{ steps.archive.outputs.entry }}
       artifact-id: ${{ steps.transfer.outputs.artifact-id }}
     steps:
+      # The game compares hashes of its text files with the ones a player's PC makes, so Windows must not add CR LF.
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0

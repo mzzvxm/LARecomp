@@ -94,7 +94,8 @@ class Metadata(unittest.TestCase):
                         env['PREBUILT_RELEASE_REPO'] = repo
                     output.write_text('', encoding='utf-8')
                     with (self.subTest(cpu=cpu, repo=repo), patch.dict('os.environ', env, clear=True),
-                          patch('sys.argv', argv), patch('build.check_tracked_headers'),
+                          patch('sys.argv', argv), patch('build.check_line_endings'),
+                          patch('build.check_tracked_headers'),
                           patch('build.provision'), patch('build.archive_build') as verify,
                           patch('build.write_package', return_value=asset)):
                         main()
@@ -138,6 +139,10 @@ class Workflow(unittest.TestCase):
         for workflow in (self.header, self.builder, *self.jobs.values()):
             self.assertNotIn('github.token', workflow)
             self.assertNotIn('contents: write', workflow)
+
+    def test_windows_checks_out_the_committed_line_endings(self):
+        setting = self.builder.index('git config --global core.autocrlf false')
+        self.assertLess(setting, self.builder.index('uses: actions/checkout@'))
 
     def test_only_main_and_release_branches_publish(self):
         # The branches that only build the server downloads need no packages of the game's code.

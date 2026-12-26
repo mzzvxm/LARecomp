@@ -242,10 +242,19 @@ class Fixture(unittest.TestCase):
         with patch('checks.output', return_value='new_header.h\0'):
             check_tracked_headers(self.source, vendor_hashes(self.source))
 
+    def test_converted_line_endings_are_refused(self):
+        kept = 'i/lf    w/lf    attr/                 \tsrc/a.h\0i/crlf  w/crlf  attr/                 \tb.txt\0'
+        with patch('checks.output', return_value=kept):
+            checks.check_line_endings(self.source)
+        changed = kept + 'i/lf    w/crlf  attr/                 \tsrc/with space.h\0'
+        with (patch('checks.output', return_value=changed),
+              self.assertRaisesRegex(ValueError, '1 files .* src/with space.h')):
+            checks.check_line_endings(self.source)
+
     def test_builder_checks_headers_before_provisioning_or_compiling(self):
         with (patch.object(sys, 'argv', ['build.py', '--platform', 'windows', '--cpu', 'x86-64-v3',
                                        '--work', str(self.root)]),
-              patch('build.vendor_hashes', return_value={'digest'}),
+              patch('build.check_line_endings'), patch('build.vendor_hashes', return_value={'digest'}),
               patch('build.check_tracked_headers', side_effect=ValueError('vendor header')),
               patch('build.provision') as provision, patch('build.archive_build') as archive_build,
               self.assertRaisesRegex(ValueError, 'vendor header')):
@@ -258,7 +267,7 @@ class Fixture(unittest.TestCase):
                                         '--work', str(self.root)]),
               patch.dict(os.environ, {'ImageOS': 'windows', 'ImageVersion': 'fixture',
                                       'GITHUB_REPOSITORY': 'mzzvxm/LARecomp'}, clear=True),
-              patch('build.vendor_hashes', return_value={}),
+              patch('build.check_line_endings'), patch('build.vendor_hashes', return_value={}),
               patch('build.check_tracked_headers'),
               patch('build.provision'),
               patch('build.archive_build') as archive_build,

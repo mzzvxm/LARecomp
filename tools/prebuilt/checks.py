@@ -163,6 +163,16 @@ def check_tracked_headers(source, hashes):
     scan.check()
 
 
+def check_line_endings(source):
+    """Refuse a checkout with converted line endings: hashes of its text files would differ from a player's."""
+    listing = output('git', '-C', str(source), 'ls-files', '--eol', '-z', '--recurse-submodules')
+    changed = [entry.partition('\t')[2] for entry in listing.split('\0')
+               if entry.split()[:2] == ['i/lf', 'w/crlf']]
+    if changed:
+        raise ValueError(f'{len(changed)} files were checked out with CR LF instead of LF, for example {changed[0]}; '
+                         'set core.autocrlf to false and check out again')
+
+
 def check_commit_headers(source, commit, hashes, prefix='', scan=None):
     """Read the requested Git trees, including pinned submodules, without using the working tree."""
     root = scan is None
