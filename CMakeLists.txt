@@ -668,6 +668,11 @@ add_executable(larecomp_backend_choice_test EXCLUDE_FROM_ALL src/gpu/backend_cho
 add_executable(larecomp_compat_switches_test EXCLUDE_FROM_ALL src/gpu/compat_switches_test.cpp)
 target_include_directories(larecomp_compat_switches_test PRIVATE thirdparty/plume)
 target_compile_features(larecomp_compat_switches_test PRIVATE cxx_std_20)
+# The photo album's rules (src/mc_engine/hooks/photo_album_rules.h: which slot is empty and when the preview picture is wiped) have a check that needs no game:
+#   cmake --build <build dir> --target larecomp_photo_album_rules_test, then run <build dir>/larecomp_photo_album_rules_test (exit 0 = passed).
+add_executable(larecomp_photo_album_rules_test EXCLUDE_FROM_ALL src/mc_engine/hooks/photo_album_rules_test.cpp)
+target_include_directories(larecomp_photo_album_rules_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_photo_album_rules_test PRIVATE cxx_std_20)
 # Where the exported photos go, on all three systems (no game, no SDK).
 add_executable(larecomp_photo_folder_test EXCLUDE_FROM_ALL src/mc_engine/hooks/photo_folder_test.cpp)
 target_compile_features(larecomp_photo_folder_test PRIVATE cxx_std_20)
