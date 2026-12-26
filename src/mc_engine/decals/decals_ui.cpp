@@ -43,6 +43,7 @@
 #include "decals_window.h"
 #include "larecomp_log.h"
 #include "mc_engine/modloader/modsbrowser/mod_browser_ui.h"
+#include "mc_engine/online/friends/friends.h"
 #include "mc_engine/ui/hub.h"
 #include "mc_engine/ui/imgui_theme.h"
 #include "mc_engine/ui/overlay_support.h"
@@ -74,6 +75,7 @@ constexpr ImU32 kTeal = IM_COL32(51, 214, 214, 255);
 constexpr ImU32 kGlow = IM_COL32(66, 240, 230, 255);
 constexpr ImU32 kYellow = IM_COL32(242, 227, 5, 255);
 constexpr ImU32 kLight = IM_COL32(232, 232, 224, 255);
+constexpr ImU32 kGray = IM_COL32(169, 169, 162, 255);
 constexpr ImU32 kLine = IM_COL32(255, 255, 255, 36);
 
 std::string Utf8(const fs::path& p) {
@@ -312,6 +314,14 @@ bool RedButton(const char* label, ImVec2 size = ImVec2(0, 0)) {
     return pressed;
 }
 
+// A button that stays lit while `on`.
+bool LitButton(const char* label, bool on, ImVec2 size = ImVec2(0, 0)) {
+    if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+    const bool pressed = ImGui::Button(label, size);
+    if (on) ImGui::PopStyleColor();
+    return pressed;
+}
+
 float ContentHeight() { return ImGui::GetContentRegionAvail().y - mcla::ui::PanelBottomReserve(); }
 
 // ------------------------------------------------------------ the window
@@ -350,6 +360,7 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
         worker_.TakeResults();
         if (!open) return;
         if (!dropped_.empty() && Clock::now() > dropped_at_ + std::chrono::milliseconds(150)) {
+            page_ = Page::kMine;
             AddFiles(std::exchange(dropped_, {}));
         }
         Refresh();
@@ -365,7 +376,7 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
         // On a pad the tile and the button are a press away; the keys have names only on a keyboard.
         std::vector<mcla::ui::Prompt> prompts;
         int add_at = -1, delete_at = -1;
-        if (keyboard) {
+        if (keyboard && page_ == Page::kMine) {
             add_at = int(prompts.size());
             prompts.push_back({"ADD", "INS", mcla::ui::kPromptX});
             if (Selected()) {
@@ -382,8 +393,11 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
                                  prompts)) {
             if (std::exchange(first_frame_, false)) ImGui::SetWindowFocus();
             hub::TabStrip(hub::kDecals);
-            DrawSearch();
-            DrawMine();
+            DrawPages();
+            switch (page_) {
+                case Page::kMine: DrawMine(); break;
+                case Page::kRoom: DrawRoom(); break;
+            }
             DrawFooter();
             DrawToast();
         }
@@ -392,12 +406,16 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
 
         const bool typing = ImGui::GetIO().WantTextInput;
         const auto pressed = [&](ImGuiKey key) { return !typing && ImGui::IsKeyPressed(key, false); };
-        if ((clicked >= 0 && clicked == add_at) || pressed(ImGuiKey_Insert)) PickFiles(0);
-        if (((clicked >= 0 && clicked == delete_at) || pressed(ImGuiKey_Delete)) && Selected())
-            asking_ = true, renaming_ = false;
+        if (page_ == Page::kMine) {
+            if ((clicked >= 0 && clicked == add_at) || pressed(ImGuiKey_Insert)) PickFiles(0);
+            if (((clicked >= 0 && clicked == delete_at) || pressed(ImGuiKey_Delete)) && Selected())
+                asking_ = true, renaming_ = false;
+        }
         const bool back = (b_pressed && !typing) || pressed(ImGuiKey_Escape);
-        if (back && (asking_ || renaming_))
+        if (back && (asking_ || renaming_ || reporting_ != Hash{})) {
             asking_ = renaming_ = false;
+            reporting_ = {};
+        }
         else if (hub::CloseKeyPressed() || clicked + 1 == int(prompts.size()) || back)
             Close_();
         else
@@ -405,12 +423,15 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
     }
 
  private:
+    enum class Page { kMine, kRoom };
+
     void Open_() {
         g_open.store(true);
         pad_block_.Set(true);
         first_frame_ = true;
         next_look_ = {};
         asking_ = renaming_ = false;
+        reporting_ = {};
         LARECOMP_APP_INFO("[decals] window opened");
     }
 
@@ -435,13 +456,27 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
         listed_ = decals::MyDecals().Listed();
         // The newest first: what was just added is in sight.
         std::reverse(listed_.begin(), listed_.end());
+        have_.clear();
+        for (const Decal& d : listed_) have_.insert(d.hash);
         view_ = decals::GetWindowView();
+        // The car left with the question open.
+        if (std::none_of(view_.room.begin(), view_.room.end(), [&](const decals::RoomCar& c) {
+                return std::any_of(c.decals.begin(), c.decals.end(),
+                                   [&](const decals::WornDecal& w) { return w.state.hash == reporting_; });
+            }))
+            reporting_ = {};
         if (!Selected()) {
             selected_ = listed_.empty() ? 0 : listed_[std::min(selected_at_, listed_.size() - 1)].index;
             asking_ = renaming_ = false;
         }
         for (size_t i = 0; i < listed_.size(); ++i)
             if (listed_[i].index == selected_) selected_at_ = i;
+        if (now >= next_slow_look_) {
+            next_slow_look_ = now + std::chrono::seconds(1);
+            friends_.clear();
+            if (!view_.room.empty())
+                for (const auto& f : friends::GetView().friends) friends_.insert(f.xuid);
+        }
     }
     void LookAgain() { next_look_ = {}; }
 
@@ -565,17 +600,60 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
         });
     }
 
+    void SaveFromRoom(uint32_t index, const std::string& player) {
+        worker_.Do([this, index, player]() -> Worker::Result {
+            const bool saved = decals::SaveWorn(index, player);
+            return [this, saved] {
+                LookAgain();
+                Say(saved ? "Saved to my decals" : "This decal could not be saved.");
+            };
+        });
+    }
+
     // ---- the pages
 
-    void DrawSearch() {
-        if (listed_.empty()) return;
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - kSideWidth + 16.0f);
-        ImGui::SetNextItemWidth(kSideWidth - 16.0f);
-        ImGui::InputTextWithHint("##search", "Search decals...", search_, sizeof(search_));
+    void DrawPages() {
+        size_t worn = 0;
+        for (const auto& car : view_.room) worn += car.decals.size();
+        PageTab("My decals", int(listed_.size()), Page::kMine);
+        ImGui::SameLine(0.0f, 4.0f);
+        PageTab("In this room", int(worn), Page::kRoom);
+        if (page_ == Page::kMine && !listed_.empty()) {
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - kSideWidth + 16.0f);
+            ImGui::SetNextItemWidth(kSideWidth - 16.0f);
+            ImGui::InputTextWithHint("##search", "Search decals...", search_, sizeof(search_));
+        }
         const ImVec2 at = ImGui::GetCursorScreenPos();
         ImGui::GetWindowDrawList()->AddLine(ImVec2(at.x, at.y - 4.0f),
                                             ImVec2(at.x + ImGui::GetContentRegionAvail().x, at.y - 4.0f), kLine);
         ImGui::Dummy(ImVec2(0, 1));
+    }
+
+    void PageTab(const char* label, int count, Page page) {
+        const std::string number = count < 0 ? "" : std::to_string(count);
+        const float text_w = ImGui::CalcTextSize(label).x;
+        const float w = text_w + 24.0f + (number.empty() ? 0.0f : ImGui::CalcTextSize(number.c_str()).x + 8.0f);
+        const float h = ImGui::GetFrameHeight();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton(label, ImVec2(w, h), ImGuiButtonFlags_EnableNav) && page_ != page) {
+            page_ = page;
+            asking_ = renaming_ = false;
+            reporting_ = {};
+            next_slow_look_ = {};
+            LookAgain();
+        }
+        const bool on = page_ == page;
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        if (on) {
+            draw->AddRectFilledMultiColor(at, ImVec2(at.x + w, at.y + h), 0, 0, IM_COL32(28, 155, 152, 107),
+                                          IM_COL32(28, 155, 152, 107));
+            draw->AddRectFilled(ImVec2(at.x, at.y + h - 2.0f), ImVec2(at.x + w, at.y + h), kTeal);
+        }
+        const float y = at.y + ImGui::GetStyle().FramePadding.y;
+        draw->AddText(ImVec2(at.x + 12.0f, y), on || ImGui::IsItemHovered() ? IM_COL32_WHITE : IM_COL32(196, 196, 188, 255),
+                      label);
+        if (!number.empty()) draw->AddText(ImVec2(at.x + 20.0f + text_w, y), kTeal, number.c_str());
     }
 
     void DrawMine() {
@@ -848,10 +926,158 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
         ImGui::Dummy(ImVec2(1, 8));
     }
 
+    void DrawRoom() {
+        const float height = ContentHeight();
+        if (view_.room.empty()) {
+            DrawEmpty(height, "Nobody here", "Join a room to see the decals of the players in it.");
+            return;
+        }
+        const auto picked = std::find_if(view_.room.begin(), view_.room.end(),
+                                         [&](const decals::RoomCar& c) { return c.number == player_; });
+        const decals::RoomCar& car = picked == view_.room.end() ? view_.room.front() : *picked;
+        player_ = car.number;
+
+        ImGui::BeginChild("##players", ImVec2(330, height), ImGuiChildFlags_NavFlattened);
+        for (const decals::RoomCar& c : view_.room) DrawPlayer(c, c.number == car.number);
+        ImGui::EndChild();
+        ImGui::SameLine(0.0f, 16.0f);
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddLine(at, ImVec2(at.x, at.y + height), kLine);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 16.0f);
+        ImGui::BeginChild("##worn", ImVec2(0, height), ImGuiChildFlags_NavFlattened);
+        DrawWorn(car);
+        ImGui::EndChild();
+    }
+
+    void DrawPlayer(const decals::RoomCar& c, bool on) {
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const ImVec2 end(at.x + ImGui::GetContentRegionAvail().x, at.y + 48.0f);
+        ImGui::PushID(int(c.number ^ (c.number >> 32)));
+        if (ImGui::InvisibleButton("##player", ImVec2(end.x - at.x, end.y - at.y), ImGuiButtonFlags_EnableNav)) {
+            player_ = c.number;
+            reporting_ = {};
+        }
+        ImGui::PopID();
+        if (ImGui::IsItemHovered() && !on) draw->AddRectFilled(at, end, IM_COL32(255, 255, 255, 13));
+        const ImU32 color = mcla::ui::DrawListRow(draw, at, end, on);
+        const float y = at.y + (48.0f - ImGui::GetFontSize()) * 0.5f;
+        const std::string count = c.decals.empty() ? "-" : std::to_string(c.decals.size());
+        float right = end.x - 12.0f - ImGui::CalcTextSize(count.c_str()).x;
+        draw->AddText(ImVec2(right, y), kTeal, count.c_str());
+        right -= 12.0f;
+        if (friends_.contains(c.number)) {
+            ImGui::PushFont(nullptr, 16.0f);
+            right -= ImGui::CalcTextSize("Friend").x;
+            draw->AddText(ImVec2(right, y + 2.0f), kYellow, "Friend");
+            ImGui::PopFont();
+            right -= 8.0f;
+        }
+        DrawLine(draw, ImVec2(at.x + 28.0f, y), right, color, c.name);
+        ImGui::SetCursorScreenPos(ImVec2(at.x, end.y));
+    }
+
+    void DrawWorn(const decals::RoomCar& car) {
+        const bool closed = std::any_of(car.decals.begin(), car.decals.end(),
+                                        [](const decals::WornDecal& d) { return !d.state.saving; });
+        ImGui::PushFont(nullptr, mcla::ui::kBodySize);
+        ImGui::TextColored(mcla::ui::kColorYellow, "%s", car.name.c_str());
+        ImGui::PopFont();
+        if (car.decals.empty()) {
+            DrawEmpty(ImGui::GetWindowHeight() - 40.0f, nullptr, "No custom decals on this car.");
+            return;
+        }
+        const char* rule = closed ? "Does not let others save" : "Lets others save";
+        ImGui::SameLine();
+        ImGui::PushFont(nullptr, 18.0f);
+        ImGui::SetCursorPosX(ImGui::GetWindowWidth() - ImGui::CalcTextSize(rule).x - 8.0f);
+        ImGui::TextDisabled("%s", rule);
+        ImGui::PopFont();
+        ImGui::Dummy(ImVec2(1, 2));
+
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        constexpr int kAcross = 3;
+        constexpr float kPicture = 112.0f;
+        const float line = ImGui::GetFrameHeight();
+        Grid grid = MakeGrid(kAcross, kPicture + line + 14.0f);
+        for (const decals::WornDecal& w : car.decals) {
+            const auto& s = w.state;
+            const ImVec2 at = grid.Place();
+            const ImVec2 end(at.x + grid.tile.x, at.y + grid.tile.y);
+            const bool known = s.hash != Hash{};
+            const bool reported = known && (s.reported || reported_.contains(s.hash)), mine = known && have_.contains(s.hash);
+            const bool visible = known && s.here && s.shown && !reported;
+            draw->AddRectFilled(at, end, IM_COL32(30, 31, 33, 191), 6.0f);
+            draw->AddRectFilled(at, ImVec2(end.x, at.y + kPicture),
+                                visible ? IM_COL32(59, 61, 66, 255) : IM_COL32(22, 23, 25, 255), 6.0f,
+                                ImDrawFlags_RoundCornersTop);
+            const bool asking = known && !reported && reporting_ == s.hash;
+            draw->AddRect(at, end, asking ? IM_COL32(255, 106, 96, 153) : IM_COL32(214, 214, 207, 56), 6.0f);
+            if (asking) {
+                const float middle = (at.x + end.x) * 0.5f, y = at.y + kPicture * 0.5f;
+                draw->AddRectFilled(at, ImVec2(end.x, at.y + kPicture), IM_COL32(120, 25, 20, 56), 6.0f,
+                                    ImDrawFlags_RoundCornersTop);
+                DrawCentered(draw, middle, y - 24.0f, ImGui::GetColorU32(mcla::ui::kColorBad), "Report this decal?");
+                ImGui::PushFont(nullptr, kNote);
+                DrawCentered(draw, middle, y + 4.0f, kLight, "You stop seeing it.");
+                ImGui::PopFont();
+            } else if (visible) {
+                DrawPicture(draw,
+                            pictures_.Use(s.hash, Pictures::kSmall,
+                                          [index = w.index] { return decals::WornPicture(index); }),
+                            ImVec2(at.x + 10, at.y + 8), ImVec2(end.x - 10, at.y + kPicture - 8));
+            } else {
+                ImGui::PushFont(nullptr, kNote);
+                DrawCentered(draw, (at.x + end.x) * 0.5f, at.y + kPicture * 0.5f - 9.0f, kGray,
+                             reported   ? "Reported"
+                             : !s.shown ? "Hidden in Options"
+                             : s.gone   ? "Not on the server"
+                                        : "Downloading...");
+                ImGui::PopFont();
+            }
+            ImGui::PushID(int(w.index));
+            const float each = std::floor((grid.tile.x - 20.0f) * 0.5f);
+            ImGui::SetCursorScreenPos(ImVec2(at.x + 7, at.y + kPicture + 7));
+            if (asking) {
+                // Cancel takes the place of Report, so a double click reports nothing.
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.62f, 0.13f, 0.11f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.78f, 0.17f, 0.15f, 1.0f));
+                const bool yes = ImGui::Button("Report##yes", ImVec2(each, 0));
+                ImGui::PopStyleColor(2);
+                ImGui::SameLine(0.0f, 6.0f);
+                const bool no = ImGui::Button("Cancel", ImVec2(each, 0));
+                if (yes) {
+                    decals::ReportWorn(w.index);
+                    reported_.insert(s.hash);
+                    Say("Reported to the server");
+                }
+                if (yes || no) reporting_ = {};
+                ImGui::PopID();
+                continue;
+            }
+            ImGui::BeginDisabled(!visible || mine || !s.saving);
+            if (LitButton(mine ? "Saved" : "Save", mine, ImVec2(each, 0))) SaveFromRoom(w.index, car.name);
+            ImGui::EndDisabled();
+            ImGui::SameLine(0.0f, 6.0f);
+            ImGui::BeginDisabled(!known || reported);
+            if (RedButton(reported ? "Reported" : "Report", ImVec2(each, 0))) reporting_ = s.hash;
+            ImGui::EndDisabled();
+            ImGui::PopID();
+        }
+        const int rows = (grid.next + kAcross - 1) / kAcross;
+        ImGui::SetCursorScreenPos(ImVec2(grid.origin.x, grid.origin.y + float(rows) * (grid.tile.y + grid.gap)));
+        ImGui::Dummy(ImVec2(1, 1));
+    }
+
     // The left end of the prompts' bar.
     void DrawFooter() {
-        const std::string text =
-            std::to_string(listed_.size()) + " of " + std::to_string(decals::kLibraryCount) + " decals";
+        std::string text;
+        if (page_ == Page::kMine)
+            text = std::to_string(listed_.size()) + " of " + std::to_string(decals::kLibraryCount) + " decals";
+        else
+            text = view_.room.empty()       ? ""
+                   : view_.room.size() == 1 ? "1 other player in the room"
+                                            : std::to_string(view_.room.size()) + " other players in the room";
         ImGui::PushFont(nullptr, kNote);
         const ImVec2 low = ImGui::GetWindowPos();
         ImGui::GetWindowDrawList()->AddText(
@@ -878,15 +1104,21 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
 
     rex::ui::IUISystem* ui_;
     mcla::ui::InputBlock pad_block_;
+    Page page_ = Page::kMine;
     bool first_frame_ = false;
 
     std::vector<Decal> listed_;
+    std::set<Hash> have_;
     decals::WindowView view_;
+    std::set<uint64_t> friends_;
+    std::set<Hash> reported_;
+    Hash reporting_{};  // the picture whose Report waits for a yes
     std::map<Hash, std::string> sizes_;
-    Clock::time_point next_look_{};
+    Clock::time_point next_look_{}, next_slow_look_{};
 
     uint32_t selected_ = 0;
     size_t selected_at_ = 0;
+    uint64_t player_ = 0;
     int ground_ = 0;
     bool asking_ = false, renaming_ = false, focus_name_ = false, to_top_ = false, picking_ = false;
     char name_[128] = {};

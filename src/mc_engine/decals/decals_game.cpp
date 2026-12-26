@@ -400,6 +400,11 @@ void PublishWindow(const uint8_t* base) {
         if (IsOurShape(shape) && !base[layer + 19] && IsLibraryIndex(shape - kShapeBase))
             ++view.mine[shape - kShapeBase];
     }
+    for (const RoomPlayer& p : g_room) {
+        RoomCar car{p.number, p.name, {}};
+        for (const uint32_t decal : p.decals) car.decals.push_back({decal, TheOnline().StateOf(decal)});
+        view.room.push_back(std::move(car));
+    }
     Window& w = TheWindow();
     std::lock_guard<std::mutex> lock(w.mutex);
     w.view = std::move(view);
@@ -762,6 +767,19 @@ void MyDecalsChanged() {
     TheLibrary().Scan(&changed);
     for (const uint32_t index : changed) PictureChanged(index);
 }
+
+SharedBytes WornPicture(uint32_t index) { return TheOnline().Packed(index); }
+
+bool SaveWorn(uint32_t index, const std::string& player) {
+    if (!IsOnlineIndex(index) || !TheOnline().SavingAllowed(index)) return false;
+    const SharedBytes packed = TheOnline().Packed(index);
+    std::vector<uint8_t> picture;
+    Decal d;
+    return packed && UnpackBlocks(packed->data(), packed->size(), kPictureBytes, picture) &&
+           TheLibrary().Save(picture, player, d);
+}
+
+void ReportWorn(uint32_t index) { TheOnline().Report(index); }
 
 // ------------------------------------------------------------ vinyl files
 
