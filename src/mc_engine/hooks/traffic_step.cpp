@@ -25,6 +25,7 @@ namespace {
 constexpr uint32_t kAmbientMgrPtr = 0x8286D8E4;
 constexpr uint32_t kRenderIndex = 0x827E5640;
 constexpr uint32_t kGameClock = 0x827D7500;
+constexpr uint32_t kClockStep = 8, kClockStepUnscaled = 0x58;  // the update's length after and before the time scale
 constexpr uint32_t kCarSimulation = 128, kPosition = 48, kCarFlags = 500;
 constexpr uint32_t kItemCar = 16, kItemBlocks = 24, kBlockRoot = 16;
 constexpr uint8_t kPhysics = 0x20;
@@ -40,12 +41,15 @@ struct Car {
 std::mutex g_lock;
 std::unordered_map<uint32_t, Car> g_cars;
 
+// Whether there is anything to do: the fix, or the debug shift.
+bool Wanted() { return larecomp::settings::mcla_traffic_step_fix.Get() || larecomp::settings::mcla_traffic_trace_lift.Get() > 0.0; }
+
 }  // namespace
 
 namespace mc::traffic_step {
 
 void NoteItem(uint32_t item) {
-    if (!Plausible(item)) return;
+    if (!Wanted() || !Plausible(item)) return;
     const uint8_t* base = larecomp::guest::Membase();
     if (!base) return;
     const uint32_t car = ReadGuestU32(base, item + kItemCar);
@@ -58,7 +62,18 @@ void OnHandOver(uint8_t* base) {
     using namespace larecomp::traffic_step;
     static Steps steps;
     static uint64_t update = 0;
-    steps.Take(ReadGuestF32(base, kGameClock + 8));
+    static bool running = false;
+    if (!Wanted()) {
+        if (running) {  // forget what was seen, once, so that turning it on again starts afresh
+            std::lock_guard<std::mutex> guard(g_lock);
+            g_cars.clear();
+            steps = Steps{};
+            running = false;
+        }
+        return;
+    }
+    running = true;
+    steps.Take(ReadGuestF32(base, kGameClock + kClockStep), ReadGuestF32(base, kGameClock + kClockStepUnscaled));
     ++update;
     const bool fix = larecomp::settings::mcla_traffic_step_fix.Get();
     const float lift = static_cast<float>(larecomp::settings::mcla_traffic_trace_lift.Get());

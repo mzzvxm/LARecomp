@@ -30,18 +30,20 @@ struct Result {
 
 // A car at `speed`: the game's position after update n is where it was after update n-1's time, and the position it is drawn from is
 // the game's position of the update before that one.
-Result Drive(double speed, int updates, const std::function<double(int)>& step, const std::function<void(int, double)>& seen = {}) {
+Result Drive(double speed, int updates, const std::function<double(int)>& step, const std::function<void(int, double)>& seen = {},
+             const std::function<double(int)>& scale = {}) {
     Steps steps;
     float previous[3] = {}, now[3] = {};
     double true_z = 0.0, last_drawn = 0.0, last_game = 0.0, dt_before = 0.0;
     Result r;
     for (int n = 0; n < updates; ++n) {
-        const double dt = step(n);
+        const double real = step(n);  // the length before the time scale
+        const double dt = real * (scale ? scale(n) : 1.0);
         true_z += speed * dt_before;  // the step of the update before
         dt_before = dt;
         previous[2] = now[2];
         now[2] = static_cast<float>(true_z);
-        steps.Take(dt);
+        steps.Take(dt, real);
         float add[3];
         DrawOffset(now, previous, steps, add);
         const float root[3] = {0.0f, -0.025f, previous[2]};  // what the game wrote for this frame
@@ -101,19 +103,49 @@ int main() {
               });
         Check(late < 0.005, "moves evenly a second after slow frames", late);
     }
+    // Slow motion, at once and eased: steady frames stay where the game has them at every time scale, on the way in and out.
+    for (double ease : {0.0, 30.0}) {
+        for (double slow : {0.5, 0.25}) {
+            const auto scale = [&](int n) {
+                const double in = ease > 0.0 ? std::clamp((n - 200) / ease, 0.0, 1.0) : (n >= 200 ? 1.0 : 0.0);
+                const double out = ease > 0.0 ? std::clamp((n - 400) / ease, 0.0, 1.0) : (n >= 400 ? 1.0 : 0.0);
+                return 1.0 + (slow - 1.0) * (in - out);
+            };
+            double most = 0.0;
+            Steps steps;
+            float previous[3] = {}, now[3] = {};
+            double z = 0.0, dt_before = 0.0;
+            for (int n = 0; n < 600; ++n) {
+                z += speed * dt_before;
+                dt_before = scale(n) / 60.0;
+                previous[2] = now[2];
+                now[2] = static_cast<float>(z);
+                steps.Take(dt_before, 1.0 / 60.0);
+                float add[3];
+                DrawOffset(now, previous, steps, add);
+                if (n > 3) most = std::max(most, std::abs(double(add[2])));
+            }
+            Check(most < 0.001, "a time scale is not an uneven frame", most);
+        }
+    }
+    // And uneven frames in slow motion still move evenly.
+    {
+        const Result r = Drive(speed, 1200, [](int n) { return Uneven(n, 1.0 / 58.0, 1.0 / 40.0); }, {}, [](int) { return 0.25; });
+        Check(r.worst < 0.006, "40 to 58 uneven at a quarter speed", r.worst);
+    }
     // A car put somewhere else, a held game and a hitch.
     {
         Steps steps;
-        steps.Take(1.0 / 60.0);
-        steps.Take(1.0 / 60.0);
-        steps.Take(1.0 / 40.0);
+        steps.Take(1.0 / 60.0, 1.0 / 60.0);
+        steps.Take(1.0 / 60.0, 1.0 / 60.0);
+        steps.Take(1.0 / 40.0, 1.0 / 40.0);
         const float a[3] = {0, 0, 0}, far[3] = {0, 0, 50};
         float add[3];
         Check(!DrawOffset(far, a, steps, add) && add[2] == 0.0f, "a jump is left alone", add[2]);
-        steps.Take(0.0);
+        steps.Take(0.0, 0.0);
         const float near[3] = {0, 0, 0.5f};
         Check(!DrawOffset(near, a, steps, add) && add[2] == 0.0f, "a held game is left alone", add[2]);
-        steps.Take(1.0 / 60.0);
+        steps.Take(1.0 / 60.0, 1.0 / 60.0);
         Check(!DrawOffset(near, a, steps, add) && add[2] == 0.0f, "and so is the first update after it", add[2]);
     }
     {

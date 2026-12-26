@@ -74,7 +74,8 @@ bool PlayerPosition(const uint8_t* base, uint32_t r13, float (&out)[3]) {
     return true;
 }
 
-// The traffic items seen drawing, by car, so the update thread can find a car's block. Spike diagnostics.
+// The traffic items seen drawing, by car, so the trace can also log a car's drawn position from the update thread, which is how it
+// shows when the game writes that position and which update's it is.
 std::atomic<uint32_t> g_item_car[512];
 std::atomic<uint32_t> g_item[512];
 uint32_t ItemSlot(uint32_t car) { return (car >> 4) & 511u; }
