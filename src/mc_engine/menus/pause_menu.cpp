@@ -48,6 +48,7 @@
 #include "mc_engine/online/online_preflight.h"
 #include "mc_engine/online/name_resolver_game.h"
 #include "mc_engine/online/online_switch_check.h"
+#include "mc_engine/online/cosmetic_repair.h"
 #include "mc_engine/online/relay_info.h"
 #include "mc_engine/online/server_browser/browser_ui.h"
 #include "mc_engine/online/friends/friends_ui.h"
@@ -126,6 +127,11 @@ std::atomic<uint32_t> g_settingsmenu_addr{0};
 uint32_t g_pause_quit_row = 0;  // Guest UI thread.
 
 constexpr char kPauseQuitRowKey[] = "PM_RxPauseQuit";
+
+// On PAUSE only while in an online room, below the game's PROPOSE A CHALLENGE. Guest UI thread.
+uint32_t g_pause_repair_row = 0;
+constexpr char kPauseRepairRowKey[] = "PM_RxRepairLooks";
+constexpr char kProposeChallengeRow[] = "PM_RequestRace";  // the game's row
 
 constexpr uint32_t kStringTableGlobal  = 0x8286D7FC;
 constexpr uint32_t kVHSMGlobal         = 0x8286D804;
@@ -415,6 +421,32 @@ void GuestAppendMenuItem(uint32_t parent, uint32_t child) {
         WriteGuestBE32(child + 32, parent);
         WriteGuestBE32(child + 36, 0);
     }
+}
+
+void GuestInsertMenuItemAfter(uint32_t above, uint32_t child) {
+    if (!GetMembase() || !above || !child || ReadGuestBE32(child + 32)) return;
+    const uint32_t parent = ReadGuestBE32(above + 32);
+    if (!parent) return;
+
+    const uint32_t below = ReadGuestBE32(above + 36);
+    WriteGuestBE32(child + 32, parent);
+    WriteGuestBE32(child + 36, below);
+    WriteGuestBE32(child + 40, above);
+    WriteGuestBE32(above + 36, child);
+    if (below) WriteGuestBE32(below + 40, child);
+}
+
+bool InOnlineRoom() { return SystemLinkOnlineConnected() && SystemLinkSessionUp(); }
+
+// The row of `parent` with this state name, 0 for none.
+uint32_t FindMenuItem(uint32_t parent, std::string_view name) {
+    const uint8_t* base = GetMembase();
+    if (!base || !parent) return 0;
+    for (uint32_t row = ReadGuestBE32(parent + 44), n = 0; row && n < 256; row = ReadGuestBE32(row + 36), ++n) {
+        const uint32_t text = ReadGuestBE32(row + 20);
+        if (text && name == reinterpret_cast<const char*>(base + text)) return row;
+    }
+    return 0;
 }
 
 // ── Guest PPC function dispatch ───────────────────────────────────────
@@ -4480,6 +4512,15 @@ bool Hook_EnablePMSave(PPCRegister& r3, PPCRegister& r4) {
             EnsureStringTableText(kPauseQuitRowKey, "QUIT GAME");
             MC_INFO("[pause-menu] placed 'QUIT GAME' after 'SAVE GAME' on PAUSE");
         }
+
+        const bool in_room = InOnlineRoom();
+        if (in_room) {
+            if (!g_pause_repair_row) g_pause_repair_row = CreateNewMenuState(kPauseRepairRowKey);
+            EnsureStringTableText(kPauseRepairRowKey, "REPAIR VEHICLE");
+        }
+        mcla_menu::PlaceOnlineRows(pausetab, FindMenuItem(pausetab, kProposeChallengeRow),
+                                   {g_pause_repair_row}, in_room, GuestDetachMenuItem,
+                                   GuestAppendMenuItem, GuestInsertMenuItemAfter);
     }
 
     EnsureSubmenus();
@@ -4523,6 +4564,15 @@ bool Hook_EnablePMTeste(PPCRegister& r3, PPCRegister& r4) {
 // through 0x82668704, the handler's `return 1`.
 bool Hook_PMLodTrafficClick(PPCRegister& r3, PPCRegister& r31) {
     (void)r31;
+
+    const auto online_row_clicked = [](uint32_t row) {
+        return row && ReadGuestBE32(row + 32) && IsGuestButtonClicked(ReadGuestBE32(row + 20));
+    };
+    if (online_row_clicked(g_pause_repair_row)) {
+        if (InOnlineRoom()) larecomp::cosmetic_repair::RepairLocalCar();
+        r3.u64 = 1;
+        return true;
+    }
 
     const bool pause_quit_clicked =
         g_pause_quit_row && IsGuestButtonClicked(ReadGuestBE32(g_pause_quit_row + 20));
