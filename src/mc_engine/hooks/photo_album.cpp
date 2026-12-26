@@ -82,17 +82,20 @@
 #include "settings/larecomp_settings.h"
 #include <rex/ppc/recompiled_code.h>
 #include <rex/kernel/title_runtime.h>
+#include <rex/memory/mapped_ptr.h>
 
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <string_view>
 
 #include "hooks.h"
 #include "hooks_internal.h"
 #include "mc_engine/core/logging.h"
+#include "photo_album_rules.h"
 
 REX_EXTERN(__imp__rex_sub_8263CB78);  // snapshot vhsm update
 REX_EXTERN(__imp__rex_sub_8263C9C8);  // decode a slot's photo into PreviewPicture
@@ -125,6 +128,10 @@ constexpr uint32_t kNavLayerCount  = 263992;
 constexpr uint32_t kAlbumUiState         = 456;
 constexpr uint32_t kUiStateContext       = 56;
 constexpr uint32_t kAlbumSavingSnapshot  = 1170;
+constexpr uint32_t kAlbumPreviewImage    = 1140;  // the grcImage PreviewPicture shows
+constexpr uint32_t kAlbumServerCount     = 1208;
+constexpr uint32_t kAlbumSlotBits        = 860;
+constexpr uint32_t kAlbumServerMode      = 1225;
 constexpr uint32_t kStrEmptySlot         = 0x82090598;  // "empty_slot"
 constexpr uint32_t kCaptureFadePtr       = 0x8288B9AC;  // +68: frames sub_82304428 draws
 constexpr uint32_t kCaptureFadeFrames    = 68;
@@ -287,15 +294,28 @@ bool GarageSpinInFront(const uint8_t* base) {
     return state && (R32(base, state + kStateFlags) & kStateActive);
 }
 
-// A vinyl or a vinyl group is being edited in the garage, with no message box on top of it.
-bool VinylEditInFront(const uint8_t* base) {
+// The page of the garage's vinyl editor in front, with no message box on top of it.
+larecomp::prompts::VinylPage VinylPageInFront(const uint8_t* base) {
+    using larecomp::prompts::VinylPage;
+    const uint32_t nav = Navigator(base);
+    if (!nav || R32(base, nav + kNavLayerCount)) return VinylPage::None;
+    static constexpr std::pair<const char*, VinylPage> kPages[] = {{"Vinyl_Layer_Edit", VinylPage::Edit},
+                                                                   {"Vinyl_Group_Edit", VinylPage::Edit},
+                                                                   {"Vinyl_Shapes", VinylPage::Shapes},
+                                                                   {"VinylLayerSelect", VinylPage::Layers}};
+    for (const auto& [id, page] : kPages) {
+        const uint32_t state = FindState(base, nav + 4, id);
+        if (state && (R32(base, state + kStateFlags) & kStateActive)) return page;
+    }
+    return VinylPage::None;
+}
+
+// The replay viewer, with no message box on top of it.
+bool ReplayViewerInFront(const uint8_t* base) {
     const uint32_t nav = Navigator(base);
     if (!nav || R32(base, nav + kNavLayerCount)) return false;
-    for (const char* id : {"Vinyl_Layer_Edit", "Vinyl_Group_Edit"}) {
-        const uint32_t state = FindState(base, nav + 4, id);
-        if (state && (R32(base, state + kStateFlags) & kStateActive)) return true;
-    }
-    return false;
+    const uint32_t state = FindState(base, nav + 4, "Replay");
+    return state && (R32(base, state + kStateFlags) & kStateActive);
 }
 
 bool PhotoCaptureInProgress(const uint8_t* base) {
@@ -343,12 +363,32 @@ extern "C" REX_FUNC(rex_sub_8263CB78) {
 // The slot picker's preview
 // ---------------------------------------------------------------------------
 
+// PreviewPicture's memory set to transparent black: the highlighted empty slot then
+// fades between its camera icon and nothing.
+static void WipePreviewPicture(uint8_t* base, uint32_t album) {
+    const uint32_t image = R32(base, album + kAlbumPreviewImage);
+    if (!image) return;
+    const uint32_t height = R16(base, image + 2);
+    const uint32_t pitch = R16(base, image + 12);
+    const uint32_t pixels = R32(base, image + 16);
+    // 1280x720, four bytes a pixel; anything far from that is not this image.
+    if (!pixels || !height || height > 2048 || !pitch || pitch > 8192) return;
+    std::memset(rex::memory::GuestPtr<uint8_t*>(base, pixels), 0, size_t(pitch) * height);
+    if (Tracing(base)) MC_INFO("[photo-ui] empty slot: the preview picture at {:08X} is wiped ({}x{} bytes)", pixels, pitch, height);
+}
+
 // sub_8263C9C8(album, slot): show the slot's photo in PreviewPicture. While a new
 // photo is waiting for its slot, keep the new photo there instead, and keep the
 // panel showing it (empty_slot 0) rather than the empty-slot logo.
 extern "C" REX_FUNC(rex_sub_8263C9C8) {
     const uint32_t album = ctx.r3.u32;
     const uint32_t slot = ctx.r4.u32;
+    if (album && larecomp::photo_album::WipePreview(
+                     base[album + kAlbumSavingSnapshot] != 0,
+                     larecomp::photo_album::SlotEmpty(base[album + kAlbumServerMode] != 0, R32(base, album + kAlbumServerCount),
+                                                      R32(base, album + kAlbumSlotBits), slot))) {
+        WipePreviewPicture(base, album);
+    }
     if (!larecomp::settings::photo_album_keep_new_preview.Get() || !album ||
         !base[album + kAlbumSavingSnapshot]) {
         __imp__rex_sub_8263C9C8(ctx, base);

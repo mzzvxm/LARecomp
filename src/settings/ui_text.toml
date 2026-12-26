@@ -408,33 +408,6 @@ help = "How fast the day passes. 1X is the game's own speed."
 [rows.PM_RxWeather]
 help = "Force the weather."
 
-[rows.PM_RxCarbonHood]
-help = "Choose whether this car uses carbon fiber for its hood."
-
-[rows.PM_RxCarbonTrunk]
-help = "Choose whether this car uses carbon fiber for its trunk."
-
-[rows.PM_RxCarbonDoors]
-help = "Choose whether this car uses carbon fiber for its doors."
-
-[rows.PM_RxCarbonRoof]
-help = "Carbon takes the soft top off this car."
-
-[rows.PM_RxCarbonBumpers]
-help = "Choose whether this car uses carbon fiber for its bumpers."
-
-[rows.PM_RxCarbonBody]
-help = "Choose whether this car uses carbon fiber for its fenders & skirts."
-
-[rows.PM_RxCarbonSpoiler]
-help = "Choose whether this car uses carbon fiber for its spoiler."
-
-[rows.PM_RxCarbonExtras]
-help = "Choose whether this car uses carbon fiber for its grill & intercooler."
-
-[rows.PM_RxCarbonShell]
-help = "Choose whether this motorcycle uses carbon fiber for its tail, tank and cowl."
-
 [rows.PM_RxLanguage]
 native = "kLangRowDynamics"
 help = "Chooses the language of the game's text. Some screens use it after the next restart."
@@ -488,9 +461,6 @@ help = "Open the camera settings."
 
 [rows.PM_RxSubTod]
 help = "Open the time of day settings."
-
-[rows.PM_RxSubCarbon]
-help = "Open the carbon fiber settings."
 
 [rows.PM_RxSubDiff]
 help = "Open the difficulty settings."

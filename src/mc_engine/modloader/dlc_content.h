@@ -11,6 +11,10 @@
 
 #include "rpf3.h"
 
+namespace rex::xam {
+class IContentManager;
+}
+
 namespace mc::modloader {
 
 class DlcContent {
@@ -41,6 +45,10 @@ class DlcContent {
     };
     std::vector<std::unique_ptr<Archive>> archives_;
 };
+
+// Keeps the content folders the game cannot load away from it (dlc_packages.h) and names each in the log. Before the
+// game starts, with the title loaded.
+void HideUnplayableContent(rex::xam::IContentManager& content, const std::filesystem::path& user_root);
 
 // The content of this install, opened on first use.
 const DlcContent& InstalledDlc();

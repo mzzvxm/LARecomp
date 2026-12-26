@@ -49,7 +49,7 @@ names = [
   "kb_ui_accept", "kb_ui_back", "kb_ui_x", "kb_ui_y",
   "kb_ui_lb", "kb_ui_rb", "kb_ui_lt", "kb_ui_rt",
   "kb_ui_up", "kb_ui_down", "kb_ui_left", "kb_ui_right",
-  "kb_ui_start", "kb_ui_select", "kb_drive_steer_left", "kb_drive_steer_right",
+  "kb_ui_start", "kb_ui_select", "kb_ui_ls", "kb_drive_steer_left", "kb_drive_steer_right",
   "kb_drive_gas", "kb_drive_brake", "kb_drive_handbrake", "kb_drive_weight",
   "kb_drive_nitro", "kb_drive_headlights", "kb_drive_horn", "kb_drive_camera",
   "kb_drive_camera_keys", "kb_drive_camera_views",

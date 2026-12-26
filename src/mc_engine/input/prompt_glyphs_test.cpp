@@ -118,6 +118,16 @@ void TestSteeringStopped() {
   CHECK(ContextForScreen(true, box, "") == Context::Menu);
   CHECK(!ScreenStopsSteering(true, box, false, ""));
   CHECK(!ScreenStopsSteering(true, box, false, "HUDMOVIE"));
+  // The first message of a new career is a form with no movie, over a game that runs.
+  const UiSignals message{.form = true}, message_and_box{.form = true, .layer = true};
+  CHECK(ContextForScreen(true, message, "") == Context::Menu);
+  CHECK(!ScreenStopsSteering(true, message, false, ""));
+  CHECK(!ScreenStopsSteering(true, message_and_box, false, "HUDMOVIE"));
+  CHECK(ScreenStopsSteering(true, message, true, ""));
+  CHECK(ScreenStopsSteering(false, message, false, ""));
+  // A form of a screen with a movie (the full map) or over the garage's car view is that screen's.
+  CHECK(ScreenStopsSteering(true, UiSignals{.form = true, .movie = true}, false, "NAVSYSMOVIE"));
+  CHECK(ScreenStopsSteering(true, UiSignals{.form = true, .view = true}, false, ""));
   // A box over a game that is paused asks its question with the menu's keys alone.
   CHECK(ScreenStopsSteering(true, box, true, ""));
   CHECK(ScreenStopsSteering(true, over_pause, true, "PAUSEMOVIE"));
@@ -193,6 +203,22 @@ void TestKeyboardContexts() {
     CHECK((VinylStickCapArt("Up,W", "Left,A", "Down,S", "Right,D") == Art{ArtKind::File, "stick_keys:W,A,S,D"}));
     CHECK((VinylStickCapArt("I", "J", "K", "L") == Art{ArtKind::File, "stick_keys:I,J,K,L"}));
     CHECK((VinylStickCapArt("Up", "", "Down", "Right") == Art{}));
+    // The shape list: CHANGE SHAPE is the left and right keys, CAMERA HEIGHT the wheel.
+    CHECK((For(Family::Keyboard, Context::VinylShapes, Slot::StickCap) == Art{ArtKind::File, "stick_sides"}));
+    CHECK((VinylStickSidesArt("Left,A", "Right,D") == Art{ArtKind::File, "stick_keys:A,D"}));
+    CHECK((VinylStickSidesArt("Left", "") == Art{}));
+    // The layer list: MARK/UNMARK is the stick press's key, and nothing else on the page changes.
+    CHECK((For(Family::Keyboard, Context::VinylLayers, Slot::StickCap) == Art{ArtKind::File, "stick_press"}));
+    CHECK((VinylStickPressArt("M") == Art{ArtKind::File, "stick_keys:M"}));
+    CHECK((VinylStickPressArt("") == Art{}));
+    for (Slot pad : {Slot::Dpad, Slot::Stick}) {
+      CHECK((Decide(Family::Keyboard, Context::VinylShapes, pad, {}, [](const std::string&) { return true; },
+                    [](const std::string&) { return true; }, [](std::string_view) { return std::string(); }) ==
+             Art{ArtKind::File, "mouse_wheel"}));
+      CHECK((For(Family::Keyboard, Context::VinylLayers, pad) == For(Family::Keyboard, Context::Menu, pad)));
+    }
+    CHECK((For(Family::PlayStation, Context::VinylLayers, Slot::StickCap) == Art{}));
+    CHECK((For(Family::PlayStation, Context::VinylShapes, Slot::StickCap) == Art{}));
     CHECK((For(Family::Keyboard, Context::Menu, Slot::StickCap) == Art{}));
     CHECK((For(Family::Keyboard, Context::Map, Slot::StickCap) == Art{ArtKind::File, "stick_keys"}));
     for (Slot pad : {Slot::Dpad, Slot::Stick})
@@ -913,6 +939,93 @@ void TestPhotoMousePrompt() {
     CHECK(choose(false, true, true, true).zoom == 0);
 }
 
+void TestVinylPages() {
+    CHECK(VinylCameraHeld(VinylPage::Edit) && VinylCameraHeld(VinylPage::Shapes));
+    CHECK(!VinylCameraHeld(VinylPage::Layers) && !VinylCameraHeld(VinylPage::None));
+    CHECK(VinylStickPressed(VinylPage::Layers, true) && !VinylStickPressed(VinylPage::Layers, false));
+    for (VinylPage page : {VinylPage::None, VinylPage::Edit, VinylPage::Shapes}) CHECK(!VinylStickPressed(page, true));
+}
+
+// The movie writes "LS" across texels 39 to 92 of the stick's 128x64 picture: no cap may reach under it, or out of it.
+void TestStickCapBoxes() {
+    for (size_t count : {1u, 2u, 4u}) {
+        const auto boxes = StickCapBoxes(count, 128, 64);
+        CHECK(boxes.size() == count);
+        for (const CapBox& b : boxes) CHECK((b.x + b.w <= 39 || b.x >= 92) && b.x >= 0 && b.y >= 0 && b.x + b.w <= 128 && b.y + b.h <= 64 && b.w >= 30 && b.h >= 30);
+    }
+    CHECK(StickCapBoxes(3, 128, 64).empty());
+    // What reaches the texture: nothing under the movie's "LS" (x 39..91), a lone cap still in the right strip.
+    Bitmap cap = MakeBitmap(32, 32);
+    for (size_t p = 0; p < cap.rgba.size(); ++p) cap.rgba[p] = 255;
+    Ink original;
+    original.box = {39, 8, 91, 55};
+    original.luma = 255.0;
+    for (size_t count : {1u, 2u, 4u}) {
+        const Bitmap picture = ComposeStickCaps(std::vector<Bitmap>(count, cap), 128, 64);
+        const Fitted fitted = FitPromptArt("stick_keys:x", picture, Shape::Cap, original, kDarkBackdrop, 128, 64);
+        CHECK(fitted.bitmap.width == 128 && fitted.bitmap.height == 64);
+        if (fitted.bitmap.rgba.size() != 128u * 64u * 4u) continue;
+        int under = 0, left = 0, right = 0;
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 128; ++x)
+                if (fitted.bitmap.rgba[size_t(y * 128 + x) * 4 + 3] > 0) ++(x < 39 ? left : x < 92 ? under : right);
+        CHECK(under == 0 && right > 0 && (count == 1 ? left == 0 : left > 0));
+    }
+    CHECK(ComposeStickCaps({cap, cap, cap}, 128, 64).empty());
+}
+
+// The replay viewer reads Accept, Back and Start at once: no key is two of them there.
+void TestReplayPage() {
+    const std::string accept = "Return,Space", start = "Return,Escape", back = "Escape,Backspace";
+    // Space pauses and resumes, Enter and Esc open the menu (Esc is the one shown), Backspace advances the frame.
+    CHECK(ReplayAcceptKeys(accept, start) == "Space");
+    CHECK(ReplayBackKeys(back, start) == "Backspace");
+    CHECK(ReplayMenuKeys(start, accept) == "Escape");
+    CHECK(ReplayAcceptKeys("return, P", "Return") == "P");
+    CHECK(ReplayBackKeys("Backspace", start) == "Backspace");
+    // Nothing left: the player's own list stays.
+    CHECK(ReplayAcceptKeys("Return", start) == "Return");
+    CHECK(ReplayBackKeys("Escape", start) == "Escape");
+    const std::vector<std::pair<Slot, std::string>> none;
+    const auto art = [&](Context ctx, Slot slot) {
+        return Decide(Family::Keyboard, ctx, slot, none, [](const std::string&) { return false; }, [](const std::string&) { return true; },
+                      [](std::string_view) { return std::string("Return"); });
+    };
+    CHECK(art(Context::Replay, Slot::Start).id == "replay_start" && art(Context::Replay, Slot::B).id == "replay_back");
+    CHECK(art(Context::Replay, Slot::A).id == "replay_accept" && art(Context::Menu, Slot::Start).id == "Return");
+    CHECK(art(Context::Replay, Slot::StickCap).id == "stick_sides" && art(Context::Menu, Slot::StickCap).kind == ArtKind::Original);
+}
+
+// A form alone over the road names the driving key; its accept and back stay the menu's. With a message box up the keys are the menu's.
+void TestRoadMessage() {
+    UiSignals form, box, screen;
+    form.form = true;
+    box.layer = true;
+    screen.form = screen.movie = true;
+    CHECK(RoadMessageUp(true, form, false, "") && RoadMessageUp(true, form, false, "HUDMOVIE"));
+    UiSignals both = box, view = form;
+    both.form = true;
+    view.view = true;
+    CHECK(!RoadMessageUp(true, box, false, "HUDMOVIE") && !RoadMessageUp(true, both, false, "") && !RoadMessageUp(true, view, false, ""));
+    // The box itself: up over the running road, whatever form is under it; not on a screen, a pause, the phone or the car view.
+    UiSignals album = box, garage = box;
+    album.movie = true;
+    garage.view = true;
+    CHECK(RoadBoxUp(true, box, false, "") && RoadBoxUp(true, both, false, "HUDMOVIE") && !RoadBoxUp(true, form, false, ""));
+    CHECK(!RoadBoxUp(true, box, true, "") && !RoadBoxUp(false, box, false, "") && !RoadBoxUp(true, album, false, "") && !RoadBoxUp(true, garage, false, ""));
+    CHECK(!RoadBoxUp(true, box, false, "SIDEKICKMOVIE"));
+    // There the handbrake does not accept: the other accept keys stay, and a list of the handbrake alone stays whole.
+    CHECK(KeysWithout("Return,Space", "Space") == "Return" && KeysWithout("Space", "Space") == "Space");
+    CHECK(!RoadMessageUp(true, form, false, "SIDEKICKMOVIE"));
+    CHECK(!RoadMessageUp(true, form, true, "") && !RoadMessageUp(false, form, false, ""));
+    CHECK(!RoadMessageUp(true, screen, false, "") && !RoadMessageUp(true, UiSignals{}, false, ""));
+    CHECK(KeyCvars(Slot::Back, Context::RoadMessage)[0] == "kb_drive_map");
+    const auto first = [](Context ctx, Slot slot) { return std::string(KeyCvars(slot, ctx)[0]); };
+    CHECK(first(Context::RoadMessage, Slot::Y) == first(Context::Drive, Slot::Y) && first(Context::RoadMessage, Slot::Y) != "kb_ui_y");
+    CHECK(first(Context::RoadMessage, Slot::A) == "kb_ui_accept" && first(Context::RoadMessage, Slot::B) == "kb_ui_back");
+    CHECK(first(Context::Menu, Slot::Y) == "kb_ui_y");
+}
+
 void TestVinylStickAxes() {
     int16_t x = 0, y = 0;
     VinylStickAxes(false, false, false, false, 0.0f, x, y); CHECK(x == 0 && y == 0);
@@ -1166,9 +1279,21 @@ void TestCameraPromptPictures() {
     }
 }
 
+// The replay page gives Accept, Back and Start a key each (ReplayAcceptKeys and the others): every row of its legend needs a picture for that key, or it draws a blank square.
+void TestReplayKeyPictures() {
+    const auto folder = std::filesystem::path(__FILE__).parent_path() / "../../keycaps";
+    const std::string accept = "Return,Space", back = "Escape,Backspace", start = "Return,Escape";  // the shipped defaults
+    for (const std::string& list : {ReplayAcceptKeys(accept, start), ReplayBackKeys(back, start), ReplayMenuKeys(start, accept)}) {
+        std::string stem = list.substr(0, list.find(','));
+        for (char& c : stem) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        for (const char* suffix : {".png", "_w.png"}) CHECK(std::filesystem::exists(folder / (stem + suffix)));
+    }
+}
+
 int main() {
     TestSlotTables();
     TestCameraPromptPictures();
+    TestReplayKeyPictures();
     TestContext();
   TestSteeringStopped();
     TestUiSignals();
@@ -1196,6 +1321,10 @@ int main() {
     TestCheckFitCatchesTheFirstRun();
     TestSlotBackdrops();
     TestPhotoKeyRouting();
+    TestVinylPages();
+    TestStickCapBoxes();
+    TestReplayPage();
+    TestRoadMessage();
     TestVinylStickAxes();
     TestAirLean();
     TestFreshHold();

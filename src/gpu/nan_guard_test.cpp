@@ -221,7 +221,7 @@ void TestPlaces(const std::string& gpu) {
        {"visibility = saturate(visibility * inv_open);", "min(max(bounce * inv_open, 0.0f), 60000.0f)", "visibility = saturate(visibility / max(open_sum, 1e-3f));"},
        "the occlusion's result: a NaN is no occlusion and no bounce light"},
       {"ao_temporal_ps.hlsl",
-       {"#include \"nan_guard.hlsli\"", "return float4(saturate(NgNumberOr(result.x, 1.0f)), NgHeld3(result.yzw, 60000.0f));", "return float4(saturate(NgNumberOr(result, 1.0f)), depth_out, 0.0f, 0.0f);"},
+       {"#include \"nan_guard.hlsli\"", "return float4(saturate(NgNumberOr(result.x, 1.0f)), NgHeld3(result.yzw, 60000.0f));", "return float4(saturate(NgNumberOr(result, 1.0f)), depth_out, 0.0f, stamp > 0.0f ? 1.0f + stamp : 0.0f);"},
        {"return float4(saturate(result.x), clamp(result.yzw, 0.0f, 60000.0f));", "return float4(saturate(result), depth_out, 0.0f, 0.0f);"},
        "the occlusion's history (both passes): always numbers"},
       {"ao_apply_ps.hlsl",

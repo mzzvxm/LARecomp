@@ -3,9 +3,11 @@
 
 #include "renderer.h"
 #include "gfx_preset_apply.h"
+#include "graphics_support.h"
 #include "env_hold_link.h"
 
 #include "cpu_timing.h"
+#include "crash_options.h"
 #include "driver_module_pin.h"
 #include "os/process_uptime.h"
 
@@ -3437,6 +3439,7 @@ std::atomic<bool> g_refuse_without_asking{false};
 // the button.
 bool ShowRefusalBox(rex::ui::IUISystem& ui, const std::string& refusals) {
   if (g_refuse_without_asking.load(std::memory_order_acquire)) {
+    // A PC with no usable card goes back too: the compatibility renderer's own start says so (LarecompApp::OnConfigure).
     REXLOG_ERROR("[gpu] the try of the normal renderer after an update was refused: {}", refusals);
     return true;
   }
@@ -3445,6 +3448,14 @@ bool ShowRefusalBox(rex::ui::IUISystem& ui, const std::string& refusals) {
   REXLOG_ERROR("[gpu] Metal renderer could not start: {}", refusals);
   return false;
 #else
+  // No card either renderer could use: say so, and do not offer a second renderer that would fail the same way.
+  if (const support::Facts facts = support::Probe(); support::NothingCanRunTheGame(facts)) {
+    const std::string text = support::NoGraphicsText(facts.card);
+    REXLOG_ERROR("[gpu] {} ({})", text, refusals);
+    if (const char* quiet = std::getenv(larecomp::crash::kNoDialogEnv); quiet && *quiet) return false;
+    rex::ShowMessageBox(rex::MessageType::kError, text);
+    return false;
+  }
   namespace fb = fallback;
   const larecomp::cvar::Source source = larecomp::cvar::GetFlagSource("gpu.driver");
   const bool launch_sets_driver =

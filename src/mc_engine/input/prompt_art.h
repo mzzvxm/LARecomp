@@ -32,6 +32,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 namespace larecomp::prompts {
@@ -497,6 +498,18 @@ inline Fitted FitArt(const Bitmap& src, Shape shape, const Ink& original, double
   }
   if (original.line_alpha < 250.0) ScaleAlpha(canvas, original.line_alpha / 255.0);  // the alpha level the original's strokes reach
   out.bitmap = std::move(canvas);
+  return out;
+}
+
+// The fitted picture of the art `id`. The stick's caps are composed at the surface's own size and go in as they are: FitArt would crop them to
+// their ink and centre it, which puts a lone cap under the movie's "LS".
+inline Fitted FitPromptArt(std::string_view id, const Bitmap& src, Shape shape, const Ink& original, double backdrop, uint32_t cw, uint32_t ch) {
+  if (id.substr(0, 11) != "stick_keys:" || src.width != cw || src.height != ch) return FitArt(src, shape, original, backdrop, cw, ch);
+  Fitted out;
+  const Ink si = MeasureInk(src);
+  if (!si.valid()) return out;
+  out.bitmap = src;
+  BleedTransparent(out.bitmap, si.rgb);
   return out;
 }
 

@@ -75,15 +75,18 @@ int main() {
   facts.Set(XessFgReason::kProbing);
   check(facts.Read().reason == XessFgReason::kProbing && !facts.Read().running, "probe is pending");
   facts.Set(XessFgReason::kReady, 4, 2, 2);
+  check(mcla::gpu::XessFgResting(facts.Read()), "an installed proxy that is not generating rests");
   facts.SetRunning(true);
   auto snapshot = facts.Read();
   check(snapshot.reason == XessFgReason::kReady && snapshot.device_max == 4 && snapshot.maximum == 2 &&
         snapshot.multiplier == 2 && snapshot.running, "ready status keeps the driver limit and actual count");
+  check(!mcla::gpu::XessFgResting(snapshot), "a generating proxy does not rest");
   facts.SetRunning(false);
   check(!facts.Read().running && facts.Read().maximum == 2, "stopping keeps the known cap");
   facts.ClearEffective();
   check(!facts.Read().running && !facts.Read().multiplier && facts.Read().maximum == 2,
         "retiring the proxy clears its effective count but keeps its known cap");
+  check(!mcla::gpu::XessFgResting(facts.Read()), "with no proxy installed nothing rests: it is still being set up");
   for (const auto reason : {XessFgReason::kWindows, XessFgReason::kD3d12, XessFgReason::kFiles,
                             XessFgReason::kLatency, XessFgReason::kDevice, XessFgReason::kDriver,
                             XessFgReason::kMemory, XessFgReason::kFailed, XessFgReason::kDeviceLost}) {

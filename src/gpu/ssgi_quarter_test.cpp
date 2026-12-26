@@ -70,7 +70,7 @@ void CheckSizes() {
   }
   const ao_size::Frame frame{.render = {1920, 1080}, .bounce = true, .bounce_quarter = true};
   const auto bytes = ao_size::Bytes(frame);
-  Check(bytes.history == 2ull * 1920 * 1080 * 4, "AO retains its own RG16F history");
+  Check(bytes.history == 2ull * 1920 * 1080 * 8, "AO retains its own RGBA16F history");
   Check(bytes.bounce == 480ull * 270 * 48 + 240ull * 135 * 10 + 120ull * 68 * 10,
         "GI image bytes include both depth guides and both mips");
 }

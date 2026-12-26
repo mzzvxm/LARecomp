@@ -124,7 +124,7 @@ inline HalfDepth HalfSizeDepth(const float d[4]) {
 
 inline constexpr uint32_t kBytesR32 = 4;     // R32_FLOAT: the linear depth
 inline constexpr uint32_t kBytesR16 = 2;     // R16_FLOAT: a visibility, a coarser depth level
-inline constexpr uint32_t kBytesRG16 = 4;    // R16G16_FLOAT: the occlusion's history
+inline constexpr uint32_t kBytesRG16 = 4;    // R16G16_FLOAT: the contact shadows' history
 inline constexpr uint32_t kBytesRGBA16 = 8;  // RGBA16F: the bounce light's images
 
 constexpr uint64_t ImageBytes(uint32_t width, uint32_t height, uint32_t bytes_per_pixel) {
@@ -150,7 +150,7 @@ struct Held {
   uint64_t depth = 0;      // the traced depth, level 0
   uint64_t levels = 0;     // the two coarser levels
   uint64_t scratch = 0;    // the visibility passes' two images (raw_, denoised_)
-  uint64_t history = 0;    // the occlusion's own history (RG16F, not made while the bounce light runs)
+  uint64_t history = 0;    // the occlusion's own history (RGBA16F, not made while the bounce light runs)
   uint64_t contact = 0;    // the contact shadows' own full size depth and images, when the sizes differ
   uint64_t bounce = 0;     // the bounce light's colour chain, passes' images, history and depth history
   uint64_t Total() const { return depth + levels + scratch + history + contact + bounce; }
@@ -203,7 +203,7 @@ constexpr Held Bytes(const Frame& f) {
     }
   }
   if (ao_scratch) {
-    h.history = 2 * ImageBytes(s.ao[0], s.ao[1], kBytesRG16);
+    h.history = 2 * ImageBytes(s.ao[0], s.ao[1], kBytesRGBA16);
   }
   if (split) {
     h.contact = ImageBytes(f.render[0], f.render[1], kBytesR32) + ImageBytes(f.render[0], f.render[1], kBytesR16);
@@ -246,7 +246,7 @@ constexpr Held BytesBefore(Frame f) {
     h.scratch = 2 * ImageBytes(s.ao[0], s.ao[1], kBytesR16);
   }
   if (f.occlusion && !f.bounce) {
-    h.history = 2 * ImageBytes(s.ao[0], s.ao[1], kBytesRG16);
+    h.history = 2 * ImageBytes(s.ao[0], s.ao[1], kBytesRGBA16);  // counted as it is now, so that the comparison is about sizes
   }
   if (f.bounce) {
     h.bounce = ImageBytes(s.ao[0], s.ao[1], kBytesRGBA16) + ImageBytes(s.level0[0], s.level0[1], kBytesRGBA16) +

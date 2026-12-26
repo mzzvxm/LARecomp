@@ -123,6 +123,8 @@ constexpr uint32_t kVehiclesAsWorldFlag = 1u << 21;
 static_assert(kHistoryFlag == rtao::kFilterHistory && kVehiclesAsWorldFlag == rtao::kFilterVehiclesAsWorld);  // the shared filter's helper (rtao_rules.h) sets the same bits
 // per-frame noise filtering: the temporal pass over the contact shadows' image (hlsl/ao_temporal_ps.hlsl AoContactHistory): no wide blur where the history does not hold.
 constexpr uint32_t kContactHistoryFlag = 1u << 22;
+constexpr uint32_t kOldUncoveredRoadFlag = 1u << 31;  // the accumulation treats the road a moving car has left like any other, as it was
+constexpr uint64_t kCarsMovedFrames = 32;            // for this long after a vehicle last moved the accumulation looks for moving vehicles
 constexpr uint32_t kNoSlot = 0xFFFFFFFFu;
 // The vehicle table (hlsl/ao_temporal_ps.hlsl): a row an ID, four texels a row (the three columns of
 // the matrix and the usable flag, hlsl/temporal_vehicle_table_ps.hlsl).
@@ -2187,7 +2189,7 @@ bool AmbientOcclusion::EnsureImages(const Plan& plan) {
   // The bounce light test keeps its own history (RGBA16F, EnsureGiImages) and the occlusion's is not made
   // while it runs: a frame that turns out not to have the test asks again with the test off (Run).
   if (ok && screen_ao && !plan.SharedGi()) {
-    const auto format = plan.cheap ? plume::RenderFormat::R16G16B16A16_FLOAT : plume::RenderFormat::R16G16_FLOAT;
+    const auto format = plume::RenderFormat::R16G16B16A16_FLOAT;
     ok = passes_->EnsureImage(history_[0], plan.ao[0], plan.ao[1], format, "ao history 0") &&
          passes_->EnsureImage(history_[1], plan.ao[0], plan.ao[1], format, "ao history 1");
   } else if (!plan.occlusion) {
@@ -2204,7 +2206,7 @@ bool AmbientOcclusion::EnsureImages(const Plan& plan) {
   }
   // The picture of debug view 6, made only while that view is shown.
   if (ok && screen_ao && !plan.SharedGi() && plan.view == 6u) {
-    const auto format = plan.cheap ? plume::RenderFormat::R16G16B16A16_FLOAT : plume::RenderFormat::R16G16_FLOAT;
+    const auto format = plume::RenderFormat::R16G16B16A16_FLOAT;
     ok = passes_->EnsureImage(weight_, plan.ao[0], plan.ao[1], format,
                               "ao history weight");
   } else if (plan.rtao.screen_pass && weight_.texture) {
@@ -2226,7 +2228,7 @@ bool AmbientOcclusion::EnsureImages(const Plan& plan) {
                                : (plan.low ? ", half size by the quality's own rule" : ""),
                 levels ? " with two coarser levels" : "",
                 raw_needed ? (denoised_needed ? ", visibility R16_FLOAT x2" : ", visibility R16_FLOAT") : "",
-                plan.occlusion && !plan.SharedGi() ? ", history R16G16_FLOAT x2" : "",
+                plan.occlusion && !plan.SharedGi() ? ", history R16G16B16A16_FLOAT x2" : "",
                 split ? std::format(", the contact shadows keep the picture's size ({}x{}: their own depth R32_FLOAT and "
                                     "visibility R16_FLOAT{})",
                                     plan.render[0], plan.render[1], in_apply ? "" : " x2")
@@ -2609,6 +2611,16 @@ void AmbientOcclusion::NoteVehicles(const uint8_t* ps_bank) {
   const temporal::VehicleStats s =
       temporal::ReadVehicleMotion(ps_bank, stencil_ids_, &vehicle_motion_);
   vehicle_motion_frame_ = frame_;
+  // Whether any vehicle moved at all: with none for a while the accumulation is not asked to look (nothing to find, and the reads are saved).
+  const temporal::Mat4 still = temporal::Identity();
+  for (uint32_t k = 1; k < temporal::kVehicleIds; ++k) {
+    if (!(vehicle_motion_.valid & (1u << k))) continue;
+    for (int r = 0; r < 4; ++r) {
+      for (int c = 0; c < 4; ++c) {
+        if (std::abs(vehicle_motion_.world[k].m[r][c] - still.m[r][c]) > 1e-4) vehicles_moved_frame_ = frame_;
+      }
+    }
+  }
   VehicleCounts& v = vehicles_;
   ++v.anchors;
   if (s.asked != 0) {
@@ -3017,8 +3029,8 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
   plume::RenderPipeline* denoise_pipeline = nullptr;
   plume::RenderPipeline* temporal_pipeline = nullptr;
   plume::RenderPipeline* contact_pipeline = nullptr;
-  const uint32_t temporal_variant = plan.cheap ? (ms ? kVTemporalCheapMs : kVTemporalCheap)
-                                                : (ms ? kVTemporalMs : kVTemporal);
+  // Both forms of the occlusion's history keep four channels (the fourth holds the moving car's stamp); the same shader is kVTemporal for the contact shadows' two.
+  const uint32_t temporal_variant = ms ? kVTemporalCheapMs : kVTemporalCheap;
   if (screen_ao) {
     // The plain pass with the occlusion's own counts compiled in (also the frame whose bounce light cannot run, below).
     main_pipeline = MainPipeline(!plan.cheap && plan.mode == Mode::kHigh);
@@ -3625,6 +3637,8 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
                         ssgi_stable::kClipHistoryMask;
     }
     push.slots2[2] |= use.on ? kHistoryFlag : 0u;
+    const bool cars_moving = frame_ - vehicles_moved_frame_ <= kCarsMovedFrames;
+    push.slots2[2] |= larecomp::settings::mcla_gpu_ao_uncovered_road.Get() && cars_moving ? 0u : kOldUncoveredRoadFlag;
     if (plan.cheap) {
       push.slots2[2] |= ao_rate::kFilter | grid | ((history_grid_ >> ao_rate::kPhaseShift) << ao_rate::kPreviousPhaseShift);
       push.lens[2] = float(std::min(use.cap, ao_rate::kMaxAge));

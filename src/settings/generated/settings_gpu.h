@@ -152,6 +152,8 @@ class GPUSettings final : public rex::SettingOwner {
     "the bounce light on, mcla_gpu_ssgi_half decides instead (the bounce light's images give the visibility too). "
     "Live; the first frame after the change makes the images again.", rex::kDebugOnly);
 
+  REX_SETTING(bool, mcla_gpu_ao_uncovered_road, true, "Diagnostic: where a moving car has just been, the ambient occlusion does not keep the darkness "
+    "the car cast on the road, which showed as a trail behind it. false: as it was. Live.", rex::kDebugOnly);
   REX_SETTING(i32, mcla_gpu_ao_history, 12, "Diagnostic: how many frames ambient occlusion averages to take its sampling noise out, 1 to "
     "64. Each frame's occlusion is found again in the next by the camera's motion and kept only "
     "where it is the same surface; more frames is smoother and slower to follow a moving shadow "
@@ -1337,7 +1339,9 @@ class GPUSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, mcla_gpu_motion_blur_log, false, "Diagnostic: log one line a frame with the length of the game's motion blur streak as drawn, for the vehicles and for the world, in guest pixels (the paused car effect test reads it). Live.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_pause_car_blur_fix, true, "In a menu that stops the game (pause, map, photo mode, offline) the vehicles get no motion blur: the game's own matrices for them change from frame to frame there and smear a car that stands still. Off, for A/B pictures: the game's own matrices. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_pause_car_blur_fix, true, "In a menu that stops the game (pause, map, photo mode, offline) the vehicles get nothing from the game's own matrices: those change from frame to frame there and smear a car that stands still. Off, for A/B pictures: the game's own matrices. Live.", rex::kDebugOnly);
+
+  REX_SETTING(bool, mcla_gpu_pause_car_blur_keep, true, "In a menu that stops the game a car that was moving keeps the motion blur of its last frame of play, at the length of a 30 fps frame, with MOTION BLUR on. Off, for A/B pictures: paused cars are sharp. Needs mcla_gpu_pause_car_blur_fix. Live.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_pause_vehicle_vectors, false, "Diagnostic: in the pause menu's world, the garage and the map, take the game's own per-vehicle motion for a "
     "vehicle's pixels in the temporal upscalers' motion vectors, as in the game view. Off (the default): a vehicle "
@@ -2226,6 +2230,7 @@ constinit inline auto& mcla_gpu_ao_fast_math = g_gpu.mcla_gpu_ao_fast_math;
 constinit inline auto& mcla_gpu_ao_gbuffer_agree = g_gpu.mcla_gpu_ao_gbuffer_agree;
 constinit inline auto& mcla_gpu_ao_gbuffer_normals = g_gpu.mcla_gpu_ao_gbuffer_normals;
 constinit inline auto& mcla_gpu_ao_half_above_1080 = g_gpu.mcla_gpu_ao_half_above_1080;
+constinit inline auto& mcla_gpu_ao_uncovered_road = g_gpu.mcla_gpu_ao_uncovered_road;
 constinit inline auto& mcla_gpu_ao_history = g_gpu.mcla_gpu_ao_history;
 constinit inline auto& mcla_gpu_ao_intensity = g_gpu.mcla_gpu_ao_intensity;
 constinit inline auto& mcla_gpu_ao_paint = g_gpu.mcla_gpu_ao_paint;
@@ -2540,6 +2545,7 @@ constinit inline auto& mcla_gpu_shadow_filter_early_out = g_gpu.mcla_gpu_shadow_
 constinit inline auto& mcla_gpu_traffic_shadows_reach = g_gpu.mcla_gpu_traffic_shadows_reach;
 constinit inline auto& mcla_gpu_motion_blur_log = g_gpu.mcla_gpu_motion_blur_log;
 constinit inline auto& mcla_gpu_pause_car_blur_fix = g_gpu.mcla_gpu_pause_car_blur_fix;
+constinit inline auto& mcla_gpu_pause_car_blur_keep = g_gpu.mcla_gpu_pause_car_blur_keep;
 constinit inline auto& mcla_gpu_pause_vehicle_vectors = g_gpu.mcla_gpu_pause_vehicle_vectors;
 constinit inline auto& mcla_gpu_garage_fx = g_gpu.mcla_gpu_garage_fx;
 constinit inline auto& mcla_gpu_pause_world_fx = g_gpu.mcla_gpu_pause_world_fx;

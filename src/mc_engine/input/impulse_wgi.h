@@ -24,7 +24,7 @@ bool HasPads();
 // two motor speeds the game last asked for (left in the high half, as VibrationDriven returns
 // them), goes along and keeps its value. Both powers 0 lets the triggers go (once, with the
 // motors as they are).
-void Apply(uint16_t left, uint16_t right, uint32_t game_motors);
+void Apply(uint16_t left, uint16_t right, uint32_t game_motors, bool rewrite);
 
 // Lets every trigger go, forgets the pads (they are found again by the next Scan).
 void CloseAll(uint32_t game_motors);

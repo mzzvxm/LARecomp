@@ -1,6 +1,7 @@
 // MCLA GPU renderer -- the device. See device.h.
 
 #include "device.h"
+#include "memory_line.h"
 
 #include "crash_diag_rules.h"
 #include "device_fault_format.h"
@@ -998,6 +999,11 @@ void Device::ReportCreationFailure(const char* what, const char* name) {
   const auto vram = QueryVideoMemory();
   REXLOG_ERROR("[gpu] {} '{}' failed with the device alive: VRAM {} of {} MiB in use",
                what, name ? name : "?", vram.used >> 20, vram.budget >> 20);
+  static std::atomic<bool> memory_logged{false};
+  if (!memory_logged.exchange(true)) {
+    // An out of memory answer (0x8007000e) with video memory to spare is about the process's memory or the PC's.
+    REXLOG_ERROR("[gpu] memory at the first failure: {}", larecomp::memline::Format(larecomp::memline::Read()));
+  }
 }
 
 backend::VideoMemory Device::QueryVideoMemory() const {

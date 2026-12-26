@@ -20,6 +20,8 @@
 #include "hang_report_os.h"
 #include "larecomp_log.h"
 #include "larecomp_guest.h"
+#include "mc_engine/keyboard_native.h"
+#include "memory_line.h"
 #include "stall_look.h"
 #include "mc_engine/hooks/read_retry.h"
 
@@ -431,7 +433,32 @@ void StopFreezeWatchdog() {
     watchdog.stopped = true;
 }
 
+// The memory line (memory_line.h), about once a second until the close begins. A thread of its own, and no lock held while it writes: a
+// log that is slow or stuck then delays neither the watchdog's count of a stalled frame nor the close, which waits for the watchdog's mutex.
+static void StartMemoryLine() {
+    try {
+        std::thread([] {
+            auto& watchdog = FreezeWatchdog();
+            for (;;) {
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+                {
+                    const std::lock_guard lock(watchdog.mutex);
+                    if (watchdog.stopped) return;
+                }
+                // An allocation that fails here must not end the game: memory is what may be short.
+                try {
+                    larecomp::memline::Tick(larecomp::keyboard::GameEntered(), larecomp::keyboard::GarageScreenUp());
+                } catch (...) {
+                }
+            }
+        }).detach();
+    } catch (...) {
+        LARECOMP_APP_ERROR("[memory] the line's thread could not be started");
+    }
+}
+
 void StartFreezeWatchdog() {
+    StartMemoryLine();
     std::thread([] {
         auto& watchdog = FreezeWatchdog();
         const uint32_t watcher_tid = larecomp::hangreport::CurrentThreadId();

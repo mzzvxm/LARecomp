@@ -20,6 +20,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -140,6 +141,16 @@ bool Until(const std::function<bool()>& what) {
     return false;
 }
 bool OnStep(Step s) { return Until([s] { return ReadSetup().step == s; }); }
+
+// The wheel thread may be reading the file, and Windows does not delete a file that is open: asked again until it goes,
+// and never with the form that throws, which ends the program without a word.
+void DropProfiles() {
+    std::error_code ec;
+    CHECK(Until([&ec] {
+        std::filesystem::remove("wheel_profiles.ini", ec);
+        return !ec;
+    }));
+}
 
 struct Virtual {
     SDL_JoystickID id = 0;
@@ -307,7 +318,7 @@ void ThreeDevices() {
 // One device made by a mapping tool: no known type, eight axes, pedals resting at the top of their range or in the
 // middle. It is set up alone, then used although a wheel nobody set up is listed too, even when it appears last.
 void MappedDevice() {
-    std::filesystem::remove("wheel_profiles.ini");
+    DropProfiles();
     Virtual mapped;
     mapped.Plug(0x1234, 0xbead, "test mapped device", SDL_JOYSTICK_TYPE_UNKNOWN, 8, 32);
     mapped.Axis(1, 32767);
@@ -371,7 +382,7 @@ void MappedDevice() {
 // One axis for both pedals, going either way for the accelerator, set up with nothing but the wheel: its buttons
 // are Next and Save and D-pad down is Skip. A Save that cannot write keeps the window.
 void CombinedByTheWheelsButtons(int gas) {
-    std::filesystem::remove("wheel_profiles.ini");
+    DropProfiles();
     Virtual w;
     w.Plug(0x0483, 0x0300, "test combined wheel", SDL_JOYSTICK_TYPE_WHEEL, 2, 8, 1);
     Wait(1200);
@@ -434,10 +445,10 @@ void CombinedByTheWheelsButtons(int gas) {
     SendSetup(SetupCommand::kCancel);
     CHECK(Until([] { return !SetupIsOpen(); }));
     // What force feedback is told before it may nudge: whether the car moves, and whether the wheel is heard at all.
-    CHECK(Until([] { NoteHudGear(2, 12.0f); return ffb::g_moving.load(); }));
+    CHECK(Until([] { NoteHudGear(2, 12.0f, 12.0f); return ffb::g_moving.load(); }));
     Wait(1000);
     CHECK(ffb::g_moving.load());  // a hitch in the HUD does not make the car stand
-    CHECK(Until([] { NoteHudGear(1, 0.0f); return !ffb::g_moving.load(); }));
+    CHECK(Until([] { NoteHudGear(1, 0.0f, 0.0f); return !ffb::g_moving.load(); }));
     for (int a = 0; a < 4; ++a) w.Axis(a, 0);  // nothing but exact zeros: a wheel nobody hears, so no nudge
     CHECK(Until([] { return !ffb::g_heard.load(); }));
     // Silent for longer: the force-feedback handle is let go in case it is the cause, and closing the setup opens it again.
@@ -462,7 +473,7 @@ void CombinedByTheWheelsButtons(int gas) {
 
 // The question at start: the D-pad answers it, once the window says it is on screen.
 void Question() {
-    std::filesystem::remove("wheel_profiles.ini");
+    DropProfiles();
     Virtual w;
     w.Plug(0x0483, 0x0400, "test asked wheel", SDL_JOYSTICK_TYPE_WHEEL, 2, 8, 1);
     Wait(1200);
@@ -776,11 +787,72 @@ void ThroughDirectInput() {
     base.Unplug();
 }
 
+// The shifter's R, on a manual car: standing, the gas goes to the game's brake input, which is what drives it backwards.
+void LeverInR(Virtual& wheel, Virtual& shifter) {
+    larecomp::settings::wheel_mode.Set("wheel");
+    const auto drive = [](int gear, float forward) {
+        NoteHudGear(gear, std::fabs(forward), forward);
+        PadIn pad;
+        ApplyToState(pad, true);
+        return pad;
+    };
+    wheel.Axis(2, -32768);
+    wheel.Axis(1, 32767);  // gas down
+    CHECK(Until([&] { return drive(1, 0.0f).rt == 255; }));
+    shifter.Button(7, true);
+    CHECK(Until([&] { return drive(1, 0.0f).lt == 255 && drive(1, 0.0f).rt == 0; }));
+    CHECK(drive(1, -5.0f).lt == 255 && drive(1, -5.0f).rt == 0);
+    wheel.Axis(1, -32768);
+    wheel.Axis(2, 32767);  // brake down, while backing
+    CHECK(Until([&] { return drive(1, -5.0f).rt == 255 && drive(1, -5.0f).lt == 0; }));
+    CHECK(drive(-1, 0.0f).rt == 0 && drive(-1, 0.0f).lt == 0);
+    wheel.Axis(2, -32768);
+    wheel.Axis(1, 32767);
+    shifter.Button(7, false);
+    CHECK(Until([&] { return drive(1, -2.0f).rt == 255 && drive(1, -2.0f).lt == 0; }));
+    wheel.Axis(1, -32768);
+    wheel.Axis(2, 32767);  // the brake, the lever in 1st or nowhere and the car still backing: it goes on braking
+    CHECK(Until([&] { return drive(1, -2.0f).rt == 255 && drive(1, -2.0f).lt == 0; }));
+    CHECK(drive(-1, 0.0f).rt == 0 && drive(-1, 0.0f).lt == 0);  // stopped: not away backwards again
+    wheel.Axis(2, -32768);
+    Wait(200);  // long enough for the release to be read: it gives nothing either way
+    CHECK(drive(1, 0.0f).lt == 0);
+    wheel.Axis(2, 32767);
+    CHECK(Until([&] { return drive(1, 0.0f).lt == 255; }));
+    wheel.Axis(2, -32768);
+    larecomp::settings::wheel_mode.Set("auto");
+}
+
+// A pedal set on its own plug reads nothing until it is first touched. That is not where its brake rests.
+void OtherBrakeThatRestsOff() {
+    std::ofstream("wheel_profiles.ini") << "[1111:0007]\nsteer_axis = 0\n"
+                                           "brake_other = 1111:0008 axis 1 rest -32768 full 32767\n";
+    larecomp::settings::wheel_mode.Set("wheel");
+    larecomp::settings::wheel_cancel_game_deadzone.Set(0.05);
+    Virtual w, pedals;
+    pedals.Plug(0x1111, 0x0008, "off pedals", SDL_JOYSTICK_TYPE_UNKNOWN, 3, 0);
+    w.Plug(0x1111, 0x0007, "off base", SDL_JOYSTICK_TYPE_WHEEL, 3, 13, 1);
+    w.Axis(0, 100);
+    CHECK(Until([] { return WheelPresent(); }));
+    Wait(600);
+    CHECK(Drive().lt == 0);
+    pedals.Axis(1, -24576);
+    Wait(300);
+    CHECK(Drive().lt == 0);
+    pedals.Axis(1, 32767);
+    CHECK(Until([] { return Drive().lt == 255; }));
+    w.Unplug();
+    pedals.Unplug();
+    CHECK(Until([] { return !WheelPresent(); }));
+    larecomp::settings::wheel_cancel_game_deadzone.Set(0.0);
+}
+
 // A shifter with its own USB plug that SDL calls nothing in particular and that has buttons only, beside a wheel.
 // The file also holds a section someone wrote by hand for the shifter alone, gears and no steering.
 void ShifterOfItsOwn() {
     const std::string by_hand = "[044f:b660]\ngear.1 = 0\ngear.2 = 1\ngear.r = 7\n";
-    std::ofstream("wheel_profiles.ini") << by_hand + "\n[044f:b66e]\nsteer_axis = 0\n";
+    std::ofstream("wheel_profiles.ini") << by_hand + "\n[044f:b66e]\nsteer_axis = 0\nthrottle_axis = 1\n"
+                                                      "brake_axis = 2\nthrottle_rest = -32768\nbrake_rest = -32768\n";
     Virtual wheel, shifter;
     shifter.Plug(0x044f, 0xb660, "test shifter", SDL_JOYSTICK_TYPE_UNKNOWN, 0, 8);
     Wait(1200);
@@ -821,6 +893,7 @@ void ShifterOfItsOwn() {
     shifter.Button(0, false);
     SendSetup(SetupCommand::kCancel);
     CHECK(Until([] { return !SetupIsOpen(); }));
+    LeverInR(wheel, shifter);
     shifter.Unplug();
     wheel.Unplug();
     CHECK(Until([] { return !WheelPresent(); }));
@@ -856,6 +929,7 @@ int main(int argc, char** argv) {
         SilentUntilTurned();
         UntouchedAtStart();
         BrakeThatRestsOff();
+        OtherBrakeThatRestsOff();
         StaysOnSdl();
         EqualDevices();
         EqualThroughDirectInput();

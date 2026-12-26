@@ -82,6 +82,8 @@
 #include "guest_timing.h"
 #include "frame_pacing_rules.h"
 #include "state_watch.h"
+#include "traffic_step.h"
+#include "traffic_trace.h"
 #include "mc_engine/camera/camera_trace.h"
 #include "../cinematic/capture_mode.h"
 #include "mc_engine/core/logging.h"
@@ -306,6 +308,7 @@ extern "C" REX_FUNC(rex_sub_821BDA90) {
     const uint32_t recorder = ReadGuestU32(base, kRecorderPtr);
     const bool playing = recorder && (base[recorder + kRecorderMode] & kPlaying);
     mc::pacing::g_replay_step.store(mc::pacing::ReplayStepFrom(playing, ctx.f1.f64), std::memory_order_relaxed);
+    mc::traffic_trace::Jitter();
     const int64_t now = PlanFrame(Qpc());
     mc::camtrace::NoteGameClock(now);
     mc::state_watch::PollLocalCar(base, ctx.r13.u32);
@@ -345,13 +348,17 @@ extern "C" REX_FUNC(rex_sub_82305B38) {
     // idle: the swap that follows takes the stamp, so a frame's identity cannot be late or early whatever the threads do.
     mc::cinematic::CaptureOnHandOver();
 #if defined(LARECOMP_HAS_GPU)
-    mcla::gpu::view_context::OnHandOver({SystemLinkSessionUp(), larecomp::keyboard::CurrentMenuState(), mcla::gpu::menu_world::GarageLighting()});
+    constexpr uint32_t kUnscaledStep = 0x827D7558;  // timer + 0x58: the frame's delta before the time scale
+    mcla::gpu::view_context::OnHandOver({SystemLinkSessionUp(), larecomp::keyboard::CurrentMenuState(), mcla::gpu::menu_world::GarageLighting(),
+                                         false, ReadGuestF32(base, kUnscaledStep)});
     // A running scene's repeatable noise (gpu/scene_noise.h): the frame is tagged with the scene update that just ran, here, for the same reason: the swap that
     // follows is too late (the renderer opens the frame's list at its first draw) and counting the renderer's lists drifts (idle presents, flushes).
     mcla::gpu::scene_noise::OnHandOver();
     mcla::gpu::latency::XellHandOver();
 #endif
     __imp__rex_sub_82305B38(ctx, base);
+    mc::traffic_step::OnHandOver(base);
+    mc::traffic_trace::OnHandOver(base, ctx.r13.u32);
 }
 
 #else  // REXGLUE_HAS_XEO3_TARGET

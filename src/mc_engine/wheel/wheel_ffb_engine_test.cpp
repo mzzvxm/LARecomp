@@ -241,6 +241,19 @@ void SlowRunaway(float speed_at_lock) {
     DeviceClosing();
 }
 
+// A hold early on does not use up the soft start: the force comes back as strong as it had got, not full.
+void HoldPausesSoftStart() {
+    Drive("normal", 60);
+    Run(4000);
+    Move(1.0f, 500);
+    Run(9000);
+    CHECK(Low(TestOutput()));
+    Move(0.0f, 500);
+    Run(1500);
+    CHECK(TestOutput() < -3000 && TestOutput() > -11000);  // full is about -13800
+    DeviceClosing();
+}
+
 // Runaway after runaway with a direction that was set by hand: off in the end, said once, never turned round.
 void OffAfterMany() {
     const int off = Count("off until the wheel is opened again");
@@ -300,6 +313,7 @@ int main() {
     RealRunaway();
     SlowRunaway(20.0f);
     SlowRunaway(8.0f);
+    HoldPausesSoftStart();
     OffAfterMany();
     EmergencyStopForThisRunOnly();
     if (g_failed) {

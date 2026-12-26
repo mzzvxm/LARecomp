@@ -164,6 +164,8 @@ set(LARECOMP_SOURCES
     # The thread report of a hung close (hang_report.h): the operating system's side.
     src/hang_report_os.cpp
     src/title_memory.cpp
+    # The game's and the PC's memory in the log, on Linux and Windows.
+    src/memory_line.cpp
     # The named object a running game holds, so the launcher can tell the game runs without listing processes.
     src/game_marker.cpp
 
@@ -230,6 +232,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/vehicle_sort.cpp
     src/mc_engine/hooks/rubberband.cpp
     src/mc_engine/hooks/vinyl.cpp
+    src/mc_engine/hooks/vinyl_blank_row.cpp
     src/mc_engine/hooks/vinyl_shapes.cpp
     src/mc_engine/hooks/vinyl_batch.cpp
     src/mc_engine/hooks/vinyl_prefetch_policy.cpp
@@ -257,6 +260,8 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/rear_view.cpp
     src/mc_engine/hooks/traffic_shadow.cpp
     src/mc_engine/hooks/traffic_probe.cpp
+    src/mc_engine/hooks/traffic_step.cpp
+    src/mc_engine/hooks/traffic_trace.cpp
     src/mc_engine/hooks/headlight_points.cpp
     src/mc_engine/hooks/road_reflection_cars_test.cpp
     src/mc_engine/hooks/title_road_plane.cpp
@@ -643,6 +648,11 @@ add_executable(larecomp_freed_textures_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/freed_textures_test.cpp)
 target_include_directories(larecomp_freed_textures_test PRIVATE src/mc_engine/hooks)
 target_compile_features(larecomp_freed_textures_test PRIVATE cxx_std_20)
+# The mark an owned car needs for the garage to keep it (src/mc_engine/hooks/owned_car_mark.h): no game, no SDK.
+add_executable(larecomp_owned_car_mark_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/owned_car_mark_test.cpp)
+target_include_directories(larecomp_owned_car_mark_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_owned_car_mark_test PRIVATE cxx_std_20)
 add_executable(larecomp_vinyl_finalize_guard_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/vinyl_finalize_guard_test.cpp)
 target_include_directories(larecomp_vinyl_finalize_guard_test PRIVATE src/mc_engine/hooks)
@@ -662,12 +672,20 @@ endif()
 add_executable(larecomp_crash_report_test EXCLUDE_FROM_ALL src/crash_report_test.cpp)
 target_include_directories(larecomp_crash_report_test PRIVATE src)
 target_compile_features(larecomp_crash_report_test PRIVATE cxx_std_20)
+# The memory line's /proc parsing and timing (no game, no SDK).
+add_executable(larecomp_memory_line_test EXCLUDE_FROM_ALL src/memory_line_test.cpp)
+target_compile_features(larecomp_memory_line_test PRIVATE cxx_std_20)
 add_executable(larecomp_cocoa_window_test EXCLUDE_FROM_ALL src/gpu/cocoa_window_test.cpp)
 target_link_libraries(larecomp_cocoa_window_test PRIVATE rex::sdk)
 add_executable(larecomp_backend_choice_test EXCLUDE_FROM_ALL src/gpu/backend_choice_test.cpp)
 add_executable(larecomp_compat_switches_test EXCLUDE_FROM_ALL src/gpu/compat_switches_test.cpp)
 target_include_directories(larecomp_compat_switches_test PRIVATE thirdparty/plume)
 target_compile_features(larecomp_compat_switches_test PRIVATE cxx_std_20)
+# The photo album's rules (src/mc_engine/hooks/photo_album_rules.h: which slot is empty and when the preview picture is wiped) have a check that needs no game:
+#   cmake --build <build dir> --target larecomp_photo_album_rules_test, then run <build dir>/larecomp_photo_album_rules_test (exit 0 = passed).
+add_executable(larecomp_photo_album_rules_test EXCLUDE_FROM_ALL src/mc_engine/hooks/photo_album_rules_test.cpp)
+target_include_directories(larecomp_photo_album_rules_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_photo_album_rules_test PRIVATE cxx_std_20)
 # Where the exported photos go, on all three systems (no game, no SDK).
 add_executable(larecomp_photo_folder_test EXCLUDE_FROM_ALL src/mc_engine/hooks/photo_folder_test.cpp)
 target_compile_features(larecomp_photo_folder_test PRIVATE cxx_std_20)
@@ -675,6 +693,8 @@ target_compile_features(larecomp_photo_folder_test PRIVATE cxx_std_20)
 add_executable(larecomp_session_address_test EXCLUDE_FROM_ALL src/mc_engine/online/session_address_test.cpp)
 add_executable(larecomp_room_leader_test EXCLUDE_FROM_ALL src/mc_engine/online/room_leader_test.cpp)
 target_compile_features(larecomp_room_leader_test PRIVATE cxx_std_20)
+add_executable(larecomp_join_answer_test EXCLUDE_FROM_ALL src/mc_engine/online/join_answer_test.cpp)
+target_compile_features(larecomp_join_answer_test PRIVATE cxx_std_20)
 add_executable(larecomp_chat_protocol_test EXCLUDE_FROM_ALL src/mc_engine/online/chat/chat_protocol_test.cpp)
 target_compile_features(larecomp_chat_protocol_test PRIVATE cxx_std_20)
 add_executable(larecomp_hud_track_test EXCLUDE_FROM_ALL
@@ -746,6 +766,12 @@ target_compile_features(larecomp_mod_rig_rules_test PRIVATE cxx_std_23)
 add_executable(larecomp_vehicle_sort_rules_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/vehicle_sort_rules_test.cpp)
 target_compile_features(larecomp_vehicle_sort_rules_test PRIVATE cxx_std_20)
+
+# The vinyl layer list's empty row (src/mc_engine/hooks/vinyl_blank_row.h) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_vinyl_blank_row_test, then run <build dir>/larecomp_vinyl_blank_row_test (exit 0 = passed).
+add_executable(larecomp_vinyl_blank_row_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/vinyl_blank_row_test.cpp)
+target_compile_features(larecomp_vinyl_blank_row_test PRIVATE cxx_std_20)
 
 # The list of saves (src/profile/larecomp_profile_store.h), with folders it cannot read or name, has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_profile_store_test, then run <build dir>/larecomp_profile_store_test (exit 0 = passed).
@@ -1179,6 +1205,16 @@ endif()
 add_executable(larecomp_mod_paths_test EXCLUDE_FROM_ALL
     src/mc_engine/modloader/mod_paths_test.cpp)
 
+# Which installed content folders the game is handed (src/mc_engine/modloader/dlc_packages.h) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_dlc_packages_test, then run <build dir>/larecomp_dlc_packages_test (exit 0 = passed).
+add_executable(larecomp_dlc_packages_test EXCLUDE_FROM_ALL
+    src/mc_engine/modloader/dlc_packages_test.cpp)
+
+# How custom songs are split over the music archives (src/mc_engine/music/archive_split.h) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_archive_split_test, then run <build dir>/larecomp_archive_split_test (exit 0 = passed).
+add_executable(larecomp_archive_split_test EXCLUDE_FROM_ALL
+    src/mc_engine/music/archive_split_test.cpp)
+
 # What LARecomp does with each option of the command line (src/settings/cli_rules.h: which options the SDK keeps, which setting
 # belongs to a driver that is not loaded this run, what a name nothing knows costs) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_cli_rules_test, then run <build dir>/larecomp_cli_rules_test (exit 0 = passed).
@@ -1336,6 +1372,14 @@ add_executable(larecomp_close_watchdog_test EXCLUDE_FROM_ALL
     src/close_watchdog_test.cpp)
 target_include_directories(larecomp_close_watchdog_test PRIVATE src)
 
+# What the app does when the game ends by itself (src/title_exit_rules.h: the game's own request to start again, its limit of one,
+# the command line option that carries it) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_title_exit_rules_test, then run <build dir>/larecomp_title_exit_rules_test (exit 0 = passed).
+add_executable(larecomp_title_exit_rules_test EXCLUDE_FROM_ALL
+    src/title_exit_rules_test.cpp)
+target_include_directories(larecomp_title_exit_rules_test PRIVATE src)
+target_compile_definitions(larecomp_title_exit_rules_test PRIVATE LARECOMP_APP_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/src/larecomp_app.cpp")
+
 # The steps of a close that the watchdog's report names (src/close_phases.h: their order, names and keys, forward-only, and the blocker of the hidden setting
 # mcla_hang_close_at) have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_close_phases_test, then run <build dir>/larecomp_close_phases_test (exit 0 = passed).
@@ -1371,6 +1415,15 @@ target_include_directories(larecomp_pack_folder_test PRIVATE src)
 add_executable(larecomp_city_pack_rules_test EXCLUDE_FROM_ALL
     src/bootprogress/city_pack_rules_test.cpp)
 target_include_directories(larecomp_city_pack_rules_test PRIVATE src)
+
+# A PC with neither Direct3D 12 nor Vulkan is told so and the game closes (src/gpu/graphics_support.h: the rule and the box's words):
+#   cmake --build <build dir> --target larecomp_graphics_support_test, then run <build dir>/larecomp_graphics_support_test (exit 0 = passed).
+add_executable(larecomp_graphics_support_test EXCLUDE_FROM_ALL src/gpu/graphics_support_test.cpp)
+target_include_directories(larecomp_graphics_support_test PRIVATE src/gpu)
+
+# Controller vibration across a switch out of the game and back, with a fake pad (src/mc_engine/input/vibration_focus_core.h):
+#   cmake --build <build dir> --target larecomp_vibration_focus_test, then run <build dir>/larecomp_vibration_focus_test (exit 0 = passed).
+add_executable(larecomp_vibration_focus_test EXCLUDE_FROM_ALL src/mc_engine/input/vibration_focus_test.cpp)
 
 # Which renderer each value of the SDK's gpu.driver means (src/gpu/renderer_choice.h: LARecomp's own, or the SDK's Xenia GPU), and the hidden
 # way back to the XENIA renderer (src/gpu/renderer_fallback.h: the debug row's picks, the box's words and its larecomp.toml write through the
@@ -1551,6 +1604,12 @@ target_include_directories(larecomp_camera_shake_test PRIVATE src src/mc_engine)
 add_executable(larecomp_camera_boom_filter_test EXCLUDE_FROM_ALL
     src/mc_engine/camera/camera_boom_filter_test.cpp)
 target_include_directories(larecomp_camera_boom_filter_test PRIVATE src src/mc_engine)
+
+# The drawn position of traffic cars with uneven frames (src/mc_engine/hooks/traffic_step_core.h) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_traffic_step_test, then run <build dir>/larecomp_traffic_step_test (exit 0 = passed).
+add_executable(larecomp_traffic_step_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/traffic_step_test.cpp)
+target_include_directories(larecomp_traffic_step_test PRIVATE src src/mc_engine)
 
 # The gameplay cameras' mouse look geometry (src/mc_engine/camera/camera_orbit_core.h, header only: the orbit about the car's middle, the mounted cameras turning
 # in place, the elevation limits) has a check that needs no game, and replays a recording made with cam_orbit_record:

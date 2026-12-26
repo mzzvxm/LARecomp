@@ -32,20 +32,6 @@ void Hook_CarbonTrunkPop();
 // retail menu has no entry that fires it.
 bool Hook_CarbonToggle(PPCRegister& r11);
 
-// ── Per-car mask, as seen by the menus ──────────────────────────────────
-//
-// The mask lives in the car's own customization data (the byte the save
-// serialises as "CarbonFiberHood"), so it is per car and persists with the
-// save. The draw loop caches the address of the car the player is driving;
-// these return false / 0 until a player car has been drawn at least once.
-
-bool CarbonHaveCar();
-uint8_t CarbonAvailableGroups();
-uint8_t CarbonGetMask();
-void CarbonSetMask(uint8_t mask);
-bool CarbonHasGroup(uint8_t group);
-void CarbonToggleGroup(uint8_t group);
-
 // Copy `size` bytes at `offset` of a live CustomData into the owned car's save
 // record and mark the profile dirty. Does nothing when the config is not the
 // current owned car's.

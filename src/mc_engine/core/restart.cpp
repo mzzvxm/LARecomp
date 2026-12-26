@@ -1,5 +1,8 @@
 // RESTART GAME: see restart.h. The Windows hand-over is as in mcla-recomp's src/mcla_app.cpp.
 #include "restart.h"
+#include "../../title_exit_rules.h"
+#include <string>
+#include <vector>
 
 #include <cstdint>
 #include <cstdio>
@@ -52,8 +55,8 @@ extern char** environ;
 
 namespace mcla {
 
-void RequestGameRestart(rex::ui::IUISystem& ui, std::function<void()> on_failure) {
-  ui.PostTask([&ui, on_failure = std::move(on_failure)] {
+void RequestGameRestart(rex::ui::IUISystem& ui, std::function<void()> on_failure, bool by_game) {
+  ui.PostTask([&ui, by_game, on_failure = std::move(on_failure)] {
     static bool restarting = false;  // UI thread only. A second request needs no second process.
     if (restarting) return;
     if (!ui.HasWindow()) {
@@ -64,7 +67,7 @@ void RequestGameRestart(rex::ui::IUISystem& ui, std::function<void()> on_failure
     MC_INFO("[restart] restart requested");
     PauseMenuSavePendingSettings();
     MclaWaitForSaves();
-    if (!RelaunchGame()) {
+    if (!RelaunchGame(by_game)) {
       on_failure();
       return;
     }
@@ -144,7 +147,12 @@ bool WaitForRestartedGame() {
                 L"Close any running game, then start the game again.");
 }
 
-bool RelaunchGame() {
+bool RelaunchGame(bool by_game) {
+  const auto IsGameRestartArgument = [](std::wstring_view argument) {
+    std::string narrow;
+    for (const wchar_t c : argument) narrow += c < 128 ? static_cast<char>(c) : '?';
+    return larecomp::titleexit::IsFlag(narrow);
+  };
   const auto spawn_failed = [](DWORD error) {
     MC_ERROR("[restart] could not start the game again (error {})", error);
     return false;
@@ -159,12 +167,15 @@ bool RelaunchGame() {
   // An in-game restart continues the same session, including a one-session mod choice.
   for (int i = 0; i < argc; ++i) {
     const std::wstring_view argument(argv.get()[i]);
-    if (i > 0 && argument.starts_with(kRestartFlag)) {
+    if (i > 0 && (argument.starts_with(kRestartFlag) || IsGameRestartArgument(argument))) {
       continue;
     }
     command += (command.empty() ? L"" : L" ") + QuoteArgument(argument);
   }
   argv.reset();
+  if (by_game) {
+    command += L" " + std::wstring(larecomp::titleexit::kFlag.begin(), larecomp::titleexit::kFlag.end());
+  }
 
   HANDLE self = nullptr;
   if (!DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &self,
@@ -257,7 +268,7 @@ bool WaitForRestartedGame() {
   std::_Exit(1);
 }
 
-bool RelaunchGame() {
+bool RelaunchGame(bool by_game) {
   const auto exe = larecomp::marker::MacProgramPath();
   const auto args = MacArguments();
   const auto self = restart::MacIdentityOf(getpid());
@@ -266,7 +277,7 @@ bool RelaunchGame() {
     return false;
   }
   const auto spawned = handoff::SpawnReplacement(
-      exe, *args, {self->pid, self->started}, [](const char* path, char* const* argv) {
+      exe, larecomp::titleexit::RestartArguments(*args, by_game), {self->pid, self->started}, [](const char* path, char* const* argv) {
         pid_t child = 0;
         const int error = posix_spawn(&child, path, nullptr, nullptr, argv, *_NSGetEnviron());
         return handoff::SpawnResult{child, error};
@@ -389,7 +400,7 @@ bool WaitForRestartedGame() {
   RejectRestart("LARecomp: close any running game, then start the game normally.\n");
 }
 
-bool RelaunchGame() {
+bool RelaunchGame(bool by_game) {
   const std::string exe = OwnExecutable();
   if (exe.empty()) {
     MC_ERROR("[restart] the game's own file is not known, so it cannot be started again");
@@ -408,7 +419,7 @@ bool RelaunchGame() {
   }
 
   const auto spawned =
-      handoff::SpawnReplacement(exe, *args, self->identity, [](const char* path, char* const* argv) {
+      handoff::SpawnReplacement(exe, larecomp::titleexit::RestartArguments(*args, by_game), self->identity, [](const char* path, char* const* argv) {
         pid_t child = 0;
         const int error = posix_spawn(&child, path, nullptr, nullptr, argv, environ);
         return handoff::SpawnResult{child, error};

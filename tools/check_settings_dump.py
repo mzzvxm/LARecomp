@@ -142,7 +142,6 @@ def write_fixture(out):
         value = tables.get(name)
         if value is None:
             value = table_text(whole, name, cse)
-        value = re.sub(r"Carbon\((\".*?\"),\s*\w+", r"Carbon(\1, 0", value)
         value = re.sub(r'(Color\("[^"]+",\s*"[^"]+",\s*"[^"]+",)\s*g_theme_vals,\s*kNumThemeColors', r"\1 nullptr, 0", value)
         for key in NOT_EXPORTED:
             value = re.sub(r'\bAction\(\s*"' + key + r'",[^)]*\)\s*,', "", value)
@@ -170,10 +169,6 @@ def write_fixture(out):
         a = [x.strip() for x in cse.split_args(e.strip()[1:e.rfind("}")])]
         extra = a[6].rsplit("::", 1)[-1].strip() if len(a) > 6 else "nullptr"
         ns = ([a[4]] if a[4] != "nullptr" else []) + alts.get(extra, [])
-        if a[4] in ("kCarbonItems", "kBikeCarbonItems"):
-            if len(a) > 7 and a[7] == "true":
-                continue
-            ns = ["kCarbonItems", "kBikeCarbonItems"]
         debug = a[9] if len(a) > 9 else "false"
         lines.append("{" + ", ".join([a[0], a[3], a[1], a[2], debug]) + ", {")
         lines.extend(normalized[n] for n in ns)
@@ -290,7 +285,7 @@ def main():
     menus = load("check_menu_rows", os.path.join(HERE, "check_menu_rows.py"))
     cse = menus.cse()
     text = "\n".join(cse.strip_comments(read(os.path.join(ROOT, "src/mc_engine", p))) for p in SOURCES)
-    wrappers = re.compile(r'\b(?:Bool|Dbl|Str|Action|Color|Carbon|Submenu)\s*\(\s*"(PM_\w+)"')
+    wrappers = re.compile(r'\b(?:Bool|Dbl|Str|Action|Color|Submenu)\s*\(\s*"(PM_\w+)"')
     source_ids = set(wrappers.findall(text)) - set(NOT_EXPORTED)
     if source_ids - dump_ids:
         failures.append("rows in the source tables, not in the dump: " + ", ".join(sorted(source_ids - dump_ids)))

@@ -1045,7 +1045,7 @@ void CalibrationTick(Engine& e, const TickIn& in) {
             "[wheel] ffb: could not tell which way a positive constant force turns the wheel ({}). The usual direction "
             "is used (inverted). If the wheel pushes into the turn, set wheel_ffb_sign to normal; to check again, let go "
             "of the wheel and switch wheel_ffb_rearm on.",
-            e.calib.disagreed() ? "the two pushes did not agree" : "the nudges did not move it, or it was never still");
+            e.calib.disagreed() ? "the test pushes did not agree" : "the nudges did not move it, or it was never still");
         if (e.calib.unanswered()) {
             LARECOMP_APP_WARN("[wheel] ffb: the wheel doesn't answer: no test push moved it. Check that force feedback "
                               "is on in the wheel's own software.");
@@ -1444,7 +1444,7 @@ void Tick(const TickIn& in) {
                 SetReport(Report::kRunaway);
             }
         }
-        share = e.soft.Apply(push + mix.rumble, dt);
+        share = e.soft.Apply(ran ? 0.0f : push + mix.rumble, dt);  // the soft start waits out a hold
         e.share = share;
         mix.jolt *= share;
         mix.rumble *= share;

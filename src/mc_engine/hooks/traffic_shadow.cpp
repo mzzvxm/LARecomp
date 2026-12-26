@@ -39,6 +39,8 @@
 // `census:` lines print them, so a run says which test turns the cars away and whether the distances are right.
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
+#include "mc_engine/hooks/traffic_step.h"
+#include "mc_engine/hooks/traffic_trace.h"
 #include "settings/larecomp_settings.h"
 #include <rex/ppc/context.h>
 #include <rex/ppc/recompiled_code.h>
@@ -794,6 +796,8 @@ extern "C" REX_FUNC(rex_sub_82793360) {
 void Patch_AmbientCascadeDraw(PPCRegister& r3, PPCRegister& r4, PPCRegister& r13) {
     const mc::guest_timing::Scope timing(mc::guest_timing::Section::kTrafficShadowHooks);
     TrafficProbeNoteItem(uint32_t(r3.u64));  // mcla_traffic_probe (debug): reads the item's LOD for its log; one atomic load when off
+    mc::traffic_trace::NoteItem(uint32_t(r3.u64));  // mcla_traffic_trace (debug)
+    mc::traffic_step::NoteItem(uint32_t(r3.u64));
 #if defined(LARECOMP_HAS_GPU)
     using Gate = ts::AmbientGate;
     ts::Gates& gates = G();
@@ -939,6 +943,7 @@ void Patch_AmbientCascadeWorld(PPCRegister& r3, PPCRegister& r18, PPCRegister& r
 #if defined(LARECOMP_HAS_GPU)
     uint8_t* const base = REX_RUNTIME() ? larecomp::guest::Membase() : nullptr;
     if (!base) return;
+    mc::traffic_trace::NoteWorld(base, uint32_t(r27.u64));
     const uint32_t renderer = ReadGuestU32(base, ts::kRendererGlobal);
     if (!PlausiblePtr(renderer)) return;
     const uint32_t phase = ReadGuestU32(base, renderer + ts::kRendererPhaseOffset);

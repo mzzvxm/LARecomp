@@ -80,6 +80,7 @@
 
 #include "hooks_internal.h"
 #include "larecomp_log.h"
+#include "owned_car_mark.h"
 #include "owned_cars.h"
 #include "save_keep.h"
 #include "native_gfx/guest/guest_resources.h"
@@ -230,6 +231,43 @@ void WarnRosterOnce(const char* why) {
                       why);
 }
 
+// The model names of the current roster into `names`; why it could not be read, or nullptr.
+const char* ReadRosterNames(const uint8_t* b, std::vector<std::string>& names) {
+    if (!mcla::native_gfx::IsGuestRangeReadable(kRosterTable, 8)) {
+        return "the vehicle roster cannot be read";
+    }
+    const uint32_t table = ReadGuestU32(b, kRosterTable);
+    const uint32_t roster = (uint32_t(b[kRosterTable + 4]) << 8) | uint32_t(b[kRosterTable + 5]);
+    if (!roster) {
+        return "the vehicle roster is empty";
+    }
+    if (roster > 4096) {
+        return "the vehicle roster is only partly filled";
+    }
+    names.reserve(roster);
+    for (uint32_t i = 0; i < roster; ++i) {
+        const uint64_t rec = uint64_t(table) + uint64_t(i) * kRosterRecordBytes;
+        if (!table || rec + kRosterRecordBytes > (1ull << 32) ||
+            !mcla::native_gfx::IsGuestRangeReadable(static_cast<uint32_t>(rec),
+                                                    kRosterRecordBytes)) {
+            return "the vehicle roster is only partly filled";
+        }
+        const uint32_t name_ptr = ReadGuestU32(b, static_cast<uint32_t>(rec));
+        char name[33];
+        if (!GuestModelName(b, name_ptr, name)) {
+            return "the vehicle roster is only partly filled";
+        }
+        names.emplace_back(name);
+    }
+    return nullptr;
+}
+
+bool RosterHas(const std::vector<std::string>& names, const char* model) {
+    for (const std::string& name : names)
+        if (SameModelName(model, name.c_str())) return true;
+    return false;
+}
+
 // Cars whose model name the current roster does not know: the game's reconcile
 // removes every one of them after a load.
 uint32_t MissingModelCars(const uint8_t* b) {
@@ -239,37 +277,10 @@ uint32_t MissingModelCars(const uint8_t* b) {
     if (!moved) count = std::min<uint32_t>(count, kGameCap);
     if (!count) return 0;
     const uint32_t cars = moved ? moved : kCars;
-    if (!mcla::native_gfx::IsGuestRangeReadable(kRosterTable, 8)) {
-        WarnRosterOnce("the vehicle roster cannot be read");
-        return 0;
-    }
-    const uint32_t table = ReadGuestU32(b, kRosterTable);
-    const uint32_t roster = (uint32_t(b[kRosterTable + 4]) << 8) | uint32_t(b[kRosterTable + 5]);
-    if (!roster) {
-        WarnRosterOnce("the vehicle roster is empty");
-        return 0;
-    }
-    if (roster > 4096) {
-        WarnRosterOnce("the vehicle roster is only partly filled");
-        return 0;
-    }
     std::vector<std::string> names;
-    names.reserve(roster);
-    for (uint32_t i = 0; i < roster; ++i) {
-        const uint64_t rec = uint64_t(table) + uint64_t(i) * kRosterRecordBytes;
-        if (!table || rec + kRosterRecordBytes > (1ull << 32) ||
-            !mcla::native_gfx::IsGuestRangeReadable(static_cast<uint32_t>(rec),
-                                                    kRosterRecordBytes)) {
-            WarnRosterOnce("the vehicle roster is only partly filled");
-            return 0;
-        }
-        const uint32_t name_ptr = ReadGuestU32(b, static_cast<uint32_t>(rec));
-        char name[33];
-        if (!GuestModelName(b, name_ptr, name)) {
-            WarnRosterOnce("the vehicle roster is only partly filled");
-            return 0;
-        }
-        names.emplace_back(name);
+    if (const char* why = ReadRosterNames(b, names)) {
+        WarnRosterOnce(why);
+        return 0;
     }
     if (!mcla::native_gfx::IsGuestRangeReadable(cars, uint64_t(count) * kCarSize)) {
         WarnRosterOnce("the owned car slots cannot be read");
@@ -283,15 +294,34 @@ uint32_t MissingModelCars(const uint8_t* b) {
             return 0;
         }
         const char* model = reinterpret_cast<const char*>(b + car + kCarModelName);
-        bool found = false;
-        for (const std::string& name : names)
-            if (SameModelName(model, name.c_str())) {
-                found = true;
-                break;
-            }
-        if (!found) ++missing;
+        if (!RosterHas(names, model)) ++missing;
     }
     return missing;
+}
+
+// An owned car whose record lacks the mark the game gives it loses, on leaving the garage, whatever was
+// chosen there (owned_car_mark.h). Run on the slots once the save is loaded, before a car is taken from one.
+void MarkLoadedCars(uint8_t* b) {
+    if (!b) return;
+    const uint32_t moved = g_cars.load();
+    uint32_t count = OwnedCount(b);
+    if (!moved) count = std::min<uint32_t>(count, kGameCap);
+    if (!count) return;
+    const uint32_t cars = moved ? moved : kCars;
+    std::vector<std::string> names;
+    const char* why = ReadRosterNames(b, names);
+    if (!why && !mcla::native_gfx::IsGuestRangeReadable(cars, uint64_t(count) * kCarSize))
+        why = "the owned car slots cannot be read";
+    if (why) {
+        LARECOMP_APP_WARN("[owned-cars] {}; the owned cars' mark was not checked", why);
+        return;
+    }
+    const uint32_t marked = owned_cars::MarkOwnedCars(
+        b + cars, count, kCarSize, kCarModelName,
+        [&](const char* model) { return RosterHas(names, model); });
+    if (marked)
+        LARECOMP_APP_INFO("[owned-cars] {} owned car(s) lacked the mark the garage needs to keep "
+                          "changes: set", marked);
 }
 
 std::string PathText(const fs::path& path) { return rex::string::PathToUTF8(path); }
@@ -1171,6 +1201,7 @@ void AfterLoad(uint8_t* base, uint32_t parts_room) {
                           "(current {}, {} past the limit kept aside)",
                           OwnedCount(base), in_save, from, ReadS32(base, kCurrent), OverCount());
     }
+    MarkLoadedCars(base);
     KeepSaveBeforeDroppedCars(base);
 }
 

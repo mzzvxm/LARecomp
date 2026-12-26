@@ -1580,7 +1580,6 @@ int ResolveLanguageIndex() {
 using mcla_menu::Action;
 using mcla_menu::ActionId;
 using mcla_menu::Bool;
-using mcla_menu::Carbon;
 using mcla_menu::Color;
 using mcla_menu::Dbl;
 using mcla_menu::ItemDef;
@@ -2191,27 +2190,6 @@ const ItemDef kTodItems[] = {
          int(sizeof(kWeatherVals) / sizeof(kWeatherVals[0]))),
 };
 
-// Carbon fiber parts. The retail game shipped the carbon code but not the
-// menu entry that reaches it, so this submenu is the only way in. Every item
-// edits the car you are driving — the selection lives in that car's own
-// customization data and goes into the save with it, so each car keeps its
-// own. Nothing here is a global setting and SAVE SETTINGS is not needed.
-//
-const ItemDef kCarbonItems[] = {
-    Carbon("PM_RxCarbonHood",    kCarbonHood,    "HOOD: "),
-    Carbon("PM_RxCarbonTrunk",   kCarbonTrunk,   "TRUNK: "),
-    Carbon("PM_RxCarbonDoors",   kCarbonDoors,   "DOORS: "),
-    Carbon("PM_RxCarbonBumpers", kCarbonBumpers, "BUMPERS: "),
-    Carbon("PM_RxCarbonBody",    kCarbonBody,    "FENDERS & SKIRTS: "),
-    Carbon("PM_RxCarbonSpoiler", kCarbonSpoiler, "SPOILER: "),
-    Carbon("PM_RxCarbonExtras",  kCarbonExtras,  "GRILL & INTERCOOLER: "),
-    // A soft top has no carbon technique: carbon takes it off.
-    Carbon("PM_RxCarbonRoof",    kCarbonRoof,    "ROOF: ", " (DROPS SOFT TOP)"),
-};
-const ItemDef kBikeCarbonItems[] = {
-    Carbon("PM_RxCarbonShell", kCarbonExtras, "TAIL, TANK & COWL: "),
-};
-
 // The five latin languages the disc has strings for, and PORTUGUES when the mods' string tables
 // have Portuguese text (PortugueseAvailable; it is the last entry, so the list is one shorter
 // without it). AUTO is the game's own default (English unless user_language says otherwise). A
@@ -2315,7 +2293,6 @@ const ItemDef kGfxHubItems[] = {
 const ItemDef kGameHubItems[] = {
     Submenu("PM_RxSubCam",    "CAMERA",          "RxCamMenu"),
     Submenu("PM_RxSubTod",    "TIME OF DAY",     "RxTodMenu"),
-    Submenu("PM_RxSubCarbon", "CARBON FIBER",    "RxCarbonMenu"),
     Submenu("PM_RxSubDiff",   "DIFFICULTY",      "RxDiffMenu"),
     // Last, so the rows above keep their places (a tour counts its D-pad presses from the top).
     Submenu("PM_RxSubMap",    "MAP MOUSE",       "RxMapMouseMenu"),
@@ -2691,9 +2668,11 @@ class PauseRuleEnv final : public expr::Env {
             if (path == "live.frame_generation_choice_available")
                 return Value::Bool(selected == "fsr31" ? fsr.available : selected == "xess" ? xess_ready :
                                    selected == "dlss" && (dlss.supported || dlss.running));
+            if (path == "live.frame_generation_resting")
+                return Value::Bool(selected == "xess" && xess_ready && gpu::XessFgResting(xess));
             if (path == "live.frame_generation_applying")
                 return Value::Bool(selected == "fsr31" ? !fsr.failed && !fsr.no_room && fsr.available && !fsr.running :
-                                   selected == "xess" ? xess_ready && !xess.running :
+                                   selected == "xess" ? xess_ready && !xess.running && !gpu::XessFgResting(xess) :
                                    selected == "dlss" && !dlss.failed && !unsupported && !dlss.after_restart && !dlss.running);
         }
 #else
@@ -2900,7 +2879,7 @@ const MenuDef kMenus[] = {
     {"PM_RxTabGfx", "GRAPHICS", "Display, upscaling, picture and detail.",
      "RxGfxMenu",
      kGfxHubItems, int(sizeof(kGfxHubItems) / sizeof(kGfxHubItems[0]))},
-    {"PM_RxTabGame", "GAMEPLAY", "Camera, map, time of day and cars.",
+    {"PM_RxTabGame", "GAMEPLAY", "Camera, map, time of day and difficulty.",
      "RxGameMenu",
      kGameHubItems, int(sizeof(kGameHubItems) / sizeof(kGameHubItems[0]))},
     // The line is 40 characters, as long as the longest the form takes (the QUIT line is 41).
@@ -2973,14 +2952,6 @@ const MenuDef kMenus[] = {
     {"PM_RxTabTod", "TIME OF DAY", "Time of day, clock and weather.",
      "RxTodMenu",
      kTodItems, int(sizeof(kTodItems) / sizeof(kTodItems[0]))},
-    {"PM_RxTabCarbon", "CARBON FIBER", "Carbon fiber parts of this car.",
-     "RxCarbonMenu",
-     kCarbonItems, int(sizeof(kCarbonItems) / sizeof(kCarbonItems[0])) - 1},
-    // Forms keep their rows after the first open. Keep one for each layout.
-    {"PM_RxTabCarbonTop", "CARBON FIBER", "Carbon fiber parts of this car.",
-     "RxCarbonTopMenu", kCarbonItems, int(sizeof(kCarbonItems) / sizeof(kCarbonItems[0])), nullptr, true},
-    {"PM_RxTabCarbonBike", "CARBON FIBER", "Carbon fiber parts of this bike.",
-     "RxCarbonBikeMenu", kBikeCarbonItems, 1, nullptr, true},
     {"PM_RxTabLang", "LANGUAGES", "Language of the game's text.",
      "RxLangMenu",
      kLangItems, int(sizeof(kLangItems) / sizeof(kLangItems[0]))},
@@ -3126,9 +3097,7 @@ int FindStringIndex(const std::string& value, const char* const* vals, int count
 // trailing ": " and the value moves out of the label entirely.
 
 // A plain on/off setting is a checkbox, not a two-entry value list — that is
-// what SUBTITLES and AUTO SAVE are. Carbon stays a value row: PAINT and
-// CARBON are two named finishes rather than a thing being on or off, and the
-// per-part control is already working that way.
+// what SUBTITLES and AUTO SAVE are.
 bool ItemIsToggle(const ItemDef& it) { return it.kind == ItemKind::kBool; }
 
 // Rows with no value list at all: they render as a plain label and a click
@@ -3188,8 +3157,7 @@ bool ItemListMoves(const ItemDef& it) { return ItemLabelsValues(it) || HasRuleCh
 
 int ItemValueCount(const ItemDef& it) {
     switch (it.kind) {
-    case ItemKind::kBool:
-    case ItemKind::kCarbonBit: return 2;
+    case ItemKind::kBool:      return 2;
     case ItemKind::kDblCycle:  return ItemLabelsValues(it) ? int(DblValues(it).size()) : it.nvals;
     case ItemKind::kStrCycle:  return HasRuleChoices(it) ? RuleChoiceCount(it) : it.nvals;
     case ItemKind::kColor:     return it.nvals;
@@ -3202,7 +3170,6 @@ int ItemValueCount(const ItemDef& it) {
 std::string ItemValueLabel(const ItemDef& it, int i) {
     switch (it.kind) {
     case ItemKind::kBool:      return i ? "ON" : "OFF";
-    case ItemKind::kCarbonBit: return i ? "CARBON" : "PAINT";
     case ItemKind::kStrCycle:
         if (HasRuleChoices(it)) return RuleChoiceLabel(it, i);
         if (const auto* rules = ItemRules(it)) {
@@ -3229,7 +3196,7 @@ std::string ItemValueLabel(const ItemDef& it, int i) {
     return "";
 }
 
-// Which value the live cvar (or, for carbon, the car itself) is currently on.
+// Which value the live cvar is currently on.
 int ItemValueIndex(const ItemDef& it) {
     switch (it.kind) {
     case ItemKind::kBool: {
@@ -3237,8 +3204,6 @@ int ItemValueIndex(const ItemDef& it) {
         if (it.inverted) on = !on;
         return on ? 1 : 0;
     }
-    case ItemKind::kCarbonBit:
-        return (CarbonHaveCar() && CarbonHasGroup(uint8_t(it.nvals))) ? 1 : 0;
     case ItemKind::kStrCycle:
         if (HasRuleChoices(it)) return RuleChoiceIndex(it);
         if (const auto* rules = ItemRules(it);
@@ -3294,12 +3259,6 @@ void ItemSetValueIndex(const ItemDef& it, int i) {
         CvarSetDouble(it.cvar, ItemLabelsValues(it) ? DblValues(it)[size_t(i)] : it.dvals[i]);
         g_settings_saved.store(false, std::memory_order_relaxed);
         break;
-    case ItemKind::kCarbonBit:
-        // Goes straight into the car's customization data, which is its own
-        // source of truth — only touch it when it actually disagrees.
-        if (CarbonHaveCar() && (CarbonHasGroup(uint8_t(it.nvals)) ? 1 : 0) != i)
-            CarbonToggleGroup(uint8_t(it.nvals));
-        break;
     case ItemKind::kAction:
     case ItemKind::kSubmenu:
         break;
@@ -3324,8 +3283,7 @@ void ItemSetValueIndex(const ItemDef& it, int i) {
 // STRENGTH", "RIGHT STICK DEAD ZONE"), values at most 11 ("PLAYSTATION"): 32. RECOMP SETTINGS has two
 // rows now: 33 ("ORIGINAL INTRO SPEED (NEXT START)") and 3.
 //
-// The row's own text. Carbon rows say so when there is no car to edit, since
-// their value list would otherwise claim a state the car does not have.
+// The row's own text.
 std::string ItemRowLabel(const ItemDef& it) {
     if (it.kind == ItemKind::kAction) {
         switch (ActionId(it.nvals)) {
@@ -3371,8 +3329,6 @@ std::string ItemRowLabel(const ItemDef& it) {
     while (!label.empty() && (label.back() == ' ' || label.back() == ':'))
         label.pop_back();
 
-    if (it.kind == ItemKind::kCarbonBit && !CarbonHaveCar())
-        return label + " (NO CAR)";
     return label + suffix;
 }
 
@@ -3415,11 +3371,6 @@ void ApplyItem(const ItemDef& it, int dir) {
         g_settings_saved.store(false, std::memory_order_relaxed);
         break;
     }
-    case ItemKind::kCarbonBit:
-        // Goes straight into the car's customization data — the game's own
-        // save carries it, so there is nothing to write to larecomp.toml.
-        CarbonToggleGroup(uint8_t(it.nvals));
-        break;
     case ItemKind::kAction:
         switch (ActionId(it.nvals)) {
         case kActionPlayCutscene:
@@ -3714,10 +3665,9 @@ void PollNativeRows(int m) {
     for (int i = 0; i < count; ++i) {
         const ItemDef& it = MenuItemAt(md, i);
 
-        // An action row's label tracks whether the scene is playing, carbon
-        // tracks whether there is a car to edit -- both change without the row
-        // being touched.
-        if (ItemIsLabelOnly(it) || it.kind == ItemKind::kCarbonBit)
+        // An action row's label tracks whether the scene is playing: it changes
+        // without the row being touched.
+        if (ItemIsLabelOnly(it))
             RelabelRow(nr, i, it);
         if (ItemIsLabelOnly(it)) continue;
 
@@ -3759,16 +3709,6 @@ void PollNativeRows(int m) {
             // (the choice above its mode row), so where it now is is read again.
             CentreRowWindow(nr, i, it, ItemListMoves(it) ? ItemValueIndex(it) : idx);
             continue;
-        }
-
-        // Carbon lives in the car, not in a cvar, so the car is the one that
-        // wins: a row that did not move but no longer matches the car (the
-        // player swapped cars, or there was no car to toggle) is pulled back
-        // rather than written through.
-        if (it.kind == ItemKind::kCarbonBit) {
-            const int real = ItemValueIndex(it);
-            if (real != nr.last_index[i])
-                CentreRowWindow(nr, i, it, real);
         }
     }
 
@@ -4070,11 +4010,6 @@ bool MenuFormAccept(uint32_t form, int row) {
 
     if (it.kind == ItemKind::kSubmenu) {
         int child = MenuByKey(it.cvar);
-        if (child >= 0 && kMenus[child].items == kCarbonItems) {
-            const uint8_t groups = CarbonAvailableGroups();
-            if (groups == kCarbonExtras) child = MenuByKey("RxCarbonBikeMenu");
-            else if (groups & kCarbonRoof) child = MenuByKey("RxCarbonTopMenu");
-        }
         if (child < 0) {
             MC_WARN("[pause-menu] '{}' row {} opens '{}', which is no menu", kMenus[m].label,
                     row, it.cvar ? it.cvar : "");
@@ -4295,16 +4230,8 @@ void SystemLinkKeepChoice(bool on) { SetDeferred(kOnlineEnableCvar, on ? "true" 
 std::vector<larecomp::settings_ui::Menu> larecomp::settings_ui::AllSettingsMenus() {
     std::vector<Menu> menus;
     for (const MenuDef& menu : kMenus) {
-        // The three vehicle layouts share one page in the settings catalog.
-        const bool carbon = menu.items == kCarbonItems || menu.items == kBikeCarbonItems;
-        if (carbon && menu.opened_by_code) continue;
         auto& exported = menus.emplace_back(menu.btn_key, menu.menu_key, menu.label, menu.desc, menu.debug_only,
                                             std::vector<mcla_menu::ItemDef>{});
-        if (carbon) {
-            exported.rows.assign(std::begin(kCarbonItems), std::end(kCarbonItems));
-            exported.rows.push_back(kBikeCarbonItems[0]);
-            continue;
-        }
         if (menu.num_items) {
             for (int i = 0; i < menu.num_items; ++i) {
                 // Keyboard rows are exported by the versioned keyboard_bindings
@@ -4848,8 +4775,23 @@ bool Hook_FlashCommandLog(PPCRegister& r5) {
 }
 
 // Front-end per-frame update (midasm hook at sub_821FC588).
+// mcla_debug_title_restart: the game's own "reboot" call (0x82215DB8 with its string "MOUNTDLC"), made once per start.
+static void DebugTitleRestartTick() {
+    static std::chrono::steady_clock::time_point first{};
+    static bool asked = false;
+    const int seconds = larecomp::settings::mcla_debug_title_restart.Get();
+    if (seconds <= 0 || asked) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (first == std::chrono::steady_clock::time_point{}) first = now;
+    if (now - first < std::chrono::seconds(seconds)) return;
+    asked = true;
+    MC_INFO("[title] mcla_debug_title_restart: asking the game to restart itself");
+    CallGuestFn1(0x82215DB8u, 0x8201C584u);
+}
+
 void Hook_FrontEndTick(PPCRegister& r3) {
     (void)r3;
+    DebugTitleRestartTick();
     LanOnlineTick();
 }
 
