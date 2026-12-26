@@ -70,15 +70,24 @@ bool Placeholder(std::vector<uint8_t>& data) {
            ReadFloat(image, kTuneType, kTopGearAt) == 100.0f;
 }
 
-bool ReadStockTune(const std::string& car, std::vector<uint8_t>& out) {
+bool ReadArchiveTune(const std::string& car, std::vector<uint8_t>& out) {
     const std::string path = TunePath(car);
     Rpf3Entry entry;
     std::vector<uint8_t> file;
-    if (g_cars.stock.Find(path, entry) && !entry.is_directory() && g_cars.stock.ReadFile(entry, file) &&
-        Unpack(path, file, out) && !Placeholder(out))
-        return true;
+    return g_cars.stock.Find(path, entry) && !entry.is_directory() && g_cars.stock.ReadFile(entry, file) &&
+           Unpack(path, file, out);
+}
+
+bool ReadPackageTune(const std::string& car, std::vector<uint8_t>& out) {
+    const std::string path = TunePath(car);
+    std::vector<uint8_t> file;
+    return InstalledDlc().ReadResource(path, file) && Unpack(path, file, out);
+}
+
+bool ReadStockTune(const std::string& car, std::vector<uint8_t>& out) {
+    if (ReadArchiveTune(car, out) && !Placeholder(out)) return true;
     if (gtr::StockTune(g_cars.stock, car, out)) return true;
-    return InstalledDlc().ReadResource(path, file) && Unpack(path, file, out) && !Placeholder(out);
+    return ReadPackageTune(car, out) && !Placeholder(out);
 }
 
 const std::map<std::string, Samples>& StockSampleMap() {
@@ -124,6 +133,13 @@ std::string DonorOf(std::string car) {
 void NoteCarDonor(std::string_view car, std::string_view donor) {
     std::lock_guard<std::mutex> lock(g_cars.mutex);
     g_cars.donors[LowerName(car)] = LowerName(donor);
+}
+
+bool ReadShippedTune(std::string_view car, std::vector<uint8_t>& out) {
+    std::lock_guard<std::mutex> lock(g_cars.mutex);
+    if (!OpenStock()) return false;
+    const std::string own = LowerName(car);
+    return ReadArchiveTune(own, out) || ReadPackageTune(own, out);
 }
 
 bool FindStockTune(std::string_view car, const Samples& rating, bool motorcycle, StockTune& out) {
