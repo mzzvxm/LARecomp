@@ -114,6 +114,7 @@ void Push(const Cmd& c) {
 std::atomic<bool> g_exit_asked{false};     // the process is ending: no force may start again, and the device is released
 std::atomic<bool> g_exit_stopped{false};   // the wheel thread did it
 std::atomic<bool> g_device_open{false};    // a real force-feedback device is open (not log only), set by the wheel thread
+std::atomic<int64_t> g_driven_ms{-1};       // NoteCarDriven; -1: never, and then no force is held back for it
 std::atomic<Report> g_report{Report::kNotStarted};  // what the setup's test page says; outlives the device
 
 void SetReport(Report r) { g_report.store(r, std::memory_order_release); }
@@ -122,30 +123,7 @@ void SetReport(Report r) { g_report.store(r, std::memory_order_release); }
 // The mirror of the game's effects (wheel thread only)
 // ---------------------------------------------------------------------------
 
-struct Fx {
-    int32_t w[kEffectWords] = {};
-    bool started = false;
-    Clock::time_point start{};
-};
-
 enum class State { kNoDevice, kCalibrating, kArmed, kEmergency };
-
-// A spring or damper to play: k is the stiffness (0..1 of the device's maximum), sat the most force it may
-// reach (0..1 of the wheel's full force, before strength), off the centre of a spring (-1..1).
-struct Cond {
-    bool on = false;
-    float k = 0.0f;
-    float sat = 0.0f;
-    float off = 0.0f;
-    float soft_gain = 1.0f;  // stiffness per unit of lock when a spring has to be played in software
-};
-
-struct Mix {
-    float constant = 0.0f;   // -1..1, the game's constant forces and vibrations
-    bool periodic = false;
-    Cond spring;
-    Cond damper;
-};
 
 struct Engine {
     State state = State::kNoDevice;
@@ -159,6 +137,8 @@ struct Engine {
 
     // Output
     float level = 0.0f;            // slewed constant force, -1..1, before sign and strength
+    float steady = 0.0f;           // the game's endless constants, smoothed
+    StepFilter steps;              // ahead of the smoothing
     int last_sent = 0;
     int last_nat[6] = {0, 0, 0, 0, 0, 0};   // spring offset / coef / sat, damper coef / sat / unused (device units)
     Clock::time_point last_send{};
@@ -732,132 +712,33 @@ void OpenDevice(Engine& e, bool virtual_device, uint16_t vid, uint16_t pid) {
 // Mirror and force
 // ---------------------------------------------------------------------------
 
+int64_t Millis(Clock::time_point t) {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(t.time_since_epoch()).count();
+}
+
 void Apply(Engine& e, const Cmd& c, Clock::time_point now) {
     switch (c.op) {
         case Op::kReset:
             e.mirror.clear();
             e.level = 0.0f;
+            e.steady = 0.0f;
             if (Trace()) LARECOMP_APP_INFO("[wheel] ffb reset: every effect dropped");
             break;
         case Op::kSet:
         case Op::kUpdate: {
-            const int32_t id = c.w[0];
-            auto it = e.mirror.find(id);
-            const bool fresh = it == e.mirror.end();
-            Fx& fx = fresh ? e.mirror[id] : it->second;
-            std::memcpy(fx.w, c.w, sizeof(fx.w));
-            // An update for an effect this side never saw (the engine was re-armed under a running
-            // game) carries everything, and an infinite effect the game is still rewriting is running.
-            if (fresh && c.op == Op::kUpdate && fx.w[4] < 0) {
-                fx.started = true;
-                fx.start = now;
-            }
+            const bool fresh = WriteEffect(e.mirror, c.w, c.op == Op::kUpdate, Millis(now));
             if (Trace() && fresh) {
-                LARECOMP_APP_INFO("[wheel] ffb effect {} = {} (dur {} ms)", id, TypeName(fx.w[1]), fx.w[4]);
+                LARECOMP_APP_INFO("[wheel] ffb effect {} = {} (dur {} ms)", c.w[0], TypeName(c.w[1]), c.w[4]);
             }
             break;
         }
-        case Op::kStart: {
-            auto it = e.mirror.find(c.id);
-            if (it != e.mirror.end()) {
-                it->second.started = true;
-                it->second.start = now;
-            }
+        case Op::kStart:
+            StartEffect(e.mirror, c.id, Millis(now));
             break;
-        }
-        case Op::kStop: {
-            auto it = e.mirror.find(c.id);
-            if (it != e.mirror.end()) it->second.started = false;
+        case Op::kStop:
+            StopEffect(e.mirror, c.id);
             break;
-        }
     }
-}
-
-float Wave(int type, float ph) {
-    switch (type) {
-        case 3: return ph < 0.5f ? 1.0f : -1.0f;                          // square
-        case 4: return std::sin(6.2831853f * ph);                         // sine
-        case 5: return 1.0f - 4.0f * std::fabs(ph - 0.5f);                // triangle
-        case 6: return 2.0f * ph - 1.0f;                                  // saw up
-        case 7: return 1.0f - 2.0f * ph;                                  // saw down
-        default: return 0.0f;
-    }
-}
-
-// What the game has running, as a constant force plus the conditions to play, with centring added when the game
-// runs no spring of its own.
-Mix Gather(Engine& e, Clock::time_point now, float speed_ms) {
-    Mix m;
-    float total = 0.0f;
-    const float boost = std::clamp(larecomp::settings::wheel_ffb_boost.Get(), 100, 500) / 100.0f;
-    for (auto& kv : e.mirror) {
-        Fx& fx = kv.second;
-        if (!fx.started) continue;
-        const int type = fx.w[1];
-        const int dur = fx.w[4];
-        const int delay = std::max(0, fx.w[5]);
-        const long long since =
-            std::chrono::duration_cast<std::chrono::milliseconds>(now - fx.start).count();
-        if (since < delay) continue;
-        if (dur >= 0 && since >= static_cast<long long>(delay) + dur) {
-            fx.started = false;  // ran its course
-            continue;
-        }
-        switch (type) {
-            case 1:  // constant: [11] magnitude, +-127 full scale; positive pushes towards positive steering
-                total += static_cast<float>(fx.w[11]) / 127.0f;
-                break;
-            case 3: case 4: case 5: case 6: case 7: {  // periodic: [11] magnitude, [12] offset, [14] period ms
-                const float period = fx.w[14] > 0 ? static_cast<float>(fx.w[14]) : 100.0f;
-                const float t = static_cast<float>(since - delay);
-                const float ph = std::fmod(t / period, 1.0f);
-                total += (static_cast<float>(fx.w[11]) * Wave(type, ph) + static_cast<float>(fx.w[12])) / 127.0f;
-                m.periodic = true;
-                break;
-            }
-            case 8: {  // spring: [11] offset, [12] / [13] coefficients (right / left), [14] / [15] saturation
-                const float k = static_cast<float>(std::max(fx.w[12], fx.w[13])) / 127.0f;
-                const float sat = static_cast<float>(std::max(fx.w[14], fx.w[15])) / 255.0f;
-                if (!m.spring.on || k * sat > m.spring.k * m.spring.sat) {
-                    m.spring = Cond{true, k, sat, static_cast<float>(fx.w[11]) / 127.0f, 1.0f};
-                }
-                break;
-            }
-            case 9: {  // damper: same layout
-                const float k = static_cast<float>(std::max(fx.w[12], fx.w[13])) / 127.0f;
-                const float sat = static_cast<float>(std::max(fx.w[14], fx.w[15])) / 255.0f;
-                if (!m.damper.on || k * sat > m.damper.k * m.damper.sat) m.damper = Cond{true, k, sat, 0.0f, 1.0f};
-                break;
-            }
-            default:
-                if (!e.warned_unsupported) {
-                    e.warned_unsupported = true;
-                    LARECOMP_APP_INFO("[wheel] ffb: effect type {} ({}) is not played", type, TypeName(type));
-                }
-                break;
-        }
-    }
-    m.constant = std::clamp(total * boost, -1.0f, 1.0f);
-    if (m.spring.on) m.spring.sat = std::min(1.0f, m.spring.sat * boost);
-    if (m.damper.on) m.damper.k = std::min(1.0f, m.damper.k * boost);
-
-    // Centring: the game only runs its own spring in some situations (not while free-roaming), and a wheel
-    // that nothing centres stays wherever it is let go. Light when parked, full from about 20 m/s, like a car's
-    // self-aligning force, with a light damper so the stiffness does not ring.
-    const int centering = std::clamp(larecomp::settings::wheel_ffb_centering.Get(), 0, 100);
-    if (centering > 0) {
-        const float c = centering / 100.0f;
-        const float sf = std::clamp(0.35f + 0.65f * speed_ms / 20.0f, 0.35f, 1.0f);
-        if (!m.spring.on) {
-            m.spring = Cond{true, 1.0f, c * sf, 0.0f, 6.5f};
-        } else {
-            // The game's spring saturates at 10-30% of its scale, too little for a strong base: ours is the floor.
-            m.spring.k = std::max(m.spring.k, 1.0f);
-            m.spring.sat = std::max(m.spring.sat, c * sf);
-        }
-        if (!m.damper.on) m.damper = Cond{true, 0.5f, 0.35f * c, 0.0f, 1.0f};
-    }
-    return m;
 }
 
 // The conditions as force, for a wheel that will not play them itself: summed into the constant force.
@@ -890,10 +771,6 @@ void Arm(Engine& e, Clock::time_point now) {
                           "centring spring (turn the wheel a little and let go), then 1 s of damper. Every device call "
                           "and the wheel's position are logged.");
     }
-}
-
-int64_t Millis(Clock::time_point t) {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(t.time_since_epoch()).count();
 }
 
 void StartCalibration(Engine& e, Clock::time_point now) {
@@ -995,6 +872,8 @@ void PostOperation(int32_t id, bool start) {
     c.id = id;
     Push(c);
 }
+
+void NoteCarDriven() { g_driven_ms.store(Millis(Clock::now()), std::memory_order_relaxed); }
 
 void PostReset() {
     Cmd c;
@@ -1166,6 +1045,7 @@ void Tick(const TickIn& in) {
     if (e.paused) {
         e.paused = false;
         e.level = 0.0f;  // back in from zero, through the slew limiter
+        e.steady = 0.0f;
         LARECOMP_APP_INFO("[wheel] ffb resumed");
     }
 
@@ -1180,7 +1060,18 @@ void Tick(const TickIn& in) {
     e.vel += (raw_vel - e.vel) * std::min(1.0f, dt / 0.03f);  // ~30 ms low-pass: position is 16-bit steps
     e.last_pos = in.pos;
 
-    Mix mix = Gather(e, in.now, in.speed_ms);
+    MixIn mi;
+    mi.now_ms = Millis(in.now);
+    mi.speed_ms = in.speed_ms;
+    mi.boost = larecomp::settings::wheel_ffb_boost.Get();
+    mi.centring = larecomp::settings::wheel_ffb_centering.Get();
+    const int64_t driven = g_driven_ms.load(std::memory_order_relaxed);
+    mi.car_driven = driven < 0 || mi.now_ms - driven < 250;  // it comes every frame
+    Mix mix = GatherMix(e.mirror, mi);
+    if (mix.unsupported != 0 && !e.warned_unsupported) {
+        e.warned_unsupported = true;
+        LARECOMP_APP_INFO("[wheel] ffb: effect type {} ({}) is not played", mix.unsupported, TypeName(mix.unsupported));
+    }
 
     // The staged self-test replaces what the game asks for.
     float strength_scale = std::clamp(larecomp::settings::wheel_ffb_strength.Get(), 0, 100) / 100.0f;
@@ -1189,10 +1080,10 @@ void Tick(const TickIn& in) {
         mix = Mix{};
         const char* step = "";
         if (t < 500) {
-            mix.constant = 0.25f / strength_scale;     // a fixed 25% of full force whatever the strength cvar says
+            mix.jolt = 0.25f / strength_scale;     // a fixed 25% of full force whatever the strength cvar says
             step = "constant +25%";
         } else if (t < 1000) {
-            mix.constant = -0.25f / strength_scale;
+            mix.jolt = -0.25f / strength_scale;
             step = "constant -25%";
         } else if (t < 3000) {
             mix.spring = Cond{true, 1.0f, 0.5f / strength_scale, 0.0f, 6.5f};
@@ -1210,10 +1101,11 @@ void Tick(const TickIn& in) {
             LARECOMP_APP_INFO("[wheel] selftest t={:4d} ms  {:<18} wheel {:+.3f}", int(t), step, in.pos_raw);
         }
     }
-    mix.constant = std::clamp(mix.constant, -1.0f, 1.0f);
+    if (!mix.steady_on) e.steps.Reset();
+    e.steady = Smooth(e.steady, mix.steady_on ? e.steps.Feed(mix.steady, mix.half_step, dt) : 0.0f, dt);
 
     // Without native conditions they go into the constant force, through the measured sign.
-    float target = mix.constant;
+    float target = std::clamp(e.steady + mix.jolt, -1.0f, 1.0f);
     if (!e.native) target = std::clamp(target + Fold(mix, in.pos, e.vel), -1.0f, 1.0f);
 
     // Slew: full scale in about 80 ms. A collision's jolt still lands; a bug's step does not.
@@ -1221,8 +1113,10 @@ void Tick(const TickIn& in) {
     e.level += std::clamp(target - e.level, -max_step, max_step);
 
     const int strength = std::clamp(larecomp::settings::wheel_ffb_strength.Get(), 0, 100);
-    const int out = ConstantOut(e.level, strength, e.sign, kFull);
-    float peak = std::fabs(e.sign != 0 ? e.level * (strength / 100.0f) : 0.0f);
+    // The square waves go on top, after the limiter, which would otherwise bend them by its own rule.
+    const float level = std::clamp(e.level + mix.rumble, -1.0f, 1.0f);
+    const int out = ConstantOut(level, strength, e.sign, kFull);
+    float peak = std::fabs(e.sign != 0 ? level * (strength / 100.0f) : 0.0f);
     if (e.native) {
         peak = std::max(peak, std::max(mix.spring.on ? mix.spring.sat * strength / 100.0f : 0.0f,
                                        mix.damper.on ? mix.damper.sat * strength / 100.0f : 0.0f));

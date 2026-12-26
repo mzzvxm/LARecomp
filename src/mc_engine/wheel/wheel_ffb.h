@@ -16,6 +16,7 @@
 //
 
 #include "wheel_ffb_core.h"
+#include "wheel_ffb_mix.h"
 
 #include <chrono>
 #include <cstdint>
@@ -24,16 +25,12 @@ namespace larecomp::wheel::ffb {
 
 using Clock = std::chrono::steady_clock;
 
-// The effect struct the game hands XInputdFFSetEffect / UpdateEffect (sub_82465F70): 29 words
-// are kept. [0] id, [1] PID type (1 constant, 2 ramp, 3 square, 4 sine, 5 triangle, 6/7 saw,
-// 8 spring, 9 damper), [4] duration ms (-1 infinite), [5] delay ms, [11..] the parameters.
-constexpr int kEffectWords = 29;
-
 // Guest side. A command carries the generation it was posted in; anything older than the
 // engine's current generation is dropped, so nothing queued before a stop can restart a force.
 void PostEffect(bool update, const int32_t* words);
 void PostOperation(int32_t id, bool start);
 void PostReset();  // DeviceControl: drop every effect
+void NoteCarDriven();  // the game has just worked out the pull against a driven car's tyres
 
 // What became of force feedback the last time the device was open. Any thread.
 Report LastReport();
