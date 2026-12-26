@@ -273,10 +273,33 @@ void LeverInReverse() {
     CHECK(gas == 0.0f && brake == 0.6f);
     feed(true, false, -1, 4.0f, 0.7f, 0.1f);  // the car is not known: as they are
     CHECK(gas == 0.7f && brake == 0.1f);
-    feed(false, true, -1, 4.0f, 0.7f, 0.0f);  // out of R: the pedals are themselves at once
-    CHECK(gas == 0.7f && brake == 0.0f);
-    feed(true, true, -1, 4.0f, 0.7f, 0.0f);  // back in R while still rolling: waits for the car to stand again
-    CHECK(gas == 0.7f && brake == 0.0f);
+    feed(false, true, -1, 4.0f, 0.0f, 0.9f);  // out of R while still backing: the brake still brakes
+    CHECK(gas == 0.9f && brake == 0.0f);
+    feed(false, true, -1, 3.0f, 0.6f, 0.2f);  // and so does the gas, or whichever is pressed harder
+    CHECK(gas == 0.6f && brake == 0.0f);
+    feed(true, true, -1, 3.0f, 0.7f, 0.0f);  // the lever pushed back into R: gas backs again
+    CHECK(gas == 0.0f && brake == 0.7f);
+    feed(false, true, -1, 3.0f, 0.0f, 0.8f);
+    CHECK(gas == 0.8f && brake == 0.0f);
+    feed(false, true, -1, 0.5f, 0.0f, 0.8f);  // stopped with the brake still down: it does not start backing again
+    CHECK(gas == 0.0f && brake == 0.0f);
+    feed(false, true, 1, 0.0f, 0.5f, 0.8f);  // the gas is itself by now
+    CHECK(gas == 0.5f && brake == 0.0f);
+    feed(false, true, 1, 0.0f, 0.0f, 0.0f);  // let go
+    feed(false, true, 1, 0.0f, 0.0f, 0.8f);  // and the brake is the game's own again
+    CHECK(gas == 0.0f && brake == 0.8f);
+
+    feed(true, true, 1, 0.0f, 0.5f, 0.0f);
+    feed(false, true, 1, 6.0f, 0.0f, 0.9f);  // the game has left reverse: the brake is the brake at once
+    CHECK(gas == 0.0f && brake == 0.9f);
+    feed(false, true, -1, 4.0f, 0.0f, 0.9f);  // reversing by the brake alone, without the lever: untouched
+    CHECK(gas == 0.0f && brake == 0.9f);
+
+    feed(true, true, 1, 0.0f, 0.0f, 0.0f);
+    feed(false, true, -1, 0.0f, 0.0f, 0.8f);  // stopped and held back
+    CHECK(brake == 0.0f);
+    feed(false, true, 1, 5.0f, 0.0f, 0.8f);  // moving again with the pedal never let go: it brakes
+    CHECK(brake == 0.8f);
 }
 
 void ThroughTheMiddle() {

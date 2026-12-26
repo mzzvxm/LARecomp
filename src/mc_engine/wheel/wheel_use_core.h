@@ -207,14 +207,23 @@ private:
 // An H-shifter's R. The game has no press that selects reverse: it reverses when the brake is held by a car standing
 // still, and then drives back on the brake input and brakes on the gas input. So with the lever in R, from the moment the
 // car has (nearly) stood still, the two are exchanged: gas drives backwards, the brake brakes.
+//
+// The lever taken out of R while the car still backs leaves the game in reverse, where its brake input would drive on
+// backwards. Until the car has stopped or the game has left reverse, whichever pedal is pressed harder goes to the gas
+// input, which brakes there. A brake pedal still down when the car has stopped gives nothing until it has been let go,
+// so that a press meant to stop the car does not start it backwards again.
 class LeverReverse {
 public:
     static constexpr float kStill = 1.0f;  // m/s
 
     // gear: the car's, -1 reverse. speed: m/s, either way. fresh: both are current.
     void Apply(bool lever_r, bool fresh, int gear, float speed, float* throttle, float* brake) {
-        if (!lever_r) on_ = false;
-        if (!lever_r || !fresh) return;
+        if (!fresh) return;
+        if (!lever_r) {
+            Leave(gear, speed, throttle, brake);
+            return;
+        }
+        held_ = false;
         if (speed <= kStill) on_ = true;
         if (!on_) return;
         const float gas = *throttle, stop = *brake;
@@ -231,7 +240,27 @@ public:
     }
 
 private:
-    bool on_ = false;
+    static constexpr float kLetGo = 0.02f;
+
+    void Leave(int gear, float speed, float* throttle, float* brake) {
+        if (on_) {
+            if (gear < 0 && speed > kStill) {
+                *throttle = *throttle > *brake ? *throttle : *brake;
+                *brake = 0.0f;
+                return;
+            }
+            on_ = false;
+            held_ = true;
+        }
+        if (held_) {
+            // A car that moves again has its brake back, whatever the pedal did meanwhile.
+            held_ = speed <= kStill && *brake > kLetGo;
+            if (held_) *brake = 0.0f;
+        }
+    }
+
+    bool on_ = false;    // the pedals have been exchanged, and the car has not stopped out of R since
+    bool held_ = false;  // the car stands where that ended, and a brake pedal still down gives nothing
 };
 
 // One analog axis as the guest is given it: nothing below the noise, and past it lifted over the game's dead zone.
