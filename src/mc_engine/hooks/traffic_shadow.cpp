@@ -39,6 +39,7 @@
 // `census:` lines print them, so a run says which test turns the cars away and whether the distances are right.
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
+#include "mc_engine/hooks/traffic_step.h"
 #include "mc_engine/hooks/traffic_trace.h"
 #include "settings/larecomp_settings.h"
 #include <rex/ppc/context.h>
@@ -796,6 +797,7 @@ void Patch_AmbientCascadeDraw(PPCRegister& r3, PPCRegister& r4, PPCRegister& r13
     const mc::guest_timing::Scope timing(mc::guest_timing::Section::kTrafficShadowHooks);
     TrafficProbeNoteItem(uint32_t(r3.u64));  // mcla_traffic_probe (debug): reads the item's LOD for its log; one atomic load when off
     mc::traffic_trace::NoteItem(uint32_t(r3.u64));  // mcla_traffic_trace (debug)
+    mc::traffic_step::NoteItem(uint32_t(r3.u64));
 #if defined(LARECOMP_HAS_GPU)
     using Gate = ts::AmbientGate;
     ts::Gates& gates = G();

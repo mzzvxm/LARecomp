@@ -82,6 +82,7 @@
 #include "guest_timing.h"
 #include "frame_pacing_rules.h"
 #include "state_watch.h"
+#include "traffic_step.h"
 #include "traffic_trace.h"
 #include "mc_engine/camera/camera_trace.h"
 #include "../cinematic/capture_mode.h"
@@ -356,6 +357,7 @@ extern "C" REX_FUNC(rex_sub_82305B38) {
     mcla::gpu::latency::XellHandOver();
 #endif
     __imp__rex_sub_82305B38(ctx, base);
+    mc::traffic_step::OnHandOver(base);
     mc::traffic_trace::OnHandOver(base, ctx.r13.u32);
 }
 
