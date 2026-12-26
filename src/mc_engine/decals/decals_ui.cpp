@@ -56,6 +56,7 @@ constexpr float kTileHeight = 140.0f;
 constexpr float kNameBar = 30.0f;
 constexpr int kColumns = 4;
 constexpr size_t kPicturesKept = 96;
+constexpr const char* kKinds = "PNG, JPG, BMP, TGA, DDS, GIF or PSD";
 
 constexpr ImU32 kTeal = IM_COL32(51, 214, 214, 255);
 constexpr ImU32 kGlow = IM_COL32(66, 240, 230, 255);
@@ -235,6 +236,24 @@ void DrawLine(ImDrawList* draw, ImVec2 at, float right, ImU32 color, const std::
     ImGui::PopStyleColor();
 }
 
+void DrawCentered(ImDrawList* draw, float x, float y, ImU32 color, const char* text) {
+    draw->AddText(ImVec2(x - ImGui::CalcTextSize(text).x * 0.5f, y), color, text);
+}
+
+void DrawDashes(ImDrawList* draw, ImVec2 low, ImVec2 high, ImU32 color) {
+    constexpr float kDash = 8.0f, kStep = 14.0f;
+    for (float x = low.x; x < high.x; x += kStep) {
+        const float end = std::min(x + kDash, high.x);
+        draw->AddLine(ImVec2(x, low.y), ImVec2(end, low.y), color, 2.0f);
+        draw->AddLine(ImVec2(x, high.y), ImVec2(end, high.y), color, 2.0f);
+    }
+    for (float y = low.y; y < high.y; y += kStep) {
+        const float end = std::min(y + kDash, high.y);
+        draw->AddLine(ImVec2(low.x, y), ImVec2(low.x, end), color, 2.0f);
+        draw->AddLine(ImVec2(high.x, y), ImVec2(high.x, end), color, 2.0f);
+    }
+}
+
 float ContentHeight() { return ImGui::GetContentRegionAvail().y - mcla::ui::PanelBottomReserve(); }
 
 // ------------------------------------------------------------ the window
@@ -242,9 +261,9 @@ float ContentHeight() { return ImGui::GetContentRegionAvail().y - mcla::ui::Pane
 class DecalsDialog;
 DecalsDialog* g_dialog = nullptr;  // UI thread
 
-class DecalsDialog final : public mcla::ui::PanelDialog {
+class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEventListener {
  public:
-    explicit DecalsDialog(rex::ui::IUISystem& ui) : ui_(&ui), pictures_(worker_) {
+    explicit DecalsDialog(rex::ui::IUISystem& ui) : ui_(&ui), pictures_(worker_), listening_(ui.AddEventListener(*this)) {
         g_dialog = this;
         hub::Register(hub::kDecals, {[] { if (g_dialog) g_dialog->Open_(); },
                                      [] { if (g_dialog) g_dialog->Close_(); },
@@ -256,12 +275,25 @@ class DecalsDialog final : public mcla::ui::PanelDialog {
         pad_block_.Set(false);
     }
 
+    // One event per file: they are taken together once no more come.
+    void OnUIEvent(const rex::ui::UIEvent& event) override {
+        if (event.GetType() != rex::ui::UIEvent::Type::kFileDrop || !g_open.load()) return;
+        const auto* drop = event.As<rex::ui::FileDropEvent>();
+        if (!drop) return;
+        dropped_.push_back(drop->GetFilename());
+        dropped_at_ = Clock::now();
+    }
+    void OnInputEvent(rex::InputEvent&) override {}
+
  protected:
     void OnDraw(ImGuiIO& io) override {
         const bool open = g_open.load();
         pictures_.Trim(open);
         worker_.TakeResults();
         if (!open) return;
+        if (!dropped_.empty() && Clock::now() > dropped_at_ + std::chrono::milliseconds(150)) {
+            AddFiles(std::exchange(dropped_, {}));
+        }
         Refresh();
 
         bool b_pressed = false;
@@ -271,7 +303,14 @@ class DecalsDialog final : public mcla::ui::PanelDialog {
 
         hub::PlaceWindow(io);
         const char* close_key = mcla::ui::CloseKeyLabel("decals");
+        const bool keyboard = std::string_view(close_key) == "ESC";
+        // On a pad the tile and the button are a press away; the keys have names only on a keyboard.
         std::vector<mcla::ui::Prompt> prompts;
+        int add_at = -1;
+        if (keyboard) {
+            add_at = int(prompts.size());
+            prompts.push_back({"ADD", "INS", mcla::ui::kPromptX});
+        }
         prompts.push_back({"CLOSE", close_key, mcla::ui::kPromptBack});
 
         ImGui::PushFont(nullptr, mcla::ui::kSmallSize);
@@ -284,12 +323,14 @@ class DecalsDialog final : public mcla::ui::PanelDialog {
             DrawSearch();
             DrawMine();
             DrawFooter();
+            DrawToast();
         }
         const int clicked = mcla::ui::EndPanel();
         ImGui::PopFont();
 
         const bool typing = ImGui::GetIO().WantTextInput;
         const auto pressed = [&](ImGuiKey key) { return !typing && ImGui::IsKeyPressed(key, false); };
+        if ((clicked >= 0 && clicked == add_at) || pressed(ImGuiKey_Insert)) PickFiles();
         const bool back = (b_pressed && !typing) || pressed(ImGuiKey_Escape);
         if (hub::CloseKeyPressed() || clicked + 1 == int(prompts.size()) || back)
             Close_();
@@ -310,6 +351,8 @@ class DecalsDialog final : public mcla::ui::PanelDialog {
         g_open.store(false);
         pad_block_.Set(false);
         worker_.DropLater();
+        dropped_.clear();
+        toast_.clear();
         auto& io = ui_->GetImGuiIO();
         io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard);
         io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
@@ -345,6 +388,78 @@ class DecalsDialog final : public mcla::ui::PanelDialog {
         LookAgain();
     }
 
+    void Say(std::string text) {
+        toast_ = std::move(text);
+        toast_until_ = Clock::now() + std::chrono::milliseconds(3200);
+    }
+
+    // ---- what the player asks for
+
+    static std::string Refusal(Library::Added why) {
+        switch (why) {
+            case Library::Added::kAlready: return "You already have this picture.";
+            case Library::Added::kNotPicture: return std::string("The game cannot read this file. Use ") + kKinds + ".";
+            case Library::Added::kFull: return "There is no room for more decals. Delete one first.";
+            case Library::Added::kDisk: return "The file could not be written or changed.";
+            case Library::Added::kYes: break;
+        }
+        return {};
+    }
+
+    void AddFiles(std::vector<fs::path> files) {
+        if (files.empty()) return;
+        worker_.Do([this, files = std::move(files)]() -> Worker::Result {
+            size_t added = 0;
+            uint32_t show = 0;
+            Library::Added refused = Library::Added::kYes;
+            for (const fs::path& file : files) {
+                Decal d;
+                const Library::Added a = decals::MyDecals().Add(file, d);
+                if (a != Library::Added::kYes) refused = a;
+                // The last one added, or one the player already had when none was.
+                if (a == Library::Added::kYes || (d.index && !added)) show = d.index;
+                added += a == Library::Added::kYes;
+            }
+            decals::MyDecalsChanged();
+            const size_t left = files.size() - added;
+            return [this, added, left, show, refused] {
+                if (show) {
+                    Select(show);
+                    search_[0] = 0;
+                    to_top_ = added > 0;
+                }
+                if (!added) {
+                    Say(Refusal(refused));
+                    return;
+                }
+                std::string text = std::to_string(added) + (added > 1 ? " pictures" : " picture") + " added.";
+                text += left ? " " + std::to_string(left) + " left out: " + Refusal(refused)
+                             : std::string(" Ready in the vinyl editor.");
+                Say(std::move(text));
+            };
+        });
+    }
+
+    // The system's dialog waits on this thread, so it is opened between frames.
+    void PickFiles() {
+        if (std::exchange(picking_, true)) return;
+        ui_->PostTask([ui = ui_] {
+            rex::ui::FileDialogConfig config;
+            config.mode = rex::ui::FileDialogConfig::Mode::kOpenFiles;
+            config.title = "Add pictures";
+            config.filters = {{"Pictures", "png;jpg;jpeg;bmp;tga;dds;gif;psd"}};
+            auto files = ui->ShowFileDialog(config);
+            if (!g_dialog) return;
+            g_dialog->picking_ = false;
+            if (!files) {
+                LARECOMP_APP_WARN("[decals] no file dialog");
+                g_dialog->Say("The file window could not be opened. Drop the pictures here instead.");
+            } else if (!files->empty()) {
+                g_dialog->AddFiles(std::move(*files));
+            }
+        });
+    }
+
     // ---- the pages
 
     void DrawSearch() {
@@ -361,12 +476,17 @@ class DecalsDialog final : public mcla::ui::PanelDialog {
     void DrawMine() {
         const float height = ContentHeight();
         if (listed_.empty()) {
-            DrawEmpty(height, "No decals yet", "Put pictures in the decals folder of the game.", "No restart needed.");
+            DrawEmpty(height, "No decals yet", "Drop pictures anywhere on this window,",
+                      "or pick them from your PC. No restart needed.");
+            const float w = 180.0f;
+            ImGui::SetCursorPosX((ImGui::GetWindowWidth() - w) * 0.5f);
+            if (ImGui::Button("Add pictures", ImVec2(w, 0))) PickFiles();
             return;
         }
         const float gap = 16.0f;
         ImGui::BeginChild("##grid", ImVec2(ImGui::GetContentRegionAvail().x - kSideWidth - gap, height),
                           ImGuiChildFlags_NavFlattened);
+        if (std::exchange(to_top_, false)) ImGui::SetScrollY(0.0f);
         DrawGrid();
         ImGui::EndChild();
         ImGui::SameLine(0.0f, gap);
@@ -405,6 +525,22 @@ class DecalsDialog final : public mcla::ui::PanelDialog {
     void DrawGrid() {
         ImDrawList* draw = ImGui::GetWindowDrawList();
         Grid grid = MakeGrid(kColumns, kTileHeight);
+        {
+            const ImVec2 at = grid.Place();
+            const ImVec2 end(at.x + grid.tile.x, at.y + grid.tile.y);
+            if (ImGui::InvisibleButton("##add", grid.tile, ImGuiButtonFlags_EnableNav)) PickFiles();
+            const bool hot = ImGui::IsItemHovered();
+            draw->AddRectFilled(at, end, hot ? IM_COL32(242, 227, 5, 31) : IM_COL32(242, 227, 5, 13), 6.0f);
+            DrawDashes(draw, ImVec2(at.x + 2, at.y + 2), ImVec2(end.x - 2, end.y - 2),
+                       hot ? kYellow : IM_COL32(242, 227, 5, 166));
+            const float x = at.x + grid.tile.x * 0.5f;
+            draw->AddRectFilled(ImVec2(x - 14, at.y + 41), ImVec2(x + 14, at.y + 46), kYellow);
+            draw->AddRectFilled(ImVec2(x - 2.5f, at.y + 29.5f), ImVec2(x + 2.5f, at.y + 57.5f), kYellow);
+            DrawCentered(draw, x, at.y + 71, kYellow, "Add pictures");
+            ImGui::PushFont(nullptr, 16.0f);
+            DrawCentered(draw, x, at.y + 97, IM_COL32(196, 196, 188, 255), "or drop them here");
+            ImGui::PopFont();
+        }
         for (const Decal& d : listed_) {
             const std::string name = NameOf(d.file);
             if (search_[0] && !Contains(name, search_)) continue;
@@ -444,7 +580,7 @@ class DecalsDialog final : public mcla::ui::PanelDialog {
         const int rows = (grid.next + kColumns - 1) / kColumns;
         ImGui::SetCursorScreenPos(ImVec2(grid.origin.x, grid.origin.y + float(rows) * (grid.tile.y + grid.gap)));
         ImGui::Dummy(ImVec2(1, 1));
-        if (search_[0] && grid.next == 0) ImGui::TextDisabled("No decal has this name.");
+        if (search_[0] && grid.next == 1) ImGui::TextDisabled("No decal has this name.");
     }
 
     void DrawPreview(const Decal& d) {
@@ -558,6 +694,22 @@ class DecalsDialog final : public mcla::ui::PanelDialog {
         ImGui::PopFont();
     }
 
+    void DrawToast() {
+        if (toast_.empty()) return;
+        if (Clock::now() > toast_until_) {
+            toast_.clear();
+            return;
+        }
+        // Beside the title, where it covers nothing the player may want to press.
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const ImVec2 low = ImGui::GetWindowPos(), size = ImGui::CalcTextSize(toast_.c_str());
+        const ImVec2 b(low.x + ImGui::GetWindowWidth() - 23.0f, low.y + 18.0f + size.y + 14.0f);
+        const ImVec2 a(b.x - size.x - 32.0f, low.y + 18.0f);
+        draw->AddRectFilled(a, b, IM_COL32(12, 90, 90, 255), 6.0f);
+        draw->AddRect(a, b, kTeal, 6.0f);
+        draw->AddText(ImVec2(a.x + 16.0f, a.y + 7.0f), IM_COL32_WHITE, toast_.c_str());
+    }
+
     rex::ui::IUISystem* ui_;
     mcla::ui::InputBlock pad_block_;
     bool first_frame_ = false;
@@ -570,11 +722,18 @@ class DecalsDialog final : public mcla::ui::PanelDialog {
     uint32_t selected_ = 0;
     size_t selected_at_ = 0;
     int ground_ = 0;
+    bool to_top_ = false, picking_ = false;
     char search_[64] = {};
+
+    std::vector<fs::path> dropped_;
+    Clock::time_point dropped_at_{};
+    std::string toast_;
+    Clock::time_point toast_until_{};
 
     Pictures pictures_;
     // After everything its jobs touch: it stops first.
     Worker worker_;
+    rex::ScopeGuard listening_;
 };
 
 }  // namespace
