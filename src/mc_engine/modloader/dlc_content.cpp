@@ -88,6 +88,14 @@ std::vector<DlcContent::Version> DlcContent::Versions(std::string_view path) con
     return out;
 }
 
+bool DlcContent::ReadResource(std::string_view path, std::vector<uint8_t>& out) const {
+    for (const auto& archive : archives_) {
+        Rpf3Entry entry;
+        if (archive->reader.Find(path, entry) && entry.is_resource() && archive->reader.ReadFile(entry, out)) return true;
+    }
+    return false;
+}
+
 bool DlcContent::Has(std::string_view path) const {
     for (const auto& archive : archives_) {
         Rpf3Entry entry;
