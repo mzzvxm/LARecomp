@@ -1,6 +1,7 @@
 // Force feedback's rules that need no device (wheel_ffb_core.h), with a made-up wheel. Exit 0 = passed.
 
 #include "wheel_ffb_core.h"
+#include "wheel_ffb_mix.h"
 
 #include <cmath>
 #include <cstdio>
@@ -208,6 +209,171 @@ void Words() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// The game's effects added up (wheel_ffb_mix.h), in the shapes the game sends them.
+// ---------------------------------------------------------------------------
+
+struct Game {
+    Mirror mirror;
+    MixIn in;
+    void Write(int id, int type, int dur, int magnitude, int period = 0, bool update = false) {
+        int32_t w[kEffectWords] = {};
+        w[0] = id, w[1] = type, w[4] = dur, w[11] = magnitude, w[14] = period;
+        WriteEffect(mirror, w, update, in.now_ms);
+    }
+    void Spring(int id, int coef, int sat) {
+        int32_t w[kEffectWords] = {};
+        w[0] = id, w[1] = 8, w[4] = -1, w[12] = w[13] = coef, w[14] = w[15] = sat;
+        WriteEffect(mirror, w, false, in.now_ms);
+    }
+    void Play(int id) { StartEffect(mirror, id, in.now_ms); }
+    void Stop(int id) { StopEffect(mirror, id); }
+    Mix Now() { return GatherMix(mirror, in); }
+};
+
+bool Near(float a, float b) { return std::fabs(a - b) < 0.006f; }
+
+void GameLevels() {
+    Game g;
+    g.Write(1, 1, -1, -25);  // the pull against the tyres, its first step
+    g.Play(1);
+    CHECK(Near(g.Now().steady, -25.0f / 127) && g.Now().jolt == 0.0f);
+    g.in.boost = 200;
+    CHECK(Near(g.Now().steady, -50.0f / 127));
+    g.Write(2, 1, 150, 127);  // a hit
+    g.Play(2);
+    CHECK(g.Now().jolt == 1.0f && Near(g.Now().steady, -50.0f / 127));
+    g.in.now_ms += 151;
+    CHECK(g.Now().jolt == 0.0f);
+}
+
+// A step is eased, and is all but there within a tenth of a second.
+void Smoothed() {
+    float level = 0.0f;
+    for (int i = 0; i < 10; ++i) level = Smooth(level, 0.2f, 0.004f);
+    CHECK(level > 0.11f && level < 0.14f);  // 40 ms: about two thirds
+    for (int i = 0; i < 15; ++i) level = Smooth(level, 0.2f, 0.004f);
+    CHECK(level > 0.17f && level < 0.2f);
+    // Steps that come and go every frame stay small.
+    float low = 1.0f, high = -1.0f;
+    for (int i = 0; i < 400; ++i) {
+        level = Smooth(level, (i / 8) % 2 ? 0.2f : -0.2f, 0.004f);
+        if (i > 100) low = std::fmin(low, level), high = std::fmax(high, level);
+    }
+    CHECK(high - low < 0.2f && high > 0.0f && low < 0.0f);
+}
+
+// What one drive's log had the game send in a corner, in the game's own units (127 is full), at these
+// milliseconds: two neighbouring steps in turn, and later a push that comes and goes on both sides.
+struct At {
+    int ms, value;
+};
+
+void Chatter() {
+    auto play = [](std::initializer_list<At> sent, int from_ms, int to_ms, float& low, float& high) {
+        StepFilter steps;
+        float level = 0.0f, value = 0.0f;
+        low = 1.0f, high = -1.0f;
+        const At* next = sent.begin();
+        for (int ms = 0; ms <= to_ms; ms += 4) {
+            while (next != sent.end() && next->ms <= ms) value = next++->value / 127.0f;
+            level = Smooth(level, steps.Feed(value, 0.5f * kGameStep, 0.004f), 0.004f);
+            if (ms >= from_ms) low = std::fmin(low, level), high = std::fmax(high, level);
+        }
+        return level;
+    };
+    float low, high;
+    // 77, 51, 77, 51 ... ten changes a second between 40 and 60 of 100.
+    play({{0, 51}, {183, 77}, {350, 51}, {366, 77}, {450, 51}, {499, 77}, {566, 51}}, 250, 600, low, high);
+    CHECK(high - low < 0.06f);  // sent as it comes, it is 0.2
+    CHECK(low > 0.35f && high < 0.62f);
+    // Both sides of straight ahead.
+    play({{0, 26}, {17, 0}, {365, -25}, {383, 0}}, 0, 600, low, high);
+    CHECK(high < 0.08f && low > -0.08f);
+    // A real change is not held back: straight ahead to three steps is nearly there in a tenth of a second ...
+    CHECK(play({{0, 76}}, 0, 100, low, high) > 0.45f);
+    // ... and all there when it holds.
+    CHECK(play({{0, 76}}, 0, 1500, low, high) > 0.58f);
+    CHECK(std::fabs(play({{0, 76}, {1500, 0}}, 0, 3000, low, high)) < 0.02f);
+}
+
+void Rumble() {
+    for (int boost : {100, 200, 500}) {
+        Game g;
+        g.in.boost = boost;
+        g.Write(6, 3, -1, 127, 100);  // the roughest road
+        g.Play(6);
+        float road = 0.0f;
+        for (g.in.now_ms = 0; g.in.now_ms < 200; g.in.now_ms += 5) road = std::fmax(road, std::fabs(g.Now().rumble));
+        CHECK(Near(road, kRoadRumble));
+        g.in.now_ms = 0;
+        g.Write(4, 3, 150, 127, 75);  // a hit on top
+        g.Play(4);
+        CHECK(Near(g.Now().rumble, kHitRumble));
+    }
+    Game g;
+    g.Write(6, 3, -1, 6, 100);  // a light road is left as the game sends it
+    g.Play(6);
+    CHECK(Near(g.Now().rumble, 6.0f / 127));
+    CHECK(kHitRumble >= 2 * kRoadRumble);
+}
+
+// Everything the game stops is started again after a jump or a pause; a hit it did not write again stays over.
+void HitNotReplayed() {
+    Game g;
+    g.Write(4, 3, 150, 127, 75);
+    g.Write(1, 1, -1, 25);
+    g.Play(4), g.Play(1);
+    g.in.now_ms = 5000;
+    g.Stop(4), g.Stop(1);
+    g.Play(4), g.Play(1);
+    CHECK(g.Now().rumble == 0.0f && !g.Now().periodic);
+    CHECK(Near(g.Now().steady, 25.0f / 127));  // the endless one comes back
+    // A new hit is written, then played.
+    g.Write(4, 3, 150, 127, 75, true);
+    g.Play(4);
+    CHECK(g.Now().periodic);
+    // And one that is played again without ever having been stopped plays.
+    g.in.now_ms += 1000;
+    CHECK(!g.Now().periodic);
+    g.Play(4);
+    CHECK(g.Now().periodic);
+}
+
+void NotDriven() {
+    Game g;
+    g.Write(1, 1, -1, 100);
+    g.Write(6, 3, -1, 100, 100);
+    g.Write(2, 1, 150, 50);
+    g.Spring(0, 114, 100);
+    g.Play(1), g.Play(6), g.Play(2), g.Play(0);
+    g.in.car_driven = false;
+    const Mix m = g.Now();
+    CHECK(m.steady == 0.0f && m.rumble == 0.0f && !m.periodic);
+    CHECK(m.jolt > 0.3f && m.spring.on);
+    g.in.car_driven = true;
+    CHECK(g.Now().steady > 0.7f && g.Now().periodic);
+}
+
+void Centring() {
+    Game g;
+    g.in.speed_ms = 30.0f;
+    CHECK(g.Now().spring.on && Near(g.Now().spring.sat, 0.4f) && g.Now().damper.on);
+    g.in.speed_ms = 0.0f;
+    CHECK(Near(g.Now().spring.sat, 0.4f * 0.35f));
+    g.Spring(0, 114, 26);  // the game's own, weak: ours adds nothing to it
+    g.Play(0);
+    g.in.speed_ms = 30.0f;
+    Mix m = g.Now();
+    CHECK(Near(m.spring.sat, 26.0f / 255) && Near(m.spring.k, 114.0f / 127) && !m.damper.on);
+    g.in.boost = 200;
+    CHECK(Near(g.Now().spring.sat, 52.0f / 255));
+    g.Stop(0);
+    CHECK(Near(g.Now().spring.sat, 0.4f));
+    g.in.centring = 0;
+    CHECK(!g.Now().spring.on);
+}
+
 }  // namespace
 
 int main() {
@@ -223,6 +389,13 @@ int main() {
     BeingTurned();
     Output();
     Words();
+    GameLevels();
+    Smoothed();
+    Chatter();
+    Rumble();
+    HitNotReplayed();
+    NotDriven();
+    Centring();
     std::printf(g_failed ? "%d check(s) failed\n" : "wheel_ffb_test: passed\n", g_failed);
     return g_failed ? 1 : 0;
 }
