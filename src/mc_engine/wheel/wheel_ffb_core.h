@@ -16,7 +16,7 @@ namespace larecomp::wheel::ffb {
 // A ladder of nudges, the gentlest first: a strong direct-drive wheel moves a lot on 4%, a geared one may need far
 // more to overcome its friction. What keeps them safe: a push ends the moment the wheel has clearly moved, the
 // device itself ends one after kNudgeLimitMs, none starts unless the car stands still and the wheel is still, and a
-// direction counts only when a push the other way agrees. The two strongest are for geared and belt wheels alone.
+// direction counts only when a push the other way agrees, and a third the first way again. The two strongest are for geared and belt wheels alone.
 inline constexpr int kPushes[] = {4, 10, 18, 25, 32};  // percent of full force
 inline constexpr int kPushCount = int(sizeof(kPushes) / sizeof(kPushes[0]));
 inline constexpr int kGentlePushCount = 3;  // every other wheel, known or not, ends at 18%
@@ -167,12 +167,16 @@ public:
         out.set = true;  // the push is over
         if (std::fabs(moved) >= seen) {
             const int way = moved > 0 ? 1 : -1;
-            if (first_ == 0) {  // one push is not enough: now one the other way
+            if (first_ == 0) {  // one push is not enough: now one the other way, then the first way once more
                 first_ = 1;
                 first_way_ = 1;
                 first_sign_ = way;
                 Rest(now_ms, pos);
-            } else if (way == -first_sign_) {
+            } else if (!second_ && way == -first_sign_) {
+                second_ = true;
+                first_way_ = -1;  // the next push goes the way of the first
+                Rest(now_ms, pos);
+            } else if (second_ && way == first_sign_) {
                 sign_ = first_sign_;
                 out.result = Result::kFound;
                 pushing_ = false;
@@ -194,7 +198,7 @@ public:
 
     int sign() const { return sign_; }  // 0 until found
     int step() const { return step_; }  // of the push under way or last made
-    bool disagreed() const { return disagreed_; }  // the two pushes did not agree: worth trying again later
+    bool disagreed() const { return disagreed_; }  // the pushes did not agree: worth trying again later
     bool unanswered() const { return unanswered_; }  // every push was made and none moved the wheel
 
 private:
@@ -207,8 +211,8 @@ private:
     int64_t last_ = 0, since_ = 0, waited_ = 0;
     float pos0_ = 0.0f, low_ = 0.0f, high_ = 0.0f;  // low_ and high_: what it read while still
     int step_ = 0, sign_ = 0, strength_ = 0, pushes_ = 0;
-    int first_ = 0, first_way_ = 1, first_sign_ = 0;  // the push that still needs its opposite to agree
-    bool pushing_ = false, disagreed_ = false, answered_ = false, unanswered_ = false;
+    int first_ = 0, first_way_ = 1, first_sign_ = 0;  // the push the others still have to agree with
+    bool second_ = false, pushing_ = false, disagreed_ = false, answered_ = false, unanswered_ = false;
 };
 
 // Whether the wheel's own spring moves it, asked only of a wheel that a constant force has just moved. The spring is

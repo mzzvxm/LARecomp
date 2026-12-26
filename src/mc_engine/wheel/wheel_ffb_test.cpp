@@ -34,6 +34,7 @@ struct Wheel {
     float hand = 0.0f;
     float shake = 0.0f;
     bool one_way = false;
+    int turns_after = 0;  // above 0: from that push on it turns the other way, as a hand moving to and fro might
     float pos = 0.0f;
     bool spring = true;  // false: it accepts a spring and does nothing with it
 };
@@ -52,7 +53,8 @@ struct Run {
             now += 4;
             const int size = std::abs(force);
             if (size > w.friction) {
-                const float way = w.one_way ? 1.0f : float(w.way * (force > 0 ? 1 : -1));
+                float way = w.one_way ? 1.0f : float(w.way * (force > 0 ? 1 : -1));
+                if (w.turns_after > 0 && pushes > w.turns_after) way = -way;
                 w.pos += way * w.speed * float(size - w.friction);
             }
             w.pos += w.hand;
@@ -76,10 +78,10 @@ void StrongBase() {
     w.speed = 0.002f;
     const Run r(w);
     CHECK(r.result == Result::kFound && r.c.sign() == 1);
-    CHECK(r.strongest == 4 && r.pushes == 2 && r.backward == 1 && r.force == 0);
+    CHECK(r.strongest == 4 && r.pushes == 3 && r.backward == 1 && r.force == 0);
     // Each push ends the moment the wheel has clearly moved, not after its 0.3 s.
-    CHECK(r.pushed_ms < 200 && r.furthest < 0.05f);
-    CHECK(r.ended < 1700);
+    CHECK(r.pushed_ms < 300 && r.furthest < 0.05f);
+    CHECK(r.ended < 2500);
 }
 
 void OtherWheelsStopAt18() {
@@ -99,7 +101,7 @@ void GearedWheel() {
         w.way = way;
         const Run r(w, true);
         CHECK(r.result == Result::kFound && r.c.sign() == way);
-        CHECK(r.strongest == 25 && r.pushes == 5 && r.force == 0);
+        CHECK(r.strongest == 25 && r.pushes == 6 && r.force == 0);
     }
     Wheel stuck;
     stuck.friction = 100;
@@ -136,13 +138,23 @@ void PushesMustAgree() {
     CHECK(r.pushes == 2 && r.force == 0);
 }
 
+// Two pushes that agree are not enough: the third must too.
+void ThirdPushMustAgree() {
+    Wheel w;
+    w.speed = 0.002f;
+    w.turns_after = 2;
+    const Run r(w);
+    CHECK(r.result == Result::kUnknown && r.c.sign() == 0 && r.c.disagreed());
+    CHECK(r.pushes == 3 && r.force == 0);
+}
+
 void SlowButSeen() {
     Wheel w;
     w.friction = 3;
     w.speed = 0.0001f;  // by the end of the push: past what can be told, short of "clearly"
     const Run r(w);
-    CHECK(r.result == Result::kFound && r.c.sign() == 1 && r.pushes == 2);
-    CHECK(r.pushed_ms >= 2 * kPushMs);
+    CHECK(r.result == Result::kFound && r.c.sign() == 1 && r.pushes == 3);
+    CHECK(r.pushed_ms >= 3 * kPushMs);
 }
 
 // A wheel that shakes is still "still", and its shaking is not taken for the push.
@@ -620,6 +632,7 @@ int main() {
     WhichWheels();
     Strength();
     PushesMustAgree();
+    ThirdPushMustAgree();
     SlowButSeen();
     NoisyWheel();
     HeldBack();
