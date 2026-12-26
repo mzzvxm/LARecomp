@@ -132,7 +132,8 @@ void OnTitleMessage(void*, uint8_t type, const uint8_t* body, size_t len) {
 
 bool OtherOverlayOpen() {
     return mcla::ui::SettingsOpen() || ModBrowserCapturesInput() || IdentityCapturesInput() || FriendsCapturesInput() ||
-           VehicleRenameCapturesInput() || ServerBrowserWindowOpen() || larecomp::wheel::SetupIsOpen();
+           VehicleRenameCapturesInput() || ServerBrowserWindowOpen() || larecomp::wheel::SetupIsOpen() ||
+           vote_kick::RoomCapturesInput();
 }
 
 class ChatDialog final : public mcla::ui::PanelDialog {

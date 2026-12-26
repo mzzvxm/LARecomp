@@ -27,6 +27,8 @@
 
 #include "larecomp_guest.h"
 #include "larecomp_log.h"
+#include "mc_engine/modloader/modsbrowser/mod_browser_ui.h"
+#include "mc_engine/online/chat/chat.h"
 #include "mc_engine/online/online_common.h"
 #include "mc_engine/online/online_toast.h"
 #include "mc_engine/online/protocol/vote_protocol.h"
@@ -39,7 +41,10 @@
 namespace larecomp::vote_kick {
 namespace {
 
+constexpr int64_t kRosterEveryMs = 2000;
+constexpr int64_t kSilentMs = 6500;       // no list for this long: the server has no votes
 constexpr int64_t kResendMs = 500;
+constexpr int kStartTries = 8;
 constexpr int64_t kVoteStaleMs = 3000;    // the relay repeats an open vote every second
 constexpr int64_t kPadHoldMs = 700;
 constexpr int64_t kKeptOutEveryMs = 15000;
@@ -53,6 +58,8 @@ int64_t NowMs() {
 // What the receive thread leaves for the UI thread.
 struct Incoming {
     std::mutex mutex;
+    std::optional<std::vector<vote::RosterEntry>> roster;
+    std::optional<vote::AnswerTell> answer;
     std::optional<vote::VoteTell> vote;
     std::deque<vote::NoticeTell> notices;
 };
@@ -61,6 +68,7 @@ Incoming& In() {
     return *in;
 }
 
+std::atomic<bool> g_open{false};
 std::atomic<uint32_t> g_leave{0};  // the game's own number for why it leaves, 0 = stay
 
 template <class T>
@@ -76,12 +84,15 @@ std::string Wait(uint32_t seconds) {
     return std::to_string((minutes + 24 * 60 - 1) / (24 * 60)) + " days";
 }
 
-// The one state of the votes, on the UI thread: the panel's dialog runs it every frame.
+// The one state of the votes, on the UI thread: the panel's dialog runs it every
+// frame, and the tab reads it and asks through it.
 class Votes {
  public:
+    std::vector<vote::RosterEntry> roster;
     vote::VoteTell now{};
     int64_t vote_at = 0;  // when `now` arrived, 0 = none
     int choice = 0;       // 1 yes, -1 no, for vote `now`
+    std::string said;
 
     bool Showing() const { return vote_at && NowMs() - vote_at < kVoteStaleMs; }
     bool Open() const { return Showing() && now.phase == uint8_t(vote::Phase::kOpen); }
@@ -94,9 +105,40 @@ class Votes {
         cast_next_ = 0;
     }
 
+    void Start(uint32_t vip, const std::string& name) {
+        start_.nonce = start_.nonce ? start_.nonce + 1 : uint32_t(std::time(nullptr)) | 1u;
+        start_.target_vip = vip;
+        start_tries_ = kStartTries;
+        start_next_ = 0;
+        said = "Calling a vote to kick " + name + "...";
+    }
+
+    // The ROOM tab is open.
+    void Watch(bool on) {
+        if (on) said.clear();
+        roster.clear();
+        roster_at_ = watch_from_ = NowMs();
+        roster_next_ = 0;
+        watching_ = on;
+    }
+    bool Silent() const { return NowMs() - roster_at_ > kSilentMs; }
+    bool Waiting() const { return roster_at_ == watch_from_ && !Silent(); }
+
     void Tick() {
         const int64_t t = NowMs();
         Receive(t);
+        if (watching_ && SystemLinkSessionUp() && t >= roster_next_) {
+            roster_next_ = t + kRosterEveryMs;
+            Send(vote::RosterAsk{});
+        }
+        if (!SystemLinkSessionUp()) roster.clear(), roster_at_ = watch_from_ = t;
+        if (start_tries_ && t >= start_next_) {
+            start_next_ = t + kResendMs;
+            if (--start_tries_)
+                Send(start_);
+            else
+                said = "No answer. This server may not have votes to kick.";
+        }
         if (choice && Open() && now.role == uint8_t(vote::Role::kVoter) && t >= cast_next_) {
             cast_next_ = t + kResendMs;
             vote::CastAsk ask;
@@ -108,13 +150,22 @@ class Votes {
 
  private:
     void Receive(int64_t t) {
+        std::optional<std::vector<vote::RosterEntry>> list;
+        std::optional<vote::AnswerTell> answer;
         std::optional<vote::VoteTell> vote;
         std::deque<vote::NoticeTell> notices;
         {
             Incoming& in = In();
             std::lock_guard<std::mutex> lock(in.mutex);
+            list.swap(in.roster);
+            answer.swap(in.answer);
             vote.swap(in.vote);
             notices.swap(in.notices);
+        }
+        if (list) roster = std::move(*list), roster_at_ = t;
+        if (answer && start_tries_ && answer->nonce == start_.nonce) {
+            start_tries_ = 0;
+            said = Words(*answer);
         }
         if (vote) {
             if (!vote_at || vote->vote != now.vote) choice = 0;
@@ -122,6 +173,19 @@ class Votes {
             vote_at = t;
         }
         for (const vote::NoticeTell& n : notices) Notice(n, t);
+    }
+
+    static std::string Words(const vote::AnswerTell& a) {
+        switch (vote::Answer(a.answer)) {
+            case vote::Answer::kStarted: return "Vote started.";
+            case vote::Answer::kTooFew: return "A vote needs at least three players in the room.";
+            case vote::Answer::kBusy: return "This room is already voting.";
+            case vote::Answer::kCallerWait: return "You called a vote already. Wait " + Wait(a.wait_sec) + ".";
+            case vote::Answer::kTargetWait:
+                return "A vote on this player just ended. Wait " + Wait(a.wait_sec) + ".";
+            case vote::Answer::kGone: return "That player is not in your room anymore.";
+        }
+        return "The server refused the vote.";
     }
 
     // The relay repeats a notice until it is heeded; the player reads it once.
@@ -155,7 +219,11 @@ class Votes {
         if (leave) g_leave.store(leave);
     }
 
-    int64_t cast_next_ = 0;
+    vote::StartAsk start_;
+    int start_tries_ = 0;
+    int64_t start_next_ = 0, cast_next_ = 0;
+    bool watching_ = false;
+    int64_t roster_next_ = 0, roster_at_ = 0, watch_from_ = 0;
     std::map<std::pair<uint32_t, uint8_t>, int64_t> noticed_;
 };
 
@@ -175,6 +243,7 @@ class VotePanel final : public mcla::ui::PanelDialog {
             return;
         }
         ReadChoice(io, votes);
+        if (g_open.load()) return;  // the tab shows the same vote
 
         const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.8f, 2.0f);
         ImGui::PushFont(nullptr, 20.0f * scale);
@@ -273,10 +342,151 @@ class VotePanel final : public mcla::ui::PanelDialog {
     int64_t held_since_ = 0;
 };
 
+class RoomDialog;
+RoomDialog* g_dialog = nullptr;
+
+class RoomDialog final : public mcla::ui::PanelDialog {
+ public:
+    explicit RoomDialog(rex::ui::IUISystem& ui) : ui_(&ui) {
+        g_dialog = this;
+        hub::Register(hub::kRoom, {[] { if (g_dialog) g_dialog->Open(); },
+                                   [] { if (g_dialog) g_dialog->Shut(); },
+                                   [] { return g_open.load(); }});
+    }
+    ~RoomDialog() override {
+        g_dialog = nullptr;
+        g_open.store(false);
+        pad_block_.Set(false);
+    }
+
+ protected:
+    void OnDraw(ImGuiIO& io) override {
+        if (!g_open.load()) return;
+        bool b_pressed = false;
+        if (FeedBrowserGamepad(io, &b_pressed)) io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard;
+
+        hub::PlaceWindow(io);
+        const mcla::ui::Prompt prompts[] = {
+            {"CLOSE", mcla::ui::CloseKeyLabel("room window"), mcla::ui::kPromptBack}};
+        ImGui::PushFont(nullptr, 18.0f);
+        const bool panel = mcla::ui::BeginPanel(hub::kWindowId, hub::kTitle, mcla::ui::PanelIcon::kInfo,
+                                                ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+                                                    ImGuiWindowFlags_NoScrollWithMouse,
+                                                prompts);
+        if (panel) {
+            hub::TabStrip(hub::kRoom);
+            const float height = ImGui::GetContentRegionAvail().y - mcla::ui::PanelBottomReserve();
+            if (hub::BeginColumn("##room_body", 720.0f, height)) {
+                if (first_frame_) ImGui::SetWindowFocus();
+                first_frame_ = false;
+                Body(State());
+            }
+            ImGui::EndChild();
+        }
+        const bool close_clicked = mcla::ui::EndPanel() == 0;
+        ImGui::PopFont();
+        if (hub::CloseKeyPressed() || close_clicked || b_pressed || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+            Shut();
+        else
+            hub::Apply();
+    }
+
+ private:
+    void Open() {
+        if (g_open.exchange(true)) return;
+        pad_block_.Set(true);
+        first_frame_ = true;
+        picked_ = 0;
+        State().Watch(true);
+    }
+
+    void Shut() {
+        if (!g_open.exchange(false)) return;
+        State().Watch(false);
+        pad_block_.Set(false);
+        auto& io = ui_->GetImGuiIO();
+        io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard);
+        io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
+        ReleaseBrowserGamepad();
+    }
+
+    static void Dim(const char* text) {
+        ImGui::PushStyleColor(ImGuiCol_Text, mcla::ui::kColorTextDim);
+        ImGui::TextWrapped("%s", text);
+        ImGui::PopStyleColor();
+    }
+
+    void Body(Votes& votes) {
+        if (!SystemLinkOnlineConnected() || !SystemLinkSessionUp()) {
+            Dim("You are not in a room. Join or host one to see its players here.");
+            return;
+        }
+        if (votes.Open()) Ballot(votes);
+        if (votes.roster.empty()) {
+            Dim(votes.Silent() ? "This server does not have votes to kick."
+                : votes.Waiting() ? "Asking the server who is here..."
+                                  : "Nobody else is here yet.");
+            return;
+        }
+        ImGui::TextColored(mcla::ui::kColorYellow, "PLAYERS IN THIS ROOM (%d)", int(votes.roster.size()));
+        for (const vote::RosterEntry& e : votes.roster) Row(votes, e);
+        ImGui::Separator();
+        if (!votes.said.empty()) ImGui::TextWrapped("%s", votes.said.c_str());
+        Dim("A kick needs a yes from more than half of the other players. The player leaves this room and cannot "
+            "come back to it for 15 minutes.");
+    }
+
+    static void Ballot(Votes& votes) {
+        ImGui::TextWrapped("%s", ("Kick player: " + vote::CleanName(votes.now.target) + "?").c_str());
+        ImGui::Text("%d yes, %d no, %d yes needed, %d s left", int(votes.now.yes), int(votes.now.no),
+                    int(votes.now.needed), int((votes.LeftMs() + 999) / 1000));
+        if (votes.CanVote()) {
+            if (ImGui::Button("Yes, kick")) votes.Cast(true);
+            ImGui::SameLine();
+            if (ImGui::Button("No")) votes.Cast(false);
+        }
+        ImGui::Separator();
+    }
+
+    void Row(Votes& votes, const vote::RosterEntry& e) {
+        const std::string name = vote::CleanName(e.name);
+        const bool you = e.flags & vote::kRosterYou, host = e.flags & vote::kRosterHost;
+        ImGui::PushID(int(e.vip));
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(name.c_str());
+        if (you || host) {
+            ImGui::SameLine();
+            ImGui::TextColored(mcla::ui::kColorCyan, you && host ? "you, host" : you ? "you" : "host");
+        }
+        if (!you) {
+            // Two presses, on the same spot, so no player is put to a vote by a slip.
+            const bool sure = picked_ == e.vip;
+            const char* label = sure ? "Press again to vote###kick" : "Vote to kick###kick";
+            const float width = ImGui::CalcTextSize("Press again to vote").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+            ImGui::SameLine(ImGui::GetContentRegionMax().x - width);
+            ImGui::BeginDisabled(votes.Open());
+            if (ImGui::Button(label, ImVec2(width, 0.0f))) {
+                if (sure) votes.Start(e.vip, name);
+                picked_ = sure ? 0 : e.vip;
+            }
+            ImGui::EndDisabled();
+        }
+        ImGui::PopID();
+    }
+
+    rex::ui::IUISystem* ui_;
+    mcla::ui::InputBlock pad_block_;
+    bool first_frame_ = false;
+    uint32_t picked_ = 0;
+};
+
 }  // namespace
 
 void StartVoteKick(rex::ui::IUISystem& ui) {
+    if (g_dialog) return;
     ui.AddDialog(std::make_unique<VotePanel>());
+    ui.AddDialog(std::make_unique<RoomDialog>(ui));
 }
 
 void OnTitleMessage(const uint8_t* body, size_t len) {
@@ -284,6 +494,21 @@ void OnTitleMessage(const uint8_t* body, size_t len) {
     Incoming& in = In();
     std::lock_guard<std::mutex> lock(in.mutex);
     switch (vote::Tell(body[0])) {
+        case vote::Tell::kRoster: {
+            vote::RosterHead head;
+            if (len < sizeof(head)) return;
+            std::memcpy(&head, body, sizeof(head));
+            if (head.count > vote::kRosterMax || len != sizeof(head) + head.count * sizeof(vote::RosterEntry)) return;
+            std::vector<vote::RosterEntry> list(head.count);
+            if (head.count) std::memcpy(list.data(), body + sizeof(head), len - sizeof(head));
+            in.roster = std::move(list);
+            return;
+        }
+        case vote::Tell::kAnswer: {
+            vote::AnswerTell answer;
+            if (vote::Read(body, len, answer)) in.answer = answer;
+            return;
+        }
         case vote::Tell::kVote: {
             vote::VoteTell vote;
             if (vote::Read(body, len, vote)) in.vote = vote;
@@ -294,7 +519,6 @@ void OnTitleMessage(const uint8_t* body, size_t len) {
             if (vote::Read(body, len, notice) && in.notices.size() < 8) in.notices.push_back(notice);
             return;
         }
-        default: return;
     }
 }
 
@@ -314,5 +538,7 @@ void GuestTick() {
 }
 
 bool TakesVoteKeys() { return State().Open() && State().now.role <= uint8_t(vote::Role::kSaidNo); }
+
+bool RoomCapturesInput() { return g_open.load(std::memory_order_relaxed); }
 
 }  // namespace larecomp::vote_kick
