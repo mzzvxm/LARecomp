@@ -72,6 +72,29 @@ constexpr bool Keeps(bool keep_setting, bool motion_blur_disabled) { return keep
 // a frame drew with the streak switched off too.
 constexpr bool Collects(bool keeps, bool blur_log) { return keeps || blur_log; }
 
+// Places, each with a set of bits, found again within kHeldMetres without comparing with every one of them: a car in view
+// close up is hundreds of places, and every paused frame looks each of its draws up.
+class PlaceTable {
+ public:
+  using At = std::array<double, 3>;
+  void Clear();
+  void Add(const At& at, uint32_t bits);
+  // The bits of every place within kHeldMetres of `at`, together.
+  uint32_t Near(const At& at) const;
+
+ private:
+  static constexpr uint32_t kBuckets = 1u << 13;
+  static uint32_t BucketOf(int64_t x, int64_t y, int64_t z);
+  struct Entry {
+    At at;
+    uint32_t bits;
+    int32_t next;  // the next entry of this bucket, -1 for none
+  };
+  // Chains by the bucket of the cube that holds a place. Both keep their memory from one frame to the next.
+  std::vector<int32_t> first_;
+  std::vector<Entry> entries_;
+};
+
 class PausedBlur {
  public:
   // The frame's anchor has used the draws collected so far: the next draw starts a new set.
@@ -111,7 +134,7 @@ class PausedBlur {
     temporal::Mat4 motion[kIds];
     Places places;
   };
-  using At = std::array<double, 3>;
+  using At = PlaceTable::At;
   struct Part {
     double at[3] = {};     // where it stands now
     double from[3] = {};   // where it stood when the motion was read
@@ -142,6 +165,9 @@ class PausedBlur {
   std::vector<Part> parts_;  // what a pause shows: the motion of the frame before the newest, placed where the newest has it
   uint64_t middles_ = 0;
   std::vector<double> scratch_;  // for a middle
+  PlaceTable seen_;              // one ID's places of this frame, to take each once
+  PlaceTable signatures_;        // the places of the held parts, a bit a part
+  bool signatures_stale_ = true;
 };
 
 }  // namespace mcla::gpu::paused_blur

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -53,13 +54,56 @@ bool ViewOf(const double x[4], const double y[4], const double w[4], temporal::M
   return true;
 }
 
-bool Has(const std::vector<std::array<double, 3>>& places, const std::array<double, 3>& at) {
-  return std::any_of(places.begin(), places.end(), [&at](const std::array<double, 3>& other) {
-    return Distance(other.data(), at.data()) <= kHeldMetres;
-  });
-}
+// A side of the table's cubes: several times the reach, so a look-up mostly stays in one cube and is at most in two along each
+// axis.
+constexpr double kCell = 4.0 * kHeldMetres;
+
+int64_t CellOf(double value) { return int64_t(std::floor(std::clamp(value, -1e9, 1e9) / kCell)); }
 
 }  // namespace
+
+uint32_t PlaceTable::BucketOf(int64_t x, int64_t y, int64_t z) {
+  const uint64_t mixed = uint64_t(x) * 73856093u ^ uint64_t(y) * 19349663u ^ uint64_t(z) * 83492791u;
+  return uint32_t(mixed ^ (mixed >> 13)) & (kBuckets - 1);
+}
+
+void PlaceTable::Clear() {
+  entries_.clear();
+  first_.assign(kBuckets, -1);
+}
+
+void PlaceTable::Add(const At& at, uint32_t bits) {
+  if (first_.empty()) {
+    Clear();
+  }
+  int32_t& first = first_[BucketOf(CellOf(at[0]), CellOf(at[1]), CellOf(at[2]))];
+  entries_.push_back({at, bits, first});
+  first = int32_t(entries_.size()) - 1;
+}
+
+uint32_t PlaceTable::Near(const At& at) const {
+  uint32_t bits = 0;
+  if (entries_.empty()) {
+    return bits;
+  }
+  for (int64_t x = CellOf(at[0] - kHeldMetres); x <= CellOf(at[0] + kHeldMetres); ++x) {
+    for (int64_t y = CellOf(at[1] - kHeldMetres); y <= CellOf(at[1] + kHeldMetres); ++y) {
+      for (int64_t z = CellOf(at[2] - kHeldMetres); z <= CellOf(at[2] + kHeldMetres); ++z) {
+        // A bucket holds other cubes' places too: the distance decides.
+        for (int32_t i = first_[BucketOf(x, y, z)]; i >= 0; i = entries_[size_t(i)].next) {
+          const Entry& entry = entries_[size_t(i)];
+          const double dx = at[0] - entry.at[0];
+          const double dy = at[1] - entry.at[1];
+          const double dz = at[2] - entry.at[2];
+          if (dx * dx + dy * dy + dz * dz <= kHeldMetres * kHeldMetres) {
+            bits |= entry.bits;
+          }
+        }
+      }
+    }
+  }
+  return bits;
+}
 
 bool CameraMotion(const float* host_bank, double step, temporal::Mat4* out) {
   const double hw = 0.5 * double(host_bank[62 * 4 + 0]);
@@ -179,6 +223,7 @@ void PausedBlur::Forget() {
   older_.held = false;
   newest_.held = false;
   parts_.clear();
+  signatures_stale_ = true;
 }
 
 void PausedBlur::Settle() {
@@ -187,6 +232,7 @@ void PausedBlur::Settle() {
   // stand.
   if (older_.held) {
     parts_.clear();
+    signatures_stale_ = true;
     for (uint32_t k = 1; k < kIds; ++k) {
       Part part;
       if (!older_.camera_held || !(older_.valid & (1u << k)) || !Centre(older_.places, older_.ids, k, part.at)) {
@@ -234,6 +280,7 @@ void PausedBlur::Settle() {
       }
       std::copy(found, found + 3, part.at);
       part.held = false;  // play went on: the next pause finds it again
+      signatures_stale_ = true;
     }
   }
   older_.held = false;
@@ -278,9 +325,16 @@ void PausedBlur::FindByPlaces(Found (&found)[kIds]) {
     if (!(ids_ & (1u << k))) {
       continue;
     }
+    seen_.Clear();
+    At last = {};
     for (size_t i = 0; i < places_[k][0].size(); ++i) {
       const At at = {places_[k][0][i], places_[k][1][i], places_[k][2][i]};
-      if (!Has(places[k], at)) {
+      if (i && at == last) {
+        continue;  // one piece drawn again, the usual case
+      }
+      last = at;
+      if (!seen_.Near(at)) {
+        seen_.Add(at, 1);
         places[k].push_back(at);
       }
     }
@@ -306,17 +360,30 @@ void PausedBlur::FindByPlaces(Found (&found)[kIds]) {
     pairs.clear();
   };
   // A part this pause has seen: the ID that draws the most of the same places, as a share of both sets.
+  static_assert(kIds <= 32, "a bit a part");
+  if (signatures_stale_) {
+    signatures_stale_ = false;
+    signatures_.Clear();
+    for (size_t i = 0; i < parts_.size(); ++i) {
+      if (parts_[i].held) {
+        for (const At& at : parts_[i].draws) {
+          signatures_.Add(at, 1u << i);
+        }
+      }
+    }
+  }
+  uint32_t shared[kIds][kIds] = {};  // [part][id]
+  for (uint32_t k = 1; k < kIds; ++k) {
+    for (const At& at : places[k]) {
+      for (uint32_t bits = signatures_.Near(at); bits; bits &= bits - 1) {
+        ++shared[std::countr_zero(bits)][k];
+      }
+    }
+  }
   for (size_t i = 0; i < parts_.size(); ++i) {
     for (uint32_t k = 1; k < kIds; ++k) {
-      if (!parts_[i].held || places[k].empty()) {
-        continue;
-      }
-      size_t shared = 0;
-      for (const At& at : places[k]) {
-        shared += Has(parts_[i].draws, at) ? 1 : 0;
-      }
-      if (shared) {
-        pairs.push_back({-double(shared) / double(places[k].size() + parts_[i].draws.size() - shared), k, i});
+      if (const uint32_t both = shared[i][k]) {
+        pairs.push_back({-double(both) / double(places[k].size() + parts_[i].draws.size() - both), k, i});
       }
     }
   }
@@ -346,6 +413,7 @@ void PausedBlur::FindByPlaces(Found (&found)[kIds]) {
       part.held = true;
       std::copy(middle[k], middle[k] + 3, part.paused);  // never held: found by this middle
       part.draws = places[k];
+      signatures_stale_ = true;
     }
     std::copy(part.paused, part.paused + 3, found[k].at);
   }

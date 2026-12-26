@@ -5,6 +5,8 @@
 //
 // The compile by hand: clang++ -std=c++23 paused_blur_test.cpp paused_blur.cpp cut_request.cpp -I.. -o paused_blur_test.exe
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -727,6 +729,42 @@ void TestPlacesStayTogether() {
   }
 }
 
+// What a paused frame costs with much in view: every ID drawing many places, at twenty of them, at the most a part
+// keeps, and at 174 (4000 places in all). Comparing all places with all took 100 ms and more there; the limits are wide
+// of a busy machine.
+void TestPausedCost() {
+  for (const auto& [each, limit] : {std::pair<int, double>{20, 2.0}, {174, 10.0}, {int(paused_blur::kMaxDraws), 25.0}}) {
+    PausedBlur b;
+    std::vector<std::array<double, 3>> places;
+    for (uint32_t k = 1; k < paused_blur::kIds; ++k) {
+      for (int i = 0; i < each; ++i) places.push_back({3.0 * k + 0.2 * (i % 8), 0.2 * (i / 64), -20.0 - 0.2 * (i / 8 % 8)});
+    }
+    const auto draw = [&] {
+      b.EndFrame();
+      for (size_t i = 0; i < places.size(); ++i) b.NoteDraw(1u << (1 + i / size_t(each)), places[i].data());
+    };
+    Mat4 motion[paused_blur::kIds] = {};
+    for (uint32_t k = 1; k < paused_blur::kIds; ++k) motion[k] = Drive(0.5);
+    for (int frame = 0; frame < 2; ++frame) {
+      draw();
+      b.Play(0xfffffe, motion, &kStill, 1.0 / 60.0);
+    }
+    std::vector<float> bank = Bank();
+    draw();
+    Check(b.Paused(bank.data()) == 23, "23 parts of many places found");
+    double best = 1e9;
+    for (int frame = 0; frame < 8; ++frame) {
+      draw();
+      bank = Bank();
+      const auto start = std::chrono::steady_clock::now();
+      b.Paused(bank.data());
+      best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+    }
+    std::printf("A paused frame with 23 parts of %d places each: %.3f ms\n", each, best);
+    Check(best < limit, "a paused frame of " + std::to_string(each) + " places a part costs under " + std::to_string(limit) + " ms");
+  }
+}
+
 // Driving costs the render thread no part middles, and a pause works them out for two frames once.
 void TestCost() {
   PausedBlur b;
@@ -809,6 +847,7 @@ int main() {
   TestPlaceAfterPlayGoesOn();
   TestBodyOfManyPieces();
   TestPlacesStayTogether();
+  TestPausedCost();
   TestOption();
   TestCameraMotion();
   TestSteadyDrive();
