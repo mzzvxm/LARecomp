@@ -11090,16 +11090,16 @@
   "type": "i32",
   "default": "70",
   "category": "MCLA/Wheel",
-  "help": "\"Force feedback strength, 0-100: the share of the wheel's full force that the game's strongest effect \"\n    \"reaches. The game's own forces are mostly 10-40% of its scale (it was written for a light 360 wheel), so a \"\n    \"direct-drive wheel needs this high to feel them; a belt or gear wheel may want it lower. Check \"\n    \"wheel_ffb_trace for the peak force the game actually asks for.\"",
+  "help": "\"Force feedback strength, 0-100: how much of the wheel's full force the game may use. With a \"\n    \"strong wheel, such as a direct drive one, start low and raise it until it feels right. 0 turns the forces off.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0
  },
  "wheel_ffb_boost": {
   "type": "i32",
-  "default": "200",
+  "default": "100",
   "category": "MCLA/Wheel",
-  "help": "\"Multiplies the forces the GAME asks for (constant, vibration, its spring and damper), 100-500 %, before \"\n    \"wheel_ffb_strength. The game's forces are mostly 10-40% of its scale, written for a light 360 wheel, so on a \"\n    \"strong base they feel weak: 200 doubles them, with the result capped at the wheel's full force. Centring \"\n    \"added by this program (wheel_ffb_centering) is not multiplied.\"",
+  "help": "\"Makes the forces the game sends to the wheel stronger (the pull in corners, hits, its centring \"\n    \"and damping), 100-500 %, before wheel_ffb_strength limits them. 100 is the game's own level. If the wheel feels \"\n    \"too weak, go up a step at a time: a direct drive wheel gets strong quickly. The road buzz stays gentle at any \"\n    \"value, and the centring added by wheel_ffb_centering is not multiplied.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0
@@ -11119,7 +11119,7 @@
   "type": "i32",
   "default": "40",
   "category": "MCLA/Wheel",
-  "help": "\"Centring added by this program while the game is not running its own spring (it does not while \"\n    \"free-roaming), 0-100: the most force the centring spring can reach, before wheel_ffb_strength. It is \"\n    \"about a third of that when parked and grows with the car's speed, like the self-aligning force of a real \"\n    \"car, so the wheel returns to centre when let go. It is a native DirectInput spring (the wheel's firmware \"\n    \"does the work) when the wheel allows one. 0 leaves the wheel slack between the game's effects.\"",
+  "help": "\"Centring added by this program while the game is not running its own spring, \"\n    \"0-100: the most force the centring spring can reach, before wheel_ffb_strength. It is \"\n    \"about a third of that when parked and grows with the car's speed, like the self-aligning force of a real \"\n    \"car, so the wheel returns to centre when let go. It is a native DirectInput spring (the wheel's firmware \"\n    \"does the work) when the wheel allows one. 0 leaves the wheel slack between the game's effects.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0
