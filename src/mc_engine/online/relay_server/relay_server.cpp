@@ -970,21 +970,40 @@ std::string Ipv4NetToText(uint32_t net_ip) {
   return b;
 }
 
-// A player the owner banned: the identity key, which follows them to any address,
-// and the address they had, which a new identity would come back from.
+// Seconds since 1970, for what has to outlast a restart.
+int64_t WallSec() {
+#ifdef LARECOMP_RELAY_TESTING
+  return static_cast<int64_t>(std::time(nullptr)) + g_test_now_offset_ms.load(std::memory_order_relaxed) / 1000;
+#else
+  return static_cast<int64_t>(std::time(nullptr));
+#endif
+}
+
+// A player the owner banned: the identity key, for good and at any address, and
+// the address they had, which a new identity would come back from. Others may share
+// that address or get it later, so its part ends. Without a proven identity there
+// is only the address.
+constexpr int64_t kBanAddressSec = 7 * 24 * 3600;
 struct PlayerBan {
   uint32_t id = 0;  // for the panel, new at every start
+  bool has_key = false;
   larecomp::friends::Id key{};
   uint32_t ip_net = 0;
+  int64_t ip_until = 0;  // WallSec()
   std::string nick;
+
+  int64_t AddressLeftMs() const { return std::max<int64_t>(0, ip_until - WallSec()) * 1000; }
+  bool Over() const { return !has_key && !AddressLeftMs(); }
 };
 
-// "player <64 hex digits> <ip> <nick>"
+// "player <64 hex digits, or - for none> <ip> <end of the address part> <nick>"
 bool ParsePlayerBan(const std::string& text, PlayerBan& out) {
   std::istringstream in(text);
   std::string word, key, ip;
-  if (!(in >> word >> key >> ip) || word != "player" || key.size() != out.key.size() * 2) return false;
-  for (size_t i = 0; i < out.key.size(); ++i) {
+  if (!(in >> word >> key >> ip >> out.ip_until) || word != "player") return false;
+  out.has_key = key != "-";
+  if (out.has_key && key.size() != out.key.size() * 2) return false;
+  for (size_t i = 0; out.has_key && i < out.key.size(); ++i) {
     unsigned byte = 0;
     const char* at = key.data() + i * 2;
     const auto parsed = std::from_chars(at, at + 2, byte, 16);
@@ -1041,12 +1060,13 @@ bool SaveBansFile(const std::string& path, const std::unordered_set<uint32_t>& b
   for (const auto& ip : ips) text += ip + "\n";
   for (const PlayerBan& p : players) {
     text += "player ";
-    for (const uint8_t byte : p.key) {
+    if (!p.has_key) text += "-";
+    for (size_t i = 0; p.has_key && i < p.key.size(); ++i) {
       char hex[3];
-      std::snprintf(hex, sizeof(hex), "%02x", byte);
+      std::snprintf(hex, sizeof(hex), "%02x", p.key[i]);
       text += hex;
     }
-    text += " " + Ipv4NetToText(p.ip_net) + " " + p.nick + "\n";
+    text += " " + Ipv4NetToText(p.ip_net) + " " + std::to_string(p.ip_until) + " " + p.nick + "\n";
   }
   return larecomp::online::DurableWrite(path, text);
 }
@@ -3932,10 +3952,18 @@ int main(int argc, char** argv) {
 
   // Sent away by the owner: true, and the player is told why.
   auto shut_out = [&](const larecomp::vote::Who& who, const sockaddr_in& src, int64_t now) {
+    const PlayerBan* by_address = nullptr;
     for (const PlayerBan& ban : player_bans) {
-      if (ban.ip_net != who.ip && !(who.has_key && std::equal(who.key.begin(), who.key.end(), ban.key.begin())))
-        continue;
-      notice(larecomp::vote::Reason::kRelayBan, ban.id, 0, src);
+      if (ban.has_key && who.has_key && std::equal(who.key.begin(), who.key.end(), ban.key.begin())) {
+        notice(larecomp::vote::Reason::kRelayBan, ban.id, 0, src);
+        return true;
+      }
+      if (ban.ip_net == who.ip && ban.AddressLeftMs() &&
+          (!by_address || ban.ip_until > by_address->ip_until))
+        by_address = &ban;
+    }
+    if (by_address) {
+      notice(larecomp::vote::Reason::kRelayBan, by_address->id, by_address->AddressLeftMs(), src);
       return true;
     }
     for (const PlayerKick& kick : player_kicks) {
@@ -5967,17 +5995,15 @@ int main(int argc, char** argv) {
         if (it == peers.end()) continue;
         const Peer& p = it->second;
         const auto who = who_of(p.addr, p.info, p.sid, now);
-        if (cm.type == 5 && who.has_key) {
+        if (cm.type == 5) {
           PlayerBan ban;
           ban.id = ++next_notice_id;
+          ban.has_key = who.has_key;
           std::copy(who.key.begin(), who.key.end(), ban.key.begin());
           ban.ip_net = who.ip;
+          ban.ip_until = WallSec() + kBanAddressSec;
           ban.nick = Safe(p.info.gamertag).c_str();
           player_bans.push_back(std::move(ban));
-          bans_changed = true;
-        } else if (cm.type == 5) {  // no identity to ban on this relay: the address
-          banned_ips.insert(who.ip);
-          notice(larecomp::vote::Reason::kRelayBan, address_notice_id, 0, p.addr);
           bans_changed = true;
         } else {
           player_kicks.push_back({++next_notice_id, who, now + int64_t(cm.minutes) * 60'000, Safe(p.info.gamertag).c_str()});
@@ -5985,6 +6011,7 @@ int main(int argc, char** argv) {
         LogAdminAction(cm.type == 5, Ipv4NetToText(who.ip));
       }
       std::erase_if(player_kicks, [&](const PlayerKick& k) { return now >= k.until_ms; });
+      bans_changed |= std::erase_if(player_bans, [](const PlayerBan& b) { return b.Over(); }) != 0;
       // Whoever is connected and was just sent away, or has just proved to be
       // somebody who was, goes now and not at the next heartbeat.
       if ((!cmds.empty() || now - last_sweep >= 1000) &&
@@ -6175,14 +6202,15 @@ int main(int argc, char** argv) {
         j += "],\"sent_away\":[";
         {
           bool f = true;
-          auto add = [&](uint32_t id, const std::string& nick, uint32_t ip, int64_t left_ms) {
+          auto add = [&](uint32_t id, const std::string& nick, uint32_t ip, int64_t left_ms, int64_t address_ms) {
             j += f ? "{" : ",{";
             f = false;
             j += "\"id\":" + std::to_string(id) + ",\"nick\":\"" + JsonEscape(nick.c_str()) + "\",\"ip\":\"" +
-                 Ipv4NetToText(ip) + "\",\"left_ms\":" + std::to_string(left_ms) + "}";
+                 Ipv4NetToText(ip) + "\",\"left_ms\":" + std::to_string(left_ms) + ",\"address_ms\":" +
+                 std::to_string(address_ms) + "}";
           };
-          for (const PlayerBan& b : player_bans) add(b.id, b.nick, b.ip_net, -1);
-          for (const PlayerKick& k : player_kicks) add(k.id, k.nick, k.who.ip, std::max<int64_t>(0, k.until_ms - now));
+          for (const PlayerBan& b : player_bans) add(b.id, b.nick, b.ip_net, -1, b.AddressLeftMs());
+          for (const PlayerKick& k : player_kicks) add(k.id, k.nick, k.who.ip, std::max<int64_t>(0, k.until_ms - now), 0);
         }
         j += "],\"list\":[";
         bool first = true;
