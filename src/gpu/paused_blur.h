@@ -10,11 +10,17 @@
 // NOTHING IS WORKED OUT WHILE DRIVING. A frame of play only puts the places and matrices of the last two frames aside; the
 // first paused frame finds where each part stands and which motion is its own.
 //
+// AS THE CAMERA SAW IT. A chase camera moves with its car, so in play that car has almost no streak however fast it goes.
+// What is shown is therefore the part's movement relative to the camera of the frame it was read in: its world motion, then
+// the camera's (CameraMotion, from the same draw's constants). A car that holds its place in the picture stays sharp; one the
+// camera runs past, after a crash or coming the other way, keeps its streak. It is put into the world through the play
+// camera and stays one constant there, so the pause camera's swing and photo mode see the same thing.
+//
 // PARTS, NOT CARS. The game's stencil ID (1 to 23) belongs to a part of this frame (a body, a wheel), handed out in draw
 // order. A part is therefore found again by where it stands: the middle of its draws' world positions.
 //
-// WHAT IS KEPT. The part's motion in world coordinates (current point to its place one frame earlier), about its own
-// place, so it stays right when the photo camera turns or the part stands a little further on than where the motion was
+// WHAT IS KEPT. That movement in world coordinates (current point to where it was in the picture one frame earlier), about
+// its own place, so it stays right when the photo camera turns or the part stands a little further on than where the motion was
 // read. It is scaled to the console's shutter, a 30 fps frame, whatever the frame rate was.
 //
 // Pure: no Plume or ReXGlue, paused_blur_test.cpp builds on its own. Threading: render thread.
@@ -37,6 +43,15 @@ inline constexpr double kMatchMetres = 1.0;
 inline constexpr size_t kMaxDraws = 512;
 // Faster than any car (540 km/h): a part that moved more than this in the frame read was respawned or teleported.
 inline constexpr double kTopSpeed = 150.0;
+// A camera that turned further than this in one frame cut to another view (cosine of 30 degrees).
+inline constexpr double kCutCosine = 0.866;
+
+// The camera's own movement over the frame before, from the blur draw's pixel constants in host order (256 x 4 floats):
+// c8 to c11 this frame's view-projection, c69 the previous one to guest pixels, c62 the frame size. `out` takes a world
+// point that stood still relative to the previous camera to where it stands relative to this one. The field of view does
+// not enter. False when the constants hold no two cameras, or the camera cut (it moved faster than kTopSpeed or turned
+// past kCutCosine).
+bool CameraMotion(const float* host_bank, double step, temporal::Mat4* out);
 
 // Whether a paused frame keeps the streak: with the player's MOTION BLUR on, and not switched off for comparison.
 constexpr bool Keeps(bool keep_setting, bool motion_blur_disabled) { return keep_setting && !motion_blur_disabled; }
@@ -50,9 +65,10 @@ class PausedBlur {
   uint32_t ids() const { return ids_; }
 
   // A frame of play. `motion[k]` for bit k of `valid` takes a world point of part k in this frame to where it was a frame
-  // earlier; `step` is the game time between the two, in seconds (a frame with none is ignored). A frame's motion is kept
-  // only once another frame of play follows it: the last one before a menu holds the paused matrices.
-  void Play(uint32_t valid, const temporal::Mat4* motion, double step);
+  // earlier; `camera` is CameraMotion's answer for the frame, nullptr when it had none (the parts then stay sharp);
+  // `step` is the game time between the two, in seconds (a frame with none is ignored). A frame's motion is kept only once
+  // another frame of play follows it: the last one before a menu holds the paused matrices.
+  void Play(uint32_t valid, const temporal::Mat4* motion, const temporal::Mat4* camera, double step);
   // Drops what was kept (the streak is switched off).
   void Forget();
 
@@ -71,13 +87,16 @@ class PausedBlur {
     uint32_t ids = 0;
     uint32_t valid = 0;
     double step = 0.0;
+    bool camera_held = false;
+    temporal::Mat4 camera;
     temporal::Mat4 motion[kIds];
     Places places;
   };
   struct Part {
     double at[3] = {};     // where it stands now
     double from[3] = {};   // where it stood when the motion was read
-    temporal::Mat4 motion;
+    temporal::Mat4 motion;  // in the world: where the part went, to follow it
+    temporal::Mat4 seen;    // relative to the camera: the streak
     double step = 0.0;
   };
   // The middle (component-wise median) of the places of part k's draws. False when it had none. Reorders them.

@@ -3148,7 +3148,26 @@ void Scene::NotePlayMotion(const ConstantBanks::Banks& banks) {
   }
   temporal::VehicleMotion motion;
   temporal::ReadVehicleMotion(banks.ps.data(), paused_blur_.ids(), &motion);
-  paused_blur_.Play(motion.valid, motion.world, double(context.step));
+  float host[256 * 4];
+  SwapBankToHost(banks.ps.data(), reinterpret_cast<uint8_t*>(host));
+  temporal::Mat4 camera;
+  const bool cameras = paused_blur::CameraMotion(host, double(context.step), &camera);
+  paused_blur_.Play(motion.valid, motion.world, cameras ? &camera : nullptr, double(context.step));
+  if (larecomp::settings::mcla_gpu_motion_blur_log.Get()) {
+    double moved = 0.0;  // how far the camera went, at its own place
+    if (cameras) {
+      double squared = 0.0;
+      for (int c = 0; c < 3; ++c) {
+        double to = camera.m[3][c];
+        for (int r = 0; r < 3; ++r) {
+          to += double(host[15 * 4 + r]) * camera.m[r][c];
+        }
+        squared += (to - double(host[15 * 4 + c])) * (to - double(host[15 * 4 + c]));
+      }
+      moved = std::sqrt(squared);
+    }
+    REXLOG_INFO("[gpu] motion blur: frame {} camera read {} moved {:.3f}", frame_serial_, cameras ? 1 : 0, moved);
+  }
 }
 
 void Scene::LogAnchorBlur(const PreparedDraw& d, bool held) {
