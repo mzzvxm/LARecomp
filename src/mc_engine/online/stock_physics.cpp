@@ -34,6 +34,7 @@
 
 #include <rex/ppc/context.h>
 
+#include "car_guard.h"
 #include "larecomp_guest.h"
 #include "larecomp_log.h"
 #include "mc_engine/modloader/stock_cars.h"
@@ -139,6 +140,7 @@ void Enforce(GuestMemory* memory, uint32_t type) {
     if (online && !car.noticed) {
         car.noticed = true;
         LARECOMP_APP_INFO("[stock-physics] {}: online, on the physics of {}", car.name, car.stock_car);
+        car_guard::StockPhysicsOnline(car.name);
     }
 }
 

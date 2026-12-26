@@ -117,16 +117,19 @@
 #include "remote_players.h"
 #include "system_link.h"
 #include "mc_engine/online/chat/chat.h"
+#include "online_enabled.h"
 #include "mc_engine/hooks/owned_cars.h"
 #include "mc_engine/keyboard_native.h"  // which screen is up
 
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -259,6 +262,7 @@ std::atomic<bool> g_garage_unchecked{false};
 
 std::mutex g_mutex;
 std::vector<Pending>& g_garage = larecomp::Leak<std::vector<Pending>>();      // under g_mutex
+std::set<std::string>& g_stock_physics = larecomp::Leak<std::set<std::string>>();  // under g_mutex: vehicle names
 
 // Game thread: what the car being imported had wrong, for the call that asked for it.
 thread_local Report* g_importing = nullptr;  // a Rate My Ride import may run beside the net update
@@ -464,6 +468,11 @@ std::string CarName(GuestMemory* mem, uint32_t cfg) {
   return name;
 }
 
+std::string Lower(std::string s) {
+  for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s;
+}
+
 std::string CarNameOr(GuestMemory* mem, uint32_t cfg) {
   const std::string name = CarName(mem, cfg);
   return name.empty() ? std::string("car") : name;
@@ -625,6 +634,21 @@ uint32_t OwnedSlots(GuestMemory* mem) {
   const int32_t count = static_cast<int32_t>(GuestRead32(mem, kOwnedCount));
   const uint32_t cap = owned_cars::Cap();
   return count <= 0 ? 0 : (static_cast<uint32_t>(count) < cap ? static_cast<uint32_t>(count) : cap);
+}
+
+// The CarConfig of the garage car being driven when its physics were put back, once; else 0.
+uint32_t TakeStockPhysicsCar(GuestMemory* mem) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  if (g_stock_physics.empty()) return 0;
+  if (!larecomp::OnlineEnabled()) {
+    g_stock_physics.clear();
+    return 0;
+  }
+  const uint32_t cur = GuestRead32(mem, kCurrentSlot);
+  if (cur >= OwnedSlots(mem)) return 0;
+  const uint32_t cfg = owned_cars::CarAddress(cur);
+  if (!IsGuestPtr(cfg)) return 0;
+  return g_stock_physics.erase(Lower(GuestCStr(mem, cfg + kCarVehicleName, 32))) ? cfg : 0;
 }
 
 // The report of the garage car being driven, if it has one; taken out of the
@@ -800,7 +824,17 @@ void Tick() {
         g_garage.push_back(std::move(p));
       }
     }
+    return;
   }
+  if (const uint32_t cfg = TakeStockPhysicsCar(mem)) {
+    Show(mem, "Nice engine swap! Online your " + CarNameOr(mem, cfg) +
+                  " runs on stock physics. Go offline to get yours back.", Report{});
+  }
+}
+
+void StockPhysicsOnline(const std::string& vehicle) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  g_stock_physics.insert(vehicle);
 }
 
 }  // namespace larecomp::car_guard
