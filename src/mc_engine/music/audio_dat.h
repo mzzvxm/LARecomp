@@ -53,6 +53,14 @@ class AudioDat {
     // stay where they are as dead space, so nothing else in the payload shifts.
     uint32_t ReplaceObject(std::string_view name, std::vector<uint8_t> record);
 
+    struct MergeResult {
+        size_t added = 0;  // records only `other` has
+    };
+
+    // Brings in the records `other` has and this file does not. Names compare as
+    // the game's hash does, without case.
+    MergeResult Merge(const AudioDat& other);
+
     void AddFixupA(uint32_t payload_offset) { fixup_a_.push_back(payload_offset + 8); }
     void AddFixupB(uint32_t payload_offset) { fixup_b_.push_back(payload_offset + 8); }
 
