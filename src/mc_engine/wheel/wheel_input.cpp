@@ -267,6 +267,7 @@ struct Shared {
     std::string setup_finished;          // vid:pid whose setup was just finished (wheel thread)
     Clock::time_point sdl_since{};       // when the joystick layer came up
     std::atomic<bool> any_wheel{false};  // a wheel is open (wheel thread); read by the HUD hook
+    std::atomic<uint32_t> arrivals{0};   // times a wheel came into use (WheelArrivals)
     std::atomic<bool> started{false};
 };
 
@@ -1636,7 +1637,10 @@ void WheelThread() {
             OtherUse(d, raw);
             const std::string mode = Lower(larecomp::settings::wheel_mode.Get());
             const bool used = use::Counts(mode, d.use.Feed(raw, now_ms), d.virt, d.setup_done);
-            if (used && !d.in_use) LARECOMP_APP_INFO("[wheel] '{}' is in use: the game sees a wheel now", d.name);
+            if (used && !d.in_use) {
+                LARECOMP_APP_INFO("[wheel] '{}' is in use: the game sees a wheel now", d.name);
+                sh.arrivals.fetch_add(1, std::memory_order_release);
+            }
             d.in_use = used;
             bool on_the_road;
             {
@@ -1791,6 +1795,8 @@ bool WheelPresent() {
     WheelFrame f;
     return Snapshot(f);
 }
+
+uint32_t WheelArrivals() { return S().arrivals.load(std::memory_order_acquire); }
 
 bool SteeringWheelPresent() {
     const bool allowed = g_steer_wheel_allowed.load(std::memory_order_acquire);

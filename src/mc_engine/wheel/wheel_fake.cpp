@@ -73,6 +73,7 @@
 #include "larecomp_log.h"
 #include "wheel_ffb.h"
 #include "wheel_input.h"
+#include "wheel_use_core.h"
 #include "larecomp_guest.h"
 
 REX_EXTERN(__imp__rex_sub_8275CB70);
@@ -494,10 +495,24 @@ extern "C" REX_FUNC(rex_sub_824659B8) {
 // Input frame counter
 // ---------------------------------------------------------------------------
 
+// The game's force feedback: a byte that says it has been started, and next to it the one its notification poll
+// (sub_824661E0) sets when the input devices changed. With that set, sub_82466D20 releases every force feedback
+// device and runs its set-up again (sub_82466BE8), which reads the capabilities of the four pads once more.
+namespace {
+constexpr uint32_t kFfbStarted = 0x828D3EE8;
+constexpr uint32_t kFfbDevicesChanged = 0x828D3EE9;
+}  // namespace
+
 // sub_8260C4D0 is the game's per-frame input update: keyboard, then the pad poll for every pad
 // (sub_826150F0 -> sub_82614D30 -> the state hook above), then its callbacks.
 extern "C" REX_FUNC(rex_sub_8260C4D0) {
     larecomp::wheel::NoteInputFrame();
+    static larecomp::wheel::use::GameLook look;
+    if (CurrentMode() == FakeMode::kOff &&
+        look.Again(larecomp::wheel::WheelArrivals(), larecomp::wheel::WheelPresent(), base[kFfbStarted] != 0)) {
+        base[kFfbDevicesChanged] = 1;
+        LARECOMP_APP_INFO("[wheel] ffb: a wheel came into use: the game sets up its force feedback again");
+    }
     __imp__rex_sub_8260C4D0(ctx, base);
 }
 

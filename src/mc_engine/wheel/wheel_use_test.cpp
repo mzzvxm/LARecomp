@@ -165,7 +165,49 @@ void TestRebase() {
 
 }  // namespace
 
+// The game's own rule, as its code has it: it looks at the controllers when told the devices changed (and once at
+// start), and has force feedback only if it saw a wheel then.
+struct Game {
+    bool changed = true, forces = false;
+    void Frame(bool wheel_now) {
+        if (changed) forces = wheel_now;
+        changed = false;
+    }
+};
+
+void LateWheel() {
+    for (const bool telling : {false, true}) {
+        Use use;
+        GameLook look;
+        Game game;
+        uint32_t arrivals = 0;
+        bool present = false;
+        const auto frame = [&](std::string_view mode, int steer, int64_t now) {
+            const bool counts = Counts(mode, use.Feed(Raw{steer}, now), false, false);
+            if (counts && !present) ++arrivals;
+            present = counts;
+            if (telling && look.Again(arrivals, present, true)) game.changed = true;
+            game.Frame(present);
+        };
+        int64_t now = 0;
+        for (; now < 5000; now += 16) frame("auto", 1000, now);  // plugged in, nobody has turned it
+        CHECK(!present && !game.forces);
+        for (; now < 6000; now += 16) frame("auto", 9000, now);  // turned
+        CHECK(present && game.forces == telling);
+    }
+    // wheel_mode "wheel" counts at once, so the first look sees it.
+    Game game;
+    game.Frame(Counts("wheel", false, false, false));
+    CHECK(game.forces);
+    // Not before the game has started its force feedback, not twice for one arrival, again after a new one.
+    GameLook look;
+    CHECK(!look.Again(1, true, false) && !look.Again(1, false, true));
+    CHECK(look.Again(1, true, true) && !look.Again(1, true, true) && look.Again(2, true, true));
+    CHECK(!GameLook().Again(0, true, true));
+}
+
 int main() {
+    LateWheel();
     TestNoiseAndRest();
     TestLateFirstReport();
     TestTurnedAtStartAndSelfCentring();
