@@ -41,8 +41,8 @@ struct Id {
 
 // Whether two joysticks with the same ids may be one device listed twice, by their paths. Windows names each
 // collection of a HID device apart: "&COLnn" after the ids and a last "&nnnn" of the instance differ, the rest is the
-// same. Two equal devices have instances of their own. A path of any other shape (Linux, no path) does not say, and
-// counts as maybe.
+// same. Two equal devices have instances of their own. On Linux two different /dev nodes are two devices. A path of
+// any other shape, or none, does not say, and counts as maybe.
 inline bool MaybeSameDevice(const char* a, const char* b) {
     const auto parent = [](const char* path, std::string& out) {
         std::string s = path ? path : "";
@@ -62,6 +62,8 @@ inline bool MaybeSameDevice(const char* a, const char* b) {
         out = ids + "#" + inst;
         return true;
     };
+    const auto node = [](const char* path) { return path && std::string(path).rfind("/dev/", 0) == 0; };
+    if (node(a) && node(b)) return std::string(a) == b;
     std::string x, y;
     return !parent(a, x) || !parent(b, y) || x == y;
 }
