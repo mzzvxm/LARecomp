@@ -267,7 +267,6 @@ std::atomic<bool> g_garage_unchecked{false};
 
 std::mutex g_mutex;
 std::vector<Pending>& g_garage = larecomp::Leak<std::vector<Pending>>();      // under g_mutex
-std::set<std::string>& g_stock_physics = larecomp::Leak<std::set<std::string>>();  // under g_mutex: vehicle names
 std::vector<Pending>& g_fixed = larecomp::Leak<std::vector<Pending>>();  // under g_mutex: every garage car fixed, told or not
 
 // Game thread: what the car being imported had wrong, for the call that asked for it.
@@ -642,19 +641,16 @@ uint32_t OwnedSlots(GuestMemory* mem) {
   return count <= 0 ? 0 : (static_cast<uint32_t>(count) < cap ? static_cast<uint32_t>(count) : cap);
 }
 
-// The CarConfig of the garage car being driven when its physics were put back, once; else 0.
-uint32_t TakeStockPhysicsCar(GuestMemory* mem) {
-  std::lock_guard<std::mutex> lock(g_mutex);
-  if (g_stock_physics.empty()) return 0;
-  if (!larecomp::OnlineEnabled()) {
-    g_stock_physics.clear();
-    return 0;
-  }
+// The CarConfig of the garage car being driven when a mod changed its physics, once a run for each car; else 0.
+uint32_t TakeModdedCar(GuestMemory* mem) {
+  static std::set<std::string>& told = larecomp::Leak<std::set<std::string>>();  // vehicle names
+  if (!larecomp::OnlineEnabled() && !SystemLinkSessionUp()) return 0;
   const uint32_t cur = GuestRead32(mem, kCurrentSlot);
   if (cur >= OwnedSlots(mem)) return 0;
   const uint32_t cfg = owned_cars::CarAddress(cur);
   if (!IsGuestPtr(cfg)) return 0;
-  return g_stock_physics.erase(Lower(GuestCStr(mem, cfg + kCarVehicleName, 32))) ? cfg : 0;
+  const std::string vehicle = Lower(GuestCStr(mem, cfg + kCarVehicleName, 32));
+  return larecomp::stock_physics::Modded(vehicle) && told.insert(vehicle).second ? cfg : 0;
 }
 
 // The report of the garage car being driven, if it has one; taken out of the
@@ -879,15 +875,10 @@ void Tick() {
     }
     return;
   }
-  if (const uint32_t cfg = TakeStockPhysicsCar(mem)) {
-    Show(mem, "Nice engine swap! Online your " + CarNameOr(mem, cfg) +
-                  " runs on stock physics. Go offline to get yours back.", Report{});
+  if (const uint32_t cfg = TakeModdedCar(mem)) {
+    Show(mem, "Not exactly factory spec, huh? Rooms, Goal Attack and tournaments run your " + CarNameOr(mem, cfg) +
+                  " on stock physics. Everywhere else it's all yours.", Report{});
   }
-}
-
-void StockPhysicsOnline(const std::string& vehicle) {
-  std::lock_guard<std::mutex> lock(g_mutex);
-  g_stock_physics.insert(vehicle);
 }
 
 }  // namespace larecomp::car_guard

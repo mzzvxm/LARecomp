@@ -42,7 +42,6 @@
 
 #include <rex/ppc/context.h>
 
-#include "car_guard.h"
 #include "larecomp_guest.h"
 #include "larecomp_log.h"
 #include "mc_engine/modloader/stock_cars.h"
@@ -155,7 +154,6 @@ void Enforce(GuestMemory* memory, uint32_t type) {
     if (stock && !car.logged) {
         car.logged = true;
         LARECOMP_APP_INFO("[stock-physics] {}: on the physics of {}", car.name, car.stock_car);
-        car_guard::StockPhysicsOnline(car.name);
     }
 }
 
@@ -248,8 +246,7 @@ bool InTimedEvent() {
     return bytes[kGoalAttack] || bytes[kTournament];
 }
 
-bool HeldBack(const std::string& vehicle) {
-    if (!Online()) return false;
+bool Modded(const std::string& vehicle) {
     std::lock_guard<std::mutex> lock(g_state.mutex);
     const auto found = g_state.cars.find(vehicle);
     return found != g_state.cars.end() && found->second.plan;
@@ -382,7 +379,7 @@ extern "C" REX_FUNC(rex_sub_8239C698) {
 #include "stock_physics.h"
 namespace larecomp::stock_physics {
 void Tick() {}
-bool HeldBack(const std::string&) { return false; }
+bool Modded(const std::string&) { return false; }
 bool InTimedEvent() { return false; }
 }  // namespace larecomp::stock_physics
 #endif
