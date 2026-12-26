@@ -1279,9 +1279,21 @@ void TestCameraPromptPictures() {
     }
 }
 
+// The replay page gives Accept, Back and Start a key each (ReplayAcceptKeys and the others): every row of its legend needs a picture for that key, or it draws a blank square.
+void TestReplayKeyPictures() {
+    const auto folder = std::filesystem::path(__FILE__).parent_path() / "../../keycaps";
+    const std::string accept = "Return,Space", back = "Escape,Backspace", start = "Return,Escape";  // the shipped defaults
+    for (const std::string& list : {ReplayAcceptKeys(accept, start), ReplayBackKeys(back, start), ReplayMenuKeys(start, accept)}) {
+        std::string stem = list.substr(0, list.find(','));
+        for (char& c : stem) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        for (const char* suffix : {".png", "_w.png"}) CHECK(std::filesystem::exists(folder / (stem + suffix)));
+    }
+}
+
 int main() {
     TestSlotTables();
     TestCameraPromptPictures();
+    TestReplayKeyPictures();
     TestContext();
   TestSteeringStopped();
     TestUiSignals();
