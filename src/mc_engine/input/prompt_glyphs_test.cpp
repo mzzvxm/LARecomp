@@ -1290,10 +1290,49 @@ void TestReplayKeyPictures() {
     }
 }
 
+// The stick press a key stands in for (camera_prompt_core.h StickPressHold), with a pad read every 16 ms and the key's state given before each.
+void TestStickPressHold() {
+    // Presses as [from, to) in ms; the result is each stretch of reads that saw the stick down, as its start and length in ms.
+    auto run = [](std::vector<std::pair<int, int>> taps, int step = 16) {
+        StickPressHold hold;
+        std::vector<std::pair<int, int>> seen;
+        bool was = false;
+        for (int t = 0; t < 4000; t += step) {
+            uint64_t order = 0;
+            for (size_t i = 0; i < taps.size(); ++i)
+                if (t >= taps[i].first && t < taps[i].second) order = i + 1;
+            hold.Key(order != 0, order);
+            const bool down = hold.Read(t);
+            if (down && !was) seen.push_back({t, 0});
+            if (!down && was) seen.back().second = t - seen.back().first;
+            was = down;
+        }
+        return seen;
+    };
+    const auto tap = run({{0, 60}});
+    CHECK(tap.size() == 1 && tap[0].second >= kStickPressMs && tap[0].second < kStickPressMs + 32);
+    const auto held = run({{0, 1500}});
+    CHECK(held.size() == 1 && held[0].second >= 1500 && held[0].second < 1532);
+    const auto two = run({{0, 60}, {160, 220}});
+    CHECK(two.size() == 2 && two[0].second >= kStickPressMs && two[1].first - (two[0].first + two[0].second) >= kStickReleaseMs &&
+          two[1].second >= kStickPressMs);
+    // A slow game: the reads count as well as the time.
+    const auto slow = run({{0, 200}}, 100);
+    CHECK(slow.size() == 1 && slow[0].second >= kStickPressReads * 100);
+    StickPressHold left;
+    left.Key(true, 1);
+    CHECK(left.Read(0));
+    left.Drop();
+    CHECK(!left.Read(16));
+    left.Key(true, 1);
+    CHECK(!left.Read(32));
+}
+
 int main() {
     TestSlotTables();
     TestCameraPromptPictures();
     TestReplayKeyPictures();
+    TestStickPressHold();
     TestContext();
   TestSteeringStopped();
     TestUiSignals();
