@@ -55,8 +55,9 @@ bool ApplyToState(PadIn& pad, bool manual_transmission);
 
 // What the game says about the car being driven, from the HUD update (midasm hook in
 // wheel_fake.cpp, once per frame while the HUD is up). gear: -1 reverse, 0 neutral, 1..N.
-// speed_ms is the car's speed. The H-shifter emulation steers by it.
-void NoteHudGear(int gear, float speed_ms);
+// speed_ms is the car's speed, forward_ms the same along the car's own length, below 0 while it backs. The H-shifter
+// emulation steers by them.
+void NoteHudGear(int gear, float speed_ms, float forward_ms);
 
 // The player's control style shifts by hand (Manual) or not. Every input poll, once the game has built the
 // control map; the setup says so when a shifter is moved and the style is Automatic.

@@ -204,34 +204,38 @@ private:
     float low_ = 1.0f;
 };
 
-// An H-shifter's R. The game has no press that selects reverse: it reverses when the brake is held by a car standing
-// still, and then drives back on the brake input and brakes on the gas input. So with the lever in R, from the moment the
-// car has (nearly) stood still, the two are exchanged: gas drives backwards, the brake brakes.
+// An H-shifter's R. The game has no press that selects reverse: from a standstill the brake drives backwards, and while
+// the car backs the gas brakes. So with the lever in R, from the moment the car has (nearly) stood still, the two are
+// exchanged: gas drives backwards, the brake brakes.
 //
-// The lever taken out of R while the car still backs leaves the game in reverse, where its brake input would drive on
-// backwards. Until the car has stopped or the game has left reverse, whichever pedal is pressed harder goes to the gas
-// input, which brakes there. A brake pedal still down when the car has stopped gives nothing until it has been let go,
-// so that a press meant to stop the car does not start it backwards again.
+// The lever taken out of R while the car still backs leaves the game where its brake input drives on backwards. Until
+// the car has stopped, whichever pedal is pressed harder goes to the gas input, which brakes there. A brake pedal still
+// down when the car has stopped gives nothing until it has been let go, so that a press meant to stop the car does not
+// start it backwards again.
+//
+// Which way the car moves is taken from the car itself. The gear the game shows is no guide: it reads 1st while the car
+// rolls backwards with neither pedal down.
 class LeverReverse {
 public:
     static constexpr float kStill = 1.0f;  // m/s
 
-    // gear: the car's, -1 reverse. speed: m/s, either way. fresh: both are current.
-    void Apply(bool lever_r, bool fresh, int gear, float speed, float* throttle, float* brake) {
+    // forward: the car's speed along its own length, m/s, below 0 while it backs. fresh: it is current.
+    void Apply(bool lever_r, bool fresh, float forward, float* throttle, float* brake) {
         if (!fresh) return;
+        const bool still = forward >= -kStill && forward <= kStill;
         if (!lever_r) {
-            Leave(gear, speed, throttle, brake);
+            Leave(still, forward < 0.0f, throttle, brake);
             return;
         }
         held_ = false;
-        if (speed <= kStill) on_ = true;
+        if (forward <= kStill) on_ = true;
         if (!on_) return;
         const float gas = *throttle, stop = *brake;
-        if (speed <= kStill) {
+        if (still) {
             // Standing: what the brake pedal sends would drive the car one way or the other, so it sends nothing.
             *throttle = 0.0f;
             *brake = gas;
-        } else if (gear < 0) {
+        } else if (forward < 0.0f) {
             *throttle = stop;
             *brake = gas;
         } else {
@@ -242,9 +246,9 @@ public:
 private:
     static constexpr float kLetGo = 0.02f;
 
-    void Leave(int gear, float speed, float* throttle, float* brake) {
+    void Leave(bool still, bool backwards, float* throttle, float* brake) {
         if (on_) {
-            if (gear < 0 && speed > kStill) {
+            if (!still && backwards) {
                 *throttle = *throttle > *brake ? *throttle : *brake;
                 *brake = 0.0f;
                 return;
@@ -254,7 +258,7 @@ private:
         }
         if (held_) {
             // A car that moves again has its brake back, whatever the pedal did meanwhile.
-            held_ = speed <= kStill && *brake > kLetGo;
+            held_ = still && *brake > kLetGo;
             if (held_) *brake = 0.0f;
         }
     }
