@@ -586,11 +586,28 @@ void AfterARunaway() {
         }
         CHECK(r.Often(now - gap) == (gap == 2000));
     }
-    Return back;
-    CHECK(back.Apply(false, 0.004f) == 1.0f && back.Apply(true, 0.004f) == 0.0f);
-    float share = 0.0f;
-    for (int i = 0; i < 125; ++i) share = back.Apply(false, 0.004f);  // half a second
-    CHECK(share > 0.49f && share < 0.51f);
+    // Held low in a quarter of a second and back the same way, never in one step; to nothing only when off for good.
+    Cap cap;
+    CHECK(cap.Apply(false, false, 0.004f) == 1.0f);
+    float share = 1.0f, step = 0.0f;
+    for (int i = 0; i < 70; ++i) {
+        const float next = cap.Apply(true, false, 0.004f);
+        step = std::fmax(step, share - next);
+        share = next;
+    }
+    CHECK(Near(share, Cap::kLow) && step < 0.02f);
+    for (int i = 0; i < 31; ++i) share = cap.Apply(false, false, 0.004f);
+    CHECK(share > 0.5f && share < 0.65f);
+    for (int i = 0; i < 40; ++i) share = cap.Apply(false, false, 0.004f);
+    CHECK(share == 1.0f);
+    for (int i = 0; i < 100; ++i) share = cap.Apply(false, true, 0.004f);
+    CHECK(share == 0.0f);
+    // Without the slow rule a wheel held at the stop, however it got there slowly, is left alone.
+    Runaway held;
+    int64_t when = 0;
+    bool low = false;
+    for (int t = 0; t < 5000; t += 4, when += 4) low = held.Feed(when, -0.6f, std::fmin(1.0f, t / 2000.0f), 20.0f, true, false) || low;
+    CHECK(!low);
     CHECK(std::strstr(ReportText(Report::kAssumed, true, 0), "strength is 0") != nullptr);
 }
 

@@ -312,9 +312,10 @@ private:
 //  - fast: the wheel goes from near the middle to the stop in under a second, at road speed, the game pushing towards
 //    the middle all the way, and stays there. These are counted (Often).
 //  - slow: the wheel sits at the stop for a second while the game pushes back, however it got there. A driver holding
-//    lock looks the same, so this one is never counted: the push goes for as long as the wheel is there.
-// Either way the game's pushes are cut until the wheel comes back from the stop. A driver yanking the wheel over looks
-// like the fast one, so one of them proves nothing: the caller only gives up after several close together.
+//    lock looks the same (a donut, a U-turn), so this one is never counted, and it is not used at all on a direction
+//    that was measured on this wheel.
+// Either way the game's pushes are held low (Cap) until the wheel comes back from the stop. A driver yanking the wheel
+// over looks like the fast one, so one of them proves nothing: the caller only gives up after several close together.
 class Runaway {
 public:
     static constexpr float kNear = 0.35f, kLock = 0.95f, kBack = 0.6f, kPull = 0.15f, kAway = 0.05f;
@@ -324,8 +325,8 @@ public:
     static constexpr int64_t kManyMs = 30000;
 
     // level: the game's push before the direction is applied, positive towards positive steering. pos: -1..1.
-    // applied: that push is reaching the wheel. True while the game's pushes must stay off.
-    bool Feed(int64_t now_ms, float level, float pos, float speed_ms, bool applied = true) {
+    // applied: that push is reaching the wheel. slow: the slow rule counts too. True while the pushes must stay low.
+    bool Feed(int64_t now_ms, float level, float pos, float speed_ms, bool applied = true, bool slow = true) {
         const float out = std::fabs(pos);
         if (cut_) {
             if (out <= kBack && now_ms - cut_at_ >= kCutMs) cut_ = false;
@@ -334,7 +335,7 @@ public:
         const int side = pos < 0.0f ? -1 : 1;
         const float away = level * side;  // above 0: the game pushes away from the middle
         const bool back = applied && away <= -kPull;
-        if (out < kLock || !back) {
+        if (out < kLock || !back || !slow) {
             stall_ = -1;
         } else if (stall_ < 0) {
             stall_ = now_ms;
@@ -394,18 +395,22 @@ private:
     bool armed_ = false, cut_ = false;
 };
 
-// The game's pushes after a cut: nothing while it lasts, then back to full over kSeconds.
-class Return {
+// The most the game's forces may reach, as a share of the wheel's full force. Hands that are holding against a push
+// must not suddenly meet nothing, so a runaway never takes it away: it is brought down to kLow, weak enough to
+// overpower, over kSeconds, and back up the same way. Only pushes that are off for good go to nothing.
+class Cap {
 public:
-    static constexpr float kSeconds = 1.0f;
+    static constexpr float kLow = 0.18f, kSeconds = 0.25f;
 
-    float Apply(bool cut, float dt) {
-        done_ = cut ? 0.0f : std::fmin(1.0f, done_ + dt / kSeconds);
-        return done_;
+    float Apply(bool low, bool off, float dt) {
+        const float to = off ? 0.0f : low ? kLow : 1.0f;
+        const float step = (1.0f - kLow) * dt / kSeconds;
+        at_ += std::fmax(-step, std::fmin(step, to - at_));
+        return at_;
     }
 
 private:
-    float done_ = 1.0f;
+    float at_ = 1.0f;
 };
 
 // The constant force in device units. A sign of 0 (direction unknown) gives no force at all: a push the wrong way
