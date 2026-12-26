@@ -156,6 +156,11 @@ void CheckSamples() {
     Check(first && first->performance == 0.31f && first->speed == 0.24f, "the first entry of a level is not kept");
     Check(RatingDistance(cars["vp_one"], cars["vp_one"]) == 0.0f, "distance to itself");
     Check(RatingDistance(cars["vp_one"], cars["vp_two"]) > 0.0f, "distance to another");
+    const Samples slow{{{0, 0.2f, 0.2f}, {50, 0.3f, 0.3f}, {100, 0.4f, 0.4f}}};
+    Check(RatingDistance(Samples{}, slow) < RatingDistance(Samples{}, cars["vp_one"]),
+          "a car without a rating is not closest to the slowest");
+    const Samples odd{{{25, 0.9f, 0.9f}, {0, std::nanf(""), 0.0f}}};
+    Check(RatingDistance(odd, slow) == RatingDistance(Samples{}, slow), "levels the game does not have count");
 }
 
 // Every file against itself, and into and out of every eighth other one.

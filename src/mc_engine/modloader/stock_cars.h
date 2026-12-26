@@ -3,7 +3,8 @@
 // The game's own archive answers for a car of the game, whatever the mods put over it, and an installed content package for
 // a car that came with one. A car only a mod brings has no file of the game's; it answers with another car's:
 //   - built out of a donor (parts.txt): the donor;
-//   - shipped whole: the car of the game that rates closest to what the mod says of its car, a motorcycle for a motorcycle.
+//   - shipped whole: the car of the game that rates closest to what the mod says of its car, the slowest one when it says
+//     nothing, and a motorcycle for a motorcycle.
 #pragma once
 
 #include <cstdint>
