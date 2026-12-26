@@ -38,6 +38,12 @@ std::string HashKey(std::string text) {
     return text;
 }
 
+// The same record, wherever each file keeps its name.
+bool SameRecord(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+    return a.size() == b.size() && a.size() >= kRecordHead && a[0] == b[0] &&
+           std::equal(a.begin() + kRecordHead, a.end(), b.begin() + kRecordHead);
+}
+
 }  // namespace
 
 bool AudioDat::Parse(const std::vector<uint8_t>& blob, std::string& error) {
@@ -184,7 +190,7 @@ uint32_t AudioDat::ReplaceObject(std::string_view name, std::vector<uint8_t> rec
     return object.offset;
 }
 
-AudioDat::MergeResult AudioDat::Merge(const AudioDat& other) {
+AudioDat::MergeResult AudioDat::Merge(const AudioDat* stock, const AudioDat& other) {
     const auto index_names = [](const AudioDat& dat) {
         std::unordered_map<std::string, size_t> names;
         names.reserve(dat.objects_.size());
@@ -201,12 +207,33 @@ AudioDat::MergeResult AudioDat::Merge(const AudioDat& other) {
 
     MergeResult result;
     auto mine = index_names(*this);
+    const auto shipped =
+        stock ? index_names(*stock) : std::unordered_map<std::string, size_t>{};
     for (const Object& object : other.objects_) {
         std::vector<uint8_t> record = bytes(other, object);
         if (record.size() < kRecordHead) continue;
-        if (!mine.emplace(HashKey(object.name), objects_.size()).second) continue;
-        AddObject(object.name, std::move(record));
-        ++result.added;
+        const std::string key = HashKey(object.name);
+        const auto here = mine.find(key);
+        if (here == mine.end()) {
+            AddObject(object.name, std::move(record));
+            mine.emplace(key, objects_.size() - 1);
+            ++result.added;
+        } else {
+            const Object& own = objects_[here->second];
+            const std::vector<uint8_t> current = bytes(*this, own);
+            if (SameRecord(current, record)) continue;
+            const auto original = shipped.find(key);
+            const std::vector<uint8_t> before =
+                original == shipped.end() ? std::vector<uint8_t>{}
+                                          : bytes(*stock, stock->objects_[original->second]);
+            if (SameRecord(before, record)) continue;
+            if (!SameRecord(before, current)) {
+                result.kept.push_back(object.name);
+                continue;
+            }
+            ReplaceObject(own.name, std::move(record));
+            ++result.replaced;
+        }
     }
     return result;
 }
