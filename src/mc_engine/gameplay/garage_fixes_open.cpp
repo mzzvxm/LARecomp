@@ -49,6 +49,7 @@ constexpr size_t kMaxText = 128 * 1024;     // the largest is Vinyls.sc.xml, ~62
 constexpr const char* kVinylMenu = "tune/ui/garage/vinyls.sc.xml";
 constexpr const char* kPhotoDialog = "tune/ui/photo/dialog.sc.xml";
 constexpr const char* kPaintMenu = "tune/ui/garage/paint.sc.xml";
+constexpr const char* kOnlineMap = "tune/ui/net/navsystem.sc.xml";
 constexpr uint32_t kPathRoom = 160;
 
 struct Served {
@@ -115,6 +116,13 @@ bool IsPaintMenu(const uint8_t* base, uint32_t name, uint32_t ext) {
     return full == "garage/paint.sc" || full == "garage/paint.sc.xml";
 }
 
+// The online GPS map, whose GAMER LIST gets the VOTE TO KICK button.
+bool IsOnlineMap(const uint8_t* base, uint32_t name, uint32_t ext) {
+    if (Lower(GuestString(base, ext)) != "xml") return false;
+    const std::string full = Lower(GuestString(base, name));
+    return full == "net/navsystem.sc" || full == "net/navsystem.sc.xml";
+}
+
 // Calls a guest function on the thread's own register file, which comes back as
 // it was (larecomp_guest.h: a copy of the context is not safe on this SDK).
 PPCFunc* GuestFunction(uint32_t address) {
@@ -169,10 +177,12 @@ extern "C" REX_FUNC(rex_sub_821CA6A8) {
     const bool vinyl_menu = read_only && IsVinylMenu(base, ctx.r4.u32, ctx.r5.u32);
     const bool photo_dialog = read_only && IsPhotoDialog(base, ctx.r4.u32, ctx.r5.u32);
     const bool paint_menu = read_only && IsPaintMenu(base, ctx.r4.u32, ctx.r5.u32);
+    const bool online_map = read_only && IsOnlineMap(base, ctx.r4.u32, ctx.r5.u32);
     const std::string path =
         vinyl_menu     ? std::string(kVinylMenu)
         : photo_dialog ? std::string(kPhotoDialog)
         : paint_menu   ? std::string(kPaintMenu)
+        : online_map   ? std::string(kOnlineMap)
         : larecomp::settings::garage_menu_fixes.Get() && read_only
             ? WantedFix(base, ctx.r4.u32, ctx.r5.u32)
             : std::string();
@@ -191,7 +201,8 @@ extern "C" REX_FUNC(rex_sub_821CA6A8) {
     const PPCContext entry = ctx;  // the arguments, for a second open
     __imp__rex_sub_821CA6A8(ctx, base);
     const uint32_t original = ctx.r3.u32;
-    const bool new_file = !vinyl_menu && !photo_dialog && !paint_menu && mc::garage_fixes::IsNewFile(path);
+    const bool new_file = !vinyl_menu && !photo_dialog && !paint_menu && !online_map &&
+                          mc::garage_fixes::IsNewFile(path);
     if (new_file ? original != 0 : original == 0) return;
 
     std::string text;
@@ -206,6 +217,7 @@ extern "C" REX_FUNC(rex_sub_821CA6A8) {
                   (vinyl_menu     ? AmendVinylMenu(text)
                    : photo_dialog ? AmendPhotoDialog(text)
                    : paint_menu   ? (AmendPaintMenu(text) | AmendCarbonMenu(text)) != 0
+                   : online_map   ? AmendGamerList(text)
                                   : mc::garage_fixes::Apply(path, text));
         // Read or not, this stream has moved: it is not handed to the game.
         CallGuest(kStreamClose, original);
