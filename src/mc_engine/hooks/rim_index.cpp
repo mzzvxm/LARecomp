@@ -50,6 +50,7 @@
 #include "rim_own_ride.h"
 #include "../modloader/mod_rules.h"
 #include "../modloader/rim_shop.h"
+#include "mc_engine/decals/decals.h"
 
 REX_EXTERN(__imp__rex_sub_8269E340);  // mcGarage::InstallRimOnVehicle
 REX_EXTERN(__imp__rex_sub_823934E8);  // copy the customization block: (dst, src)
@@ -206,6 +207,7 @@ extern "C" REX_FUNC(rex_sub_82395A50) {
     base[block + kHigh] = 0;
     base[block + kMarkByte] = 0;
     if (t_own_ride) rim_index::KeepOwnRim(base + block, base + t_own_ride);
+    larecomp::decals::ImportDone(base, block);
 }
 
 extern "C" REX_FUNC(rex_sub_826B1C88) {
@@ -220,7 +222,9 @@ extern "C" REX_FUNC(rex_sub_823955C8) {
     const uint8_t low = base[block + kLow];
     const bool extended = base[block + kMarkByte] == kMark;
     if (extended) base[block + kLow] = kByName;
+    larecomp::decals::ExportBegin(base, block);
     __imp__rex_sub_823955C8(ctx, base);
+    larecomp::decals::ExportEnd(base, block);
     if (extended) base[block + kLow] = low;
 }
 // The garage movie draws a list from `_global.menu.elements`, 70 of them

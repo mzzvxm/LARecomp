@@ -15,6 +15,9 @@
 // The tab. AmendShapesMenu adds a 23rd one to the shapes menu. The game would show group
 // 23 for it (its flat list of every name), so while it fills the icons (sub_8269CF68) that
 // entry points at our list, and the shape it sets (sub_82699E68) is put right after.
+//
+// Online. A car leaves with wire numbers in place of ours (sub_82393E20 writes one layer),
+// and wire numbers of a car that arrives become indices of the online range.
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 
@@ -35,13 +38,17 @@
 
 #include "decal_image.h"
 #include "decal_library.h"
+#include "decal_online.h"
 #include "decals_window.h"
 #include "larecomp_guest.h"
 #include "larecomp_log.h"
 #include "mc_engine/hooks/hooks_internal.h"
 #include "mc_engine/menus/menu_items.h"
+#include "mc_engine/online/online_enabled.h"
 #include "mc_engine/online/rate_my_ride/rmr_client.h"
+#include "mc_engine/online/rate_my_ride/rmr_net.h"
 #include "settings/immortal.h"
+#include "settings/larecomp_settings.h"
 
 REX_EXTERN(__imp__rex_sub_8239A5D8);  // shape catalog: read vinyl_shapes.list
 REX_EXTERN(__imp__rex_sub_82399E08);  // shape catalog: read vinyl_aspect_ratios.list
@@ -51,6 +58,7 @@ REX_EXTERN(__imp__rex_sub_82213398);  // UI textures: read streamables[_n].xlist
 REX_EXTERN(__imp__rex_sub_82213AA8);  // UI textures: a loaded one is placed
 REX_EXTERN(__imp__rex_sub_8269CF68);  // garage.RefreshVinylIcons
 REX_EXTERN(__imp__rex_sub_82699E68);  // garage.ChangeVinylShape
+REX_EXTERN(__imp__rex_sub_82393E20);  // CarConfig export: one vinyl layer
 REX_EXTERN(__imp__rex_sub_82130528);  // operator new
 REX_EXTERN(__imp__rex_sub_821D2A58);  // string = text
 REX_EXTERN(__imp__rex_sub_821E2748);  // streaming descriptor constructor
@@ -67,6 +75,8 @@ using larecomp::guest::Call;
 
 constexpr uint32_t kShapeDb = 0x828CD0F8;
 constexpr uint32_t kShapeLib = 0x8288DFC4;
+constexpr uint32_t kSurfaceCaps = 0x820510B0;
+constexpr uint32_t kSurfaceStarts = 0x827E9770;
 constexpr uint32_t kPlayers = 0x82874374;
 constexpr uint32_t kShapeIdName = 0x820B908C;  // "ShapeID"
 
@@ -138,6 +148,61 @@ Library& TheLibrary() {
     return library;
 }
 
+// One request to the server the rides go to. Worker thread: it may wait.
+std::optional<net::Reply> Send(const net::Request& in) {
+    static std::string without;  // a server that has no decals, and when it said so
+    static int64_t said_ms = 0;
+    const rmr::client::Target to = rmr::client::CurrentDestination().Wait();
+    if (!to.remote || !larecomp::OnlineEnabled()) return std::nullopt;
+    const std::string key = to.host + ":" + std::to_string(to.port);
+    if (key == without && NowMs() < said_ms + 10 * 60 * 1000) return std::nullopt;
+    net::Request q = in;
+    q.token = rmr::client::PlayerToken();
+    const rmr::net::PostResult r =
+        rmr::net::Post(to.host, to.port, net::kHttpPath, net::Encode(q),
+                       rmr::net::kConnectTimeoutMs, rmr::net::kIoTimeoutMs);
+    if (r.transport_ok && r.status == 404) {
+        if (key != without)
+            LARECOMP_APP_WARN("[decals] server {} has no decals yet: they are not sent or received", key);
+        without = key;
+        said_ms = NowMs();
+        return std::nullopt;
+    }
+    net::Reply a;
+    if (!r.transport_ok || r.status != 200 || !net::Decode(q.op, r.body, a)) return std::nullopt;
+    without.clear();
+    return a;
+}
+
+Online& TheOnline() {
+    static Online& online = larecomp::Leak<Online>(
+        DataDir() / "cache", TheLibrary().store(), Send, PictureChanged,
+        [](bool warning, const std::string& text) {
+            if (warning)
+                LARECOMP_APP_WARN("[decals] {}", text);
+            else
+                LARECOMP_APP_INFO("[decals] {}", text);
+        });
+    return online;
+}
+
+Online::Options CurrentOptions() {
+    namespace s = larecomp::settings;
+    Online::Options o;
+    if (larecomp::OnlineEnabled()) {
+        const rmr::client::Destination to = rmr::client::CurrentDestination();
+        if (to.own.remote) o.server = to.own.host + ":" + std::to_string(to.own.port);
+    }
+    const std::string show = s::decals_show.Get();
+    o.show = show == "nobody"    ? Online::Show::kNobody
+             : show == "friends" ? Online::Show::kFriends
+                                 : Online::Show::kEveryone;
+    o.keep = s::decals_keep.Get();
+    o.max_bytes = uint64_t(s::decals_cache_mb.Get()) << 20;
+    o.allow_saving = s::decals_allow_saving.Get();
+    return o;
+}
+
 // Where the game is told to look for pictures; the folder is made so it can be found.
 void Watch() {
     std::error_code ec;
@@ -160,6 +225,7 @@ const SharedBytes& Placeholder() {
 // Null: nothing to show, the shape stays clear.
 SharedBytes TexOf(uint32_t index) {
     if (index == kPlaceholder) return Placeholder();
+    if (IsOnlineIndex(index)) return TheOnline().Tex(index);
     Decal d;
     if (!IsLibraryIndex(index) || !TheLibrary().ByIndex(index, d)) return nullptr;
     return TheLibrary().store().Tex(d.hash);
@@ -253,7 +319,98 @@ struct Seen {
 };
 std::unordered_map<uint32_t, Seen>& g_models = larecomp::Leak<std::unordered_map<uint32_t, Seen>>();
 
+// ------------------------------------------------------------ the car going out
+
+struct Export {
+    bool on = false;
+    uint32_t block = 0;
+    std::vector<SheetLayer> layers;
+    std::vector<Outgoing> pictures;
+};
+thread_local Export t_export;
+uint32_t ScratchLayer() {
+    static thread_local uint32_t scratch = 0;
+    if (!scratch)
+        if (auto* memory = larecomp::guest::AddressSpace()) scratch = memory->SystemHeapAlloc(32, 16);
+    return scratch;
+}
+
+uint8_t SurfaceOf(const uint8_t* base, uint32_t slot) {
+    uint8_t surface = 0;
+    for (uint8_t s = 0; s < 5; ++s) {
+        const uint32_t start = ReadGuestU32(base, kSurfaceStarts + 4 * s);
+        if (slot >= start && slot < start + ReadGuestU32(base, kSurfaceCaps + 4 * s)) surface = s;
+    }
+    return surface;
+}
+
+// The wire number of one of our shapes; 0xFFFF (no layer) when it cannot travel.
+uint16_t WireOf(uint32_t index, std::vector<Outgoing>& pictures) {
+    Outgoing out;
+    Decal d;
+    if (IsLibraryIndex(index) && TheLibrary().ByIndex(index, d)) {
+        out.wire = d.wire;
+        out.hash = d.hash;
+        out.known = true;
+    } else if (!IsOnlineIndex(index) || !TheOnline().Source(index, out)) {
+        return 0xFFFF;
+    }
+    for (const Outgoing& p : pictures)
+        if (p.wire == out.wire) return out.wire;
+    if (pictures.size() >= kMaxPerCar) return 0xFFFF;
+    pictures.push_back(out);
+    return out.wire;
+}
+
 }  // namespace
+
+void ExportBegin(uint8_t*, uint32_t block) {
+    t_export.on = true;
+    t_export.block = block;
+    t_export.layers.clear();
+    t_export.pictures.clear();
+}
+
+void ExportEnd(uint8_t*, uint32_t) {
+    t_export.on = false;
+    if (!g_shapes_ready || t_export.pictures.empty()) return;
+    TheOnline().Publish(FingerprintOf(t_export.layers), t_export.pictures);
+}
+
+void ImportDone(uint8_t* base, uint32_t block) {
+    if (!g_shapes_ready) return;
+    std::vector<SheetLayer> layers;
+    std::vector<uint32_t> at;
+    for (uint32_t slot = 0; slot < kLayerSlots; ++slot) {
+        const uint32_t layer = block + kLayers + uint32_t(kLayerBytes) * slot;
+        const uint16_t shape = Read16(base, layer + 16);
+        if (shape == 0xFFFF || base[layer + 19]) continue;
+        // Our own numbers mean something on the sender's machine only.
+        if (shape >= kShapeBase + g_first_ours && shape < kShapeBase + kGroupSize) {
+            Write16(base, layer + 16, uint16_t(kShapeBase + kBlankIndex));
+            continue;
+        }
+        if (!IsWireShape(shape)) continue;
+        SheetLayer l;
+        l.surface = SurfaceOf(base, slot);
+        std::memcpy(l.bytes.data(), base + layer, kLayerBytes);
+        layers.push_back(l);
+        at.push_back(layer);
+    }
+    if (layers.empty()) return;
+    const Fingerprint car = FingerprintOf(layers);
+    std::vector<uint16_t> wires;
+    for (const uint32_t layer : at) {
+        const uint16_t wire = Read16(base, layer + 16);
+        const bool counted = std::find(wires.begin(), wires.end(), wire) != wires.end();
+        uint32_t index = kBlankIndex;
+        if (counted || wires.size() < kMaxPerCar) {
+            if (!counted) wires.push_back(wire);
+            index = TheOnline().Take(car, wire, NowMs());
+        }
+        Write16(base, layer + 16, uint16_t(kShapeBase + index));
+    }
+}
 
 void ModelSeen(uint8_t* base, uint32_t model) {
     if (!g_shapes_ready) return;
@@ -271,6 +428,7 @@ void ModelSeen(uint8_t* base, uint32_t model) {
         const uint32_t shape = Read16(base, layer + 16);
         if (!IsOurShape(shape) || base[layer + 19]) continue;
         const uint32_t index = shape - kShapeBase;
+        if (IsOnlineIndex(index)) TheOnline().Alive(index, now);
         if (const auto it = g_changed_at.find(index); it != g_changed_at.end())
             newest = std::max(newest, it->second);
     }
@@ -288,6 +446,12 @@ void Tick(uint8_t* base) {
     if (!g_shapes_ready) return;
     static bool started = false;
     if (!std::exchange(started, true)) std::thread(Watch).detach();
+    static int64_t second = 0;
+    if (const int64_t now = NowMs(); now >= second) {
+        second = now + 1000;
+        TheOnline().SetOptions(CurrentOptions());
+    }
+
     std::vector<uint32_t> changed;
     {
         Changes& c = TheChanges();
@@ -617,11 +781,41 @@ extern "C" REX_FUNC(rex_sub_82699E68) {
     ctx.r3.u64 = result;
 }
 
+extern "C" REX_FUNC(rex_sub_82393E20) {
+    const uint32_t layer = ctx.r5.u32;
+    Export& e = t_export;
+    const uint32_t slots = e.block + kLayers;
+    if (!e.on || (ctx.r6.u32 & 0xFF) || layer < slots || layer >= slots + kLayerBytes * kLayerSlots ||
+        base[layer + 19] || !IsOurShape(Read16(base, layer + 16))) {
+        __imp__rex_sub_82393E20(ctx, base);
+        return;
+    }
+    const uint32_t scratch = ScratchLayer();
+    if (!scratch) {
+        __imp__rex_sub_82393E20(ctx, base);
+        return;
+    }
+    const uint16_t wire = WireOf(Read16(base, layer + 16) - kShapeBase, e.pictures);
+    std::memcpy(base + scratch, base + layer, kLayerBytes);
+    Write16(base, scratch + 16, wire);
+    if (wire != 0xFFFF) {
+        SheetLayer l;
+        l.surface = SurfaceOf(base, (layer - slots) / uint32_t(kLayerBytes));
+        std::memcpy(l.bytes.data(), base + scratch, kLayerBytes);
+        e.layers.push_back(l);
+    }
+    ctx.r5.u64 = scratch;
+    __imp__rex_sub_82393E20(ctx, base);
+}
+
 #else  // REXGLUE_HAS_XEO3_TARGET
 #include "decals.h"
 namespace larecomp::decals {
 bool AmendShapesMenu(std::string&) { return false; }
 void Tick(uint8_t*) {}
+void ExportBegin(uint8_t*, uint32_t) {}
+void ExportEnd(uint8_t*, uint32_t) {}
+void ImportDone(uint8_t*, uint32_t) {}
 void ModelSeen(uint8_t*, uint32_t) {}
 }  // namespace larecomp::decals
 #endif  // REXGLUE_HAS_XEO3_TARGET
