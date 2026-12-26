@@ -163,7 +163,7 @@ void PageWidths() {
   Check(mapWidest + 3 <= size_t(kPageLimit), "MAP MOUSE is within 41 characters");
 
   // The one-line texts under a page's title: at most 40 characters (the form takes 41).
-  const char* lines[] = {"Camera, map, time of day and cars.", "Placement, FOV and shake of the chase.",
+  const char* lines[] = {"Camera, map, time of day and difficulty.", "Placement, FOV and shake of the chase.",
                          "The rear view mirror and the cars in it.", "Mouse control of the full map."};
   for (const char* line : lines)
     Check(std::string(line).size() <= 40, std::string("the page line fits: ") + line);
