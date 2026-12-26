@@ -150,6 +150,11 @@ public:
         std::lock_guard<std::mutex> lk(mtx_);
         peer_ = ip;
     }
+    // Every POST is answered with this instead (empty: the registry again): a server that talks nonsense.
+    void SetAnswer(const std::string& answer) {
+        std::lock_guard<std::mutex> lk(mtx_);
+        answer_ = answer;
+    }
     std::string last_body() {
         std::lock_guard<std::mutex> lk(mtx_);
         return last_body_;
@@ -200,7 +205,12 @@ private:
                     hook = on_post_;
                 }
                 if (hook) hook();
-                body = registry_.Handle(payload, peer);
+                std::string answer;
+                {
+                    std::lock_guard<std::mutex> lk(mtx_);
+                    answer = answer_;
+                }
+                body = answer.empty() ? registry_.Handle(payload, peer) : answer;
             } else if (line.rfind(std::string("GET ") + idn::kMasterKeyPath + " ", 0) == 0) {
                 body = idn::ToHex(registry_.public_key(), 32) + "\n";
             } else {
@@ -222,6 +232,7 @@ private:
     std::mutex mtx_;
     std::string peer_ = "10.0.0.1";
     std::string last_body_;
+    std::string answer_;
     std::function<void()> on_post_;
     std::atomic<int> posts_{0};
 };

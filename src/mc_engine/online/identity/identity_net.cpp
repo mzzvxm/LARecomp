@@ -133,10 +133,11 @@ bool Hello(Relay& relay, const Options& opt, ChallengeMsg& ch) {
 
 }  // namespace
 
-Fields MasterCall(const std::string& host, uint16_t port, const std::string& op, const std::string& nick,
-                  const KeyPair& keys, const std::string& code, const Options& opt) {
+namespace {
+
+Fields SignedCall(const std::string& host, uint16_t port, const std::string& op, const std::string& nick,
+                  const KeyPair& keys, const std::string& code, int64_t now, const Options& opt) {
     const std::string pub = ToHex(keys.pub, 32);
-    const int64_t now = NowUnix() + opt.clock_offset_sec;
     const std::string salt = NewSalt();
     uint8_t sig[64];
     Sign(sig, keys, RequestMessage(op, nick, pub, now, salt, op == "recover" ? CanonicalCode(code) : ""));
@@ -156,8 +157,25 @@ Fields MasterCall(const std::string& host, uint16_t port, const std::string& op,
     return f;
 }
 
+}  // namespace
+
+Fields MasterCall(const std::string& host, uint16_t port, const std::string& op, const std::string& nick,
+                  const KeyPair& keys, const std::string& code, const Options& opt) {
+    const int64_t pc = NowUnix() + opt.clock_offset_sec;
+    Fields f = SignedCall(host, port, op, nick, keys, code, pc, opt);
+    // Only MasterCall sets these two.
+    f.erase("master_time");
+    f.erase("clock_off_sec");
+    const int64_t master = f["status"] == "bad_clock" ? ParseServerTime(f["server_time"]) : 0;
+    if (!master) return f;
+    f = SignedCall(host, port, op, nick, keys, code, master, opt);
+    f["master_time"] = std::to_string(master);
+    f["clock_off_sec"] = std::to_string(pc - master);
+    return f;
+}
+
 std::string ClockText(const Fields& f) {
-    const int64_t server = std::atoll(f.count("server_time") ? f.at("server_time").c_str() : "0");
+    const int64_t server = f.count("server_time") ? ParseServerTime(f.at("server_time")) : 0;
     if (!server) return "this PC's clock is wrong";
     const int64_t off = (NowUnix() - server) / 60;
     return "this PC's clock is " + std::to_string(off < 0 ? -off : off) + " min " + (off < 0 ? "behind" : "ahead");
@@ -250,6 +268,11 @@ std::chrono::seconds Cycle(Status& s, const CycleInput& in, TicketHooks& hooks, 
             return std::chrono::seconds(600);
         }
         const Fields f = MasterCall(mhost, mport, "claim", nick, keys, "", opt);
+        // A ticket handed to a PC whose clock is off is judged by the time its request was signed with.
+        const int64_t now = f.count("master_time") ? std::atoll(f.at("master_time").c_str()) : NowUnix();
+        if (f.count("clock_off_sec"))
+            hooks.Note("this PC's clock is " + std::to_string(std::atoll(f.at("clock_off_sec").c_str()) / 60) +
+                       " min off the nick server's (+ is ahead): signed with the server's time");
         const std::string status = f.count("status") ? f.at("status") : "";
         s.master_status = status;
         if (status == "down") {
@@ -281,7 +304,7 @@ std::chrono::seconds Cycle(Status& s, const CycleInput& in, TicketHooks& hooks, 
         }
         if (status != "ok" || !f.count("ticket") ||
             !FromHex(f.at("ticket"), reinterpret_cast<uint8_t*>(&ticket), sizeof(ticket)) ||
-            !CheckTicket(ch.master_pubkey, ticket, NowUnix())) {
+            !CheckTicket(ch.master_pubkey, ticket, now)) {
             s.check = Check::kFailed;
             s.detail = "nick server answered \"" + status + "\"";
             return std::chrono::seconds(120);

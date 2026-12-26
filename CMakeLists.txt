@@ -3116,7 +3116,7 @@ else()
     # the SDK's profile and runtime, the settings and the log (identity/test/stubs), and exercised through their public API:
     # same results and same log lines as before the identity code was split (identity/test/identity_adapter_compare.ps1
     # runs it against the code before and after). cmake --build <build dir> --target larecomp_identity_adapter_test, then
-    # run it with one of: fresh existing unreadable legacy legacyxuid ops client (exit 0 = passed).
+    # run it with one of: fresh existing unreadable legacy legacyxuid ops client wrongclock (exit 0 = passed).
     add_executable(larecomp_identity_adapter_test EXCLUDE_FROM_ALL
         src/mc_engine/online/identity/test/identity_adapter_test.cpp
         src/mc_engine/online/identity/identity_store.cpp

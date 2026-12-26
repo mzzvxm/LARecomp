@@ -38,6 +38,7 @@
 #include "../identity_store.h"
 #if __has_include("../identity_core.h")
 #include "../identity_core.h"
+#include "../identity_net.h"
 #include "../../friends/friends_list.h"
 #endif
 #include "../../protocol/identity_protocol.h"
@@ -747,6 +748,92 @@ void Temporary(const fs::path& tmp) {
     Check(!fs::exists(IdentityDir() / (Hex16(kXuid) + ".key")), "a later change cannot publish the temporary key");
 }
 
+// A PC with a wrong clock still registers its nick, recovers and cancels: the request the nick server refuses as
+// bad_clock is signed once more with the server's time. clock_offset_sec is how wrong this PC's clock is.
+void WrongClock(const fs::path& tmp) {
+    idtest::StartSockets();
+    idtest::FakeMaster master;
+    Check(master.Start(tmp / "master", 2), "the master starts");
+    idtest::FakeRelay relay;
+    relay.Configure(master.public_key(), master.port(), true);
+    relay.Start();
+
+    struct Hooks final : idn::net::TicketHooks {
+        idn::Ticket ticket{};
+        bool have = false;
+        std::string notes;
+        bool Cached(const uint8_t (&)[32], idn::Ticket& out) override {
+            out = ticket;
+            return have;
+        }
+        void Put(const uint8_t (&)[32], const idn::Ticket& t) override {
+            ticket = t;
+            have = true;
+        }
+        void SetRecoveryCode(const std::string&) override {}
+        void Note(const std::string& line) override { notes += line + "\n"; }
+    };
+
+    uint8_t seed[32];
+    for (int i = 0; i < 32; ++i) seed[i] = uint8_t(40 + i);
+    const idn::KeyPair keys = idn::KeyPairFromSeed(seed);
+    Hooks hooks;
+    idn::net::CycleInput in;
+    in.host = "127.0.0.1";
+    in.port = relay.port();
+    in.nick = "Clock";
+    in.keys = &keys;
+    // One game whose clock is changed under it: nothing learned from the last answer may be used for the next one.
+    const int64_t minutes = 179 * 60;
+    for (const int64_t off : {minutes, -minutes, int64_t(0), 2 * 24 * 3600 + minutes, -minutes}) {
+        hooks.have = false;
+        hooks.notes.clear();
+        in.options.clock_offset_sec = off;
+        const int posts = master.posts();
+        idn::Status s;
+        idn::net::Cycle(s, in, hooks, nullptr);
+        const std::string what = "clock off by " + std::to_string(off) + " s: ";
+        Check(s.check == idn::Check::kVerified, (what + "verified (" + s.detail + ")").c_str());
+        CheckEq(s.master_status, "ok", (what + "the master's last answer is ok").c_str());
+        Check(relay.Admitted("Clock") && hooks.have, (what + "admitted, ticket kept").c_str());
+        CheckEq(std::to_string(master.posts() - posts), off ? "2" : "1", (what + "one retry, only when refused").c_str());
+        Check((hooks.notes.find("min off") != std::string::npos) == (off != 0), (what + "the log says so").c_str());
+    }
+
+    // Recover and cancel are signed the same way.
+    idn::net::Options wrong;
+    wrong.clock_offset_sec = -minutes;
+    const auto cancel = idn::net::MasterCall("127.0.0.1", master.port(), "cancel", "Clock", keys, "", wrong);
+    CheckEq(cancel.at("status"), "nothing_pending", "a cancel from a wrong clock reaches the registry");
+    const auto recover = idn::net::MasterCall("127.0.0.1", master.port(), "recover", "Clock", keys,
+                                              "ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ", wrong);
+    CheckEq(recover.at("status"), "already_yours", "so does a recover");
+
+    // A server that talks nonsense: asked at most twice, never believed about a time no server has, and never verified.
+    const std::string later = std::to_string(idn::NowUnix() + minutes);
+    const std::pair<std::string, int> nonsense[] = {
+        {"status=bad_clock\n", 1},
+        {"status=bad_clock\nserver_time=\n", 1},
+        {"status=bad_clock\nserver_time=soon\n", 1},
+        {"status=bad_clock\nserver_time=-1\n", 1},
+        {"status=bad_clock\nserver_time=1\n", 1},
+        {"status=bad_clock\nserver_time=1000000000\n", 1},
+        {"status=bad_clock\nserver_time=99999999999999999999999\n", 1},
+        {"status=bad_clock\nserver_time=" + later + "\n", 2},
+        {"status=ok\nticket=zz\nmaster_time=junk\nclock_off_sec=junk\n", 1},
+    };
+    in.options.clock_offset_sec = 0;
+    for (const auto& [answer, asked] : nonsense) {
+        master.SetAnswer(answer);
+        hooks.have = false;
+        const int posts = master.posts();
+        idn::Status s;
+        idn::net::Cycle(s, in, hooks, nullptr);
+        Check(s.check == idn::Check::kFailed && !hooks.have, ("nonsense is not a ticket: " + answer).c_str());
+        CheckEq(std::to_string(master.posts() - posts), std::to_string(asked), ("asked: " + answer).c_str());
+    }
+}
+
 void Client(const fs::path& tmp) {
     idtest::StartSockets();
     idtest::FakeMaster master;
@@ -897,6 +984,7 @@ int main(int argc, char** argv) {
 #endif
     else if (scenario == "temporary") Temporary(scratch.path());
     else if (scenario == "client") Client(scratch.path());
+    else if (scenario == "wrongclock") WrongClock(scratch.path());
     else if (scenario == "setaside2") SetAsideTwice(scratch.path());
     else if (scenario == "importkeeps") ImportKeepsOldKey(scratch.path());
 #ifdef _WIN32

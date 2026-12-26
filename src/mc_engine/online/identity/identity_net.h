@@ -109,6 +109,9 @@ std::chrono::seconds Cycle(Status& s, const CycleInput& in, TicketHooks& hooks, 
 
 // One signed request to the master (op "claim", "recover" or "cancel"; `code` for recover). The reply's fields, or
 // status=down with error=<reason> when the master could not be reached.
+// The time signed is this PC's. A master that refuses it as bad_clock sends its own, and the request is signed once
+// more with that one: for that request only, so nothing one server says is used for another, and a clock that changes
+// later is measured again. The reply then has master_time=<the time signed> and clock_off_sec=<PC minus master>.
 Fields MasterCall(const std::string& host, uint16_t port, const std::string& op, const std::string& nick,
                   const KeyPair& keys, const std::string& code, const Options& options);
 
