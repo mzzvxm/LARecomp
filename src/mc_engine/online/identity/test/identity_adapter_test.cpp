@@ -873,6 +873,7 @@ void Client(const fs::path& tmp) {
         CheckEq(s.relay, relay.CanonicalName(), "the relay as signed");
         CheckEq(s.master, master.Address(), "the master the relay named");
         Check(s.detail.find("belongs to someone else") != std::string::npos, "the detail says so");
+        Check(!idn::CurrentNameNotice().empty(), "and SYSTEM LINK has something to say");
     }
 
     // Recover with a wrong code, then the right one.
@@ -910,6 +911,7 @@ void Client(const fs::path& tmp) {
     CheckEq(idn::GetStatus().detail, "nick verified on this server", "the detail");
     idn::Ticket cached{};
     Check(idn::CachedTicket(master.public_key(), cached) && idn::TicketNick(cached) == "Tester", "the ticket is cached for the next pass");
+    Check(idn::CurrentNameNotice().empty(), "a verified name: nothing to say");
 
     // A relay that restarted: told it no longer knows us, the worker proves the name again long before the lease ends.
     std::this_thread::sleep_for(std::chrono::milliseconds(2500));

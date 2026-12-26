@@ -2,7 +2,10 @@
 //
 // Build: cmake --build <build dir> --target larecomp_identity_schedule_test, then run it (exit 0 = passed).
 #include <cstdio>
+#include <cstring>
+#include <string>
 
+#include "identity_notice.h"
 #include "identity_schedule.h"
 
 namespace {
@@ -97,6 +100,35 @@ int main() {
         s.Passed(kStart + seconds(40), seconds(60), false);
         s.Lost(kStart + seconds(50), 0.0);
         Check(s.Next() == kStart + seconds(100), "and forgets that the old server had verified us");
+    }
+    {
+        using larecomp::identity::Check;
+        using larecomp::identity::NameNoticeLines;
+        for (const Check quiet : {Check::kOff, Check::kWorking, Check::kNoAnswer, Check::kNotChecked, Check::kVerified})
+            ::Check(NameNoticeLines(quiet, "", true).empty(), "nothing to say while the name is fine or unknown");
+        const struct {
+            Check check;
+            const char* master;
+            bool stored;
+            const char* says;
+        } cases[] = {
+            {Check::kMasterDown, "down", true, "name server does not answer"},
+            {Check::kFailed, "", false, "Close other copies"},
+            {Check::kFailed, "bad_clock", true, "clock"},
+            {Check::kFailed, "bad_nick", true, "another name"},
+            {Check::kFailed, "rate_limited", true, "Too many tries"},
+            {Check::kFailed, "storage_error", true, "My profile shows why"},
+            {Check::kTaken, "taken", true, "Someone else owns"},
+            {Check::kClaimPending, "pending", true, "still moving"},
+        };
+        for (const auto& c : cases) {
+            std::string all;
+            for (const char* line : NameNoticeLines(c.check, c.master, c.stored)) {
+                ::Check(std::strlen(line) <= 36, line);
+                all += std::string(line) + " ";
+            }
+            ::Check(all.find("not verified") != std::string::npos && all.find(c.says) != std::string::npos, c.says);
+        }
     }
     std::printf("identity schedule: %d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;
