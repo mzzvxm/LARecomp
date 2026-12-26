@@ -19,4 +19,35 @@ constexpr const char* JoinAnswerName(uint32_t code, uint8_t detail) {
     }
 }
 
+// How many of the hosting side's lines may be written. Other players decide how
+// often a request arrives, so a host's log takes only so many a minute and then
+// says how many it left out.
+class JoinLogBudget {
+public:
+    static constexpr uint32_t kLines = 40;
+    static constexpr uint64_t kWindowMs = 60000;
+
+    // False: leave the line out. True: write it; `left_out` is then the number
+    // of lines left out since the last one written.
+    bool Take(uint64_t now_ms, uint32_t& left_out) {
+        if (now_ms - start_ms_ >= kWindowMs) {
+            start_ms_ = now_ms;
+            used_ = 0;
+        }
+        if (used_ >= kLines) {
+            ++dropped_;
+            return false;
+        }
+        ++used_;
+        left_out = dropped_;
+        dropped_ = 0;
+        return true;
+    }
+
+private:
+    uint64_t start_ms_ = 0;
+    uint32_t used_ = 0;
+    uint32_t dropped_ = 0;
+};
+
 }  // namespace larecomp::online

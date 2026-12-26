@@ -28,6 +28,23 @@ int main() {
         std::fprintf(stderr, "FAIL: code %u detail %u is \"%s\", not \"%s\"\n", c.code, c.detail, got, c.name);
         ++failures;
     }
+    larecomp::online::JoinLogBudget budget;
+    auto check = [&](bool ok, const char* what) {
+        if (ok) return;
+        std::fprintf(stderr, "FAIL: %s\n", what);
+        ++failures;
+    };
+    constexpr uint32_t kLines = larecomp::online::JoinLogBudget::kLines;
+    constexpr uint64_t kWindow = larecomp::online::JoinLogBudget::kWindowMs;
+    uint32_t left_out = 7;
+    uint32_t written = 0;
+    for (uint32_t i = 0; i < kLines + 100; ++i) written += budget.Take(kWindow + i, left_out) ? 1 : 0;
+    check(written == kLines, "a burst writes only the lines of one window");
+    check(left_out == 0, "nothing was left out before the lines that were written");
+    check(!budget.Take(2 * kWindow - 1, left_out), "still the same window");
+    check(budget.Take(2 * kWindow, left_out), "a new window writes again");
+    check(left_out == 101, "and says how many were left out");
+    check(budget.Take(2 * kWindow + 1, left_out) && left_out == 0, "once");
     std::printf(failures ? "join answer: %d failed\n" : "join answer: all passed\n", failures);
     return failures ? 1 : 0;
 }
