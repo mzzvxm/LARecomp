@@ -1,0 +1,21 @@
+#pragma once
+// Player-made decals inside the game: the vinyl editor's CUSTOM tab, the shapes and
+// icons behind it, and their numbers on the way to and from other machines.
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+struct PPCContext;
+
+namespace larecomp::decals {
+
+// The CUSTOM tab in the text of the game's vinyl menu. False, and nothing changed, if
+// the text is not what is expected.
+bool AmendShapesMenu(std::string& text);
+
+// Once a frame on the game's thread.
+void Tick(uint8_t* base);
+
+}  // namespace larecomp::decals

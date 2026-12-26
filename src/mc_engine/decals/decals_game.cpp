@@ -7,8 +7,14 @@
 // of the game's own 512 x 512 shapes, and the pixels are replaced as the game places the
 // loaded resource (sub_82370BE0), before anything draws it. The editor's icons work the
 // same way on the UI's streamed textures (sub_82213398 registers, sub_82213AA8 places).
+//
+// The tab. AmendShapesMenu adds a 23rd one to the shapes menu. The game would show group
+// 23 for it (its flat list of every name), so while it fills the icons (sub_8269CF68) that
+// entry points at our list, and the shape it sets (sub_82699E68) is put right after.
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
+
+#include "decals.h"
 
 #include <algorithm>
 #include <atomic>
@@ -28,6 +34,7 @@
 #include "larecomp_guest.h"
 #include "larecomp_log.h"
 #include "mc_engine/hooks/hooks_internal.h"
+#include "mc_engine/menus/menu_items.h"
 #include "mc_engine/online/rate_my_ride/rmr_client.h"
 #include "settings/immortal.h"
 
@@ -37,11 +44,16 @@ REX_EXTERN(__imp__rex_sub_8236E400);  // shape library: one descriptor per name
 REX_EXTERN(__imp__rex_sub_82370BE0);  // shape library: a loaded shape is placed
 REX_EXTERN(__imp__rex_sub_82213398);  // UI textures: read streamables[_n].xlist
 REX_EXTERN(__imp__rex_sub_82213AA8);  // UI textures: a loaded one is placed
+REX_EXTERN(__imp__rex_sub_8269CF68);  // garage.RefreshVinylIcons
+REX_EXTERN(__imp__rex_sub_82699E68);  // garage.ChangeVinylShape
 REX_EXTERN(__imp__rex_sub_82130528);  // operator new
 REX_EXTERN(__imp__rex_sub_821D2A58);  // string = text
 REX_EXTERN(__imp__rex_sub_821E2748);  // streaming descriptor constructor
 REX_EXTERN(__imp__rex_sub_823C95B0);  // UI textures: find by name
 REX_EXTERN(__imp__rex_sub_823CA788);  // UI textures: insert
+REX_EXTERN(__imp__rex_sub_822A3998);  // (players, index) -> player
+REX_EXTERN(__imp__rex_sub_82393118);  // (block, surface, slot) -> layer
+REX_EXTERN(__imp__rex_sub_8268DA78);  // state: (name, create) data value {type, value}
 
 namespace larecomp::decals {
 namespace {
@@ -50,6 +62,8 @@ using larecomp::guest::Call;
 
 constexpr uint32_t kShapeDb = 0x828CD0F8;
 constexpr uint32_t kShapeLib = 0x8288DFC4;
+constexpr uint32_t kPlayers = 0x82874374;
+constexpr uint32_t kShapeIdName = 0x820B908C;  // "ShapeID"
 
 constexpr uint32_t kDbGroups = 96;    // +8*group: names*, u16 count, u16 capacity
 constexpr uint32_t kDbAspects = 288;  // +8*group: u8 flags*, u16 count, u16 capacity
@@ -60,7 +74,15 @@ constexpr uint32_t kLibStamps = 4 * 72;
 constexpr uint32_t kDescriptorBytes = 16;
 constexpr uint32_t kLoaded = 0x30000000;
 
+constexpr uint32_t kSliderParent = 32;
+constexpr uint32_t kSliderCount = 56;
+constexpr uint32_t kGetPosition = 336;  // vtable
+constexpr uint32_t kNamesRoom = kLibraryCount + 64;
+// The icon strip asks for 26 rows around the cursor and wraps once.
+constexpr uint32_t kStripRows = 32;
+
 constexpr const char* kTemplate = "vnyl_animal_00";
+constexpr const char* kTabKey = "LAR_CustomDecals";
 
 inline uint16_t Read16(const uint8_t* base, uint32_t ea) {
     return uint16_t((uint32_t(base[ea]) << 8) | base[ea + 1]);
@@ -178,6 +200,90 @@ void WriteIcon(uint8_t* base, uint32_t entry, uint32_t index) {
     const uint32_t object = ReadGuestU32(base, entry);
     const uint32_t list = IsPtr(object) ? ReadGuestU32(base, object + 24) : 0;
     if (IsPtr(list)) WriteTexels(base, ReadGuestU32(base, list), true, TexOf(index));
+}
+
+}  // namespace
+
+void Tick(uint8_t* base) {
+    if (!g_shapes_ready) return;
+    // A language switch builds the string table again.
+    static uint32_t frame = 0;
+    if (frame++ % 60 == 0) {
+        mcla_menu::SetGameText(kTabKey, "CUSTOM");
+    }
+}
+
+// ------------------------------------------------------------ the tab
+
+bool AmendShapesMenu(std::string& text) {
+    if (text.find(kTabKey) != std::string::npos) return false;
+    const size_t menu = text.find("<state id=\"Vinyl_Shapes\"");
+    if (menu == std::string::npos) return false;
+    // The tabs end where the game's last one does: whatever a mod added after it stays.
+    const std::string count = "nav.setFlashVar('tabs_count',22)";
+    const size_t tabs = text.find(count, menu);
+    const size_t last = text.find("'VE_fontSDBlack'", menu);
+    const size_t end = last == std::string::npos ? last : text.find("</include>", last);
+    const size_t close = text.find("</state>", menu);
+    if (tabs == std::string::npos || end == std::string::npos || close == std::string::npos ||
+        tabs > close || end > close)
+        return false;
+    const std::string key = std::string("'") + kTabKey + "'";
+    const std::string tab =
+        "\r\n      <onenter expr=\"nav.setFlashArray('tabs',22," + key + ")\"></onenter>"
+        "\r\n      <onenter expr=\"nav.setFlashArray('tabs_iconID',22,207)\"></onenter>"
+        "\r\n      <state class=\"UISlider\">"
+        "\r\n        <data name=\"fs_description\" expr=\"" + key + "\"></data>"
+        "\r\n        <data name=\"fs_template\" expr=\"102\"></data>"
+        "\r\n        <data name=\"fs_List_max\" expr=\"7\"></data>"
+        "\r\n        <data name=\"SliderMax\" expr=\"1\"></data>"
+        "\r\n        <data name=\"SliderHorizontal\" expr=\"true\"></data>"
+        "\r\n        <data name=\"ShapeID\" expr=\"" + std::to_string(kGroup) + "\"></data>"
+        "\r\n        <onenter expr=\"nav.setFlashVar('cur_tab',23)\"></onenter>"
+        "\r\n        <onenter expr=\"garage.RefreshVinylIcons()\"></onenter>"
+        "\r\n        <onenter expr=\"garage.ChangeVinylShape()\"></onenter>"
+        "\r\n        <transition event=\"UI.ListSelectionChanged\" consume=\"false\">"
+        "\r\n          <action expr=\"game.playSound('UI_MENU_NAV_UP')\"></action>"
+        "\r\n          <action expr=\"garage.RefreshVinylIcons()\"></action>"
+        "\r\n          <action expr=\"garage.ChangeVinylShape()\"></action>"
+        "\r\n        </transition>"
+        "\r\n      </state>";
+    text.insert(end + std::strlen("</include>"), tab);
+    text.replace(tabs, count.size(), "nav.setFlashVar('tabs_count',23)");
+    return true;
+}
+
+namespace {
+
+// The rows of the tab, as group indices.
+std::vector<uint32_t> Rows() {
+    std::vector<uint32_t> rows;
+    for (const Decal& d : TheLibrary().Listed()) rows.push_back(d.index);
+    if (rows.empty()) rows.push_back(kPlaceholder);
+    return rows;
+}
+
+bool IsOurTab(uint32_t state) {
+    const uint32_t value = Call<uint32_t>(__imp__rex_sub_8268DA78, state, kShapeIdName, 0);
+    const uint8_t* base = larecomp::guest::Membase();
+    return g_shapes_ready && IsPtr(value) && ReadGuestU32(base, value + 4) == kGroup;
+}
+
+uint32_t PositionOf(const uint8_t* base, uint32_t state) {
+    PPCFunc* fn = nullptr;
+    if (auto* rt = REX_RUNTIME())
+        fn = rt->FindFunction(ReadGuestU32(base, ReadGuestU32(base, state) + kGetPosition)).value_or(nullptr);
+    return fn ? Call<uint32_t>(fn, state) : 0;
+}
+
+// The layer the vinyl editor is on, as sub_82699E68 finds it.
+uint32_t CurrentEditorLayer(const uint8_t* base, uint32_t garage) {
+    const uint32_t player = Call<uint32_t>(__imp__rex_sub_822A3998, ReadGuestU32(base, kPlayers), 0);
+    const uint32_t vehicle = IsPtr(player) ? ReadGuestU32(base, player + 48) : 0;
+    const uint32_t config = IsPtr(vehicle) ? ReadGuestU32(base, vehicle + 132) : 0;
+    if (!IsPtr(config)) return 0;
+    return Call<uint32_t>(__imp__rex_sub_82393118, config + 64, ReadGuestU32(base, garage + 57696),
+                          ReadGuestU32(base, garage + 57692));
 }
 
 // Grows group 9 to kGroupSize names. The strings are the game's own kind, so the
@@ -341,4 +447,60 @@ extern "C" REX_FUNC(rex_sub_82213AA8) {
         WriteIcon(base, entry, it->second);
 }
 
+extern "C" REX_FUNC(rex_sub_8269CF68) {
+    const uint32_t state = ctx.r4.u32;
+    if (!IsOurTab(state)) {
+        __imp__rex_sub_8269CF68(ctx, base);
+        return;
+    }
+    static uint32_t list = 0;
+    if (!list)
+        if (auto* memory = larecomp::guest::AddressSpace()) list = memory->SystemHeapAlloc(4 * kNamesRoom, 16);
+    const uint32_t tab = PositionOf(base, ReadGuestU32(base, state + kSliderParent));
+    const uint32_t group =
+        ReadGuestU32(base, kShapeDb) + kDbGroups + 8 * (tab > 8 ? tab + 1 : tab);
+    if (!list || tab > 22) return;
+    const std::vector<uint32_t> rows = Rows();
+    WriteGuestU32(base, state + kSliderCount, uint32_t(rows.size()));
+    // A short list repeats, so every icon of the strip has a name.
+    uint32_t shown = uint32_t(rows.size());
+    while (shown < kStripRows) shown += uint32_t(rows.size());
+    for (uint32_t i = 0; i < shown; ++i)
+        WriteGuestU32(base, list + 4 * i, ReadGuestU32(base, g_names + 4 * rows[i % rows.size()]));
+    const uint32_t names = ReadGuestU32(base, group), count = ReadGuestU32(base, group + 4);
+    WriteGuestU32(base, group, list);
+    Write16(base, group + 4, uint16_t(shown));
+    __imp__rex_sub_8269CF68(ctx, base);
+    WriteGuestU32(base, group, names);
+    WriteGuestU32(base, group + 4, count);
+}
+
+extern "C" REX_FUNC(rex_sub_82699E68) {
+    const uint32_t state = ctx.r4.u32;
+    if (!IsOurTab(state)) {
+        __imp__rex_sub_82699E68(ctx, base);
+        return;
+    }
+    const std::vector<uint32_t> rows = Rows();
+    // An empty folder: the layer keeps the shape it has.
+    if (rows.front() == kPlaceholder) {
+        ctx.r3.u64 = 0;
+        return;
+    }
+    const uint32_t position = PositionOf(base, state);
+    const uint32_t row = std::min<uint32_t>(position, uint32_t(rows.size()) - 1);
+    const uint32_t garage = ctx.r3.u32;
+    __imp__rex_sub_82699E68(ctx, base);
+    const uint64_t result = ctx.r3.u64;
+    const uint32_t layer = CurrentEditorLayer(base, garage);
+    if (IsPtr(layer)) Write16(base, layer + 16, uint16_t(kShapeBase + rows[row]));
+    ctx.r3.u64 = result;
+}
+
+#else  // REXGLUE_HAS_XEO3_TARGET
+#include "decals.h"
+namespace larecomp::decals {
+bool AmendShapesMenu(std::string&) { return false; }
+void Tick(uint8_t*) {}
+}  // namespace larecomp::decals
 #endif  // REXGLUE_HAS_XEO3_TARGET

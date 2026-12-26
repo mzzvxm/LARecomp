@@ -5,6 +5,8 @@
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "mc_engine/online/friends/friends.h"
+#include "larecomp_guest.h"
+#include "mc_engine/decals/decals.h"
 #include "settings/larecomp_settings.h"
 #include <atomic>
 #include <string>
@@ -147,6 +149,7 @@ void Patch_DeltaTimePre() {
     TickVinylReadbackWindow();  // runs every frame regardless of real_frame_delta
     TickGlobalReadback();       // closes the vinyl / photo readback window once both are done
     TickVinylShapeCapture();    // hands-free shape-catalog sweep, if requested
+    if (auto* mem = larecomp::guest::Membase()) larecomp::decals::Tick(mem);  // the player's own decals: pictures that changed
     larecomp::input::Tick();    // active device (controller / keyboard and mouse): attaches the window listener on the first frame
     TickButtonPrompts();        // picks up a live button_prompts change and the controller family in use
     TickCustomMusic();          // custom radio: volume + end-of-track advance

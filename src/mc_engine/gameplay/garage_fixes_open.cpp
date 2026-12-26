@@ -14,6 +14,7 @@
 // The game opens these files each time a garage menu is built, so the original
 // is read and amended once; the amended text then stays in guest memory.
 #include "garage_fixes.h"
+#include "mc_engine/decals/decals.h"
 
 #include "larecomp_log.h"
 #include "mc_engine/core/player_save.h"
@@ -188,8 +189,10 @@ extern "C" REX_FUNC(rex_sub_821CA6A8) {
             ? WantedFix(base, ctx.r4.u32, ctx.r5.u32)
             : std::string();
     // A file a mod ships is the mod's to keep. The pause menu is amended anyway:
-    // only the game's own save row is touched.
-    if (path.empty() || (!pause_menu && !mc::modloader::ModRawFile(path).empty())) {
+    // only the game's own save row is touched. The vinyl menu still gets the
+    // CUSTOM tab.
+    if (path.empty() ||
+        (!pause_menu && !vinyl_menu && !mc::modloader::ModRawFile(path).empty())) {
         __imp__rex_sub_821CA6A8(ctx, base);
         return;
     }
@@ -216,7 +219,8 @@ extern "C" REX_FUNC(rex_sub_821CA6A8) {
             g_scratch = memory->SystemHeapAlloc(kChunk, 0x10);
         if (!g_scratch) return;  // the original is untouched, hand it over
         amended = ReadAll(base, original, text) &&
-                  (vinyl_menu     ? AmendVinylMenu(text)
+                  (vinyl_menu     ? ((mc::modloader::ModRawFile(path).empty() && AmendVinylMenu(text)) |
+                                     larecomp::decals::AmendShapesMenu(text)) != 0
                    : photo_dialog ? AmendPhotoDialog(text)
                    : paint_menu   ? (AmendPaintMenu(text) | AmendCarbonMenu(text)) != 0
                    : pause_menu   ? AmendPauseMenu(text)
