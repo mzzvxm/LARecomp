@@ -109,6 +109,24 @@ void TestSteerPressOrder() {
     CHECK(SteerDirection(k.Poll(), left, left) == -1);  // same binding on both sides: left wins the tie
     k.ReleaseAll();
     CHECK(direction() == 0);
+
+    // Both sides held cancel; letting one go hands the steering to the other again.
+    auto both = [&] { return SteerDirection(k.Poll(), left, right, true); };
+    k.Down(a, false);
+    CHECK(both() == -1);
+    k.Down(d, false);
+    CHECK(both() == 0);
+    k.Up(d);
+    CHECK(both() == -1);
+    k.Down(d, false);
+    k.Up(a);
+    CHECK(both() == 1);
+    k.Down(left_arrow, false);
+    CHECK(both() == 0);  // any key of a side counts
+    k.Up(left_arrow);
+    CHECK(both() == 1);
+    k.ReleaseAll();
+    CHECK(both() == 0);
 }
 
 std::vector<int> Ids(const KeySnapshot& s) {
