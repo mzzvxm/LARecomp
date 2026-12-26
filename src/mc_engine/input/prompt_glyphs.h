@@ -144,10 +144,15 @@ inline bool ScreenStopsSteering(bool game_entered, UiSignals ui, bool paused, st
   return ContextForScreen(game_entered, ui, movie_name) != Context::Drive;
 }
 
-// Is what is up only a message or a form over a road that runs? A screen of its own has a movie, and a pause stops the car.
-// The phone comes over the road too, but it is worked like a menu.
+// Is something up over a road that runs? A screen of its own has a movie or is the garage's car view, and a pause stops the car. The phone
+// comes over the road too, but it is worked like a menu.
+inline bool OverRunningRoad(bool game_entered, UiSignals ui, bool paused, std::string_view movie_name) {
+  return game_entered && !paused && !ui.movie && !ui.view && movie_name.substr(0, 8) != "SIDEKICK";
+}
+// A form alone over the road: the player is still driving, so the key pictures and the mouse stay the road's. With a message box up they are
+// the menu's: the box is answered with the menu's keys or a click.
 inline bool RoadMessageUp(bool game_entered, UiSignals ui, bool paused, std::string_view movie_name) {
-  return game_entered && !paused && !ui.movie && (ui.form || ui.layer) && movie_name.substr(0, 8) != "SIDEKICK";
+  return ui.form && !ui.layer && OverRunningRoad(game_entered, ui, paused, movie_name);
 }
 
 // Does the key caps' context have to be painted again? Only the keyboard family has context-dependent art.

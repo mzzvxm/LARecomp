@@ -996,13 +996,17 @@ void TestReplayPage() {
     CHECK(art(Context::Replay, Slot::StickCap).id == "stick_sides" && art(Context::Menu, Slot::StickCap).kind == ArtKind::Original);
 }
 
-// A hint over the road names the driving key; its accept and back stay the menu's.
+// A form alone over the road names the driving key; its accept and back stay the menu's. With a message box up the keys are the menu's.
 void TestRoadMessage() {
     UiSignals form, box, screen;
     form.form = true;
     box.layer = true;
     screen.form = screen.movie = true;
-    CHECK(RoadMessageUp(true, form, false, "") && RoadMessageUp(true, box, false, "HUDMOVIE"));
+    CHECK(RoadMessageUp(true, form, false, "") && RoadMessageUp(true, form, false, "HUDMOVIE"));
+    UiSignals both = box, view = form;
+    both.form = true;
+    view.view = true;
+    CHECK(!RoadMessageUp(true, box, false, "HUDMOVIE") && !RoadMessageUp(true, both, false, "") && !RoadMessageUp(true, view, false, ""));
     CHECK(!RoadMessageUp(true, form, false, "SIDEKICKMOVIE"));
     CHECK(!RoadMessageUp(true, form, true, "") && !RoadMessageUp(false, form, false, ""));
     CHECK(!RoadMessageUp(true, screen, false, "") && !RoadMessageUp(true, UiSignals{}, false, ""));
