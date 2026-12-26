@@ -545,11 +545,13 @@ extern "C" REX_FUNC(rex_sub_8260C4D0) {
 
 // Midasm hook at 0x822118D4 (the bl to sub_8223FF00 in the HUD update, sub_822112A8): r4 = the
 // gear (-1 reverse, 0 neutral, 1..N), r5 = the vehicle the HUD shows. Speed is the length of the
-// velocity vector at *(vehicle+0x80)+0x110. Read-only.
+// velocity vector at *(vehicle+0x80)+0x110. The same vector against the three floats at vehicle+0x110,
+// with the sign turned, is the speed along the car: the control update reads them that way to tell
+// forwards from backwards. Read-only.
 void Hook_WheelHudGear(PPCRegister& r4, PPCRegister& r5) {
     const uint8_t* base = larecomp::guest::Membase();
     if (!base) return;
-    float speed = 0.0f;
+    float speed = 0.0f, forward = 0.0f;
     const uint32_t veh = r5.u32;
     if (veh > 0x10000) {
         const uint32_t phys = RdU32(base, veh + 0x80);
@@ -560,9 +562,14 @@ void Hook_WheelHudGear(PPCRegister& r4, PPCRegister& r5) {
             std::memcpy(v, raw, sizeof(v));
             const float m = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
             if (std::isfinite(m)) speed = m;
+            const uint32_t along[3] = {RdU32(base, veh + 0x110), RdU32(base, veh + 0x114), RdU32(base, veh + 0x118)};
+            float a[3];
+            std::memcpy(a, along, sizeof(a));
+            const float f = -(a[0] * v[0] + a[1] * v[1] + a[2] * v[2]);
+            if (std::isfinite(f)) forward = f;
         }
     }
-    larecomp::wheel::NoteHudGear(int(r4.s32), speed);
+    larecomp::wheel::NoteHudGear(int(r4.s32), speed, forward);
 }
 
 #endif  // REXGLUE_HAS_XEO3_TARGET

@@ -236,6 +236,7 @@ struct Shared {
     std::mutex tele_mutex;
     int tele_gear = 0;
     float tele_speed = 0.0f;
+    float tele_forward = 0.0f;  // along the car's length, below 0 while it backs
     Clock::time_point tele_stamp{};
 
     // H-shifter emulation (guest input thread, under policy_mutex).
@@ -1994,7 +1995,7 @@ void NoteInputFrame() {
     S().frame.fetch_add(1, std::memory_order_relaxed);
 }
 
-void NoteHudGear(int gear, float speed_ms) {
+void NoteHudGear(int gear, float speed_ms, float forward_ms) {
     Shared& sh = S();
     std::lock_guard<std::mutex> l(sh.tele_mutex);
     // Quiet unless there is a wheel: everyone's HUD calls this, and a gear change is not news without one.
@@ -2003,6 +2004,7 @@ void NoteHudGear(int gear, float speed_ms) {
     }
     sh.tele_gear = gear;
     sh.tele_speed = speed_ms;
+    sh.tele_forward = forward_ms;
     sh.tele_stamp = Clock::now();
 }
 
@@ -2168,17 +2170,15 @@ bool ApplyToState(PadIn& pad, bool manual_transmission) {
     uint16_t shift_bits = 0;
     if (sh.wheel_active) shift_bits = ShifterBits(sh, f, manual_transmission, now);
     {
-        int gear;
-        float speed;
+        float forward;
         bool fresh;
         {
             std::lock_guard<std::mutex> l(sh.tele_mutex);
-            gear = sh.tele_gear;
-            speed = sh.tele_speed;
+            forward = sh.tele_forward;
             fresh = now - sh.tele_stamp < std::chrono::milliseconds(400);
         }
-        sh.lever_reverse.Apply(sh.wheel_active && manual_transmission && f.shifter < 0, fresh, gear,
-                               speed, &f.throttle, &f.brake);
+        sh.lever_reverse.Apply(sh.wheel_active && manual_transmission && f.shifter < 0, fresh, forward, &f.throttle,
+                               &f.brake);
     }
     if (sh.wheel_active) {
         // A wheel shows no left stick Y or right stick.

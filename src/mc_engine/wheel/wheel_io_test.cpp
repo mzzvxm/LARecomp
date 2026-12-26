@@ -20,6 +20,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -444,10 +445,10 @@ void CombinedByTheWheelsButtons(int gas) {
     SendSetup(SetupCommand::kCancel);
     CHECK(Until([] { return !SetupIsOpen(); }));
     // What force feedback is told before it may nudge: whether the car moves, and whether the wheel is heard at all.
-    CHECK(Until([] { NoteHudGear(2, 12.0f); return ffb::g_moving.load(); }));
+    CHECK(Until([] { NoteHudGear(2, 12.0f, 12.0f); return ffb::g_moving.load(); }));
     Wait(1000);
     CHECK(ffb::g_moving.load());  // a hitch in the HUD does not make the car stand
-    CHECK(Until([] { NoteHudGear(1, 0.0f); return !ffb::g_moving.load(); }));
+    CHECK(Until([] { NoteHudGear(1, 0.0f, 0.0f); return !ffb::g_moving.load(); }));
     for (int a = 0; a < 4; ++a) w.Axis(a, 0);  // nothing but exact zeros: a wheel nobody hears, so no nudge
     CHECK(Until([] { return !ffb::g_heard.load(); }));
     // Silent for longer: the force-feedback handle is let go in case it is the cause, and closing the setup opens it again.
@@ -789,8 +790,8 @@ void ThroughDirectInput() {
 // The shifter's R, on a manual car: standing, the gas goes to the game's brake input, which is what drives it backwards.
 void LeverInR(Virtual& wheel, Virtual& shifter) {
     larecomp::settings::wheel_mode.Set("wheel");
-    const auto drive = [](int gear, float speed) {
-        NoteHudGear(gear, speed);
+    const auto drive = [](int gear, float forward) {
+        NoteHudGear(gear, std::fabs(forward), forward);
         PadIn pad;
         ApplyToState(pad, true);
         return pad;
@@ -800,18 +801,18 @@ void LeverInR(Virtual& wheel, Virtual& shifter) {
     CHECK(Until([&] { return drive(1, 0.0f).rt == 255; }));
     shifter.Button(7, true);
     CHECK(Until([&] { return drive(1, 0.0f).lt == 255 && drive(1, 0.0f).rt == 0; }));
-    CHECK(drive(-1, 5.0f).lt == 255 && drive(-1, 5.0f).rt == 0);
+    CHECK(drive(1, -5.0f).lt == 255 && drive(1, -5.0f).rt == 0);
     wheel.Axis(1, -32768);
     wheel.Axis(2, 32767);  // brake down, while backing
-    CHECK(Until([&] { return drive(-1, 5.0f).rt == 255 && drive(-1, 5.0f).lt == 0; }));
+    CHECK(Until([&] { return drive(1, -5.0f).rt == 255 && drive(1, -5.0f).lt == 0; }));
     CHECK(drive(-1, 0.0f).rt == 0 && drive(-1, 0.0f).lt == 0);
     wheel.Axis(2, -32768);
     wheel.Axis(1, 32767);
     shifter.Button(7, false);
-    CHECK(Until([&] { return drive(-1, 2.0f).rt == 255 && drive(-1, 2.0f).lt == 0; }));
+    CHECK(Until([&] { return drive(1, -2.0f).rt == 255 && drive(1, -2.0f).lt == 0; }));
     wheel.Axis(1, -32768);
     wheel.Axis(2, 32767);  // the brake, the lever in 1st or nowhere and the car still backing: it goes on braking
-    CHECK(Until([&] { return drive(-1, 2.0f).rt == 255 && drive(-1, 2.0f).lt == 0; }));
+    CHECK(Until([&] { return drive(1, -2.0f).rt == 255 && drive(1, -2.0f).lt == 0; }));
     CHECK(drive(-1, 0.0f).rt == 0 && drive(-1, 0.0f).lt == 0);  // stopped: not away backwards again
     wheel.Axis(2, -32768);
     Wait(200);  // long enough for the release to be read: it gives nothing either way
