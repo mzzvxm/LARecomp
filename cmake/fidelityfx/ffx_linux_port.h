@@ -9,8 +9,6 @@
 #include <mutex>
 #include <vulkan/vulkan.h>
 
-#include "ffx_memory_types.h"
-
 #define _countof std::size
 #define UNREFERENCED_PARAMETER(x) (void)(x)
 #define FFX_UNUSED(x) ((void)(x))

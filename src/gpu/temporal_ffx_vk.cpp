@@ -4,8 +4,11 @@
 
 #include <vk/ffx_api_vk.h>
 
-#include "ffx_vk_pool.h"
 #include "temporal_ffx_glue.h"
+
+#ifdef _WIN32
+#include "ffx_vk_pool.h"
+#endif
 
 namespace mcla::gpu::ffx_glue::vulkan {
 
@@ -18,9 +21,15 @@ bool FillBackendDesc(const backend::NativeDevice& device, BackendDesc* out) {
   desc->header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK;
   desc->deviceContext.vkDevice = reinterpret_cast<VkDevice>(device.device);
   desc->deviceContext.vkPhysicalDevice = reinterpret_cast<VkPhysicalDevice>(device.physical_device);
+#ifdef _WIN32
   // The runtime's descriptor pool is made smaller on its way to the driver (ffx_vk_pool.h).
   desc->deviceContext.vkDeviceProcAddr = ffx_vk_pool::Wrap(
       reinterpret_cast<PFN_vkGetDeviceProcAddr>(device.get_device_proc_addr));
+#else
+  // Linux keeps the pool the backend asks for: nobody has seen the smaller one draw on a Radeon there.
+  desc->deviceContext.vkDeviceProcAddr =
+      reinterpret_cast<PFN_vkGetDeviceProcAddr>(device.get_device_proc_addr);
+#endif
   out->header = &desc->header;
   out->query_device = &desc->deviceContext;
   return true;
