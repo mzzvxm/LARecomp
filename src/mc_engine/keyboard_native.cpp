@@ -1687,19 +1687,17 @@ larecomp::prompts::Bitmap SourceBitmap(const larecomp::prompts::Art& art, uint32
             pos = comma + 1;
         }
         const size_t count = names.size();
-        const auto boxes = dark ? larecomp::prompts::StickCapBoxes(count, int(width), int(height)) : std::vector<larecomp::prompts::CapBox>{};
-        if ((dark ? boxes.empty() : count != 4) || width < 2 || height < 2) return {};
-        for (size_t i = 0; i < count; ++i) {
-            larecomp::prompts::Bitmap cap = LoadCapBitmap(names[i], width, height);
+        if ((dark ? larecomp::prompts::StickCapBoxes(count, int(width), int(height)).empty() : count != 4) || width < 2 || height < 2) return {};
+        std::vector<larecomp::prompts::Bitmap> caps;
+        for (const std::string& name : names) {
+            larecomp::prompts::Bitmap cap = LoadCapBitmap(name, width, height);
             if (cap.empty()) cap = LoadCapBitmap("blank", width, height);
             if (cap.empty()) return {};
-            const larecomp::prompts::CapBox box = dark ? boxes[i]
-                : larecomp::prompts::CapBox{int(i % 2) * int(width / 2), int(i / 2) * int(height / 2), int(width / 2), int(height / 2)};
-            larecomp::prompts::Over(cluster, larecomp::prompts::Resample(cap, uint32_t(box.w), uint32_t(box.h)), box.x, box.y);
+            caps.push_back(std::move(cap));
         }
-        if (dark)  // dark caps with light letters: the movie's black "LS" over the picture then does not show
-            for (size_t p = 0; p + 3 < cluster.rgba.size(); p += 4)
-                for (int c = 0; c < 3; ++c) cluster.rgba[p + c] = static_cast<uint8_t>(255 - cluster.rgba[p + c]);
+        if (dark) return larecomp::prompts::ComposeStickCaps(caps, int(width), int(height));
+        for (size_t i = 0; i < count; ++i)
+            larecomp::prompts::Over(cluster, larecomp::prompts::Resample(caps[i], width / 2, height / 2), int(i % 2) * int(width / 2), int(i / 2) * int(height / 2));
         return cluster;
     }
     if (art.kind == ArtKind::GameBitmap) {
@@ -1737,9 +1735,7 @@ const std::vector<uint8_t>& TiledArt(const larecomp::prompts::Art& art, const st
     if (it != g_cap_cache.end()) return it->second;
     std::vector<uint8_t> tiled;
     const larecomp::prompts::Bitmap source = SourceBitmap(art, t.width, t.height);
-    larecomp::prompts::Ink ink = t.ink;
-    if (art.id.rfind("stick_keys:", 0) == 0) ink.box = {0, 0, int(t.width) - 1, int(t.height) - 1};  // the stick fills little of its bitmap: the letters need the whole of it
-    larecomp::prompts::Fitted fitted = larecomp::prompts::FitArt(source, larecomp::prompts::ShapeOf(art.kind), ink, t.backdrop, t.width, t.height);
+    larecomp::prompts::Fitted fitted = larecomp::prompts::FitPromptArt(art.id, source, larecomp::prompts::ShapeOf(art.kind), t.ink, t.backdrop, t.width, t.height);
     if (!fitted.bitmap.empty()) {
         LogFit(tex_name, art, t, fitted.bitmap);
         mc::modloader::Image img;

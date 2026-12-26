@@ -954,6 +954,24 @@ void TestStickCapBoxes() {
         for (const CapBox& b : boxes) CHECK((b.x + b.w <= 39 || b.x >= 92) && b.x >= 0 && b.y >= 0 && b.x + b.w <= 128 && b.y + b.h <= 64 && b.w >= 30 && b.h >= 30);
     }
     CHECK(StickCapBoxes(3, 128, 64).empty());
+    // What reaches the texture: nothing under the movie's "LS" (x 39..91), a lone cap still in the right strip.
+    Bitmap cap = MakeBitmap(32, 32);
+    for (size_t p = 0; p < cap.rgba.size(); ++p) cap.rgba[p] = 255;
+    Ink original;
+    original.box = {39, 8, 91, 55};
+    original.luma = 255.0;
+    for (size_t count : {1u, 2u, 4u}) {
+        const Bitmap picture = ComposeStickCaps(std::vector<Bitmap>(count, cap), 128, 64);
+        const Fitted fitted = FitPromptArt("stick_keys:x", picture, Shape::Cap, original, kDarkBackdrop, 128, 64);
+        CHECK(fitted.bitmap.width == 128 && fitted.bitmap.height == 64);
+        if (fitted.bitmap.rgba.size() != 128u * 64u * 4u) continue;
+        int under = 0, left = 0, right = 0;
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 128; ++x)
+                if (fitted.bitmap.rgba[size_t(y * 128 + x) * 4 + 3] > 0) ++(x < 39 ? left : x < 92 ? under : right);
+        CHECK(under == 0 && right > 0 && (count == 1 ? left == 0 : left > 0));
+    }
+    CHECK(ComposeStickCaps({cap, cap, cap}, 128, 64).empty());
 }
 
 // The replay viewer reads Accept, Back and Start at once: no key is two of them there.

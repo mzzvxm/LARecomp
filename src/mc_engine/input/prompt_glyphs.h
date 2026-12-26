@@ -326,6 +326,17 @@ inline std::vector<CapBox> StickCapBoxes(size_t count, int width, int height) {
   return {};
 }
 
+// The stick's picture: each cap in its box, dark with a light letter, so the movie's black "LS" does not show over it. Empty when `caps` cannot be placed.
+inline Bitmap ComposeStickCaps(const std::vector<Bitmap>& caps, int width, int height) {
+  const std::vector<CapBox> boxes = StickCapBoxes(caps.size(), width, height);
+  if (boxes.empty() || width < 4 || height < 2) return {};
+  Bitmap out = MakeBitmap(uint32_t(width), uint32_t(height));
+  for (size_t i = 0; i < caps.size(); ++i) Over(out, Resample(caps[i], uint32_t(boxes[i].w), uint32_t(boxes[i].h)), boxes[i].x, boxes[i].y);
+  for (size_t p = 0; p + 3 < out.rgba.size(); p += 4)
+    for (int c = 0; c < 3; ++c) out.rgba[p + c] = static_cast<uint8_t>(255 - out.rgba[p + c]);
+  return out;
+}
+
 // The stick seen from the side carries keys: each binding gives its last key ("Up,W" gives W), so a rebound key shows. The movie
 // writes the stick's name across the picture, so the painter draws the caps dark.
 inline Art StickKeysArt(std::initializer_list<const std::string*> lists) {
