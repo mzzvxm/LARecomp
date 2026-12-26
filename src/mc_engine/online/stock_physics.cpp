@@ -156,6 +156,14 @@ Known Learn(GuestMemory* memory, const Loading& loading, uint32_t type, uint32_t
     const Filled raw = ReadFilled(image, type);
     finish();
 
+    // The game's own file stays as it is, also when it is the one of the cars that have no physics of their own.
+    std::vector<uint8_t> shipped;
+    if (mc::modloader::ReadShippedTune(name, shipped)) {
+        const FileImage own{shipped};
+        const Plan plan = Compare(image, type, own, own.root());
+        if (!plan && !plan.missing && raw == ReadFilled(own, own.root())) return car;
+    }
+
     const bool motorcycle = ReadFloat(image, type, kMassAt) < kBikeMassBelow;
     mc::modloader::StockTune stock;
     if (!mc::modloader::FindStockTune(name, loading.rating, motorcycle, stock)) {
