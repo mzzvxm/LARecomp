@@ -27,4 +27,8 @@ bool ChatCapturesInput();
 // or dropped if that takes long. Any thread.
 void ChatNote(std::string text);
 
+// Tells the room about this player's own car (chat::kCarNotice goes in front). Sent with the chat switched off too: it is
+// for the others. Any thread.
+void ChatCarNotice(const std::string& text);
+
 }  // namespace larecomp
