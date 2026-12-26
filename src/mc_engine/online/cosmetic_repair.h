@@ -8,8 +8,8 @@
 
 namespace larecomp::cosmetic_repair {
 
-// Repairs the looks of the local player's car. Nothing happens to a wrecked car: the game is
-// about to put it back itself. The game's thread.
+// Repairs the looks of the local player's car, and says so in the online pop-up. A wrecked car is
+// left alone, as the game is about to put it back itself, and the player is told. The game's thread.
 void RepairLocalCar();
 
 }  // namespace larecomp::cosmetic_repair
