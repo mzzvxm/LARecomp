@@ -1588,6 +1588,7 @@ void LarecompApp::OnUIEvent(const rex::ui::UIEvent& event) {
       GetUI().PostTask([this] {
         const bool focused = GetUI().IsFocused();
         mcla::display::OnFocusChanged(focused);  // FULLSCREEN (exclusive) gives the display its mode back
+        VibrationFocus(focused);  // motors off in the background, the game's last level on return
         larecomp::uievents::DispatchFocus(focused);
       });
       break;
@@ -1682,6 +1683,7 @@ void LarecompApp::FinishWindowCloseWork() {
   StopFreezeWatchdog();
   larecomp::RequestBootBuildCancel();
   const auto started = std::chrono::steady_clock::now();
+  StopVibration();  // first: the waits below take seconds
   PauseMenuSavePendingSettings();  // a pause-menu change that the close interrupted (the QUIT and RESTART routes wrote it already: nothing happens)
   MclaWaitForSaves();  // a career save in flight finishes (10 s limit inside)
   LogAudioDropoutSummary();

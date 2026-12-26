@@ -240,5 +240,10 @@ void MCLAAmbientCarSeed(PPCRegister& r3, PPCRegister& r31);
 // thread; logs nothing if the game closed before the counter started.
 void LogAudioDropoutSummary();
 
+// The window gained or lost the focus (hooks/vibration.cpp). UI thread.
+void VibrationFocus(bool focused);
+// The game is closing: motors off. Before the Xbox triggers are let go, which pass the motors' level along.
+void StopVibration();
+
 inline double fpsCount;
 inline bool showfps;

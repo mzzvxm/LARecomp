@@ -15,6 +15,7 @@
 #include "exit_fast.h"
 #include "larecomp_log.h"
 #include "larecomp_version.h"
+#include "mc_engine/input/pad_motors_stop.h"
 #include "hang_report_os.h"
 #include "process_exit.h"
 #include "rage_fatal_note.h"
@@ -388,6 +389,8 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* ep) {
     const bool names = larecomp::LockWithin(lock, larecomp::kCrashReportWait);
 
     const auto* er = ep->ExceptionRecord;
+    // A rumbling pad would run on through the report and after the process. Bounded: a driver call may not hold the report back.
+    larecomp::crash::RunWithin(std::chrono::milliseconds(200), [] { larecomp::pad_motors::Now(); });
     LARECOMP_CRASH_ERROR("!!! CRASH DETECTED !!!");
     if (!names) LARECOMP_CRASH_ERROR("dbghelp is held by a symbol lookup that has not returned: frames dbghelp would name have addresses only");
     LARECOMP_CRASH_ERROR("Build: {}", larecomp::kBuildId);
@@ -595,6 +598,7 @@ void LogCurrentStack(const char* reason, const char* detail = nullptr) {
     // One named report per process: an uncaught exception ends in abort(), which comes here again.
     static std::atomic<bool> written{false};
     const bool first = !written.exchange(true);
+    if (first) larecomp::crash::RunWithin(std::chrono::milliseconds(200), [] { larecomp::pad_motors::Now(); });
     if (first) {
         std::snprintf(g_report_input.reason, sizeof(g_report_input.reason), "%s", reason);
         std::snprintf(g_report_input.detail, sizeof(g_report_input.detail), "%s", detail ? detail : "");
