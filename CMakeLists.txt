@@ -811,6 +811,13 @@ add_executable(larecomp_content_merge_test EXCLUDE_FROM_ALL
     src/mc_engine/modloader/content_merge.cpp)
 target_include_directories(larecomp_content_merge_test PRIVATE src/mc_engine/modloader)
 target_compile_features(larecomp_content_merge_test PRIVATE cxx_std_23)
+# Putting two mods' audio databases together (src/mc_engine/music/audio_dat.h: game.dat and sounds.dat, record by record) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_audio_dat_test, then run <build dir>/larecomp_audio_dat_test (exit 0 = passed).
+add_executable(larecomp_audio_dat_test EXCLUDE_FROM_ALL
+    src/mc_engine/music/audio_dat_test.cpp
+    src/mc_engine/music/audio_dat.cpp)
+target_include_directories(larecomp_audio_dat_test PRIVATE src)
+target_compile_features(larecomp_audio_dat_test PRIVATE cxx_std_20)
 # The modloader rules that need no game (src/mc_engine/modloader/mod_rules.h):
 #   cmake --build <build dir> --target larecomp_mod_rules_test, then run <build dir>/larecomp_mod_rules_test (exit 0 = passed).
 add_executable(larecomp_mod_rules_test EXCLUDE_FROM_ALL

@@ -71,6 +71,7 @@
 #include "xcompress.h"
 #include "mc_engine/core/boot_progress.h"
 #include "mc_engine/music/archive_split.h"
+#include "mc_engine/music/audio_dat.h"
 #include "mc_engine/music/custom_music.h"
 #include "larecomp_guest.h"
 
@@ -6282,6 +6283,82 @@ void CombineTables(const Rpf3Reader& stock, const std::filesystem::path& cache_d
     std::erase_if(raw_files, [&](const RawFile&) { return dropped[index++]; });
 }
 
+// Two mods can ship the same audio database: one its songs, another its car's
+// engine. The game reads one copy, so the records each mod adds or changes go
+// into a single file; where two mods changed the same one the first mod's stays.
+void CombineAudioDatabases(const std::filesystem::path& source_archive,
+                           const std::filesystem::path& cache_dir,
+                           std::vector<RawFile>& raw_files) {
+    const auto read = [](const std::filesystem::path& path) {
+        std::ifstream input(path, std::ios::binary);
+        return merge::Bytes(std::istreambuf_iterator<char>(input),
+                            std::istreambuf_iterator<char>());
+    };
+    for (const char* name : {"game.dat", "sounds.dat"}) {
+        const std::string path = std::string("audio/x360/config/") + name;
+        std::vector<size_t> copies;
+        for (size_t i = 0; i < raw_files.size(); ++i)
+            if (EqualsNoCase(raw_files[i].archive_path, path)) copies.push_back(i);
+        if (copies.size() < 2) continue;
+
+        std::string error;
+        music::AudioDat stock;
+        Rpf3Reader archive;
+        Rpf3Entry entry;
+        merge::Bytes shipped;
+        const bool have_stock = archive.Open(source_archive) && archive.Find(path, entry) &&
+                                archive.ReadPlainFile(entry, shipped) && stock.Parse(shipped, error);
+        if (!have_stock)
+            LARECOMP_APP_WARN("[mods] {}: the game's own copy cannot be read, only the records "
+                              "each mod adds are put together", path);
+
+        // The first copy that reads is the one the others go into.
+        music::AudioDat result;
+        size_t base = raw_files.size();
+        std::vector<std::string> origins;
+        std::vector<size_t> done;
+        for (const size_t index : copies) {
+            const RawFile& file = raw_files[index];
+            music::AudioDat dat;
+            if (!dat.Parse(read(file.source), error)) {
+                LARECOMP_APP_ERROR("[mods] {}/files/{}: {}, left out", file.mod_name, path, error);
+                done.push_back(index);
+                continue;
+            }
+            const auto more = RawOrigins(file);
+            origins.insert(origins.end(), more.begin(), more.end());
+            if (base == raw_files.size()) {
+                result = std::move(dat);
+                base = index;
+                continue;
+            }
+            const auto merged = result.Merge(have_stock ? &stock : nullptr, dat);
+            done.push_back(index);
+            LARECOMP_APP_INFO("[mods] {}/files/{}: merged with the one of {}, {} record(s) added, "
+                              "{} changed", file.mod_name, path, raw_files[base].mod_name,
+                              merged.added, merged.replaced);
+            if (!merged.kept.empty())
+                LARECOMP_APP_WARN("[mods] {}/files/{}: {} record(s) another mod changed too stay "
+                                  "as that mod has them, the first is {}", file.mod_name, path,
+                                  merged.kept.size(), merged.kept.front());
+        }
+        if (base == raw_files.size()) continue;
+
+        const std::filesystem::path copy = cache_dir / "audio" / name;
+        std::error_code ec;
+        std::filesystem::create_directories(copy.parent_path(), ec);
+        if (!WriteIfDifferent(copy, result.Serialize())) {
+            LARECOMP_APP_ERROR("[mods] cannot write {}, the copy of {} is used alone",
+                               copy.string(), raw_files[base].mod_name);
+        } else {
+            raw_files[base].source = copy;
+            raw_files[base].origins = std::move(origins);
+        }
+        for (auto it = done.rbegin(); it != done.rend(); ++it)
+            raw_files.erase(raw_files.begin() + static_cast<std::ptrdiff_t>(*it));
+    }
+}
+
 // UTF-8 to the UTF-16 a string table holds. A byte that is not UTF-8 is taken
 // as Latin-1, which is what a text file saved without a choice often is.
 std::u16string TableText(const std::string& text) {
@@ -6784,6 +6861,9 @@ void BuildModArchivesEnabled() {
             label.pop_back();
         if (!label.empty()) larecomp::tire_choice::SetLabel(tire.asset, label);
     }
+
+    // Before the custom music, which is added to the mods' copy.
+    CombineAudioDatabases(game_root / kSourceArchiveName, models_dir / ".cache", raw_files);
 
     // Native custom music builds its three files (the .dat pair and one bank per
     // track) into a cache folder and rides in as raw files, so it inherits the
