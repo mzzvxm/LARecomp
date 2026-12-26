@@ -162,6 +162,9 @@ larecomp_servers_target(larecomp_relay_version_test
     "${LARECOMP_ONLINE_DIR}/relay_server/relay_version_test.cpp"
     "${LARECOMP_MONOCYPHER}"
 )
+larecomp_servers_target(larecomp_vote_kick_test
+    "${LARECOMP_ONLINE_DIR}/relay_server/vote_kick_test.cpp"
+)
 larecomp_servers_target(larecomp_relay_privacy_test
     "${LARECOMP_ONLINE_DIR}/relay_server/relay_privacy_test.cpp"
 )
@@ -291,6 +294,7 @@ foreach(test_target
     larecomp_relay_privacy_test
     larecomp_relay_state_test
     larecomp_relay_version_test
+    larecomp_vote_kick_test
     larecomp_rmr_log_test
     larecomp_rmr_server_test
     larecomp_rmr_store_local_test

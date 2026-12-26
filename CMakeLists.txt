@@ -718,6 +718,9 @@ add_executable(larecomp_room_leader_test EXCLUDE_FROM_ALL src/mc_engine/online/r
 target_compile_features(larecomp_room_leader_test PRIVATE cxx_std_20)
 add_executable(larecomp_join_answer_test EXCLUDE_FROM_ALL src/mc_engine/online/join_answer_test.cpp)
 target_compile_features(larecomp_join_answer_test PRIVATE cxx_std_20)
+# Votes to kick: who may call one, when it passes, who is kept out (no game, no SDK, no network).
+add_executable(larecomp_vote_kick_test EXCLUDE_FROM_ALL src/mc_engine/online/relay_server/vote_kick_test.cpp)
+target_compile_features(larecomp_vote_kick_test PRIVATE cxx_std_20)
 add_executable(larecomp_chat_protocol_test EXCLUDE_FROM_ALL src/mc_engine/online/chat/chat_protocol_test.cpp)
 target_compile_features(larecomp_chat_protocol_test PRIVATE cxx_std_20)
 add_executable(larecomp_hud_track_test EXCLUDE_FROM_ALL
