@@ -25,6 +25,8 @@
 #include "settings/larecomp_settings.h"
 #include "mc_engine/online/protocol/chat_protocol.h"
 #include "mc_engine/online/friends/friends.h"
+#include "mc_engine/online/protocol/vote_protocol.h"
+#include "mc_engine/online/vote_kick/vote_kick.h"
 #include "mc_engine/online/system_link.h"
 #include "mc_engine/online/identity/identity_ui.h"
 #include "mc_engine/online/friends/friends_ui.h"
@@ -88,7 +90,11 @@ std::atomic<bool> g_captures{false};
 
 // Called on the SDK's receive thread. Everything here comes off the network.
 void OnTitleMessage(void*, uint8_t type, const uint8_t* body, size_t len) {
-    // The SDK has one handler; friends' messages share the channel.
+    // The SDK has one handler; friends' messages and the votes to kick share the channel.
+    if (type == vote::kFromRelay) {
+        vote_kick::OnTitleMessage(body, len);
+        return;
+    }
     if (type > chat::kChatDeliverAck) {
         friends::OnTitleMessage(type, body, len);
         return;
