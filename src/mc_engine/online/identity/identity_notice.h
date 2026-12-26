@@ -20,7 +20,9 @@ inline std::vector<const char*> NameNoticeLines(Check check, const std::string& 
     };
     switch (check) {
         case Check::kMasterDown:
-            say("The name server does not answer.", "Check your firewall or network.");
+            say("The name server does not answer.", nullptr);
+            out.push_back("It may be down, or a firewall");
+            out.push_back("may be blocking it.");
             break;
         case Check::kTaken:
             say("Someone else owns this name.", "Pick another one in My profile.");
@@ -30,13 +32,13 @@ inline std::vector<const char*> NameNoticeLines(Check check, const std::string& 
             break;
         case Check::kFailed:
             if (!key_stored)
-                say("Close other copies of the game,", "then restart it.");
+                say("The game could not save its key.", "Close other copies and restart.");
             else if (master_status == "bad_clock")
-                say("Set the clock of this PC, then", "restart the game.");
+                say("Set the clock of this PC, then", "press Check again in My profile.");
             else if (master_status == "bad_nick")
                 say("Pick another name in My profile.", nullptr);
             else if (master_status == "rate_limited")
-                say("Too many tries from your network.", "Try again later.");
+                say("Too many requests for names.", "Try again later.");
             else
                 say("My profile shows why.", nullptr);
             break;

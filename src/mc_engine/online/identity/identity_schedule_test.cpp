@@ -113,10 +113,10 @@ int main() {
             const char* says;
         } cases[] = {
             {Check::kMasterDown, "down", true, "name server does not answer"},
-            {Check::kFailed, "", false, "Close other copies"},
+            {Check::kFailed, "", false, "could not save its key"},
             {Check::kFailed, "bad_clock", true, "clock"},
             {Check::kFailed, "bad_nick", true, "another name"},
-            {Check::kFailed, "rate_limited", true, "Too many tries"},
+            {Check::kFailed, "rate_limited", true, "Too many requests"},
             {Check::kFailed, "storage_error", true, "My profile shows why"},
             {Check::kTaken, "taken", true, "Someone else owns"},
             {Check::kClaimPending, "pending", true, "still moving"},
