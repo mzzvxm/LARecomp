@@ -112,6 +112,16 @@ help = "Dead zone of the left stick, in percent of its range: a stick that rests
 [rows.PM_RxDeadzoneR]
 help = "Dead zone of the right stick, in percent of its range: a stick that rests off centre (drift) reads as centred inside it."
 
+[rows.PM_RxWheelSetup]
+label = "Steering Wheel Setup"
+help = "Sets up a steering wheel step by step: its center, how far it turns, the pedals, the buttons and the shifter."
+
+[rows.PM_RxSteerResponse]
+help = "How soon the car answers the left stick. ORIGINAL is the game's own feel: you push the stick about a fifth of the way before much happens. SMOOTH answers right away and stays gentle near the middle. LINEAR follows the stick. If your car pulls to one side, raise LEFT STICK DEAD ZONE."
+
+[rows.PM_RxTrigResponse]
+help = "How soon the throttle and the brake answer the triggers. On ORIGINAL, about the first quarter of the trigger does nothing. On LINEAR they start as soon as you press."
+
 [rows.PM_RxButtonLayout]
 help = "On-screen button glyphs."
 
@@ -384,16 +394,16 @@ help = "Hide the OS pointer while the full map is up."
 help = "Leave the map's cursor magnet alone."
 
 [rows.PM_RxTodReal]
-help = "Follow your computer's clock: the world sits at the real local hour and keeps up with it."
+help = "Uses your computer's clock as the time of day."
 
 [rows.PM_RxTodHold]
-help = "Freeze the world at time_of_day instead of letting the day cycle run."
+help = "Keeps the world at the hour below."
 
 [rows.PM_RxTodHour]
-help = "Hour to hold the world at (0-24, fractional), applied while time_of_day_hold is on."
+help = "The hour in the world. The day goes on from there. Hold Time keeps it, also the next time you play."
 
 [rows.PM_RxTodSpeed]
-help = "Multiplier on the day cycle speed."
+help = "How fast the day passes. 1X is the game's own speed."
 
 [rows.PM_RxWeather]
 help = "Force the weather."

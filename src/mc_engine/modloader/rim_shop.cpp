@@ -15,6 +15,7 @@ namespace larecomp::rim_shop {
 namespace {
 
 std::atomic<uint32_t> g_rows{0};
+std::atomic<uint32_t> g_tabs{0};
 
 // A name goes into an XML attribute and into a script string.
 bool PlainName(const std::string& text) {
@@ -135,11 +136,13 @@ void Parse(const std::filesystem::path& file, const std::string& mod_name,
         uint32_t value = 0;
         if (!(words >> keyword) || keyword[0] == '#') continue;
         if (keyword == "logo") {
-            std::string picture;
-            const bool plain = static_cast<bool>(words >> name >> picture) && PlainName(name) &&
+            // The picture is the last word; one before it is a bitmap's name.
+            std::string picture, word;
+            size_t count = 0;
+            for (; words >> word; ++count) picture = word;
+            const bool plain = count >= 1 && count <= 2 &&
                                picture.find_first_of("/\\:") == std::string::npos;
             if (plain && have_brand) {
-                brands.back().logo_texture = name;
                 brands.back().logo = file.parent_path() / picture;
             } else {
                 errors.push_back(std::format("{}/{} line {}: cannot read", mod_name, kShopFile,
@@ -149,10 +152,14 @@ void Parse(const std::filesystem::path& file, const std::string& mod_name,
         }
         const bool read = static_cast<bool>(words >> name >> value) && PlainName(name);
         if (read && keyword == "brand") {
-            brands.push_back(Brand{name, value, {}, mod_name, {}, {}});
+            brands.push_back(Brand{name, value, {}, mod_name, {}});
             have_brand = true;
         } else if (read && keyword == "rim" && have_brand) {
-            brands.back().wheels.push_back(Wheel{name, value});
+            std::string label;
+            std::getline(words >> std::ws, label);
+            while (!label.empty() && std::isspace(static_cast<unsigned char>(label.back())))
+                label.pop_back();
+            brands.back().wheels.push_back(Wheel{name, value, label});
         } else {
             errors.push_back(std::format("{}/{} line {}: cannot read", mod_name, kShopFile,
                                          number));
@@ -193,6 +200,14 @@ size_t Merge(const std::vector<Brand>& brands, const std::vector<std::string>& c
     size_t listed = 0;
     uint32_t tab = static_cast<uint32_t>(existing.size());
     uint32_t longest = 0;
+    // An id names a state, so it is taken once, whoever wrote it.
+    const auto free_id = [&](const std::string& id) {
+        std::string name = id;
+        for (int n = 2; menu.find("id=\"rim_" + name + "\"") != std::string::npos ||
+                        states.find("id=\"rim_" + name + "\"") != std::string::npos; ++n)
+            name = std::format("{}_{}", id, n);
+        return name;
+    };
     for (const Brand& brand : brands) {
         std::string wheels;
         uint32_t count = 0;
@@ -224,7 +239,7 @@ size_t Merge(const std::vector<Brand>& brands, const std::vector<std::string>& c
             "    <data name=\"fs_mfr\" expr=\"{}\"></data>\r\n"
             "    <onenter expr=\"nav.setFlashVar('cur_tab',{})\"></onenter>\r\n"
             "{}  </state>\r\n",
-            brand.id, brand.manufacturer, tab + 1, wheels);
+            free_id(brand.id), brand.manufacturer, tab + 1, wheels);
         tab_lines += tab_line(tab, brand.manufacturer);
         ++tab;
         listed += count;
@@ -236,10 +251,14 @@ size_t Merge(const std::vector<Brand>& brands, const std::vector<std::string>& c
     new_tabs.insert(insert_at, tab_lines);
     tabs = std::move(new_tabs);
     SetRows(longest);
+    SetTabs(tab);
     return listed;
 }
 
 void SetRows(uint32_t rows) { g_rows.store(rows, std::memory_order_relaxed); }
 uint32_t Rows() { return g_rows.load(std::memory_order_relaxed); }
+
+void SetTabs(uint32_t tabs) { g_tabs.store(tabs, std::memory_order_relaxed); }
+uint32_t Tabs() { return g_tabs.load(std::memory_order_relaxed); }
 
 }  // namespace larecomp::rim_shop

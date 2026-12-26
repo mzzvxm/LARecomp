@@ -430,11 +430,14 @@ void TestWet() {
   }
   Check(seconds > 0.8 && seconds < 1.6, Num("the start of rain ramps over a second or so (%.2f s to 95%%)", seconds));
   // the shaders' use of it
-  Check(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), 0.30f, 0.0f) == 0.30f && Near(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), 0.30f, 1.0f), 0.92, 1e-6) && Near(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), 0.30f, 0.5f), 0.61, 1e-6),
+  Check(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), uint(GB_FLAG_SSR), 0.30f, 0.0f) == 0.30f && Near(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), uint(GB_FLAG_SSR), 0.30f, 1.0f), 0.92, 1e-6) && Near(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), uint(GB_FLAG_SSR), 0.30f, 0.5f), 0.61, 1e-6),
         "a road's smoothness rises with the wetness");
-  Check(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), 0.97f, 1.0f) == 0.97f, "and never falls");
-  Check(Near(hs::SsrWetSmooth(uint(GB_CLASS_SIDEWALK), 0.2f, 1.0f), 0.80, 1e-6) && hs::SsrWetSmooth(uint(GB_CLASS_METAL), 0.7f, 1.0f) == 0.7f && hs::SsrWetSmooth(uint(GB_CLASS_GLASS), 0.95f, 1.0f) == 0.95f,
+  Check(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), uint(GB_FLAG_SSR), 0.97f, 1.0f) == 0.97f, "and never falls");
+  Check(Near(hs::SsrWetSmooth(uint(GB_CLASS_SIDEWALK), uint(GB_FLAG_SSR), 0.2f, 1.0f), 0.80, 1e-6) && hs::SsrWetSmooth(uint(GB_CLASS_METAL), uint(GB_FLAG_SSR), 0.7f, 1.0f) == 0.7f && hs::SsrWetSmooth(uint(GB_CLASS_GLASS), uint(GB_FLAG_SSR), 0.95f, 1.0f) == 0.95f,
         "a sidewalk too; metal and glass do not care about rain");
+  // a covered road (no SSR flag: gbuffer_material.h IsDryInteriorRoad) takes no rain, so ray guides and denoisers do not see a mirror there
+  Check(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), 0u, 0.30f, 1.0f) == 0.30f, "a road the rain does not reach stays as rough as a dry one");
+  Check(hs::SsrClassGain(uint(GB_CLASS_ROAD), 0u) == 0.0f, "and takes no reflection");
 }
 
 // ---------------------------------------------------------------------------
@@ -470,7 +473,11 @@ void TestPush() {
   const uint32_t none = sr::PackSlots(sc::kNoSlot, 9);
   Check(sr::UnpackLo(none) == 0xFFFFu && !hs::SsrHasSlot(hs::SsrLo(none)) && hs::SsrHasSlot(hs::SsrHi(none)), "none survives the pack");
   Check(p::kTemporalFirstResolve == SSR_TEMPORAL_FIRST_RESOLVE && p::kTemporalUpscaler == SSR_TEMPORAL_UPSCALER &&
-            p::kTemporalSparkleResolve == SSR_TEMPORAL_SPARKLE_RESOLVE, "the temporal options match the shader");
+            p::kTemporalSparkleResolve == SSR_TEMPORAL_SPARKLE_RESOLVE && p::kTemporalSurfaceHistory == SSR_TEMPORAL_SURFACE_HISTORY,
+        "the temporal options match the shader");
+  Check(sr::PackTemporalWord(17, true, false, true, true) == sr::PackSlots(17, 8) &&
+            sr::PackTemporalWord(17, false, false, true, true) == sr::PackSlots(17, 1),
+        "the road's own history is an option of the spatial resolve");
   Check(sr::PackTemporalWord(17, true, true, true) == sr::PackSlots(17, 6) &&
             sr::PackTemporalWord(sc::kNoSlot, true, true, false) == sr::PackSlots(sc::kNoSlot, 2) &&
             sr::PackTemporalWord(17, false, true, true) == sr::PackSlots(17, 3) &&
@@ -619,9 +626,8 @@ void TestGate() {
   const uint32_t garage = sr::push::PackFrame(17, true, true);
   Check(garage == (17u | SSR_FRAME_GARAGE) &&
         sr::push::PackFrame(0xC0000011u, false, false) == (17u | SSR_FRAME_LEGACY_NOISE), "the frame's two flags are independent of its phase");
-  Check(hs::SsrReceiverGain(GB_CLASS_GARAGE_FLOOR, ssr, garage) == 1.0f &&
-        hs::SsrReceiverGain(GB_CLASS_GARAGE_FLOOR, 0, garage) == 0.0f &&
-        hs::SsrReceiverGain(GB_CLASS_GARAGE_FLOOR, ssr, 17) == 0.0f, "only the garage floor takes polished-floor SSR");
+  Check(hs::SsrReceiverGain(GB_CLASS_GARAGE_FLOOR, ssr, garage) == 0.0f &&
+        hs::SsrReceiverGain(GB_CLASS_GARAGE_FLOOR, ssr, 17) == 0.0f, "the garage floor stays as dull as the game draws it");
   Check(hs::SsrReceiverGain(GB_CLASS_PAINT, veh, garage) == 0.35f &&
         hs::SsrReceiverGain(GB_CLASS_CHROME, veh, garage) == 0.35f &&
         hs::SsrReceiverGain(GB_CLASS_PAINT, veh, 17) == 0.0f &&
@@ -1192,7 +1198,7 @@ void TestWetI2() {
   float prev = 0.0f, worst_step = 0.0f, first_on = -1.0f, full_at = -1.0f;
   for (int i = 0; i <= 200; ++i) {
     const float wet = float(i) / 200.0f;
-    const float g = hs::SsrSmoothRamp(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), 0.30f, wet), floor_smooth);
+    const float g = hs::SsrSmoothRamp(hs::SsrWetSmooth(uint(GB_CLASS_ROAD), uint(GB_FLAG_SSR), 0.30f, wet), floor_smooth);
     if (i > 0) worst_step = std::max(worst_step, g - prev);
     if (first_on < 0.0f && g > 0.0f) first_on = wet;
     if (full_at < 0.0f && g >= 1.0f - 1e-6f) full_at = wet;
@@ -1656,6 +1662,10 @@ void TestGuidedResolve() {
     highlight = hs::SsrKeepSigned(highlight, 0.0f, keep) * 0.9f;
   }
   Check(highlight > 0.15f && highlight < 0.25f, "a sparse highlight survives a single miss and repeated misses decay");
+
+  Check(hs::SsrSurfaceHistorySource(hs::kSsrWorldHit) && hs::SsrSurfaceHistorySource(hs::kSsrDistantHit) &&
+            !hs::SsrSurfaceHistorySource(1u) && !hs::SsrSurfaceHistorySource(hs::kSsrUnknownVehicle),
+        "a reflected vehicle never takes the history at the road's own place");
 
   Check(hs::SsrWetNormalWeight(0.0f, 0.0f) == 0.0f && hs::SsrWetNormalWeight(1.0f, 0.0f) == 0.65f &&
             hs::SsrWetNormalWeight(1.0f, 0.6f) == 0.0f,
@@ -2422,7 +2432,7 @@ void TestRawSources(const std::string& dir, const std::string& rules, const std:
         "The raw apply uses Hi-Z and the plain apply preserves depth weighting with optional V2 confidence");
   Check(!Has(PlainOf(apply_ps), "SsrHizAt(") && Has(PlainOf(apply_ps), "if (t.w > 0.0f) {"), "RR-4a: with the raw block out the apply is the old text (no Hi-Z read, the accumulation's alpha test)");
   // the hit pass: the apply's gates and weights, the trace's alpha through SsrHitDistance, nothing for a vehicle
-  Check(Has(hit_ps, "SsrClassGain(surface.cls, surface.flags)") && Has(hit_ps, "SsrWetSmooth(surface.cls, surface.smoothness, SsrF(SSR_W_WET))") && Has(hit_ps, "SsrSmoothRamp(smoothness, SsrF(SSR_W_MIN_SMOOTH))") &&
+  Check(Has(hit_ps, "SsrClassGain(surface.cls, surface.flags)") && Has(hit_ps, "SsrWetSmooth(surface.cls, surface.flags, surface.smoothness, SsrF(SSR_W_WET))") && Has(hit_ps, "SsrSmoothRamp(smoothness, SsrF(SSR_W_MIN_SMOOTH))") &&
             Has(hit_ps, "SsrViewNormalAt(p, pc).w < 0.5f") && Has(hit_ps, "const float sigma = 0.03f * z + 0.03f;") && Has(hit_ps, "w = wx * wy / (1.0f + dz * dz);") && Has(hit_ps, "(SsrHizAt(SsrHz(), q.x, q.y) - z) / sigma") &&
             Has(hit_ps, "return float4(SsrHitDistance(best_hit), 0.0f, 0.0f, 0.0f);") && Has(hit_ps, "const SsrSurface surface = SsrSurfaceAt(p, false);"),
         "RR-4a: the hit pass has the apply's gates (class, smoothness, ramp, normal) and the apply's weights, and writes the heaviest trace texel's distance in x");
@@ -2473,18 +2483,19 @@ void TestRawSources(const std::string& dir, const std::string& rules, const std:
   Check(Has(temporal, "frame_.raw.plan_rr = rr_plan_.use_rr && effective_ == Upscaler::kDlss;") && Has(temporal, "if (frame_.raw.plan_rr) {\n    frame_.raw.failed = dlss::GetRayReconstructionFacts().failed;") &&
             Has(temporal, "frame_.raw.context_ready = ready && dlss_ && rr_context_asked_ && dlss_->CompanionReady(rr_request_);") && Has(temporal, "frame_.raw.armed = frame_.armed;"),
         "RR-4a: the boundary's facts (plan RR on DLSS, no failure, the context made, the frame armed) are read only while the plan is RR");
-  // the debug switch: debug-only, live, default 1, in the three generated files
+  // the debug switches: debug-only, live, their defaults, in the three generated files
   const std::string rex_setting = std::string("REX_") + "SETTING(";
   bool in_all = true;
   for (const char* name : {"mcla_gpu_dlss_rr_ssr", "mcla_gpu_dlss_rr_car_refl"}) {
     const std::string n = name;
-    const size_t decl = settings.find(rex_setting + "i32, " + n + ", 1,");
+    // The screen-space reflections keep their own accumulation under Ray Reconstruction: raw, the wet road broke into dots while the camera moved.
+    const size_t decl = settings.find(rex_setting + "i32, " + n + (n == "mcla_gpu_dlss_rr_ssr" ? ", 0," : ", 1,"));
     const size_t end = decl == std::string::npos ? std::string::npos : settings.find(");\n", decl);
     const bool tagged = decl != std::string::npos && end != std::string::npos && settings.substr(decl, end - decl).find("rex::kDebugOnly, rex::Range{0, 1}") != std::string::npos;
     const bool restart = decl != std::string::npos && end != std::string::npos && settings.substr(decl, end - decl).find("kRestart") != std::string::npos;
     in_all = in_all && tagged && !restart && Has(settings, "inline auto& " + n + " = g_gpu." + n + ";") && Has(manifest, "\"" + n + "\": {") && Has(meta, "{\"" + n + "\", \"MCLA/GPU\"},");
   }
-  Check(in_all, "the two switches (mcla_gpu_dlss_rr_ssr, mcla_gpu_dlss_rr_car_refl) are debug-only, live, 0 or 1, on by default, in the settings header, its aliases, the manifest and the meta list");
+  Check(in_all, "the two switches (mcla_gpu_dlss_rr_ssr, mcla_gpu_dlss_rr_car_refl) are debug-only, live, 0 or 1, with the reflections' raw mode off and the cars' on by default, in the settings header, its aliases, the manifest and the meta list");
   Check(Has(rules, "kRawReleaseAfter = 120") && Has(rules, "enum class RawWhy : uint8_t {"), "RR-4a: the rules header carries the raw rules");
   (void)trace_ps;
 }
@@ -2748,7 +2759,8 @@ void TestSources(const std::string& dir) {
   Check(Has(trigger, "vehicle_rows_ && ao_") && Has(trigger, "ao_->VehicleTableNow(&table)") &&
             Has(trigger, "temporal.Set(pk::kVehTable, ssr::PackTemporalWord(vehicle_table_slot, resolve, upscaler_running,") &&
             Has(trigger, "ao_->RecordReflectionVehicleTable(list, &table)") &&
-            Has(trigger, "larecomp::settings::mcla_gpu_ssr_sparkle_resolve.Get()));") &&
+            Has(trigger, "larecomp::settings::mcla_gpu_ssr_sparkle_resolve.Get(),") &&
+            Has(trigger, "larecomp::settings::mcla_gpu_ssr_surface_history.Get()));") &&
             Has(trigger, "push.Set(pk::kLin0, ssr::PackSlots(sf.lin_depth_slot[0], stencil_slot));"),
         "ssr.cpp: the vehicle table goes to the temporal pass, the stencil plane to the trace");
   // The road view: found by its identity, classified, drawn this frame, moved to a shader read before the trace, asked for only while the share is above 0; its numbers are the side view's own
@@ -2807,7 +2819,7 @@ void TestSources(const std::string& dir) {
             Has(guided, "if (SsrGuideSource(state) != source)") && Has(guided, "w *= SsrImageDepthWeight(guide.z, image.z, source)") &&
             Has(guided, "w *= SsrPreviousPlane(p, guide, old.w"),
         "every bilinear history tap passes the source, reflected depth and receiving plane checks");
-  Check(Has(guided, "SsrValidatedClipKeep(support, validity, upscaler, sparkle)") &&
+  Check(Has(guided, "SsrValidatedClipKeep(support, confirmed, upscaler, sparkle)") &&
             Has(guided, "SsrPreferHistoryHit(centre_hit, tap.w, w, best)") && Has(guided, "representative = tap.w;") &&
             Has(guided, "source = SsrGuideSource(plain_state);") && Has(guided, "if (motion_weight > 0.0f && image.ok"),
         "the clip floor requires validated history and a borrowed hit retains the vehicle identity");
@@ -2823,6 +2835,15 @@ void TestSources(const std::string& dir) {
             Has(debug_pages, "\"mcla_gpu_ssr_sparkle_resolve\"") && Has(manifest, "\"mcla_gpu_ssr_sparkle_resolve\": {") &&
             Has(meta, "{\"mcla_gpu_ssr_sparkle_resolve\", \"MCLA/GPU\"}"),
         "the sparkle resolve runs by default and has a debug switch");
+  // Without this, one ray a pixel leaves loose dots and blocks on a wet road while the picture moves: the reflected image
+  // is found in the last frame only where two random rays ended at about the same depth.
+  Check(Has(guided, "(options & SSR_TEMPORAL_SURFACE_HISTORY) != 0u && coverage < 0.999f && SsrSurfaceHistorySource(source)") &&
+            Has(guided, "if (!SsrSurfaceHistorySource(SsrGuideSource(state)))") &&
+            Has(guided, "w *= SsrPreviousPlane(p, guide, old.w, prev_receiver, prev_normal, float2(size), prev_lens);") &&
+            Has(guided, "const float confirmed = image_coverage * receiver_weight;") &&
+            Has(settings, "mcla_gpu_ssr_surface_history, true,") && Has(debug_pages, "\"mcla_gpu_ssr_surface_history\"") &&
+            Has(manifest, "\"mcla_gpu_ssr_surface_history\": {") && Has(meta, "{\"mcla_gpu_ssr_surface_history\", \"MCLA/GPU\"}"),
+        "where the reflected image gives no history the road's own place does, by default, with a debug switch");
 
   TestRawSources(dir, rules, header, cpp, scene, cmake, shaders_h, pass, apply_ps, settings, manifest, meta);
 

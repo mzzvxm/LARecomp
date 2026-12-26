@@ -73,7 +73,7 @@ names = ["photo_album_export", "photo_album_export_dir"]
 [[exception]]
 why = "online choices that have no row and need a text box (settings.cpp offers copy and paste for a server address); SETTINGS-REVIEW.md question 8: stay in F4 for now"
 names = [
-  "server_browser_servers", "server_browser_show_icons",
+  "server_browser_servers", "server_browser_show_icons", "mcla_online_auto",
   "rmr_enabled", "rmr_server", "rmr_server_port", "leaderboards_enabled",
 ]
 

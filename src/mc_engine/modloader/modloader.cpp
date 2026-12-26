@@ -1,6 +1,7 @@
 #include "modloader.h"
 #include "mod_session_setting.h"
 #include "mod_session_active.h"
+#include "mod_rules.h"
 #include "archive_build.h"
 #include "features/mod_data_scan.h"
 #include "archive_mount_internal.h"
@@ -53,9 +54,12 @@
 #include "gltf.h"
 #include "modsbrowser/mod_download_publish_rules.h"
 #include "objmesh.h"
+#include "ordered_parallel.h"
 #include "picture_dict.h"
 #include "placement_repair.h"
 #include "read_failures.h"
+#include "mod_source.h"
+#include "mc_engine/hooks/damaged_file_core.h"
 #include "mc_engine/ui/mod_file_toast.h"
 #include "rim_names.h"
 #include "rim_shop.h"
@@ -131,6 +135,9 @@ constexpr float kRimLipShare = 0.84f;
 constexpr uint32_t kCarPageShift = 8;
 
 bool g_mod_archive_ready = false;
+// The mod archive and what went into it, for ModsWithData.
+std::filesystem::path& g_mod_archive_path = larecomp::Leak<std::filesystem::path>();
+std::vector<Rpf3Source>& g_mod_entry_sources = larecomp::Leak<std::vector<Rpf3Source>>();
 // How many names AppendModArchiveTo put at the end of the game's list: those are
 // the last devices of the list, which PromoteModArchives looks for.
 std::atomic<uint32_t> g_appended_archives{0};
@@ -303,6 +310,13 @@ struct ModEntry {
     // "vp_" and asks for "whl_stk_<rest>"), so a car nobody has heard of needs
     // a wheel nobody has heard of, and there is no template under that name.
     std::string donor;
+
+    // The file's own name, when the wheel goes in under another because two
+    // mods picked the same one (SeparateRepeatedRims). Empty otherwise.
+    std::string file_name;
+
+    // What the files beside the mesh are called.
+    const std::string& FileName() const { return file_name.empty() ? asset : file_name; }
 };
 
 // A car replacement is a folder, not a file: one mesh plus the mapping that
@@ -608,6 +622,15 @@ void ScanMods(const std::filesystem::path& models_dir, std::vector<ModEntry>& ch
             vehicles.push_back(VehicleMod{car.path().filename().string(), car.path(), mod_name});
         }
     }
+
+    // Folders are listed in no order on Linux, and which mod keeps a repeated
+    // name depends on who comes first.
+    const auto file = [](const ModEntry& entry) { return entry.obj.filename().string(); };
+    rules::SortByName(characters, file);
+    rules::SortByName(rims, file);
+    rules::SortByName(tires, file);
+    rules::SortByName(vehicles, [](const VehicleMod& entry) { return entry.car; });
+    rules::SortByName(raw_files, [](const RawFile& entry) { return entry.archive_path; });
 }
 
 // Whether an image is meant to cover a surface rather than sit on one.
@@ -2722,9 +2745,14 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
                 mesh.vertices[source[i]].v = lamps.vertices[i].v;
             }
             lamp_atlas_ready = true;
+            if (!lamp_error.empty()) {
+                LARECOMP_APP_WARN("[mods] {}/vehicles/{}: lamps: {}", vehicle.mod_name, car, lamp_error);
+            }
             LARECOMP_APP_INFO("[mods] {}/vehicles/{}: lamps share one {}x{} atlas of {} image(s) "
                               "across every CarLight drawable", vehicle.mod_name, car,
                               lamp_atlas.width, lamp_atlas.height, cells);
+        } else if (!lamps.vertices.empty()) {
+            LARECOMP_APP_INFO("[mods] {}/vehicles/{}: lamps share no atlas: {}", vehicle.mod_name, car, lamp_error);
         }
     }
 
@@ -2975,6 +3003,10 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
                 std::string atlas_error;
                 if (BuildMeshAtlas(part, kAtlasCell, shader_atlas, atlas_error, &cells, plan.atlas_cell)) {
                     if (lod == 0) {
+                        if (!atlas_error.empty()) {
+                            LARECOMP_APP_WARN("[mods] {}/vehicles/{}: {}: {}", vehicle.mod_name, car,
+                                              CarEffectName(effects[shader]), atlas_error);
+                        }
                         LARECOMP_APP_INFO("[mods] {}/vehicles/{}: {} -> {}: {} image(s) in a "
                                           "{}x{} atlas", vehicle.mod_name, car,
                                           CarEffectName(effects[shader]),
@@ -3508,10 +3540,40 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
                 shipped_size * larecomp::settings::model_mods_part_growth.Get(), kPartRoom);
             size_t filled = 0;
             std::vector<bool> claimed(effects.size(), false);
-            // What a pass had more of than one submesh holds, with the shader it is for.
-            std::vector<std::pair<uint32_t, Mesh>> spill;
+            // The passes with more than one submesh holds, written after the others.
+            struct HeavyPass {
+                uint32_t shader;
+                Mesh mesh;
+                MeshOffset offset;
+            };
+            std::vector<HeavyPass> heavy;
             std::vector<uint32_t> spill_semantics;
             ShaderVertexSemantics(resource, spill_semantics);
+
+            // One pass into its own submesh.
+            const auto write_pass = [&](Rsc5Resource& into, std::vector<bool>& taken,
+                                        const Mesh& part, const MeshOffset& offset,
+                                        uint32_t shader) {
+                RewriteStats stats;
+                std::string shader_error;
+                if (!RewriteDrawableGeometry(into, part, 0, offset, shader_error, &stats)) {
+                    LARECOMP_APP_ERROR("[mods] {}/vehicles/{} {} {}: {}", vehicle.mod_name, car,
+                                       name, CarEffectName(effects[shader]), shader_error);
+                    return false;
+                }
+                taken[shader] = true;
+                if (lod == 0) {
+                    LARECOMP_APP_INFO("[mods]   {} {} <- {} of {} tris in {} submesh(es){}{}",
+                                      name, CarEffectName(effects[shader]), stats.triangles,
+                                      part.indices.size() / 3, stats.submeshes,
+                                      stats.decimated ? ", decimated" : "",
+                                      stats.local_silenced
+                                          ? std::format(", {} bone-local submesh(es) silenced",
+                                                        stats.local_silenced)
+                                          : std::string());
+                }
+                return true;
+            };
 
             for (uint32_t shader = 0; shader < effects.size(); ++shader) {
                 Mesh part = ExtractShader(placed, part_shader_of, part_fallback, shader);
@@ -3545,6 +3607,10 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
                                                vehicle.mod_name, car, name,
                                                CarEffectName(effects[shader]));
                         } else {
+                            if (!atlas_error.empty()) {
+                                LARECOMP_APP_WARN("[mods] {}/vehicles/{}: {}: {}", vehicle.mod_name, car,
+                                                  CarEffectName(effects[shader]), atlas_error);
+                            }
                             LARECOMP_APP_INFO("[mods] {}/vehicles/{}: {} -> {}: {} image(s) in a "
                                               "{}x{} atlas", vehicle.mod_name, car,
                                               CarEffectName(effects[shader]),
@@ -3593,65 +3659,72 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
                 offset.grow_ceiling = ceiling;
                 offset.grow_slack = 4096;
 
-                // More than one submesh can hold goes to the spare ones.
-                const size_t whole_triangles = part.indices.size() / 3;
-                if (lod <= 1 && whole_triangles > kSubmeshTriangles) {
-                    std::vector<Mesh> pieces = SplitByTriangles(part, kSubmeshTriangles);
-                    part = std::move(pieces.front());
-                    for (size_t i = 1; i < pieces.size(); ++i) {
-                        spill.emplace_back(shader, std::move(pieces[i]));
-                    }
-                }
-
-                RewriteStats stats;
-                std::string shader_error;
-                if (!RewriteDrawableGeometry(resource, part, 0, offset, shader_error, &stats)) {
-                    LARECOMP_APP_ERROR("[mods] {}/vehicles/{} {} {}: {}", vehicle.mod_name, car,
-                                       name, CarEffectName(effects[shader]), shader_error);
+                // More than one submesh can hold goes to the spare ones, once
+                // every pass has taken its own: only then is it known how many are
+                // left. The submesh is this pass's meanwhile.
+                if (lod <= 1 && part.indices.size() / 3 > kSubmeshTriangles) {
+                    claimed[shader] = true;
+                    heavy.push_back({shader, std::move(part), offset});
                     continue;
                 }
-                claimed[shader] = true;
-                ++filled;
-                if (lod == 0) {
-                    LARECOMP_APP_INFO("[mods]   {} {} <- {} of {} tris in {} submesh(es){}{}",
-                                      name, CarEffectName(effects[shader]), stats.triangles,
-                                      part.indices.size() / 3, stats.submeshes,
-                                      stats.decimated ? ", decimated" : "",
-                                      stats.local_silenced
-                                          ? std::format(", {} bone-local submesh(es) silenced",
-                                                        stats.local_silenced)
-                                          : std::string());
-                }
+
+                if (write_pass(resource, claimed, part, offset, shader)) ++filled;
             }
 
-            // The overflow of the passes above, each piece into a spare submesh of
-            // this drawable repointed at the shader it is for (the same borrowing
-            // the plate and a slot's foreign shaders use). Hosts are picked by
-            // vertex layout, so a paint piece lands in a submesh that can carry
-            // its normals and UVs. Run before the silencing below, which is what
-            // would otherwise empty every host.
-            for (auto& [wanted, piece] : spill) {
+            // A pass over the limit goes into its own submesh and spare ones
+            // repointed at its shader (the same borrowing the plate and a slot's
+            // foreign shaders use). Hosts are picked by vertex layout, so a paint
+            // piece lands in a submesh that can carry its normals and UVs. Without
+            // a host for every piece the pass stays whole and is decimated to fit:
+            // none of the car is left out. Run before the silencing below, which
+            // is what would otherwise empty every host.
+            for (HeavyPass& pass : heavy) {
+                const uint32_t wanted = pass.shader;
                 const uint32_t wanted_semantics =
                     wanted < spill_semantics.size() && spill_semantics[wanted]
                         ? spill_semantics[wanted]
                         : CarVertexSemantics();
-                std::string spill_error;
-                const int32_t host = WriteIntoHost(
-                    resource, piece, wanted, "", effects, part_drawn, claimed, spill_error,
-                    PaintShade(plan, effects[wanted]), -1, nullptr, &spill_semantics,
-                    wanted_semantics);
-                if (host < 0) {
-                    LARECOMP_APP_ERROR("[mods] {}/vehicles/{}: {} {}: {} triangles had no spare "
-                                       "submesh: {}", vehicle.mod_name, car, name,
-                                       CarEffectName(effects[wanted]), piece.indices.size() / 3,
-                                       spill_error);
-                    continue;
-                }
-                if (lod == 0) {
-                    LARECOMP_APP_INFO("[mods]   {} {} <- {} more tris, in the spare {} submesh",
-                                      name, CarEffectName(effects[wanted]),
-                                      piece.indices.size() / 3,
-                                      CarEffectName(effects[static_cast<size_t>(host)]));
+                const std::vector<Mesh> pieces = SplitByTriangles(pass.mesh, kSubmeshTriangles);
+                pass.offset.block_align = VirtualBlockSize(resource);
+                struct Written {
+                    Rsc5Resource resource;
+                    std::vector<bool> claimed;
+                } written{resource, claimed};
+                std::vector<int32_t> hosts;
+                const bool split = rules::AllOrNothing(
+                    written, pieces.size(), [&](Written& into, size_t i) {
+                        if (i == 0) {
+                            return write_pass(into.resource, into.claimed, pieces[0], pass.offset,
+                                              wanted);
+                        }
+                        std::string spill_error;
+                        const int32_t host = WriteIntoHost(
+                            into.resource, pieces[i], wanted, "", effects, part_drawn,
+                            into.claimed, spill_error, PaintShade(plan, effects[wanted]), -1,
+                            nullptr, &spill_semantics, wanted_semantics);
+                        if (host < 0) {
+                            LARECOMP_APP_INFO("[mods] {}/vehicles/{}: {} {}: not split: {}",
+                                              vehicle.mod_name, car, name,
+                                              CarEffectName(effects[wanted]), spill_error);
+                            return false;
+                        }
+                        hosts.push_back(host);
+                        return true;
+                    });
+                if (split) {
+                    resource = std::move(written.resource);
+                    claimed = std::move(written.claimed);
+                    ++filled;
+                    for (size_t i = 0; lod == 0 && i < hosts.size(); ++i) {
+                        LARECOMP_APP_INFO("[mods]   {} {} <- {} more tris, in the spare {} submesh",
+                                          name, CarEffectName(effects[wanted]),
+                                          pieces[i + 1].indices.size() / 3,
+                                          CarEffectName(effects[static_cast<size_t>(hosts[i])]));
+                    }
+                } else if (write_pass(resource, claimed, pass.mesh, pass.offset, wanted)) {
+                    ++filled;
+                } else {
+                    claimed[wanted] = false;
                 }
             }
 
@@ -3895,8 +3968,7 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
         // The game ships the GT-R's tune as a placeholder; gtr_restore makes the real one, but only while
         // no mod's archive holds that file. Copying the placeholder here would keep the restored car from
         // ever getting its tune (a car that crawls), so it stays out of the folder.
-        if (name == donor + ".xct" && donor == "vp_nsn_gtr_08" &&
-            larecomp::settings::restore_gtr_r35.Get()) {
+        if (rules::SkipsGtrPlaceholder(name, car, donor, larecomp::settings::restore_gtr_r35.Get())) {
             continue;
         }
         if (!name.empty() &&
@@ -4474,9 +4546,11 @@ size_t BuildVehicleMods(const std::vector<VehicleMod>& vehicles, const Rpf3Reade
         std::filesystem::path source;
         for (const auto& file : std::filesystem::directory_iterator(vehicle.folder, ec)) {
             if (ec) break;
-            if (file.is_regular_file() && IsMeshFile(file.path())) {
+            // The first by name, whatever order the folder is listed in.
+            if (file.is_regular_file() && IsMeshFile(file.path()) &&
+                (source.empty() || rules::NameLess(file.path().filename().string(),
+                                                   source.filename().string()))) {
                 source = file.path();
-                break;
             }
         }
 
@@ -4775,21 +4849,19 @@ size_t BuildVehicleMods(const std::vector<VehicleMod>& vehicles, const Rpf3Reade
     return built;
 }
 
+constexpr uint32_t kRimMaxPageShift = 8;  // 1 MB blocks, as a car body's
+
 // Makes a wheel's physical blocks big enough for the mesh's largest buffer,
 // which has to sit inside one (see MeshOffset::block_align), with every buffer
-// the donor shipped left inside the first.
+// the donor shipped left inside the first. A mesh with more vertices than the
+// biggest block holds is shared among the submeshes (MeshOffset::share_blocks).
 bool GrowRimBlocks(Rsc5Resource& resource, const Mesh& mesh, std::string& error) {
     constexpr size_t kRimStride = 28;
     constexpr size_t kDrawIndices = 65535;  // one submesh; the rest goes to the next
-    constexpr uint32_t kMaxShift = 8;       // 1 MB blocks, as a car body's
     const size_t biggest = std::max(mesh.vertices.size() * kRimStride,
                                     std::min(mesh.indices.size(), kDrawIndices) * 2);
     uint32_t shift = (resource.flag >> 26) & 0xFu;
-    while (shift < kMaxShift && (size_t(4096) << shift) < biggest + 8192) ++shift;
-    if ((size_t(4096) << shift) < biggest || mesh.vertices.size() > 0xFFFFu) {
-        error = std::to_string(mesh.vertices.size()) + " vertices do not fit one block";
-        return false;
-    }
+    while (shift < kRimMaxPageShift && (size_t(4096) << shift) < biggest + 8192) ++shift;
     return SetPhysicalPageShift(resource, shift, error) && RoundPhysicalToBlock(resource, error);
 }
 
@@ -4803,6 +4875,449 @@ bool GrowRimBlocks(Rsc5Resource& resource, const Mesh& mesh, std::string& error)
 // all; they live in the sibling <name>.xtp, and both are rewritten here and
 // added to the archive together. A mod that brings no image of its own gets
 // only the mesh, and keeps the shipped wheel's paint.
+// Gives each wheel that could not be built its donor's model and paint under its
+// own name; see rules::StandInModel.
+size_t AddUnbuiltRims(const std::vector<ModEntry>& rims, const Rpf3Reader& archive,
+                      const WheelKind& kind, Rpf3Writer& writer) {
+    const auto mesh_of = [&](const std::string& name) {
+        return std::string(kind.archive_dir) + name + "/body_lod_0.xrsc";
+    };
+    const auto paint_of = [&](const std::string& name) {
+        return std::string(kind.archive_dir) + name + "/" + name + ".xtp";
+    };
+    const auto stock = [&](const std::string& name) {
+        Rpf3Entry entry;
+        return archive.Find(mesh_of(name), entry);
+    };
+    const auto dlc = [&](const std::string& name) { return InstalledDlc().Has(mesh_of(name)); };
+    size_t added = 0;
+    for (const ModEntry& rim : rims) {
+        std::vector<uint8_t> data;
+        const std::string from =
+            rules::StandInModel(rim.asset, rim.donor, "whl_am_placeholder",
+                                writer.Read(mesh_of(rim.asset), data), stock, dlc);
+        if (from.empty()) continue;
+        Rpf3Entry mesh, paint;
+        std::vector<uint8_t> paint_data;
+        if (!archive.Find(mesh_of(from), mesh) || !archive.ReadFile(mesh, data) ||
+            !archive.Find(paint_of(from), paint) || !archive.ReadFile(paint, paint_data)) {
+            LARECOMP_APP_ERROR("[mods] {}: rims/{}: cannot read {}, the wheel has no model",
+                               rim.mod_name, rim.obj.filename().string(), from);
+            continue;
+        }
+        const ModOrigin origin(writer, rim.mod_name);
+        writer.Add(mesh_of(rim.asset), std::move(data), mesh.flag, mesh.resource_type());
+        writer.Add(paint_of(rim.asset), std::move(paint_data), paint.flag, paint.resource_type());
+        LARECOMP_APP_WARN("[mods] {}: rims/{}: could not be built, it looks like {} in the game",
+                          rim.mod_name, rim.obj.filename().string(), from);
+        ++added;
+    }
+    return added;
+}
+
+// What one wheel's build did, kept until its turn: the wheels are built on
+// several threads, and everything that reaches the archive, the build cache and
+// the log goes there from one thread, in the order of the list.
+class WheelRecord {
+ public:
+    template <class... Args>
+    void Info(std::format_string<Args...> format, Args&&... args) {
+        Note(Kind::kInfo, std::format(format, std::forward<Args>(args)...));
+    }
+    template <class... Args>
+    void Warn(std::format_string<Args...> format, Args&&... args) {
+        Note(Kind::kWarn, std::format(format, std::forward<Args>(args)...));
+    }
+    template <class... Args>
+    void Error(std::format_string<Args...> format, Args&&... args) {
+        Note(Kind::kError, std::format(format, std::forward<Args>(args)...));
+    }
+    void Add(std::string path, std::vector<uint8_t> data, uint32_t flag, uint32_t type) {
+        steps_.push_back(Step{Kind::kAdd, std::move(path), std::move(data), flag, type});
+    }
+    void Built() { steps_.push_back(Step{Kind::kBuilt}); }
+    void Spoil() { steps_.push_back(Step{Kind::kSpoil}); }
+    void Summary(std::string text) { steps_.push_back(Step{Kind::kSummary, std::move(text)}); }
+
+    void Replay(Rpf3Writer& writer, CachedStep& step, size_t& built) {
+        for (Step& s : steps_) {
+            switch (s.kind) {
+                case Kind::kInfo: LARECOMP_APP_INFO("{}", s.text); break;
+                case Kind::kWarn: LARECOMP_APP_WARN("{}", s.text); break;
+                case Kind::kError: LARECOMP_APP_ERROR("{}", s.text); break;
+                case Kind::kAdd: writer.Add(std::move(s.text), std::move(s.data), s.flag, s.type); break;
+                case Kind::kBuilt: ++built; break;
+                case Kind::kSpoil: step.Spoil(); break;
+                case Kind::kSummary: step.Summary(std::move(s.text)); break;
+            }
+        }
+        steps_.clear();
+    }
+
+ private:
+    enum class Kind { kInfo, kWarn, kError, kAdd, kBuilt, kSpoil, kSummary };
+    struct Step {
+        Kind kind;
+        std::string text;  // the line, the archive path or the summary
+        std::vector<uint8_t> data;
+        uint32_t flag = 0;
+        uint32_t type = 0;
+    };
+    void Note(Kind kind, std::string text) { steps_.push_back(Step{kind, std::move(text)}); }
+
+    std::vector<Step> steps_;
+};
+
+// The template a wheel is built from. Wheels share donors, so one thread at a
+// time extracts and saves one; reading a saved one needs no turn (the file is
+// replaced in one step).
+bool TemplateOf(std::mutex& templates, const Rpf3Reader& archive, const std::filesystem::path& cache_file,
+                const std::string& source_path, Rsc5Resource& resource, std::string& error) {
+    if (LoadTemplateCache(cache_file, resource)) return true;
+    std::lock_guard<std::mutex> lock(templates);
+    if (LoadTemplateCache(cache_file, resource)) return true;
+    if (!ExtractTemplate(archive, source_path, resource, error)) return false;
+    SaveTemplateCache(cache_file, resource);
+    return true;
+}
+
+// Builds one wheel into `out`. Runs on any thread: it reads the mod's files, the
+// archive and the settings, and writes nothing but the template cache.
+void BuildWheel(const ModEntry& mod, const Rpf3Reader& archive, const std::filesystem::path& cache_dir,
+                bool passthrough, const WheelKind& kind, std::mutex& templates, WheelRecord& out) {
+
+    const std::filesystem::path stretch_file = mod.obj.parent_path() / (mod.FileName() + ".stretch");
+    if (!kind.rim && std::filesystem::exists(stretch_file)) {
+        float tread = 0.0f;
+        std::ifstream(stretch_file) >> tread;
+        std::string error;
+        if (!(tread >= 0.3f && tread <= 1.0f)) {
+            out.Error("[mods] {}/{}/{}.stretch: the tread scale must be 0.3 to 1.0",
+                               mod.mod_name, kind.folder, mod.asset);
+            return;
+        }
+        const std::string source = mod.donor.empty() ? mod.asset : mod.donor;
+        const std::string source_path = std::string(kind.archive_dir) + source + "/body_lod_0.xrsc";
+        const std::string archive_path = std::string(kind.archive_dir) + mod.asset + "/body_lod_0.xrsc";
+        const std::filesystem::path cache_file = cache_dir / kind.folder / (source + ".tpl");
+        Rsc5Resource resource;
+        if (!TemplateOf(templates, archive, cache_file, source_path, resource, error)) {
+            out.Error("[mods] {}/{}/{}: {}: {}", mod.mod_name, kind.folder,
+                               mod.asset, source_path, error);
+            return;
+        }
+        uint32_t moved = 0;
+        if (!StretchTireInPlace(resource, tread, moved, error)) {
+            out.Error("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, error);
+            return;
+        }
+        std::vector<uint8_t> file;
+        uint32_t flag = 0;
+        if (!BuildRsc5File(resource, file, flag, error)) {
+            out.Error("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, error);
+            return;
+        }
+        out.Add(archive_path, std::move(file), flag, resource.type);
+        out.Built();
+        std::string paint;
+        if (!mod.donor.empty()) {
+            const std::string texture_source = std::string(kind.archive_dir) + source + "/" + source + ".xtp";
+            const std::string texture_path = std::string(kind.archive_dir) + mod.asset + "/" + mod.asset + ".xtp";
+            Rpf3Entry entry;
+            std::vector<uint8_t> raw;
+            if (archive.Find(texture_source, entry) && archive.ReadFile(entry, raw)) {
+                out.Add(texture_path, std::move(raw), entry.flag, entry.resource_type());
+                out.Built();
+                paint = ", paint copied from " + mod.donor;
+            } else {
+                out.Spoil();
+            }
+        }
+        const std::string summary = std::format("{} stretched in place, tread at {:.2f} of the bead, {} vertices moved{}",
+                                                source, tread, moved, paint);
+        out.Info("[mods] {} -> {} {} ({})", mod.mod_name, kind.cache_tag, mod.asset, summary);
+        out.Summary(summary);
+        return;
+    }
+
+    Mesh mesh;
+    std::string error;
+    if (!LoadMeshFile(mod.obj, mesh, error)) {
+        out.Error("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, error);
+        return;
+    }
+    if (LoadSidecarTextures(mod.obj.parent_path() / kTextureFolder, mesh) != 0) {
+        out.Info("[mods] {}/{}/{}: textured from {}/", mod.mod_name, kind.folder, mod.asset,
+                          kTextureFolder);
+    }
+
+    // The atlas is built before the rewrite, as it is for a character: it
+    // remaps the UVs per primitive, and the rewrite decimates and reorders
+    // vertices, after which the primitive boundaries that remap needs are
+    // gone.
+    Image atlas;
+    uint32_t atlas_cells = 0;
+    const bool want_textures = larecomp::settings::model_mods_textures.Get() && !passthrough;
+    if (want_textures && !mesh.images.empty()) {
+        std::string atlas_error;
+        if (!BuildMeshAtlas(mesh, kAtlasCell, atlas, atlas_error, &atlas_cells)) {
+            out.Error("[mods] {}/{}/{}: {} -- keeping the original paint",
+                               mod.mod_name, kind.folder, mod.asset, atlas_error);
+            atlas = Image{};
+            out.Spoil();
+        } else if (!atlas_error.empty()) {
+            out.Warn("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, atlas_error);
+        }
+    }
+
+    // Where the template is read from, and where the result lands. They are
+    // the same name unless the mod named a donor.
+    const std::string source = mod.donor.empty() ? mod.asset : mod.donor;
+    const std::string source_path = std::string(kind.archive_dir) + source + "/body_lod_0.xrsc";
+    const std::string archive_path = std::string(kind.archive_dir) + mod.asset + "/body_lod_0.xrsc";
+    const std::filesystem::path cache_file = cache_dir / kind.folder / (source + ".tpl");
+
+    Rsc5Resource resource;
+    if (!TemplateOf(templates, archive, cache_file, source_path, resource, error)) {
+        out.Error("[mods] {}/{}/{}: {}: {}", mod.mod_name, kind.folder, mod.asset,
+                           source_path, error);
+        return;
+    }
+
+    // The texture pack comes first, because it decides something the
+    // geometry rewrite needs: which of the wheel's materials samples a
+    // texture. The wheel body ships on the one that does not.
+    const std::string texture_source = std::string(kind.archive_dir) + source + "/" + source + ".xtp";
+    const std::string texture_path = std::string(kind.archive_dir) + mod.asset + "/" + mod.asset + ".xtp";
+    const std::filesystem::path texture_cache =
+        cache_dir / kind.folder / (source + ".xtp.tpl");
+
+    Rsc5Resource textures;
+    bool have_textures = false;
+    if (!atlas.empty()) {
+        have_textures = TemplateOf(templates, archive, texture_cache, texture_source, textures, error);
+        if (!have_textures) {
+            out.Spoil();
+            out.Error("[mods] {}/{}/{}: no texture pack: {}", mod.mod_name,
+                               kind.folder, mod.asset, error);
+        }
+    }
+
+    MeshOffset offset;
+    if (kind.rim && larecomp::settings::model_mods_rim_autoalign.Get()) {
+        AlignRimToAxle(mesh, offset);
+        offset.align_axle = true;  // the depth half of it, done against the template
+    }
+    // Where the mod's image belongs, and which submesh must survive to
+    // carry it. Both answers come from the texture pack, so neither can be
+    // worked out until it has been read.
+    bool whole_rim = false;
+    bool sampled = false;
+    uint32_t textured_shader = 0;
+    if (have_textures && TexturePackShader(textures, textured_shader)) {
+        sampled = true;
+        const int32_t mode = larecomp::settings::model_mods_rim_texture_mode.Get();
+        whole_rim = !kind.rim || (mode < 0 ? ImageIsOpaque(atlas, atlas_cells, kAtlasCell) : mode != 0);
+        if (whole_rim) {
+            offset.force_shader = static_cast<int32_t>(textured_shader);
+        } else if (larecomp::settings::model_mods_rim_keep_badge.Get()) {
+            // The badge survives only when the picture is a badge: over the
+            // whole wheel, its quad would show the wheel's own skin on the hub.
+            offset.reserve_shader = static_cast<int32_t>(textured_shader);
+        }
+    }
+    offset.uniform_shade = !larecomp::settings::model_mods_rim_inherit_shade.Get();
+    offset.shade_occlusion =
+        offset.uniform_shade && larecomp::settings::model_mods_rim_shade_occlusion.Get();
+    offset.band_profile =
+        offset.uniform_shade && larecomp::settings::model_mods_rim_band_profile.Get();
+    // The statistical guess only runs when the measurement is not: they
+    // write the same lane, and the one that describes the actual mesh wins.
+    offset.shade_profile = offset.uniform_shade && !offset.shade_occlusion &&
+                           larecomp::settings::model_mods_rim_shade_profile.Get();
+    offset.x = static_cast<float>(larecomp::settings::model_mods_rim_offset_x.Get());
+    offset.yaw += static_cast<float>(larecomp::settings::model_mods_rim_yaw.Get());
+    offset.pitch += static_cast<float>(larecomp::settings::model_mods_rim_pitch.Get());
+    offset.roll += static_cast<float>(larecomp::settings::model_mods_rim_roll.Get());
+    offset.scale = static_cast<float>(larecomp::settings::model_mods_rim_scale.Get());
+    offset.decimate = !kind.rim || larecomp::settings::model_mods_decimate.Get();
+    offset.submeshes = larecomp::settings::model_mods_submeshes.Get();
+    offset.diagnose = larecomp::settings::model_mods_diag.Get();
+    offset.grow_probe = kind.rim ? larecomp::settings::model_mods_grow_probe.Get() : 0;
+    offset.grow_slack = larecomp::settings::model_mods_grow_slack.Get();
+
+    // <asset>.overlay beside the model asks for both at once. The material
+    // that takes the garage's materials samples no picture, and the one
+    // that samples a picture takes no material, so the wheel is drawn
+    // twice: the body on the first, then the same mesh again on the
+    // textured one, whose picture is clear wherever the metal should show.
+    const bool overlay =
+        kind.rim && sampled && std::filesystem::exists(mod.obj.parent_path() / (mod.FileName() + ".overlay"));
+    if (overlay) {
+        whole_rim = false;
+        offset.force_shader = -1;
+        offset.reserve_shader = static_cast<int32_t>(textured_shader);
+        // The garage's SPOKE A, SPOKE B and LIP: spokes, hub and outer
+        // ring. Before the sizes below, since it adds vertices.
+        SplitRimZones(mesh, kRimHubShare, kRimLipShare);
+        // The textured material draws only the badge, a quad's worth of
+        // room; the second pass borrows the body's.
+        offset.lend_vertices = static_cast<uint32_t>(mesh.vertices.size());
+        offset.lend_indices = static_cast<uint32_t>(mesh.indices.size());
+    }
+    // The first pass takes the mesh by value, so this one is still whole.
+    const Mesh overlay_mesh = overlay ? mesh : Mesh{};
+
+    RewriteStats stats;
+    bool grown = false;
+    // Bone 0 explicitly: a wheel's skeleton is one bone, so there is nothing
+    // to retarget onto, and asking for the automatic path would put a skinned
+    // model through a landmark search that cannot describe it.
+    if (!passthrough) {
+        // A wheel holding more geometry than its donor gets a larger physical
+        // segment. The donor's own room is tried first, so a wheel that fits
+        // is built into it untouched.
+        const bool may_grow = kind.rim && !overlay && !offset.decimate;
+        const Rsc5Resource shipped = may_grow ? resource : Rsc5Resource{};
+        bool rewritten = RewriteDrawableGeometry(resource, mesh, 0, offset, error, &stats);
+        grown = may_grow && (!rewritten || stats.decimated);
+        if (grown) {
+            resource = shipped;
+            std::string grow_error;
+            if (!GrowRimBlocks(resource, mesh, grow_error)) {
+                out.Error("[mods] {}/{}/{}: cannot grow: {}", mod.mod_name,
+                                   kind.folder, mod.asset, grow_error);
+                return;
+            }
+            offset.grow_buffers = true;
+            offset.grow_probe = 0;
+            offset.grow_slack = 4096;  // the tail's own slack comes from PadResourceTail
+            offset.block_align = PhysicalBlockSize(resource);
+            offset.share_blocks = offset.block_align == (4096u << kRimMaxPageShift);
+            stats = RewriteStats{};
+            rewritten = RewriteDrawableGeometry(resource, mesh, 0, offset, error, &stats);
+        }
+        if (!rewritten) {
+            out.Error("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, error);
+            return;
+        }
+    }
+    WriteDiagnostics(cache_dir, mod.mod_name, "rim_" + mod.asset, stats);
+
+    if (overlay && !passthrough) {
+        MeshOffset layer = offset;
+        layer.reserve_shader = -1;
+        layer.only_shader = static_cast<int32_t>(textured_shader);
+        layer.force_shader = static_cast<int32_t>(textured_shader);
+        layer.inflate = 0.0004f;
+        layer.lend_vertices = layer.lend_indices = 0;
+        RewriteStats layer_stats;
+        // A pass that fails may leave the resource half written; the wheel
+        // without its picture is worth more than no wheel at all.
+        const Rsc5Resource body_only = resource;
+        if (!RewriteDrawableGeometry(resource, overlay_mesh, 0, layer, error, &layer_stats)) {
+            out.Error("[mods] {}/{}/{}: no picture layer: {}", mod.mod_name,
+                               kind.folder, mod.asset, error);
+            resource = body_only;
+            out.Spoil();
+        } else {
+            out.Info("[mods] {}/{}/{}: picture layer of {} tris on material {}{}",
+                              mod.mod_name, kind.folder, mod.asset, layer_stats.triangles, textured_shader,
+                              layer_stats.decimated ? ", decimated" : "");
+        }
+    }
+
+    std::string rim_pad_error;
+    if (!passthrough && !PadResourceTail(resource, kResourceTailSlack, rim_pad_error)) {
+        out.Error("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, rim_pad_error);
+        out.Spoil();
+    }
+    // A segment ending in halved blocks would leave the last buffers
+    // straddling two of them.
+    if (grown && !RoundPhysicalToBlock(resource, rim_pad_error)) {
+        out.Error("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, rim_pad_error);
+        return;
+    }
+
+    std::vector<uint8_t> file;
+    uint32_t flag = 0;
+    if (!BuildRsc5File(resource, file, flag, error)) {
+        out.Error("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, error);
+        return;
+    }
+
+    out.Add(archive_path, std::move(file), flag, resource.type);
+    out.Built();
+
+    // The paint, which is a resource of its own.
+    std::string paint;
+    if (have_textures) {
+        TextureStats texture;
+        if (!ReplaceDictionaryTexture(textures, atlas, error, &texture)) {
+            out.Spoil();
+            out.Error("[mods] {}/{}/{}: paint not replaced: {}", mod.mod_name,
+                               kind.folder, mod.asset, error);
+        } else {
+            std::vector<uint8_t> texture_file;
+            uint32_t texture_flag = 0;
+            if (!BuildRsc5File(textures, texture_file, texture_flag, error)) {
+                out.Spoil();
+                out.Error("[mods] {}/{}/{}: paint not packed: {}", mod.mod_name,
+                                   kind.folder, mod.asset, error);
+            } else {
+                out.Add(texture_path, std::move(texture_file), texture_flag, textures.type);
+                paint = ", " + texture.name + " " + std::to_string(texture.width) + "x" +
+                        std::to_string(texture.height) + " + " +
+                        std::to_string(texture.levels) + " mip(s) replaced";
+                paint += !sampled
+                             ? ", but no material admits to sampling it -- it will not show"
+                         : overlay ? " as a layer over the rim's materials"
+                         : whole_rim ? " across the whole rim (material " +
+                                           std::to_string(textured_shader) + ")"
+                                     : " on the hub cap";
+                if (sampled && offset.reserve_shader < 0) paint += ", badge silenced";
+            }
+        }
+    }
+
+    // A wheel built from a donor needs the donor's paint under its own name
+    // as well, unless the mod brought an image and the block above already
+    // wrote one. Without it the game asks for a texture pack that is not
+    // there and the rim arrives unpainted.
+    if (!mod.donor.empty() && paint.empty()) {
+        Rpf3Entry entry;
+        std::vector<uint8_t> raw;
+        if (archive.Find(texture_source, entry) && archive.ReadFile(entry, raw)) {
+            out.Add(texture_path, std::move(raw), entry.flag, entry.resource_type());
+            out.Built();
+            paint = ", paint copied from " + mod.donor;
+        } else {
+            out.Spoil();
+        }
+    }
+
+    // The shade lane is reported because it is the whole of the wheel's
+    // lighting and it is invisible from a screenshot: a flat lane and a
+    // baked one look the same until the wheel turns. A deviation of zero
+    // means the bake did not run.
+    std::string shade;
+    if (stats.shade_deviation >= 0.0f) {
+        shade = std::format(", shade {}..{} mean {:.0f} deviation {:.0f}", stats.shade_low,
+                            stats.shade_high, stats.shade_mean, stats.shade_deviation);
+    } else if (offset.shade_profile) {
+        shade = ", shade profiled";
+    } else if (offset.uniform_shade) {
+        shade = ", shade flat";
+    }
+    if (stats.bands) shade += std::format(", {} material band(s)", stats.bands);
+    const std::string summary =
+        std::format("{} tris in {} submesh(es){}{}{}", stats.triangles, stats.submeshes,
+                    stats.decimated ? ", decimated" : grown ? ", grown past the donor" : "",
+                    paint, shade);
+    out.Info("[mods] {} -> {} {} ({})", mod.mod_name, kind.cache_tag, mod.asset, summary);
+    out.Summary(summary);
+}
+
 size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive,
                     const std::filesystem::path& cache_dir, bool passthrough, Rpf3Writer& writer,
                     const WheelKind& kind) {
@@ -4844,373 +5359,79 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
     // Hundreds of wheels can take minutes the first time: without a line of
     // their own the popup stands still on the last file and looks hung.
     boot::BeginPhase("Wheels", static_cast<int>(build_list.size()));
-    for (const ModEntry& mod : build_list) {
-        const ModOrigin origin(writer, mod.mod_name);
-        boot::Step(mod.asset);
-        BuildCacheKey key = build_key;
-        bool cacheable = use_cache;
-        if (cacheable) {
-            std::error_code ec;
-            key.Add(std::string_view(mod.asset));
-            key.Add(std::string_view(mod.donor));
-            key.Add(static_cast<uint64_t>(std::filesystem::exists(
-                mod.obj.parent_path() / (mod.asset + ".overlay"), ec)));
-            if (!kind.rim) {
-                std::ifstream stretch_in(mod.obj.parent_path() / (mod.asset + ".stretch"));
-                key.Add(std::string(std::istreambuf_iterator<char>(stretch_in), {}));
-            }
-            cacheable = AddModelFiles(mod.obj, key);
+    // The wheels are built side by side and put into the archive in the order of
+    // the list. Diagnostics share their folder, so asking for them (or for the
+    // packing test) builds one wheel at a time.
+    const unsigned threads = passthrough || larecomp::settings::model_mods_diag.Get()
+                                 ? 1u
+                                 : BuildThreads(std::thread::hardware_concurrency());
+    std::mutex templates;
+    struct Wheel {
+        BuildCacheKey key;
+        bool cacheable = false;
+        bool cached = false;  // an earlier start's build stands, nothing was built
+        WheelRecord record;
+        std::vector<std::string> read_failures;
+    };
+    const auto build = [&](const ModEntry& mod, Wheel& wheel) {
+        std::vector<std::string>& failures = ReadFailures();
+        const size_t before = failures.size();
+        try {
+            BuildWheel(mod, archive, cache_dir, passthrough, kind, templates, wheel.record);
+        } catch (const std::exception& e) {
+            // One wheel that cannot be built does not stop the others.
+            wheel.record.Error("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, e.what());
+            wheel.record.Spoil();
         }
-        CachedStep step(writer, BuiltFile(cache_dir, kind.cache_tag, mod.mod_name, mod.asset),
-                        key.value(), cacheable, ReadWarning(mod.mod_name, mod.asset));
-        CachedBuild cached;
-        if (step.Take(cached)) {
-            built += cached.count;
-            ++from_cache;
-            LARECOMP_APP_INFO("[mods] {} -> {} {} ({}) from cache", mod.mod_name, kind.cache_tag, mod.asset,
-                              cached.summary);
-            continue;
-        }
-        step.Record(built);
-
-        const std::filesystem::path stretch_file = mod.obj.parent_path() / (mod.asset + ".stretch");
-        if (!kind.rim && std::filesystem::exists(stretch_file)) {
-            float tread = 0.0f;
-            std::ifstream(stretch_file) >> tread;
-            std::string error;
-            if (!(tread >= 0.3f && tread <= 1.0f)) {
-                LARECOMP_APP_ERROR("[mods] {}/{}/{}.stretch: the tread scale must be 0.3 to 1.0",
-                                   mod.mod_name, kind.folder, mod.asset);
-                continue;
-            }
-            const std::string source = mod.donor.empty() ? mod.asset : mod.donor;
-            const std::string source_path = std::string(kind.archive_dir) + source + "/body_lod_0.xrsc";
-            const std::string archive_path = std::string(kind.archive_dir) + mod.asset + "/body_lod_0.xrsc";
-            const std::filesystem::path cache_file = cache_dir / kind.folder / (source + ".tpl");
-            Rsc5Resource resource;
-            if (!LoadTemplateCache(cache_file, resource)) {
-                if (!ExtractTemplate(archive, source_path, resource, error)) {
-                    LARECOMP_APP_ERROR("[mods] {}/{}/{}: {}: {}", mod.mod_name, kind.folder,
-                                       mod.asset, source_path, error);
-                    continue;
+        wheel.read_failures.assign(failures.begin() + static_cast<std::ptrdiff_t>(before), failures.end());
+        failures.resize(before);
+    };
+    OrderedParallel(
+        build_list.size(), threads,
+        [&](size_t i) {
+            const ModEntry& mod = build_list[i];
+            Wheel wheel;
+            wheel.key = build_key;
+            wheel.cacheable = use_cache;
+            if (wheel.cacheable) {
+                std::error_code ec;
+                wheel.key.Add(std::string_view(mod.asset));
+                wheel.key.Add(std::string_view(mod.donor));
+                wheel.key.Add(static_cast<uint64_t>(std::filesystem::exists(
+                    mod.obj.parent_path() / (mod.FileName() + ".overlay"), ec)));
+                if (!kind.rim) {
+                    std::ifstream stretch_in(mod.obj.parent_path() / (mod.FileName() + ".stretch"));
+                    wheel.key.Add(std::string(std::istreambuf_iterator<char>(stretch_in), {}));
                 }
-                SaveTemplateCache(cache_file, resource);
+                wheel.cacheable = AddModelFiles(mod.obj, wheel.key);
             }
-            uint32_t moved = 0;
-            if (!StretchTireInPlace(resource, tread, moved, error)) {
-                LARECOMP_APP_ERROR("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, error);
-                continue;
+            CachedBuild standing;
+            wheel.cached = wheel.cacheable &&
+                           LoadCachedBuild(BuiltFile(cache_dir, kind.cache_tag, mod.mod_name, mod.asset),
+                                           wheel.key.value(), standing);
+            if (!wheel.cached) build(mod, wheel);
+            return wheel;
+        },
+        [&](size_t i, Wheel wheel) {
+            const ModEntry& mod = build_list[i];
+            const ModOrigin origin(writer, mod.mod_name);
+            boot::Step(mod.asset);
+            CachedStep step(writer, BuiltFile(cache_dir, kind.cache_tag, mod.mod_name, mod.asset),
+                            wheel.key.value(), wheel.cacheable, ReadWarning(mod.mod_name, mod.asset));
+            CachedBuild cached;
+            if (step.Take(cached)) {
+                built += cached.count;
+                ++from_cache;
+                LARECOMP_APP_INFO("[mods] {} -> {} {} ({}) from cache", mod.mod_name, kind.cache_tag, mod.asset,
+                                  cached.summary);
+                return;
             }
-            std::vector<uint8_t> file;
-            uint32_t flag = 0;
-            if (!BuildRsc5File(resource, file, flag, error)) {
-                LARECOMP_APP_ERROR("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, error);
-                continue;
-            }
-            writer.Add(archive_path, std::move(file), flag, resource.type);
-            ++built;
-            std::string paint;
-            if (!mod.donor.empty()) {
-                const std::string texture_source = std::string(kind.archive_dir) + source + "/" + source + ".xtp";
-                const std::string texture_path = std::string(kind.archive_dir) + mod.asset + "/" + mod.asset + ".xtp";
-                Rpf3Entry entry;
-                std::vector<uint8_t> raw;
-                if (archive.Find(texture_source, entry) && archive.ReadFile(entry, raw)) {
-                    writer.Add(texture_path, std::move(raw), entry.flag, entry.resource_type());
-                    ++built;
-                    paint = ", paint copied from " + mod.donor;
-                } else {
-                    step.Spoil();
-                }
-            }
-            const std::string summary = std::format("{} stretched in place, tread at {:.2f} of the bead, {} vertices moved{}",
-                                                    source, tread, moved, paint);
-            LARECOMP_APP_INFO("[mods] {} -> {} {} ({})", mod.mod_name, kind.cache_tag, mod.asset, summary);
-            step.Summary(summary);
-            continue;
-        }
-
-        Mesh mesh;
-        std::string error;
-        if (!LoadMeshFile(mod.obj, mesh, error)) {
-            LARECOMP_APP_ERROR("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, error);
-            continue;
-        }
-        if (LoadSidecarTextures(mod.obj.parent_path() / kTextureFolder, mesh) != 0) {
-            LARECOMP_APP_INFO("[mods] {}/{}/{}: textured from {}/", mod.mod_name, kind.folder, mod.asset,
-                              kTextureFolder);
-        }
-
-        // The atlas is built before the rewrite, as it is for a character: it
-        // remaps the UVs per primitive, and the rewrite decimates and reorders
-        // vertices, after which the primitive boundaries that remap needs are
-        // gone.
-        Image atlas;
-        uint32_t atlas_cells = 0;
-        const bool want_textures = larecomp::settings::model_mods_textures.Get() && !passthrough;
-        if (want_textures && !mesh.images.empty()) {
-            std::string atlas_error;
-            if (!BuildMeshAtlas(mesh, kAtlasCell, atlas, atlas_error, &atlas_cells)) {
-                LARECOMP_APP_ERROR("[mods] {}/{}/{}: {} -- keeping the original paint",
-                                   mod.mod_name, kind.folder, mod.asset, atlas_error);
-                atlas = Image{};
-                step.Spoil();
-            }
-        }
-
-        // Where the template is read from, and where the result lands. They are
-        // the same name unless the mod named a donor.
-        const std::string source = mod.donor.empty() ? mod.asset : mod.donor;
-        const std::string source_path = std::string(kind.archive_dir) + source + "/body_lod_0.xrsc";
-        const std::string archive_path = std::string(kind.archive_dir) + mod.asset + "/body_lod_0.xrsc";
-        const std::filesystem::path cache_file = cache_dir / kind.folder / (source + ".tpl");
-
-        Rsc5Resource resource;
-        if (!LoadTemplateCache(cache_file, resource)) {
-            if (!ExtractTemplate(archive, source_path, resource, error)) {
-                LARECOMP_APP_ERROR("[mods] {}/{}/{}: {}: {}", mod.mod_name, kind.folder, mod.asset,
-                                   source_path, error);
-                continue;
-            }
-            SaveTemplateCache(cache_file, resource);
-        }
-
-        // The texture pack comes first, because it decides something the
-        // geometry rewrite needs: which of the wheel's materials samples a
-        // texture. The wheel body ships on the one that does not.
-        const std::string texture_source = std::string(kind.archive_dir) + source + "/" + source + ".xtp";
-        const std::string texture_path = std::string(kind.archive_dir) + mod.asset + "/" + mod.asset + ".xtp";
-        const std::filesystem::path texture_cache =
-            cache_dir / kind.folder / (source + ".xtp.tpl");
-
-        Rsc5Resource textures;
-        bool have_textures = false;
-        if (!atlas.empty()) {
-            have_textures = LoadTemplateCache(texture_cache, textures);
-            if (!have_textures && ExtractTemplate(archive, texture_source, textures, error)) {
-                SaveTemplateCache(texture_cache, textures);
-                have_textures = true;
-            }
-            if (!have_textures) {
-                step.Spoil();
-                LARECOMP_APP_ERROR("[mods] {}/{}/{}: no texture pack: {}", mod.mod_name,
-                                   kind.folder, mod.asset, error);
-            }
-        }
-
-        MeshOffset offset;
-        if (kind.rim && larecomp::settings::model_mods_rim_autoalign.Get()) {
-            AlignRimToAxle(mesh, offset);
-            offset.align_axle = true;  // the depth half of it, done against the template
-        }
-        // Where the mod's image belongs, and which submesh must survive to
-        // carry it. Both answers come from the texture pack, so neither can be
-        // worked out until it has been read.
-        bool whole_rim = false;
-        bool sampled = false;
-        uint32_t textured_shader = 0;
-        if (have_textures && TexturePackShader(textures, textured_shader)) {
-            sampled = true;
-            const int32_t mode = larecomp::settings::model_mods_rim_texture_mode.Get();
-            whole_rim = !kind.rim || (mode < 0 ? ImageIsOpaque(atlas, atlas_cells, kAtlasCell) : mode != 0);
-            if (whole_rim) {
-                offset.force_shader = static_cast<int32_t>(textured_shader);
-            } else if (larecomp::settings::model_mods_rim_keep_badge.Get()) {
-                // The badge survives only when the picture is a badge: over the
-                // whole wheel, its quad would show the wheel's own skin on the hub.
-                offset.reserve_shader = static_cast<int32_t>(textured_shader);
-            }
-        }
-        offset.uniform_shade = !larecomp::settings::model_mods_rim_inherit_shade.Get();
-        offset.shade_occlusion =
-            offset.uniform_shade && larecomp::settings::model_mods_rim_shade_occlusion.Get();
-        offset.band_profile =
-            offset.uniform_shade && larecomp::settings::model_mods_rim_band_profile.Get();
-        // The statistical guess only runs when the measurement is not: they
-        // write the same lane, and the one that describes the actual mesh wins.
-        offset.shade_profile = offset.uniform_shade && !offset.shade_occlusion &&
-                               larecomp::settings::model_mods_rim_shade_profile.Get();
-        offset.x = static_cast<float>(larecomp::settings::model_mods_rim_offset_x.Get());
-        offset.yaw += static_cast<float>(larecomp::settings::model_mods_rim_yaw.Get());
-        offset.pitch += static_cast<float>(larecomp::settings::model_mods_rim_pitch.Get());
-        offset.roll += static_cast<float>(larecomp::settings::model_mods_rim_roll.Get());
-        offset.scale = static_cast<float>(larecomp::settings::model_mods_rim_scale.Get());
-        offset.decimate = !kind.rim || larecomp::settings::model_mods_decimate.Get();
-        offset.submeshes = larecomp::settings::model_mods_submeshes.Get();
-        offset.diagnose = larecomp::settings::model_mods_diag.Get();
-        offset.grow_probe = kind.rim ? larecomp::settings::model_mods_grow_probe.Get() : 0;
-        offset.grow_slack = larecomp::settings::model_mods_grow_slack.Get();
-
-        // <asset>.overlay beside the model asks for both at once. The material
-        // that takes the garage's materials samples no picture, and the one
-        // that samples a picture takes no material, so the wheel is drawn
-        // twice: the body on the first, then the same mesh again on the
-        // textured one, whose picture is clear wherever the metal should show.
-        const bool overlay =
-            kind.rim && sampled && std::filesystem::exists(mod.obj.parent_path() / (mod.asset + ".overlay"));
-        if (overlay) {
-            whole_rim = false;
-            offset.force_shader = -1;
-            offset.reserve_shader = static_cast<int32_t>(textured_shader);
-            // The garage's SPOKE A, SPOKE B and LIP: spokes, hub and outer
-            // ring. Before the sizes below, since it adds vertices.
-            SplitRimZones(mesh, kRimHubShare, kRimLipShare);
-            // The textured material draws only the badge, a quad's worth of
-            // room; the second pass borrows the body's.
-            offset.lend_vertices = static_cast<uint32_t>(mesh.vertices.size());
-            offset.lend_indices = static_cast<uint32_t>(mesh.indices.size());
-        }
-        // The first pass takes the mesh by value, so this one is still whole.
-        const Mesh overlay_mesh = overlay ? mesh : Mesh{};
-
-        RewriteStats stats;
-        bool grown = false;
-        // Bone 0 explicitly: a wheel's skeleton is one bone, so there is nothing
-        // to retarget onto, and asking for the automatic path would put a skinned
-        // model through a landmark search that cannot describe it.
-        if (!passthrough) {
-            // A wheel holding more geometry than its donor gets a larger physical
-            // segment. The donor's own room is tried first, so a wheel that fits
-            // is built into it untouched.
-            const bool may_grow = kind.rim && !overlay && !offset.decimate;
-            const Rsc5Resource shipped = may_grow ? resource : Rsc5Resource{};
-            bool rewritten = RewriteDrawableGeometry(resource, mesh, 0, offset, error, &stats);
-            grown = may_grow && (!rewritten || stats.decimated);
-            if (grown) {
-                resource = shipped;
-                std::string grow_error;
-                if (!GrowRimBlocks(resource, mesh, grow_error)) {
-                    LARECOMP_APP_ERROR("[mods] {}/{}/{}: cannot grow: {}", mod.mod_name,
-                                       kind.folder, mod.asset, grow_error);
-                    continue;
-                }
-                offset.grow_buffers = true;
-                offset.grow_probe = 0;
-                offset.grow_slack = 4096;  // the tail's own slack comes from PadResourceTail
-                offset.block_align = PhysicalBlockSize(resource);
-                stats = RewriteStats{};
-                rewritten = RewriteDrawableGeometry(resource, mesh, 0, offset, error, &stats);
-            }
-            if (!rewritten) {
-                LARECOMP_APP_ERROR("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, error);
-                continue;
-            }
-        }
-        WriteDiagnostics(cache_dir, mod.mod_name, "rim_" + mod.asset, stats);
-
-        if (overlay && !passthrough) {
-            MeshOffset layer = offset;
-            layer.reserve_shader = -1;
-            layer.only_shader = static_cast<int32_t>(textured_shader);
-            layer.force_shader = static_cast<int32_t>(textured_shader);
-            layer.inflate = 0.0004f;
-            layer.lend_vertices = layer.lend_indices = 0;
-            RewriteStats layer_stats;
-            // A pass that fails may leave the resource half written; the wheel
-            // without its picture is worth more than no wheel at all.
-            const Rsc5Resource body_only = resource;
-            if (!RewriteDrawableGeometry(resource, overlay_mesh, 0, layer, error, &layer_stats)) {
-                LARECOMP_APP_ERROR("[mods] {}/{}/{}: no picture layer: {}", mod.mod_name,
-                                   kind.folder, mod.asset, error);
-                resource = body_only;
-                step.Spoil();
-            } else {
-                LARECOMP_APP_INFO("[mods] {}/{}/{}: picture layer of {} tris on material {}{}",
-                                  mod.mod_name, kind.folder, mod.asset, layer_stats.triangles, textured_shader,
-                                  layer_stats.decimated ? ", decimated" : "");
-            }
-        }
-
-        std::string rim_pad_error;
-        if (!passthrough && !PadResourceTail(resource, kResourceTailSlack, rim_pad_error)) {
-            LARECOMP_APP_ERROR("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, rim_pad_error);
-            step.Spoil();
-        }
-        // A segment ending in halved blocks would leave the last buffers
-        // straddling two of them.
-        if (grown && !RoundPhysicalToBlock(resource, rim_pad_error)) {
-            LARECOMP_APP_ERROR("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, rim_pad_error);
-            continue;
-        }
-
-        std::vector<uint8_t> file;
-        uint32_t flag = 0;
-        if (!BuildRsc5File(resource, file, flag, error)) {
-            LARECOMP_APP_ERROR("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, error);
-            continue;
-        }
-
-        writer.Add(archive_path, std::move(file), flag, resource.type);
-        ++built;
-
-        // The paint, which is a resource of its own.
-        std::string paint;
-        if (have_textures) {
-            TextureStats texture;
-            if (!ReplaceDictionaryTexture(textures, atlas, error, &texture)) {
-                step.Spoil();
-                LARECOMP_APP_ERROR("[mods] {}/{}/{}: paint not replaced: {}", mod.mod_name,
-                                   kind.folder, mod.asset, error);
-            } else {
-                std::vector<uint8_t> texture_file;
-                uint32_t texture_flag = 0;
-                if (!BuildRsc5File(textures, texture_file, texture_flag, error)) {
-                    step.Spoil();
-                    LARECOMP_APP_ERROR("[mods] {}/{}/{}: paint not packed: {}", mod.mod_name,
-                                       kind.folder, mod.asset, error);
-                } else {
-                    writer.Add(texture_path, std::move(texture_file), texture_flag, textures.type);
-                    paint = ", " + texture.name + " " + std::to_string(texture.width) + "x" +
-                            std::to_string(texture.height) + " + " +
-                            std::to_string(texture.levels) + " mip(s) replaced";
-                    paint += !sampled
-                                 ? ", but no material admits to sampling it -- it will not show"
-                             : overlay ? " as a layer over the rim's materials"
-                             : whole_rim ? " across the whole rim (material " +
-                                               std::to_string(textured_shader) + ")"
-                                         : " on the hub cap";
-                    if (sampled && offset.reserve_shader < 0) paint += ", badge silenced";
-                }
-            }
-        }
-
-        // A wheel built from a donor needs the donor's paint under its own name
-        // as well, unless the mod brought an image and the block above already
-        // wrote one. Without it the game asks for a texture pack that is not
-        // there and the rim arrives unpainted.
-        if (!mod.donor.empty() && paint.empty()) {
-            Rpf3Entry entry;
-            std::vector<uint8_t> raw;
-            if (archive.Find(texture_source, entry) && archive.ReadFile(entry, raw)) {
-                writer.Add(texture_path, std::move(raw), entry.flag, entry.resource_type());
-                ++built;
-                paint = ", paint copied from " + mod.donor;
-            } else {
-                step.Spoil();
-            }
-        }
-
-        // The shade lane is reported because it is the whole of the wheel's
-        // lighting and it is invisible from a screenshot: a flat lane and a
-        // baked one look the same until the wheel turns. A deviation of zero
-        // means the bake did not run.
-        std::string shade;
-        if (stats.shade_deviation >= 0.0f) {
-            shade = std::format(", shade {}..{} mean {:.0f} deviation {:.0f}", stats.shade_low,
-                                stats.shade_high, stats.shade_mean, stats.shade_deviation);
-        } else if (offset.shade_profile) {
-            shade = ", shade profiled";
-        } else if (offset.uniform_shade) {
-            shade = ", shade flat";
-        }
-        if (stats.bands) shade += std::format(", {} material band(s)", stats.bands);
-        const std::string summary =
-            std::format("{} tris in {} submesh(es){}{}{}", stats.triangles, stats.submeshes,
-                        stats.decimated ? ", decimated" : grown ? ", grown past the donor" : "",
-                        paint, shade);
-        LARECOMP_APP_INFO("[mods] {} -> {} {} ({})", mod.mod_name, kind.cache_tag, mod.asset, summary);
-        step.Summary(summary);
-    }
+            if (wheel.cached) build(mod, wheel);  // the cache file went away in between
+            step.Record(built);
+            for (std::string& what : wheel.read_failures) NoteReadFailure(std::move(what));
+            wheel.record.Replay(writer, step, built);
+        });
+    if (kind.rim) built += AddUnbuiltRims(build_list, archive, kind, writer);
     boot::EndPhase();
     LARECOMP_APP_INFO("[mods] {}: {} of {} from cache, {} ms", kind.folder, from_cache, build_list.size(),
                       std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -5268,36 +5489,26 @@ bool ReadArchiveText(const Rpf3Reader& archive, std::string_view path, std::stri
 
 namespace rim_shop = larecomp::rim_shop;
 
-// Writes the brands' art into the garage movie, where the shop draws it from.
-// The movie is rebuilt from the player's own copy, so a mod carries only its
-// picture. A mod that ships the whole movie under files/ keeps it as it is.
+// Gives every brand that has a picture a logo of its own in the garage movie and
+// the number the shop draws it by. The movie is rebuilt from the player's own
+// copy, so a mod carries only its picture. A mod that ships the whole movie
+// under files/ keeps it as it is, and the brands keep the numbers they asked for.
 void AddRimShopLogos(const Rpf3Reader& archive, const std::vector<RawFile>& raw_files,
-                     const std::vector<larecomp::rim_shop::Brand>& brands, Rpf3Writer& writer,
+                     const std::vector<std::string>& catalog,
+                     std::vector<larecomp::rim_shop::Brand>& brands, Rpf3Writer& writer,
                      std::vector<std::string>& taken_paths,
                      std::vector<std::filesystem::path>& taken_sources) {
     const char* path = larecomp::rim_shop::kShopMoviePath;
-    Rsc5Resource movie;
-    bool loaded = false;
-    size_t written = 0;
-    std::filesystem::path source;
+    std::vector<Image> pictures;
+    std::vector<larecomp::rim_shop::Brand*> owners;
     std::vector<std::string> origins;
-    for (const larecomp::rim_shop::Brand& brand : brands) {
-        if (brand.logo_texture.empty()) continue;
-        if (!loaded) {
-            for (const RawFile& file : raw_files) {
-                if (EqualsNoCase(file.archive_path, path)) {
-                    LARECOMP_APP_ERROR("[mods] rim shop: {} ships {}, no logo written into it",
-                                       file.mod_name, path);
-                    return;
-                }
-            }
-            std::string error;
-            if (!ExtractTemplate(archive, path, movie, error)) {
-                LARECOMP_APP_ERROR("[mods] rim shop: {}: {}", path, error);
-                return;
-            }
-            loaded = true;
-        }
+    for (larecomp::rim_shop::Brand& brand : brands) {
+        // A brand with no wheel in the catalog gets no tab.
+        if (brand.logo.empty() ||
+            std::none_of(brand.wheels.begin(), brand.wheels.end(), [&](const auto& wheel) {
+                return std::find(catalog.begin(), catalog.end(), wheel.name) != catalog.end();
+            }))
+            continue;
         std::ifstream input(brand.logo, std::ios::binary);
         const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(input),
                                          std::istreambuf_iterator<char>()};
@@ -5306,33 +5517,51 @@ void AddRimShopLogos(const Rpf3Reader& archive, const std::vector<RawFile>& raw_
         picture.rgba = DecodeImageRGBA(bytes.data(), bytes.size(), width, height);
         picture.width = static_cast<uint32_t>(width);
         picture.height = static_cast<uint32_t>(height);
-        std::string error;
-        TextureStats stats;
-        if (!ReplaceMovieTexture(movie, brand.logo_texture, picture, error, &stats)) {
-            LARECOMP_APP_ERROR("[mods] rim shop: {}: logo of {}: {}", brand.mod_name, brand.id,
-                               error);
+        if (picture.empty()) {
+            LARECOMP_APP_ERROR("[mods] rim shop: {}: logo of {} could not be decoded, the original stays",
+                               brand.mod_name, brand.id);
             continue;
         }
-        LARECOMP_APP_INFO("[mods] rim shop: {}: logo of {} written over {} ({}x{})",
-                          brand.mod_name, brand.id, brand.logo_texture, stats.width,
-                          stats.height);
-        source = brand.logo;
+        if (!rules::LogoFits(picture.width, picture.height)) {
+            LARECOMP_APP_ERROR("[mods] rim shop: {}: logo of {}: {} is {}x{}. Make it {} pixels or "
+                               "less on each side", brand.mod_name, brand.id,
+                               brand.logo.filename().string(), picture.width, picture.height,
+                               rules::kLogoSide);
+            continue;
+        }
+        pictures.push_back(std::move(picture));
+        owners.push_back(&brand);
         origins.push_back("mod:" + brand.mod_name);
-        ++written;
     }
-    if (written == 0) return;
+    if (pictures.empty()) return;
 
+    for (const RawFile& file : raw_files) {
+        if (EqualsNoCase(file.archive_path, path)) {
+            LARECOMP_APP_ERROR("[mods] rim shop: {} ships {}, no logo added to it", file.mod_name,
+                               path);
+            return;
+        }
+    }
+    Rsc5Resource movie;
+    std::vector<uint32_t> frames;
     std::vector<uint8_t> file;
     uint32_t flag = 0;
     std::string error;
-    if (!BuildRsc5File(movie, file, flag, error)) {
+    if (!ExtractTemplate(archive, path, movie, error) ||
+        !AddMovieLogos(movie, pictures, frames, error) ||
+        !BuildRsc5File(movie, file, flag, error)) {
         LARECOMP_APP_ERROR("[mods] rim shop: {}: {}", path, error);
         return;
+    }
+    for (size_t i = 0; i < owners.size(); ++i) {
+        owners[i]->manufacturer = frames[i];
+        LARECOMP_APP_INFO("[mods] rim shop: {}: logo of {} added as number {}",
+                          owners[i]->mod_name, owners[i]->id, frames[i]);
     }
     const ModOrigin origin(writer, std::move(origins));
     writer.Add(path, std::move(file), flag, movie.type);
     taken_paths.emplace_back(path);
-    taken_sources.push_back(source);
+    taken_sources.push_back(owners.back()->logo);
 }
 
 // The tables only mods ship, ui/mc4stringtable_0004..0008, often leave the
@@ -5379,11 +5608,12 @@ void FillModTablePortuguese(const std::filesystem::path& cache_dir, const std::s
                       mod_name, key);
 }
 
-// Writes the shop files with every mod's rim_shop.txt added; see rim_shop.h.
-void AddRimShop(const std::filesystem::path& models_dir, const Rpf3Reader& archive,
-                const std::vector<RawFile>& raw_files, const std::vector<std::string>& catalog,
-                Rpf3Writer& writer, std::vector<std::string>& taken_paths,
-                std::vector<std::filesystem::path>& taken_sources) {
+using RimRenames = std::map<std::string, std::map<std::string, std::string>>;
+
+// The brands of every mod's rim_shop.txt, each wheel under the name it goes in by.
+std::vector<rim_shop::Brand> ReadRimShops(const std::filesystem::path& models_dir,
+                                          const RimRenames& renames,
+                                          std::vector<std::string>& errors) {
     std::error_code ec;
     std::vector<std::filesystem::path> shops;
     for (const auto& mod_dir : std::filesystem::directory_iterator(models_dir, ec)) {
@@ -5394,15 +5624,34 @@ void AddRimShop(const std::filesystem::path& models_dir, const Rpf3Reader& archi
         const std::filesystem::path shop = mod_dir.path() / rim_shop::kShopFile;
         if (std::filesystem::is_regular_file(shop, file_ec)) shops.push_back(shop);
     }
-    if (shops.empty()) return;
     // The directory order is the file system's; the tabs keep the mods' names'.
-    std::sort(shops.begin(), shops.end());
+    std::sort(shops.begin(), shops.end(), [](const auto& a, const auto& b) {
+        return rules::NameLess(a.parent_path().filename().string(),
+                               b.parent_path().filename().string());
+    });
 
     std::vector<rim_shop::Brand> brands;
-    std::vector<std::string> errors;
-    for (const std::filesystem::path& shop : shops)
-        rim_shop::Parse(shop, shop.parent_path().filename().string(), brands, errors);
+    for (const std::filesystem::path& shop : shops) {
+        const std::string mod_name = shop.parent_path().filename().string();
+        const size_t first = brands.size();
+        rim_shop::Parse(shop, mod_name, brands, errors);
+        const auto renamed = renames.find(mod_name);
+        if (renamed == renames.end()) continue;
+        for (size_t i = first; i < brands.size(); ++i)
+            for (rim_shop::Wheel& wheel : brands[i].wheels)
+                if (const auto to = renamed->second.find(wheel.name); to != renamed->second.end())
+                    wheel.name = to->second;
+    }
+    return brands;
+}
 
+// Writes the shop files with every mod's rim_shop.txt added; see rim_shop.h.
+void AddRimShop(std::vector<rim_shop::Brand>& brands, std::vector<std::string>& errors,
+                const Rpf3Reader& archive, const std::vector<RawFile>& raw_files,
+                const std::vector<std::string>& catalog, Rpf3Writer& writer,
+                std::vector<std::string>& taken_paths,
+                std::vector<std::filesystem::path>& taken_sources) {
+    if (brands.empty()) return;
     const char* paths[2] = {rim_shop::kShopMenuPath, rim_shop::kShopTabsPath};
     std::string texts[2];
     std::filesystem::path sources[2];
@@ -5426,6 +5675,9 @@ void AddRimShop(const std::filesystem::path& models_dir, const Rpf3Reader& archi
             return;
         }
     }
+
+    // Before the tabs, which name each logo by its number.
+    AddRimShopLogos(archive, raw_files, catalog, brands, writer, taken_paths, taken_sources);
 
     const size_t listed = rim_shop::Merge(brands, catalog, texts[0], texts[1], errors);
     for (const std::string& error : errors) LARECOMP_APP_ERROR("[mods] rim shop: {}", error);
@@ -5459,7 +5711,6 @@ void AddRimShop(const std::filesystem::path& models_dir, const Rpf3Reader& archi
     LARECOMP_APP_INFO("[mods] rim shop: {} brand(s), {} wheel(s) added, longest list {}; "
                       "brands over the copy of {}, tabs over the copy of {}",
                       brands.size(), listed, rim_shop::Rows(), owners[0], owners[1]);
-    AddRimShopLogos(archive, raw_files, brands, writer, taken_paths, taken_sources);
 }
 
 // The mod's file laid over every content version of it, first to last. False,
@@ -5516,15 +5767,6 @@ bool MergeWithContent(const Rpf3Reader* stock_archive, const std::string& mod_na
     return true;
 }
 
-// sub_8238F9D0's name for a car's own rim.
-std::string StockRimName(const std::string& car) {
-    if (car.find("DUB") != std::string::npos) return "whl_am_tis_tis07";
-    if (car.find("vpd_") != std::string::npos) {
-        return "whld_stk_" + car.substr(std::min<size_t>(4, car.size()));
-    }
-    return "whl_stk_" + car.substr(std::min<size_t>(3, car.size()));
-}
-
 // Stores a catalog index under 0xFFFF in a config: one byte under 255, the
 // marked spare bytes past it (hooks/rim_index.cpp).
 void WriteConfigRim(std::vector<uint8_t>& config, size_t index) {
@@ -5549,7 +5791,7 @@ int ResolveConfigRim(std::vector<uint8_t>& config, const std::vector<std::string
     const std::string car(name, strnlen(name, 32));
     if (car.empty()) return -1;
 
-    const auto it = std::find(catalog.begin(), catalog.end(), StockRimName(car));
+    const auto it = std::find(catalog.begin(), catalog.end(), rules::StockRimName(car));
     if (it == catalog.end()) return -1;
     const size_t index = static_cast<size_t>(it - catalog.begin());
     if (index >= 0xFFFF) return -1;
@@ -5568,8 +5810,8 @@ class NativeRimCatalogs {
     // Before CombineWheelLists and PlanRimCatalog point the raw files at their
     // rewritten lists: what is read here is what each mod itself shipped.
     NativeRimCatalogs(const std::filesystem::path& source_archive,
-                      const std::vector<RawFile>& raw_files)
-        : source_archive_(source_archive) {
+                      const std::vector<RawFile>& raw_files, RimRenames renames)
+        : source_archive_(source_archive), renames_(std::move(renames)) {
         for (const RawFile& file : raw_files) {
             for (size_t list = 0; list < kLists; ++list) {
                 if (!EqualsNoCase(file.archive_path, PathOf(list))) continue;
@@ -5596,6 +5838,10 @@ class NativeRimCatalogs {
             for (std::string& rim : merge::RimNames(*text))
                 if (seen.insert(rim).second) catalog.push_back(std::move(rim));
         }
+        if (const auto renamed = renames_.find(mod_name); renamed != renames_.end())
+            for (std::string& rim : catalog)
+                if (const auto to = renamed->second.find(rim); to != renamed->second.end())
+                    rim = to->second;
         return catalogs_.emplace(mod_name, std::move(catalog)).first->second;
     }
 
@@ -5623,6 +5869,7 @@ class NativeRimCatalogs {
     }
 
     std::filesystem::path source_archive_;
+    RimRenames renames_;
     std::map<std::string, std::map<size_t, merge::Bytes>> own_;
     std::array<merge::Bytes, kLists> base_;
     bool base_read_ = false;
@@ -5655,9 +5902,12 @@ bool MoveConfigRim(std::vector<uint8_t>& config, const std::vector<std::string>&
 
 // The game reads eight wheel lists, and two mods can pick the same file name.
 // Only one copy of a path can ship, so what the later ones add is moved to the
-// end of the last list, where it renumbers nothing.
+// end of the last list, where it renumbers nothing. So is what a list past the
+// eighth names, and every wheel of `rims` that no list does: the game only finds
+// a wheel by its place in the catalog.
 void CombineWheelLists(const std::filesystem::path& source_archive,
-                       const std::filesystem::path& cache_dir, std::vector<RawFile>& raw_files) {
+                       const std::filesystem::path& cache_dir,
+                       const std::vector<std::string>& rims, std::vector<RawFile>& raw_files) {
     constexpr size_t kLists = 8;
     const auto path_of = [](size_t list) {
         return list == 0 ? std::string("tune/vehicle/wheel_models.list")
@@ -5685,7 +5935,22 @@ void CombineWheelLists(const std::filesystem::path& source_archive,
             clash = clash || shipped[list].size() > 1;
         }
     }
-    if (!clash) return;
+    std::vector<size_t> unread;
+    for (size_t i = 0; i < raw_files.size(); ++i) {
+        std::string path = raw_files[i].archive_path;
+        std::transform(path.begin(), path.end(), path.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        constexpr std::string_view kPrefix = "tune/vehicle/wheel_models", kSuffix = ".list";
+        if (path.size() != kPrefix.size() + 4 + kSuffix.size() || !path.starts_with(kPrefix) ||
+            !path.ends_with(kSuffix))
+            continue;
+        const std::string number = path.substr(kPrefix.size(), 4);
+        if (std::all_of(number.begin(), number.end(),
+                        [](unsigned char c) { return std::isdigit(c) != 0; }) &&
+            std::stoul(number) >= kLists)
+            unread.push_back(i);
+    }
+    if (!clash && unread.empty() && rims.empty()) return;
 
     // Each list as the game would get it: the first mod's copy, else the
     // content's, else the shipped one.
@@ -5732,6 +5997,41 @@ void CombineWheelLists(const std::filesystem::path& source_archive,
             dropped.push_back(shipped[list][n]);
         }
     }
+    for (const size_t index : unread) {
+        const RawFile& file = raw_files[index];
+        size_t added = 0;
+        std::string error;
+        if (!merge::AppendWheelEntries(catalog, read(file.source), tail, added, error)) {
+            LARECOMP_APP_ERROR("[mods] {}/files/{}: {}, left out", file.mod_name,
+                               file.archive_path, error);
+        } else {
+            LARECOMP_APP_INFO("[mods] {}/files/{}: the game reads no list of that number; {} new "
+                              "name(s) added at the end of the catalog",
+                              file.mod_name, file.archive_path, added);
+            total += added;
+            if (added) {
+                auto origins = RawOrigins(file);
+                merged_origins.insert(merged_origins.end(), origins.begin(), origins.end());
+            }
+        }
+        dropped.push_back(index);
+    }
+    if (!rims.empty()) {
+        std::string text = "tires\n{\n}\nrims\n{\n";
+        for (const std::string& rim : rims) text.append(rim).append("\n");
+        text += "}\nbrakes\n{\n}\n";
+        size_t added = 0;
+        std::string error;
+        if (!merge::AppendWheelEntries(catalog, merge::Bytes(text.begin(), text.end()), tail,
+                                       added, error)) {
+            LARECOMP_APP_ERROR("[mods] wheels no list names: {}", error);
+        } else if (added != 0) {
+            LARECOMP_APP_INFO("[mods] {} wheel(s) no wheel list names added at the end of the "
+                              "catalog", added);
+            total += added;
+        }
+    }
+    if (total == 0 && dropped.empty()) return;
 
     std::filesystem::path combined;
     if (total != 0) {
@@ -5808,13 +6108,19 @@ std::vector<std::string> ReadRimOrder(const std::filesystem::path& file) {
     return names;
 }
 
-void WriteRimOrder(const std::filesystem::path& file, const std::vector<std::string>& names) {
-    if (ReadRimOrder(file) == names && std::filesystem::exists(file)) return;
-    std::string text =
-        "# The rim catalog's order, which saved cars depend on. New rims are added at the\n"
-        "# end; a removed one keeps its place. Deleting this file renumbers the rims and\n"
-        "# saved cars may change wheels.\n";
-    for (const std::string& name : names) text.append(name).append("\n");
+rules::RimOwners ReadRimOwners(const std::filesystem::path& file) {
+    std::ifstream input(file, std::ios::binary);
+    return rules::ParseRimOwners(std::string(std::istreambuf_iterator<char>(input),
+                                             std::istreambuf_iterator<char>()));
+}
+
+// `now` are the owners after this run; see rules::KeptRimOwners.
+void WriteRimOrder(const std::filesystem::path& file, const std::vector<std::string>& names,
+                   const rules::RimOwners& now) {
+    const rules::RimOwners held = ReadRimOwners(file);
+    const rules::RimOwners owners = rules::KeptRimOwners(now, held);
+    if (ReadRimOrder(file) == names && owners == held && std::filesystem::exists(file)) return;
+    const std::string text = rules::FormatRimOrder(names, owners);
     std::ofstream output(file, std::ios::binary | std::ios::trunc);
     output.write(text.data(), static_cast<std::streamsize>(text.size()));
     if (!output.flush()) LARECOMP_APP_ERROR("[mods] rim order: cannot write {}", file.string());
@@ -5834,11 +6140,272 @@ bool WriteIfDifferent(const std::filesystem::path& file, const merge::Bytes& dat
     return static_cast<bool>(output.flush());
 }
 
+// Whether a wheel of the rims/ folder is a new one for the catalog, rather than
+// a stand-in for every wheel, one the game ships, or a car's own, which the game
+// asks for by name.
+bool AddsRim(const Rpf3Reader& stock, const std::string& rim) {
+    Rpf3Entry entry;
+    return !EqualsNoCase(rim, kEveryAsset) && !EqualsNoCase(rim.substr(0, 8), "whl_stk_") &&
+           !stock.Find(RimResourcePath(rim), entry);
+}
+
+// Whether a new wheel gets a place in the catalog: its name can be written into
+// a wheel list, and there is a wheel of the game to build it from.
+bool ListableRim(const Rpf3Reader& stock, const ModEntry& rim) {
+    Rpf3Entry entry;
+    return AddsRim(stock, rim.asset) && rules::CatalogName(rim.asset) &&
+           stock.Find(RimResourcePath(rim.donor.empty() ? rim.asset : rim.donor), entry);
+}
+
+// The wheels that a mod's own wheel lists name.
+std::vector<std::string> OwnListedRims(const std::string& mod_name,
+                                       const std::vector<RawFile>& raw_files) {
+    std::vector<std::string> names;
+    for (const RawFile& file : raw_files) {
+        if (file.mod_name != mod_name || !rules::IsWheelList(file.archive_path)) continue;
+        std::ifstream input(file.source, std::ios::binary);
+        for (std::string& rim : merge::RimNames(merge::Bytes(std::istreambuf_iterator<char>(input),
+                                                            std::istreambuf_iterator<char>())))
+            names.push_back(std::move(rim));
+    }
+    return names;
+}
+
+// Gives the wheels of mods that picked the same name one name each; see
+// rules::SeparateRepeated. A wheel the game ships is being replaced, not added,
+// and a car's own wheel is asked for by name: both keep theirs.
+RimRenames SeparateRepeatedRims(const Rpf3Reader& stock,
+                                const std::filesystem::path& order_file,
+                                std::vector<ModEntry>& rims, rules::RimOwners& owners) {
+    const auto read = [](const std::filesystem::path& path) {
+        std::ifstream input(path, std::ios::binary);
+        return merge::Bytes(std::istreambuf_iterator<char>(input),
+                            std::istreambuf_iterator<char>());
+    };
+    owners = ReadRimOwners(order_file);
+    return rules::SeparateRepeated(
+        rims, ReadRimOrder(order_file), owners,
+        [&](const ModEntry& rim) { return ListableRim(stock, rim); },
+        // A catalog name is at most 31 characters.
+        [](const ModEntry& rim) {
+            return std::format("{}_{:04x}", rim.asset.substr(0, 26),
+                               RageHash(rim.mod_name) & 0xFFFF);
+        },
+        [&](const ModEntry& a, const ModEntry& b) {
+            return a.donor == b.donor && read(a.obj) == read(b.obj);
+        },
+        [](rules::Repeated what, const ModEntry& rim, const std::string& first,
+           const std::string& own) {
+            if (what == rules::Repeated::kSameWheel) {
+                LARECOMP_APP_INFO("[mods] {}: {} is the same wheel as in {}, used once",
+                                  rim.mod_name, rim.asset, first);
+            } else if (what == rules::Repeated::kNoFreeName) {
+                LARECOMP_APP_ERROR("[mods] {}: {} has no free name, left out", rim.mod_name,
+                                   rim.asset);
+            } else {
+                LARECOMP_APP_INFO("[mods] {}: {} goes in as {}, the name is another mod's",
+                                  rim.mod_name, rim.asset, own);
+            }
+        });
+}
+
+// Two mods can ship the same string table or sample list, and the game has room
+// for eight of the one and five of the other. What can be merged becomes one
+// file: the first mod's text stays where both have a key.
+void CombineTables(const Rpf3Reader& stock, const std::filesystem::path& cache_dir,
+                   std::vector<RawFile>& raw_files) {
+    const auto read = [](const std::filesystem::path& path) {
+        std::ifstream input(path, std::ios::binary);
+        return merge::Bytes(std::istreambuf_iterator<char>(input),
+                            std::istreambuf_iterator<char>());
+    };
+    std::vector<bool> dropped(raw_files.size(), false);
+    for (size_t first = 0; first < raw_files.size(); ++first) {
+        const std::string path = raw_files[first].archive_path;
+        const merge::Kind kind = merge::KindOf(path);
+        if (dropped[first] || kind == merge::Kind::kNone) continue;
+
+        merge::Bytes shipped, result;
+        Rpf3Entry entry;
+        const bool have_stock = stock.Find(path, entry) && stock.ReadPlainFile(entry, shipped);
+        // A table only mods ship may leave the Portuguese block empty, which is
+        // seen only while it is on its own; see FillModTablePortuguese.
+        const auto table = [&](const std::filesystem::path& source) {
+            merge::Bytes text = read(source), filled;
+            std::string ignored;
+            if (kind == merge::Kind::kStringTable && !have_stock &&
+                merge::FillEmptyPortuguese(text, filled, ignored))
+                return filled;
+            return text;
+        };
+        auto origins = RawOrigins(raw_files[first]);
+        size_t merged = 0;
+        for (size_t other = first + 1; other < raw_files.size(); ++other) {
+            const RawFile& file = raw_files[other];
+            if (dropped[other] || !EqualsNoCase(file.archive_path, path)) continue;
+            dropped[other] = true;
+            if (merged == 0) result = table(raw_files[first].source);
+            merge::Bytes next;
+            std::string error;
+            const merge::Bytes under = table(file.source);
+            const bool done =
+                kind == merge::Kind::kStringTable
+                    ? merge::MergeStringTable(have_stock ? &shipped : nullptr, under, result, next,
+                                              error)
+                    : merge::MergeSampleList(under, result, next, error);
+            if (!done) {
+                LARECOMP_APP_ERROR("[mods] {}/files/{}: cannot be merged with the one of {}: {}, "
+                                   "left out", file.mod_name, path, raw_files[first].mod_name,
+                                   error);
+                continue;
+            }
+            result = std::move(next);
+            ++merged;
+            const auto more = RawOrigins(file);
+            origins.insert(origins.end(), more.begin(), more.end());
+            LARECOMP_APP_INFO("[mods] {}/files/{}: merged with the one of {}", file.mod_name, path,
+                              raw_files[first].mod_name);
+        }
+        if (merged == 0) continue;
+
+        const std::filesystem::path copy =
+            cache_dir / "tables" / std::filesystem::path(path).filename();
+        std::error_code ec;
+        std::filesystem::create_directories(copy.parent_path(), ec);
+        if (!WriteIfDifferent(copy, result)) {
+            LARECOMP_APP_ERROR("[mods] cannot write {}, the copy of {} is used alone",
+                               copy.string(), raw_files[first].mod_name);
+            continue;
+        }
+        raw_files[first].source = copy;
+        raw_files[first].origins = std::move(origins);
+    }
+    size_t index = 0;
+    std::erase_if(raw_files, [&](const RawFile&) { return dropped[index++]; });
+}
+
+// UTF-8 to the UTF-16 a string table holds. A byte that is not UTF-8 is taken
+// as Latin-1, which is what a text file saved without a choice often is.
+std::u16string TableText(const std::string& text) {
+    std::u16string out;
+    for (size_t i = 0; i < text.size();) {
+        const auto byte = [&](size_t at) {
+            return at < text.size() ? static_cast<uint8_t>(text[at]) : uint8_t{0};
+        };
+        const uint8_t a = byte(i), b = byte(i + 1), c = byte(i + 2);
+        if (a >= 0xC2 && a < 0xE0 && (b & 0xC0) == 0x80) {
+            out.push_back(static_cast<char16_t>(((a & 0x1F) << 6) | (b & 0x3F)));
+            i += 2;
+        } else if (a >= 0xE0 && a < 0xF0 && (b & 0xC0) == 0x80 && (c & 0xC0) == 0x80) {
+            out.push_back(static_cast<char16_t>(((a & 0x0F) << 12) | ((b & 0x3F) << 6) | (c & 0x3F)));
+            i += 3;
+        } else {
+            out.push_back(a);
+            ++i;
+        }
+    }
+    return out;
+}
+
+// Gives a name to every wheel in the shop that no string table names: the one
+// written in rim_shop.txt, else the one its mod's table has under the wheel's
+// own name (a wheel renamed by SeparateRepeatedRims), else the file's name made
+// readable. Without one the shop shows the bare key. They go into the last of
+// the tables the game reads, with what a mod has there.
+void NameShopRims(const std::vector<rim_shop::Brand>& brands, const RimRenames& renames,
+                  const Rpf3Reader& stock, const std::filesystem::path& cache_dir,
+                  std::vector<RawFile>& raw_files,
+                  const std::vector<RawFile>& own_tables) {
+    constexpr const char* kNamesTable = "ui/mc4stringtable_0008.strtbl";
+    if (brands.empty()) return;
+    const auto read = [](const std::filesystem::path& path) {
+        std::ifstream input(path, std::ios::binary);
+        return merge::Bytes(std::istreambuf_iterator<char>(input),
+                            std::istreambuf_iterator<char>());
+    };
+
+    std::set<uint32_t> named;
+    std::string error;
+    for (int number = 0; number <= 8; ++number) {
+        const std::string path = number == 0 ? std::string("ui/mc4stringtable.strtbl")
+                                             : std::format("ui/mc4stringtable_{:04d}.strtbl", number);
+        Rpf3Entry entry;
+        merge::Bytes table;
+        if (stock.Find(path, entry) && stock.ReadPlainFile(entry, table))
+            merge::StringKeys(table, named, error);
+        for (const DlcContent::Version& version : InstalledDlc().Versions(path))
+            merge::StringKeys(version.data, named, error);
+        for (const RawFile& file : raw_files)
+            if (EqualsNoCase(file.archive_path, path)) merge::StringKeys(read(file.source), named, error);
+    }
+
+    std::vector<std::pair<std::string, std::u16string>> texts;
+    std::vector<std::string> origins;
+    for (const rim_shop::Brand& brand : brands) {
+        for (const rim_shop::Wheel& wheel : brand.wheels) {
+            const uint32_t hash = merge::StringKeyHash(wheel.name);
+            if (wheel.label.empty() && named.contains(hash)) continue;
+            std::u16string text = TableText(wheel.label);
+            std::string key = wheel.name;
+            if (const auto mine = renames.find(brand.mod_name); mine != renames.end())
+                for (const auto& [from, to] : mine->second)
+                    if (to == wheel.name) key = from;
+            for (const RawFile& file : own_tables) {
+                if (!text.empty()) break;
+                if (file.mod_name == brand.mod_name) text = merge::StringText(read(file.source), key);
+            }
+            if (text.empty()) {
+                if (key.starts_with("whl_am_")) key.erase(0, 7);
+                for (const char c : key)
+                    text.push_back(c == '_' ? u' '
+                                            : static_cast<char16_t>(std::toupper(static_cast<unsigned char>(c))));
+            }
+            const bool again = std::any_of(texts.begin(), texts.end(),
+                                           [&](const auto& have) { return have.first == wheel.name; });
+            if (again) continue;
+            texts.emplace_back(wheel.name, std::move(text));
+            origins.push_back("mod:" + brand.mod_name);
+        }
+    }
+    if (texts.empty()) return;
+
+    merge::Bytes table = merge::BuildStringTable(texts);
+    const auto have = std::find_if(raw_files.begin(), raw_files.end(), [&](const RawFile& file) {
+        return EqualsNoCase(file.archive_path, kNamesTable);
+    });
+    if (have != raw_files.end()) {
+        merge::Bytes merged;
+        if (!merge::MergeStringTable(nullptr, read(have->source), table, merged, error)) {
+            LARECOMP_APP_ERROR("[mods] rim shop: the names cannot go into {} of {}: {}", kNamesTable,
+                               have->mod_name, error);
+            return;
+        }
+        table = std::move(merged);
+    }
+    const std::filesystem::path file = cache_dir / "rim_names" / "mc4stringtable_0008.strtbl";
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    if (!WriteIfDifferent(file, table)) {
+        LARECOMP_APP_ERROR("[mods] rim shop: cannot write {}", file.string());
+        return;
+    }
+    if (have != raw_files.end()) {
+        auto all = RawOrigins(*have);
+        all.insert(all.end(), origins.begin(), origins.end());
+        have->source = file;
+        have->origins = std::move(all);
+    } else {
+        raw_files.push_back(RawFile{kNamesTable, file, "rim names", std::move(origins), true});
+    }
+    LARECOMP_APP_INFO("[mods] rim shop: {} wheel name(s) written into {}", texts.size(), kNamesTable);
+}
+
 // Runs after CombineWheelLists, on the lists that will ship. Returns the
 // catalog the game will build; empty when the lists cannot be read.
 RimPlan PlanRimCatalog(const std::filesystem::path& source_archive,
                        const std::filesystem::path& models_dir,
-                       const std::filesystem::path& cache_dir, std::vector<RawFile>& raw_files) {
+                       const std::filesystem::path& cache_dir, const rules::RimOwners& owners,
+                       std::vector<RawFile>& raw_files) {
     constexpr size_t kLists = 8;
     const auto path_of = [](size_t list) {
         return list == 0 ? std::string("tune/vehicle/wheel_models.list")
@@ -5891,7 +6458,7 @@ RimPlan PlanRimCatalog(const std::filesystem::path& source_archive,
 
     const std::filesystem::path order_file = models_dir / kRimOrderFile;
     const merge::RimOrder order = merge::KeepRimOrder(ReadRimOrder(order_file), installed);
-    WriteRimOrder(order_file, order.remembered);
+    WriteRimOrder(order_file, order.remembered, owners);
     if (order.catalog == installed) return RimPlan{installed, {}};
 
     // Past 0xFFFE the index cannot be stored (hooks/rim_index.cpp).
@@ -6283,10 +6850,48 @@ void BuildModArchivesEnabled() {
     }
 
     // Read before the two passes below send the wheel lists elsewhere.
-    NativeRimCatalogs native_rims(source_archive, raw_files);
-    CombineWheelLists(source_archive, models_dir / ".cache", raw_files);
+    RimRenames rim_renames;
+    rules::RimOwners rim_owners;
+    std::vector<std::string> added_rims;
+    std::vector<rim_shop::Brand> rim_brands;
+    std::vector<std::string> rim_shop_errors;
+    Rpf3Reader merge_archive;
+    const bool merge_open = merge_archive.Open(source_archive);
+    if (merge_open) {
+        rim_renames = SeparateRepeatedRims(merge_archive, models_dir / kRimOrderFile, rim_mods,
+                                           rim_owners);
+        for (const ModEntry& rim : rim_mods) {
+            if (ListableRim(merge_archive, rim)) {
+                added_rims.push_back(rim.asset);
+            } else if (!AddsRim(merge_archive, rim.asset) ||
+                       !rules::ReportUnlisted(rim.asset, OwnListedRims(rim.mod_name, raw_files))) {
+                continue;
+            } else if (!rules::CatalogName(rim.asset)) {
+                LARECOMP_APP_ERROR("[mods] {}: rims/{}: not added to the wheel catalog. Rename the "
+                                   "file to 1 to 31 letters, digits, '_' or '-'",
+                                   rim.mod_name, rim.obj.filename().string());
+            } else {
+                LARECOMP_APP_ERROR("[mods] {}: rims/{}: not added to the wheel catalog. There is no "
+                                   "wheel of the game to build it from: name one in {}.donor",
+                                   rim.mod_name, rim.obj.filename().string(), rim.FileName());
+            }
+        }
+    }
+    NativeRimCatalogs native_rims(source_archive, raw_files, rim_renames);
+    CombineWheelLists(source_archive, models_dir / ".cache", added_rims, raw_files);
+    if (merge_open) {
+        std::vector<RawFile> own_tables;
+        for (const RawFile& file : raw_files)
+            if (merge::KindOf(file.archive_path) == merge::Kind::kStringTable)
+                own_tables.push_back(file);
+        CombineTables(merge_archive, models_dir / ".cache", raw_files);
+        if (enable_models && have_models)
+            rim_brands = ReadRimShops(models_dir, rim_renames, rim_shop_errors);
+        NameShopRims(rim_brands, rim_renames, merge_archive, models_dir / ".cache", raw_files,
+                     own_tables);
+    }
     const RimPlan rim_plan = PlanRimCatalog(source_archive, models_dir, models_dir / ".cache",
-                                            raw_files);
+                                            rim_owners, raw_files);
 
     // What a car config's rim byte indexes, from the same lists this archive
     // is about to ship. See ResolveConfigRim.
@@ -6360,8 +6965,8 @@ void BuildModArchivesEnabled() {
     // of the two shop files when one ships them; the pass below then finds the
     // paths taken.
     if (!rim_catalog.empty()) {
-        AddRimShop(models_dir, archive, raw_files, rim_catalog, writer, taken_paths,
-                   taken_sources);
+        AddRimShop(rim_brands, rim_shop_errors, archive, raw_files, rim_catalog, writer,
+                   taken_paths, taken_sources);
     }
 
     if (!raw_files.empty()) boot::BeginPhase("Files", static_cast<int>(raw_files.size()));
@@ -6833,6 +7438,8 @@ void BuildModArchivesEnabled() {
                                    mod.mod_name, mod.asset, atlas_error);
                 atlas = Image{};
                 step.Spoil();
+            } else if (!atlas_error.empty()) {
+                LARECOMP_APP_WARN("[mods] {}/{}: {}", mod.mod_name, mod.asset, atlas_error);
             }
         }
 
@@ -7039,6 +7646,8 @@ void BuildModArchivesEnabled() {
 
     g_archives_to_mount.push_back(kModArchiveName);
     g_archive_origins.push_back(writer.Origins());
+    g_mod_archive_path = mod_archive;
+    g_mod_entry_sources = writer.Sources();
     g_mod_archive_ready = true;
     LARECOMP_APP_INFO("[mods] {} with {} replacement(s) and {} music archive(s), mounted last",
                        kModArchiveName, writer.size(), music_archives);
@@ -7076,6 +7685,14 @@ void Init() {
     const std::filesystem::path game_root = runtime->GetTitlePaths().game_root.Get();
     gtr::Prepare(game_root,
                  g_mod_archive_ready ? game_root / kModArchiveName : std::filesystem::path());
+}
+
+std::vector<std::string> ModsWithData(std::span<const uint8_t> bytes) {
+    if (!g_mod_archive_ready) return {};
+    const auto at = larecomp::damaged::FindInFile(g_mod_archive_path, bytes);
+    Rpf3Reader archive;
+    if (!at || !archive.Open(g_mod_archive_path)) return {};
+    return ModsAtOffset(archive, g_mod_entry_sources, *at);
 }
 
 std::filesystem::path ModRawFile(std::string_view archive_path) {

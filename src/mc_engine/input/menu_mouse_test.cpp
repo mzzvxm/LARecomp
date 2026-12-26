@@ -4,12 +4,15 @@
 //   cmake --build <dir> --target larecomp_menu_mouse_test, then run it (exit 0 = passed).
 // Or by hand: clang++ -std=c++20 -I src -I src/mc_engine src/mc_engine/input/menu_mouse_test.cpp -o menu_mouse_test
 
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "menu_mouse_core.h"
 
@@ -734,6 +737,52 @@ void TestPending() {
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Where a movie is drawn, the world matrix, the rows a list draws, the model of the pause pages
+// Issue 148: the current viewport pointer was read half before and half after it changed, and reading the width where it led crashed the game.
+void TestReadScreen() {
+    std::map<uint32_t, uint32_t> memory;
+    bool faulted = false;
+    const auto readable = [&](uint32_t ea) { return memory.count(ea) != 0; };
+    const auto word = [&](uint32_t ea) -> uint32_t {
+        const auto it = memory.find(ea);
+        if (it == memory.end()) faulted = true;
+        return it == memory.end() ? 0u : it->second;
+    };
+    const auto put = [&](uint32_t viewport, uint32_t w, uint32_t h, float k) {
+        memory[viewport + kViewportW] = w;
+        memory[viewport + kViewportH] = h;
+        memory[viewport + kViewportKx] = std::bit_cast<uint32_t>(k);
+        memory[viewport + kViewportKy] = std::bit_cast<uint32_t>(k);
+    };
+
+    ScreenState last;
+    // The crash's address, with nothing read yet: zeros, and nothing is loaded.
+    ScreenState s = ReadScreen(0x70F2DFE0u, readable, word, &last);
+    CHECK(!faulted && s.w == 0 && s.h == 0 && !FrameScale(float(s.w), s.kx, float(s.h), s.ky, 1280, 720).applied);
+
+    put(0x40001000u, 1280, 720, 1.0f);
+    s = ReadScreen(0x40001000u, readable, word, &last);
+    CHECK(s.w == 1280 && s.h == 720 && s.kx == 1.0f && s.ky == 1.0f);
+
+    // Gone again: the last good screen.
+    s = ReadScreen(0x70F2DFE0u, readable, word, &last);
+    CHECK(!faulted && s.w == 1280 && s.h == 720);
+
+    // Only partly there (a viewport that ends past readable memory): nothing is loaded from it.
+    memory[0x70F2DFE0u + kViewportKx] = 0;
+    s = ReadScreen(0x70F2DFE0u, readable, word, &last);
+    CHECK(!faulted && s.w == 1280);
+
+    // Readable, with no screen size in it: the last good one stays.
+    put(0x40002000u, 0, 0, 0.0f);
+    s = ReadScreen(0x40002000u, readable, word, &last);
+    CHECK(s.w == 1280 && last.w == 1280);
+
+    // A new screen size replaces it.
+    put(0x40003000u, 1920, 1080, 1.0f);
+    s = ReadScreen(0x40003000u, readable, word, &last);
+    CHECK(s.w == 1920 && last.h == 1080);
+}
+
 void TestFrameScale() {
     // The pause movie: a 1280 x 720 frame on the 1280 x 720 screen is drawn 1:1.
     StageScale s = FrameScale(1280, 1.0f, 720, 1.0f, 1280, 720);
@@ -820,6 +869,66 @@ void TestListWindow() {
     CHECK(!SlotsMatchList(lay, 0, 4));       // row 4 is outside
     CHECK(!SlotsMatchList(Layout{}, 0, 8));  // no rows shown at all
 
+}
+
+// A list's window is what the list answers. The after-race page of the pause card is a list that draws all its rows: the words at +256 / +260, a scrolling list's scroll, held other objects'
+// addresses there, and reading them as its scroll left the menu click-only.
+void TestRowWindow() {
+    RowWindow w;
+    std::vector<uint32_t> asked;
+    const auto list = [&](int first, int end) {
+        return [&asked, first, end](uint32_t slot, int* answer) {
+            asked.push_back(slot);
+            *answer = slot == kVfFirstRow ? first : end;
+            return true;
+        };
+    };
+    CHECK(AskRowWindow(list(0, 8), 8, &w));
+    CHECK(asked == (std::vector<uint32_t>{660, 664}));
+    CHECK(!w.scrolls && w.scroll == 0 && w.rows_fit == 8);
+    CHECK(JudgeList(true, 8, 1, w.scrolls, w.scroll) == Verdict::Ok);
+    int first = -1, end = -1;
+    ListWindow(8, w.scrolls, w.scroll, w.rows_fit, &first, &end);
+    CHECK(first == 0 && end == 8);
+
+    // A scrolling list, at its top and further down.
+    CHECK(AskRowWindow(list(0, 6), 8, &w));
+    CHECK(w.scrolls && w.scroll == 0 && w.rows_fit == 6);
+    CHECK(AskRowWindow(list(2, 8), 8, &w));
+    ListWindow(8, w.scrolls, w.scroll, w.rows_fit, &first, &end);
+    CHECK(first == 2 && end == 8);
+
+    // Answers that are no window of the list's rows, and a list that cannot be asked.
+    CHECK(!AskRowWindow(list(-1093688128, 8), 8, &w));
+    CHECK(!AskRowWindow(list(0, 9), 8, &w));
+    CHECK(!AskRowWindow(list(3, 3), 8, &w));
+    CHECK(!AskRowWindow([](uint32_t, int*) { return false; }, 8, &w));
+}
+
+// The after-race page has seven rows and the movie six slots: slot 0 shows row ScrollOffset. The answer depends on nothing seen before, so keys pressed before the pointer ever moved, a
+// page opened again, and a first read with some slots still to fill are the same case.
+void TestMovieTopRow() {
+    const auto movie = [](int offset, int slot) { return MovieScroll{true, offset, slot, 6}; };
+    // Down four or five times before the first read, which saw four of the six slots: still row 0.
+    CHECK(MovieTopRow(7, 4, 4, movie(0, 4)) == 0);
+    CHECK(MovieTopRow(7, 4, 5, movie(0, 5)) == 0);
+    CHECK(MovieTopRow(7, 6, 5, movie(0, 5)) == 0);
+    // Down to the seventh, then back up to the third with the keys, never pointed at: the view stayed at row 1.
+    CHECK(MovieTopRow(7, 6, 6, movie(1, 5)) == 1);
+    CHECK(MovieTopRow(7, 6, 2, movie(1, 1)) == 1);
+    // Eighteen rows.
+    CHECK(MovieTopRow(18, 4, 5, movie(0, 5)) == 0);
+    CHECK(MovieTopRow(18, 6, 17, movie(12, 5)) == 12);
+    // A highlight the movie has not drawn yet, numbers of another page, or none at all: no row is pointed at.
+    CHECK(MovieTopRow(7, 6, 6, movie(0, 5)) == -1);
+    CHECK(MovieTopRow(7, 6, 3, movie(1, 3)) == -1);
+    CHECK(MovieTopRow(7, 6, 5, movie(5, 0)) == -1);   // offset past what six rows on screen allow
+    CHECK(MovieTopRow(7, 6, 7, movie(1, 6)) == -1);   // a highlight slot the movie does not have
+    CHECK(MovieTopRow(7, 6, -1, movie(0, 0)) == -1);
+    CHECK(MovieTopRow(7, 6, 0, MovieScroll{}) == -1);
+    // A list with every row on screen starts at its first whatever the movie last scrolled.
+    CHECK(MovieTopRow(2, 2, 0, movie(1, 0)) == 0);
+    CHECK(MovieTopRow(6, 6, 4, MovieScroll{}) == 0);
 }
 
 void TestJudging() {
@@ -1458,8 +1567,11 @@ int main() {
     TestWalk();
     TestPending();
     TestFrameScale();
+    TestReadScreen();
     TestWorldMatrix();
     TestListWindow();
+    TestRowWindow();
+    TestMovieTopRow();
     TestJudging();
     TestModelLayout();
     TestCardFixtures();

@@ -273,59 +273,34 @@ int main() {
       SkipSecondLoopback(name);
   }
 
-  // A small send buffer and slow localhost reader make the transfer last
-  // longer than its idle interval while every individual pause remains short.
-  socket_t listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-  sockaddr_in local{}; local.sin_family = AF_INET; local.sin_addr.s_addr = htonl(0x7f000001);
-  bool progress_ok = listener != INVALID_SOCKET && bind(listener, reinterpret_cast<sockaddr*>(&local), sizeof(local)) == 0 &&
-                     listen(listener, 1) == 0;
-  socklen_t local_len = sizeof(local);
-  progress_ok = progress_ok && getsockname(listener, reinterpret_cast<sockaddr*>(&local), &local_len) == 0;
-  socket_t reader = progress_ok ? TestConnect(ntohs(local.sin_port)) : INVALID_SOCKET;
-  socket_t writer = reader != INVALID_SOCKET ? accept(listener, nullptr, nullptr) : INVALID_SOCKET;
-  if (listener != INVALID_SOCKET) LARECOMP_CLOSESOCK(listener);
+  // A download lasts far past its idle interval while every single pause is shorter. The time is the test's
+  // own, so the PC's speed does not matter: the reader makes room every 400 ms of it, 16 KB at a time.
+  struct SlowReader {
+    const http::Deadline start = http::Clock::now();
+    http::Deadline now = start, room_at = start + std::chrono::milliseconds(400);
+    std::string received;
+    http::Deadline Now() const { return now; }
+    bool Ready(socket_t, bool, http::Deadline until) {
+      now = (std::min)(until, room_at);
+      return now == room_at;
+    }
+    int Send(socket_t, const char* data, int size) {
+      const int taken = (std::min)(size, 16384);
+      received.append(data, static_cast<size_t>(taken));
+      room_at = now + std::chrono::milliseconds(400);
+      return taken;
+    }
+  } reader;
   const fs::path small_file = dir / "slow.bin";
   {
     std::ofstream out(small_file, std::ios::binary);
     for (int i = 0; i < 16; ++i) out.write(block.data(), block.size());
   }
-  if (writer != INVALID_SOCKET) {
-    int buffer_size = 4096;
-    setsockopt(writer, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&buffer_size), sizeof(buffer_size));
-    progress_ok = http::Nonblocking(writer) && progress_ok;
-  }
-  const auto progress_start = http::Clock::now();
-  std::thread transfer([&] {
-    if (writer != INVALID_SOCKET) {
-      ServeModFile(writer, {small_file, 16ull * block.size()},
-                   http::Clock::now() + std::chrono::seconds(15), std::chrono::milliseconds(500));
-      LARECOMP_CLOSESOCK(writer);
-    }
-  });
-  size_t received = 0;
-  std::string response_head;
-  bool have_head = false;
-  char data[8192];
-  while (reader != INVALID_SOCKET) {
-    const int n = recv(reader, data, sizeof(data), 0);
-    if (n <= 0) break;
-    if (have_head) {
-      received += static_cast<size_t>(n);
-    } else {
-      response_head.append(data, n);
-      const size_t end = response_head.find("\r\n\r\n");
-      if (end != std::string::npos) {
-        received = response_head.size() - end - 4;
-        have_head = true;
-        response_head.clear();
-      }
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-  }
-  if (reader != INVALID_SOCKET) LARECOMP_CLOSESOCK(reader);
-  transfer.join();
-  check(progress_ok && have_head && received == 16ull * block.size() &&
-            http::Clock::now() - progress_start > std::chrono::milliseconds(500),
+  ServeModFile(INVALID_SOCKET, {small_file, 16ull * block.size()}, reader.start + std::chrono::seconds(60),
+               std::chrono::milliseconds(500), reader);
+  const size_t head_end = reader.received.find("\r\n\r\n");
+  check(head_end != std::string::npos && reader.received.size() - head_end - 4 == 16ull * block.size() &&
+            reader.now - reader.start > std::chrono::seconds(20),
         "slow progressing download finishes past its idle interval");
   {
     socket_t ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);

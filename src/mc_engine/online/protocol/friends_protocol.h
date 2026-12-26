@@ -80,6 +80,7 @@ enum SyncFlags : uint8_t {
     kSyncCodeEnabled = 0x02,  // others may add me by code
     kSyncShowLastSeen = 0x04,
     kSyncHidePresence = 0x08,  // friends see "online" and nothing else
+    kSyncAcross = 0x10,  // this game can move to the other official server to join a friend there
 };
 
 enum class Activity : uint8_t { kUnknown = 0, kFreeRoam = 1, kRace = 2, kGarage = 3, kMenu = 4 };
@@ -98,6 +99,7 @@ enum StateFlags : uint16_t {
     kShowLastSeen = 0x40,
     kFromCode = 0x80,   // `code` is one of my pending codes, `id` is who it is
     kGuest = 0x100,     // in my session with no proven identity: `id` is a stand-in
+    kElsewhere = 0x200,  // on the other linked relay: join or invite only by moving there (never an address)
 };
 
 enum class Op : uint8_t { kInvite = 1, kJoin = 2, kDismiss = 3 };

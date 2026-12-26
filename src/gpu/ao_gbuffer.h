@@ -373,6 +373,13 @@ constexpr uint32_t BouncePlanesWanted(bool setting, bool bounce_on) {
   return (setting && bounce_on) ? gb::PlaneBit(gb::kPlaneNormal) : 0u;
 }
 
+// The normal image marks a character's pixels (hlsl/ao_common.hlsli), and only the material plane says which pixels those are. The contact shadows ask
+// for that plane while the player's car casts a sun shadow (its map or the traced one), whatever else the frame wants of it: without the mark a driver
+// keeps a lit band along the shadow's edge. No car shadow, nothing asked. The sidecar carries all its planes already, so this turns writes on.
+constexpr uint32_t CharacterMarkPlanes(bool contact, bool car_map_on, bool car_traced) {
+  return (contact && (car_map_on || car_traced)) ? gb::PlaneBit(gb::kPlaneMaterial) : 0u;
+}
+
 // Why a frame does or does not use the G-buffer's normals (the log says the reason when it changes).
 enum class Why : uint8_t {
   kUsed,

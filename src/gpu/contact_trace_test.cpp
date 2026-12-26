@@ -4660,6 +4660,7 @@ void ShaderConstantsMatch(const std::string& dir) {
       {&contact, "kCarMapMaxTan", kCarMapMaxTan}, {&contact, "kCarMapEdgeTexels", kCarMapEdgeTexels},
       {&contact, "kCarMapEmpty", kCarMapEmpty},       {&common, "kVehicleMarkOffset", kVehicleMarkOffset},
       {&contact, "kRtUnmarkedShadow", kRtUnmarkedShadow},
+      {&common, "kSkinSunWrap", kSkinSunWrap},        {&common, "kSkinSunRamp", kSkinSunRamp},
   };
   for (const Row& r : rows) {
     double got = 0.0;
@@ -4667,6 +4668,18 @@ void ShaderConstantsMatch(const std::string& dir) {
     Check(found && std::fabs(got - r.want) < 1e-9 * std::max(1.0, std::fabs(r.want)) + 1e-7,
           std::string("the shader's ") + r.name + " is the header's" + (found ? "" : " (not found)"));
   }
+  // A character's light wraps past the edge: the march pass and the apply both reach that far, or a lit band is left on a driver's
+  // head between the shadowed face and the back.
+  std::string traced;
+  Check(ReadFile(dir + "/car_rt_ao_cs.hlsl", &traced) && traced.find("if (want_sun && (!vehicle || dot(n, to_sun) > kSunFacingLow))") != std::string::npos,
+        "the traced sun casts a ray from every pixel that is not a vehicle's, whichever way the depth's facet turns");
+  Check(contact.find("car_shadow = CarMapShadow(pc, to_sun,") != std::string::npos &&
+            contact.find("const float weight = GbSkinSunWeight(facing);") != std::string::npos &&
+            apply.find("const float contact_cosine = character ? GbSkinSunCosine(") != std::string::npos,
+        "a character's shadow and the sun it takes away both follow the wrapped light");
+  Check(contact.find("const bool skin = normal_slot != 0u && GbNormalSkin(") != std::string::npos &&
+            apply.find("character = GbNormalSkin(texel);") != std::string::npos,
+        "both contact passes read the normal image's character mark");
   // The flags are integer constants: bits 24, 26 and 27, in the shader and in the header.
   Check(contact.find("static const uint kSkipFlag = 1u << 24;") != std::string::npos && kSkipFlag == (1u << 24) &&
             contact.find("static const uint kStatFlag = 1u << 26;") != std::string::npos && kStatFlag == (1u << 26) &&
@@ -4761,7 +4774,7 @@ void ShaderConstantsMatch(const std::string& dir) {
   // the mask, and the march's skip (and the statistics' twin of it) is not allowed on a vehicle's pixel or beside one.
   Check(apply.find("float CarAwareSunVisibility(float mask_vis, bool vehicle, float3 pc) {") != std::string::npos &&
             apply.find("    return mask_vis;") != std::string::npos && apply.find("return CarSunOn() ? CarSunVisibility(pc) : 1.0f;") != std::string::npos &&
-            apply.find("const float sun_lit = sun * sun_vis_used;") != std::string::npos &&
+            apply.find("const float sun_lit = g_push.extra.x * contact_cosine * sun_vis_used;") != std::string::npos &&
             apply.find("return AoIsVehicle(AoLoadLinear(ContactDepthSlot(), pixel));") != std::string::npos,
         "the apply's sun visibility is the twin's (CarAwareSunVisibility: the world takes the mask, a vehicle's pixel the car sun image or 1, for the contact share and for the bounce light's T)");
   Check(contact.find("if ((flags & kSkipFlag) != 0u && MaskCannotLight(position.xy) && !VehicleInReach(depth_slot, pixel, isize, tc)) {") != std::string::npos &&

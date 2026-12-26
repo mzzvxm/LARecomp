@@ -16,7 +16,9 @@
 //     do harm if that is wrong is the centring spring, so centring never depends on it: it is a
 //     DirectInput spring condition, which by definition pulls towards the middle, and runs in the
 //     wheel's firmware. Only the game's constant forces and vibrations use the measured sign
-//     (wheel_ffb_sign=auto: a gentle push, once per device, disarmed if the wheel does not move).
+//     (wheel_ffb_sign=auto: short pushes once per device, only with the car standing and the wheel
+//     still, one way and then the other, each limited by its own duration; if the wheel never moves
+//     or the two disagree, the constant forces stay at zero and only the spring and damper play).
 //
 // Three DirectInput effects on one axis:
 //   constant   the game's constant forces and vibrations (and everything, as a fallback, when the
@@ -112,6 +114,9 @@ void Push(const Cmd& c) {
 std::atomic<bool> g_exit_asked{false};     // the process is ending: no force may start again, and the device is released
 std::atomic<bool> g_exit_stopped{false};   // the wheel thread did it
 std::atomic<bool> g_device_open{false};    // a real force-feedback device is open (not log only), set by the wheel thread
+std::atomic<Report> g_report{Report::kNotStarted};  // what the setup's test page says; outlives the device
+
+void SetReport(Report r) { g_report.store(r, std::memory_order_release); }
 
 // ---------------------------------------------------------------------------
 // The mirror of the game's effects (wheel thread only)
@@ -148,7 +153,7 @@ struct Engine {
     bool native = false;           // spring and damper effects exist on the device
     bool fx_running = false;       // the constant effect has been started
     bool nat_running = false;      // spring and damper started
-    int sign = 1;
+    int sign = 1;                  // 0: direction unknown, no constant force
     uint32_t engine_gen = 1;
     std::unordered_map<int32_t, Fx> mirror;
 
@@ -180,11 +185,13 @@ struct Engine {
     float vel = 0.0f;
     Clock::time_point last_tick{};
 
-    // Calibration of the constant force's sign: a ladder of nudges, the gentlest first
-    Clock::time_point calib_start{};
-    int calib_phase = 0;           // 0 settle, 1 pushing, 2 resting before the next, wheel read after each push
-    int calib_try = 0;
-    float calib_pos0 = 0.0f;
+    // Calibration of the constant force's sign (wheel_ffb_core.h)
+    Calibration calib;
+    float calib_pos0 = 0.0f;       // where the wheel was when the push began
+    bool nudge_on = false;         // the constant effect is playing a nudge
+    bool no_strength = false;      // not checked because wheel_ffb_strength was 0
+    int retries = 0;               // automatic checks left after two pushes that disagreed
+    Clock::time_point retry_at{};  // a check of the direction is due from then; 0 = none
 
     uint16_t dev_vid = 0, dev_pid = 0;
     bool dev_virtual = false;
@@ -348,6 +355,7 @@ bool DiOpen(Engine& e, Di& d, uint16_t vid, uint16_t pid) {
     d.lib = LoadLibraryW(L"dinput8.dll");
     if (!d.lib) {
         LARECOMP_APP_WARN("[wheel] ffb: dinput8.dll is not available");
+        SetReport(Report::kNoDevice);
         return false;
     }
     auto create = reinterpret_cast<DirectInput8CreateFn>(GetProcAddress(d.lib, "DirectInput8Create"));
@@ -360,6 +368,7 @@ bool DiOpen(Engine& e, Di& d, uint16_t vid, uint16_t pid) {
     d.di->EnumDevices(DI8DEVCLASS_GAMECTRL, FindDevice, &ctx, DIEDFL_ATTACHEDONLY | DIEDFL_FORCEFEEDBACK);
     if (!ctx.found) {
         LARECOMP_APP_INFO("[wheel] ffb: DirectInput lists no force-feedback device for {:04x}:{:04x}", vid, pid);
+        SetReport(Report::kNoDevice);
         return false;
     }
     if (!Hr(e, "CreateDevice", d.di->CreateDevice(ctx.instance, &d.dev, nullptr))) return false;
@@ -382,6 +391,7 @@ bool DiOpen(Engine& e, Di& d, uint16_t vid, uint16_t pid) {
                          d.dev->SetCooperativeLevel(d.helper, DISCL_EXCLUSIVE | DISCL_BACKGROUND))) {
         LARECOMP_APP_WARN("[wheel] ffb: could not take the wheel exclusively (is another program using its "
                           "force feedback?)");
+        SetReport(Report::kBusy);
         return false;
     }
 
@@ -402,6 +412,7 @@ bool DiOpen(Engine& e, Di& d, uint16_t vid, uint16_t pid) {
 
     if (!Hr(e, "Acquire", d.dev->Acquire())) {
         LARECOMP_APP_WARN("[wheel] ffb: could not acquire the wheel exclusively");
+        SetReport(Report::kBusy);
         return false;
     }
 
@@ -424,6 +435,7 @@ bool DiOpen(Engine& e, Di& d, uint16_t vid, uint16_t pid) {
         LARECOMP_APP_WARN("[wheel] ffb: the wheel cannot play a constant force, which is the least this needs; "
                           "force feedback is off for this device");
         d.effect = nullptr;
+        SetReport(Report::kNoConstant);
         return false;
     }
 
@@ -476,8 +488,46 @@ void BumpGeneration(Engine& e) {
     e.engine_gen = Q().generation.fetch_add(1, std::memory_order_acq_rel) + 1;
 }
 
+// A nudge: the constant effect with a duration of its own, so that it ends even if this thread stalls.
+void StartNudge(Engine& e, int level) {
+#ifdef _WIN32
+    if (e.log_only || !g_di.effect) return;
+    g_di.eff.dwDuration = static_cast<DWORD>(kNudgeLimitMs) * 1000;  // microseconds
+    g_di.cf.lMagnitude = static_cast<LONG>(std::clamp(level, -kFull, kFull)) * kDi / kFull;
+    CallTimer t;
+    e.nudge_on = true;
+    if (!Hr(e, "SetParameters(nudge)", g_di.effect->SetParameters(&g_di.eff, DIEP_DURATION | DIEP_TYPESPECIFICPARAMS)) ||
+        !Hr(e, "Start(nudge)", g_di.effect->Start(1, 0))) {
+        if (++e.consecutive_failures >= 3) EmergencyStop(e, "the force effect would not start");
+        return;
+    }
+    if (t.ms() > 100) EmergencyStop(e, "starting the effect took too long: the device is not answering");
+#else
+    (void)e;
+    (void)level;
+#endif
+}
+
+// Stops the nudge and gives the effect back its endless duration.
+void EndNudge(Engine& e) {
+    if (!e.nudge_on) return;
+    e.nudge_on = false;
+#ifdef _WIN32
+    if (e.log_only || !g_di.effect) return;
+    Hr(e, "Stop(nudge)", g_di.effect->Stop());
+    g_di.cf.lMagnitude = 0;
+    g_di.eff.dwDuration = INFINITE;
+    if (!Hr(e, "SetParameters(after nudge)",
+            g_di.effect->SetParameters(&g_di.eff, DIEP_DURATION | DIEP_TYPESPECIFICPARAMS))) {
+        EmergencyStop(e, "the force effect could not be put back after a nudge");
+    }
+#endif
+}
+
 // Every effect to zero and stopped, nothing destroyed.
 void NormalStop(Engine& e) {
+    EndNudge(e);
+    if (e.state == State::kEmergency) return;
     e.level = 0.0f;
     e.last_sent = 0;
     std::memset(e.last_nat, 0, sizeof(e.last_nat));
@@ -606,6 +656,7 @@ void SendConditions(Engine& e, const Mix& m, float strength, Clock::time_point n
 
 // Stop, destroy, gain to zero where the wheel has it, then stay disarmed.
 void EmergencyStop(Engine& e, const char* why) {
+    e.nudge_on = false;  // the gain goes to zero and the effect is released below
     LARECOMP_APP_ERROR("[wheel] FFB EMERGENCY STOP: {}. Force feedback is disarmed; switch "
                        "wheel_ffb_rearm on to arm it again.", why);
     e.level = 0.0f;
@@ -630,6 +681,7 @@ void EmergencyStop(Engine& e, const char* why) {
     e.nat_running = false;
     e.native = false;
     e.state = State::kEmergency;
+    SetReport(larecomp::settings::wheel_ffb_panic.Get() ? Report::kPanic : Report::kStopped);
     e.mirror.clear();
     e.selftest_start = {};
     BumpGeneration(e);
@@ -642,6 +694,7 @@ void CloseDevice(Engine& e) {
     g_di = Di{};
 #endif
     g_device_open.store(false, std::memory_order_release);
+    e.nudge_on = false;  // releasing the effect stopped it
     e.fx_running = false;
     e.nat_running = false;
     e.native = false;
@@ -658,6 +711,7 @@ void OpenDevice(Engine& e, bool virtual_device, uint16_t vid, uint16_t pid) {
     }
 #ifdef _WIN32
     g_di = Di{};
+    SetReport(Report::kBusy);  // for a step that fails without a reason of its own
     if (DiOpen(e, g_di, vid, pid)) {
         e.log_only = false;
         g_device_open.store(true, std::memory_order_release);
@@ -669,6 +723,7 @@ void OpenDevice(Engine& e, bool virtual_device, uint16_t vid, uint16_t pid) {
     }
 #else
     (void)vid; (void)pid;
+    SetReport(Report::kNotHere);
     LARECOMP_APP_INFO("[wheel] ffb: force feedback is Windows only here: log only");
 #endif
 }
@@ -823,7 +878,10 @@ void Arm(Engine& e, Clock::time_point now) {
     e.state = State::kArmed;
     e.level = 0.0f;
     e.last_frame_change = now;
-    LARECOMP_APP_INFO("[wheel] ffb armed (constant sign {}, strength {}%, centring {}%{})", e.sign > 0 ? "normal" : "inverted",
+    // A real wheel that could not be opened keeps the reason why; a made-up one (virtual) counts as working.
+    if (!e.log_only || e.dev_virtual) SetReport(ReportArmed(e.native, e.sign));
+    LARECOMP_APP_INFO("[wheel] ffb armed (constant sign {}, strength {}%, centring {}%{})",
+                      e.sign > 0 ? "normal" : e.sign < 0 ? "inverted" : "unknown: no constant force",
                       larecomp::settings::wheel_ffb_strength.Get(), larecomp::settings::wheel_ffb_centering.Get(), e.log_only ? ", log only" : "");
     if (larecomp::settings::wheel_ffb_selftest.Get() && !e.selftest_done) {
         e.selftest_start = now;
@@ -834,60 +892,81 @@ void Arm(Engine& e, Clock::time_point now) {
     }
 }
 
+int64_t Millis(Clock::time_point t) {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(t.time_since_epoch()).count();
+}
+
 void StartCalibration(Engine& e, Clock::time_point now) {
+    e.retry_at = {};
+    e.no_strength = false;
     const std::string mode = larecomp::settings::wheel_ffb_sign.Get();
     if (mode == "normal" || mode == "inverted" || e.log_only) {
         e.sign = mode == "inverted" ? -1 : 1;
         Arm(e, now);
         return;
     }
+    const int strength = std::clamp(larecomp::settings::wheel_ffb_strength.Get(), 0, 100);
+    if (strength == 0) {
+        e.sign = 0;
+        e.no_strength = true;
+        Arm(e, now);
+        return;
+    }
     e.state = State::kCalibrating;
-    e.calib_start = now;
-    e.calib_phase = 0;
-    e.calib_try = 0;
-    LARECOMP_APP_INFO("[wheel] ffb: checking which way a positive constant force turns the wheel with a few gentle "
-                      "nudges; keep your hands off it for a couple of seconds");
+    SetReport(Report::kChecking);
+    const bool strong = NeedsStrongNudge(e.dev_vid, e.dev_pid);
+    e.calib.Start(Millis(now), 0.0f, strong, strength);  // the first tick takes the wheel's position as the start
+    LARECOMP_APP_INFO("[wheel] ffb: will check which way a positive constant force turns the wheel with short nudges "
+                      "of up to {}%, once the car stands still and the wheel is let go",
+                      NudgePercent((strong ? kPushCount : kGentlePushCount) - 1, strength));
 }
 
-// A ladder of nudges, the gentlest first: a strong direct-drive wheel moves a lot on 4%, a geared one may need
-// more to overcome its friction. The first that moves the wheel decides the sign.
+// No nudge while it could surprise someone, or while nothing is heard from the wheel.
+bool NudgeAllowed(const TickIn& in) {
+    return larecomp::settings::wheel_ffb.Get() && in.focused && in.driving && in.reading && !in.car_moving;
+}
+
 void CalibrationTick(Engine& e, const TickIn& in) {
-    using ms = std::chrono::milliseconds;
-    static const int kSteps[3] = {4, 10, 18};   // percent of full force
-    const auto since = std::chrono::duration_cast<ms>(in.now - e.calib_start).count();
-    if (e.calib_phase == 0 || e.calib_phase == 2) {
-        if (since < (e.calib_phase == 0 ? 700 : 500)) return;  // let the wheel settle
+    const Calibration::Out out = e.calib.Tick(Millis(in.now), in.pos_raw, NudgeAllowed(in));
+    if (out.set && out.percent != 0) {
         e.calib_pos0 = in.pos_raw;
-        e.calib_phase = 1;
-        e.calib_start = in.now;
-        SendLevel(e, kFull * kSteps[e.calib_try] / 100, in.now);
-        LARECOMP_APP_INFO("[wheel] ffb: nudge {} of {}: +{}% for 0.3 s (the wheel is at {:+.3f})", e.calib_try + 1, 3,
-                          kSteps[e.calib_try], in.pos_raw);
+        LARECOMP_APP_INFO("[wheel] ffb: nudge {}: {:+d}% for up to 0.3 s (the wheel is at {:+.3f})", e.calib.step() + 1,
+                          out.percent, in.pos_raw);
+        StartNudge(e, kFull * out.percent / 100);
         return;
     }
-    if (since < 300) return;
-    const float moved = in.pos_raw - e.calib_pos0;
-    SendLevel(e, 0, in.now);
-    NormalStop(e);
-    if (e.state == State::kEmergency) return;
-    if (std::fabs(moved) < 0.006f) {
-        LARECOMP_APP_INFO("[wheel] ffb: that nudge moved the wheel {:+.4f}: not enough to tell", moved);
-        if (++e.calib_try < 3) {
-            e.calib_phase = 2;
-            e.calib_start = in.now;
-            return;
-        }
+    if (out.set) {
+        EndNudge(e);
+        if (e.state == State::kEmergency) return;
+        LARECOMP_APP_INFO("[wheel] ffb: the nudge moved the wheel {:+.4f}", in.pos_raw - e.calib_pos0);
+    }
+    if (out.result == Calibration::Result::kRunning) return;
+    if (out.result == Calibration::Result::kLater) {
+        // A wheel replugged on the road must not stay limp: centring and damping now, the check at the next chance.
+        // With force feedback switched off it goes on waiting, so that nothing is played.
+        if (!larecomp::settings::wheel_ffb.Get()) return;
+        e.sign = 0;
+        e.retry_at = in.now;
+        Arm(e, in.now);
+        SetReport(Report::kChecking);
+        return;
+    }
+    e.sign = e.calib.sign();
+    if (e.sign == 0) {
+        // Centring and damping do not need the direction, so they stay; only the constant forces are withheld.
         LARECOMP_APP_WARN(
-            "[wheel] ffb: three nudges (up to 18%) did not move the wheel, so which way a positive constant force "
-            "turns it is unknown. Force feedback stays off. Free the wheel and switch wheel_ffb_rearm on, or set "
-            "wheel_ffb_sign to normal or inverted.");
-        e.state = State::kEmergency;
-        e.rearm_seen = larecomp::settings::wheel_ffb_rearm.Get();
-        return;
+            "[wheel] ffb: could not tell which way a positive constant force turns the wheel ({}). The game's constant "
+            "forces stay off{}. To try again, let go of the wheel and switch wheel_ffb_rearm on, or set wheel_ffb_sign "
+            "to normal or inverted.",
+            e.calib.disagreed() ? "the two pushes did not agree" : "the nudges did not move it, or it was never still",
+            e.native ? "; centring and damping still work" : ", and this wheel plays no spring of its own");
+        if (e.calib.disagreed() && e.retries > 0) {
+            --e.retries;
+            e.retry_at = in.now + std::chrono::seconds(30);
+        }
+    } else {
+        LARECOMP_APP_INFO("[wheel] ffb: sign {}", e.sign > 0 ? "normal" : "inverted");
     }
-    e.sign = moved > 0 ? 1 : -1;
-    LARECOMP_APP_INFO("[wheel] ffb: a positive constant force turned the wheel {:+.3f}: sign {}", moved,
-                      e.sign > 0 ? "normal" : "inverted");
     Arm(e, in.now);
 }
 
@@ -896,6 +975,9 @@ void CalibrationTick(Engine& e, const TickIn& in) {
 // ---------------------------------------------------------------------------
 // Public: guest side
 // ---------------------------------------------------------------------------
+
+Report LastReport() { return g_report.load(std::memory_order_acquire); }
+void NoteReleased() { SetReport(Report::kStopped); }
 
 void PostEffect(bool update, const int32_t* words) {
     Cmd c;
@@ -937,6 +1019,12 @@ void DeviceOpened(bool virtual_device, uint16_t vid, uint16_t pid) {
     e.warned_unsupported = false;
     e.reported.clear();
     e.rearm_seen = larecomp::settings::wheel_ffb_rearm.Get();
+    e.sign = 1;
+    e.nudge_on = false;
+    e.no_strength = false;
+    e.retry_at = {};
+    e.retries = 2;
+    SetReport(Report::kNotStarted);
     if (!larecomp::settings::wheel_ffb.Get()) {
         e.state = State::kNoDevice;
         LARECOMP_APP_INFO("[wheel] ffb: off (wheel_ffb)");
@@ -947,7 +1035,6 @@ void DeviceOpened(bool virtual_device, uint16_t vid, uint16_t pid) {
     e.dev_pid = pid;
     e.dev_virtual = virtual_device;
     e.state = State::kCalibrating;
-    e.calib_start = Clock::now();
     StartCalibration(e, Clock::now());
 }
 
@@ -1008,7 +1095,8 @@ void Tick(const TickIn& in) {
             continue;
         }
         if (c.generation != e.engine_gen) continue;
-        if (e.state == State::kEmergency || e.state == State::kCalibrating) continue;
+        // Kept up while the direction is checked too: nothing is played then, and a stop sent meanwhile must count.
+        if (e.state == State::kEmergency) continue;
         Apply(e, c, in.now);
     }
 
@@ -1032,6 +1120,26 @@ void Tick(const TickIn& in) {
         return;
     }
 
+    // Direction unknown: the player can say it, or have it checked again.
+    if (e.sign == 0 && larecomp::settings::wheel_ffb.Get()) {
+        const std::string mode = larecomp::settings::wheel_ffb_sign.Get();
+        const bool rearm = larecomp::settings::wheel_ffb_rearm.Get();
+        const bool again = rearm && !e.rearm_seen;
+        e.rearm_seen = rearm;
+        const bool fixed = mode == "normal" || mode == "inverted";
+        if (again || (e.no_strength && larecomp::settings::wheel_ffb_strength.Get() > 0)) {
+            e.no_strength = false;
+            e.retry_at = in.now;
+        }
+        // A check waits for a moment when a nudge may be given: until then centring and damping go on.
+        const bool due = e.retry_at.time_since_epoch().count() != 0 && in.now >= e.retry_at && NudgeAllowed(in);
+        if (fixed || due) {
+            NormalStop(e);
+            StartCalibration(e, in.now);
+            return;
+        }
+    }
+
     // Heartbeat: the guest's input frames. A game that is loading or hung stops them.
     if (in.frame != e.last_frame) {
         e.last_frame = in.frame;
@@ -1040,15 +1148,18 @@ void Tick(const TickIn& in) {
     const auto stale = std::chrono::duration_cast<std::chrono::milliseconds>(in.now - e.last_frame_change).count();
     const bool alive = stale < std::max(100, larecomp::settings::wheel_ffb_watchdog_ms.Get());
     // The self-test runs whatever the game is doing (its window may not be up yet), but never without the wheel
-    // being the driver's.
-    const bool allowed = Selftesting(e) ? in.driving : (alive && in.focused && in.driving);
+    // being the driver's. With force feedback switched off nothing is played, our own centring included.
+    const bool on = larecomp::settings::wheel_ffb.Get();
+    const bool allowed = on && (Selftesting(e) ? in.driving : (alive && in.focused && in.driving));
     if (!allowed) {
         if (!e.paused) {
             e.paused = true;
             NormalStop(e);
             LARECOMP_APP_INFO("[wheel] ffb paused ({})",
-                              !alive ? "the game stopped running input frames" : (!in.focused ? "window not focused"
-                                                                                               : "the gamepad drives"));
+                              !on           ? "force feedback is switched off"
+                              : !alive      ? "the game stopped running input frames"
+                              : !in.focused ? "window not focused"
+                                            : "the gamepad drives");
         }
         return;
     }
@@ -1110,8 +1221,8 @@ void Tick(const TickIn& in) {
     e.level += std::clamp(target - e.level, -max_step, max_step);
 
     const int strength = std::clamp(larecomp::settings::wheel_ffb_strength.Get(), 0, 100);
-    const int out = static_cast<int>(std::lround(e.level * (strength / 100.0f) * e.sign * kFull));
-    float peak = std::fabs(e.level * (strength / 100.0f));
+    const int out = ConstantOut(e.level, strength, e.sign, kFull);
+    float peak = std::fabs(e.sign != 0 ? e.level * (strength / 100.0f) : 0.0f);
     if (e.native) {
         peak = std::max(peak, std::max(mix.spring.on ? mix.spring.sat * strength / 100.0f : 0.0f,
                                        mix.damper.on ? mix.damper.sat * strength / 100.0f : 0.0f));

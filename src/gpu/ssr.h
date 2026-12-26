@@ -10,7 +10,7 @@
 //               shader's), up to 64 steps, 0.92 (about 12 frames). The size is the same for both: the images are HALF the picture's (11.9 MiB at 1080p, 47.5 MiB at 4K), the
 //               resolve into the colour is at the picture's size. The temporal part (clip, edge rule, vehicle rows) is part of both levels; the debug settings below tune it.
 //
-// THE RAW MODE (dlss_rr_rules.h RawModes, ssr_rules.h DecideRaw; mcla_gpu_dlss_rr_ssr is the A/B). While DLSS Ray Reconstruction takes the frame it is the denoiser of this effect's noise: the
+// THE RAW MODE (dlss_rr_rules.h RawModes, ssr_rules.h DecideRaw; mcla_gpu_dlss_rr_ssr is the switch, off by default). With it on, while DLSS Ray Reconstruction takes the frame RR is the denoiser of this effect's noise: the
 //   trace's one ray a pixel goes straight into the colour (hlsl/ssr_apply_ps.hlsl compiled with SSR_RAW reads the trace itself), the accumulation does not run, and a pass after the resolve
 //   (hlsl/ssr_hit_ps.hlsl) writes how far each ray went into an R16_FLOAT image of the picture's size, which the guide pass reads as the reflection's hit distance (RawHitImage; rr_guides.h Inputs::hit[0]).
 //   Asked for by the caller at the trigger (OnTrigger's `raw_requested`: TemporalSystem::RawModes()); with the plan not RR nothing of it exists in the frame: the same passes, shaders and pipelines

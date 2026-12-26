@@ -1,5 +1,6 @@
 #include "frame_generation_ffx_rules.h"
 #include "display_refresh_rules.h"
+#include <algorithm>
 #include <cstdio>
 #include <initializer_list>
 
@@ -33,6 +34,58 @@ int main() {
       RealPresentTiming(true, true, 100, 40, 80).real_due != 140 ||
       RealPresentTiming(true, true, 0, 40, 80).real_due != 80) {
     std::fputs("frame generation deadline or generated count is wrong\n", stderr);
+    return 1;
+  }
+  // The pace, frame after frame: the render thread's frame costs `cpu`, the GPU's `gpu`, and the
+  // pacer spends two delays and `overhead` on a pair. Where the pacer is the slower, the next frame
+  // is already drawn when it gets there; otherwise it waits for it from its real present on.
+  // Starting from `delay`, what the delay comes to.
+  const auto settle = [](int64_t cpu, int64_t gpu, int64_t overhead, int64_t delay) {
+    for (int frame = 0; frame < 200; ++frame) {
+      const int64_t pair = 2 * delay + overhead;
+      const int64_t apart = std::max({cpu, gpu, pair});
+      const int64_t fence_wait = pair < gpu ? gpu - delay - overhead : 0;
+      delay = std::max<int64_t>(PacingGap(apart, apart - cpu, fence_wait) / 2 - 100, 0);
+    }
+    return delay;
+  };
+  // The runaway the slot wait is left out for: 116 frames a second to draw at 240 Hz, a pacer that
+  // costs 1 ms a pair beside its delays, and a delay left long by a stall.
+  if (settle(8'600, 5'000, 1'000, 20'000) != 4'200) {
+    std::fputs("the pacer's own slot waits feed its pace again\n", stderr);
+    return 1;
+  }
+  // The GPU is the limit: 50 ms a frame, 35 of them waited for a slot. The presents are half of the
+  // real frame apart, not half of what is left without the wait.
+  if (settle(15'000, 50'000, 100, 7'000) != 24'900) {
+    std::fputs("a GPU-bound frame is paced too close\n", stderr);
+    return 1;
+  }
+  if (PacingGap(40'000, 10'000, kFenceReadyUs - 1) != 30'000 ||
+      PacingGap(40'000, 10'000, kFenceReadyUs) != 40'000) {
+    std::fputs("the frame fence threshold is wrong\n", stderr);
+    return 1;
+  }
+  if (PacingGap(40'000, 10'000, 100, 20'000) != 40'000 || PacingGap(40'000, 10'000, 100, 100) != 30'000) {
+    std::fputs("the wait for the second image is not counted with the fence's\n", stderr);
+    return 1;
+  }
+  SecondImage second;
+  for (uint32_t pair = 1; pair < SecondImage::kMissedLimit; ++pair) second.Note(7, true);
+  second.Note(7, false);  // one that came: the run starts again
+  bool early = false;
+  for (uint32_t pair = 1; pair < SecondImage::kMissedLimit; ++pair) early |= second.Note(7, true);
+  if (early || !second.Wanted(7)) {
+    std::fputs("a second image was given up on too soon\n", stderr);
+    return 1;
+  }
+  if (!second.Note(7, true) || second.Wanted(7) || second.Note(7, true) || second.Note(7, false) ||
+      second.Wanted(7)) {
+    std::fputs("a second image that never comes is still asked for, or said twice\n", stderr);
+    return 1;
+  }
+  if (!second.Wanted(8) || second.Note(8, true) || !second.Wanted(8)) {
+    std::fputs("a new swap chain does not ask for a second image again\n", stderr);
     return 1;
   }
   using namespace std::chrono_literals;

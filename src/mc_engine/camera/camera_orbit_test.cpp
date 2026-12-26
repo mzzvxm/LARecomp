@@ -232,7 +232,7 @@ GarageRaw GameCam(const V3& target, float dist, float yaw, float elevation) {
 }
 
 void TestGarageStep() {
-  GarageOrbit g; const V3 pivot{0.0f, 0.8f, 0.0f}, cam{0.0f, 1.7f, -9.8f};
+  GarageOrbit g; const V3 pivot{0.0f, 0.8f, 0.0f}, cam{0.0f, 1.7f, -6.4f};  // an arm short enough for the full angle
   const GarageRaw seat{cam, {0.0f, 0.0f, -1.0f}};
   CHECK(LatchGarageOrbit(g, pivot, 0.0f, seat));
   const V3 arm = Sub(cam, pivot);
@@ -282,6 +282,41 @@ void TestGarageStep() {
   CHECK(LatchGarageOrbit(low, pivot, 0.0f, {{0.0f, 0.05f, -6.4f}, {0.0f, 0.0f, -1.0f}}));
   for (int i = 0; i < 240; ++i) StepGarageOrbit(low, 127, 255, 1.0f / 60.0f);
   CHECK(Near(GaragePose(low).pos.y, 0.15f, 1e-3f));
+}
+
+// Zoomed out and raised, the camera stops at the height the game's own garage camera stops at, at any zoom and without a jump.
+void TestGarageHeight() {
+  const V3 docs{-62.87f, -18.79f, 1338.45f}, hollywood{861.77f, 17.64f, -809.71f};
+  const float floor_below = 0.81f;  // the car's middle above its floor, as measured
+  for (const V3& pivot : {docs, hollywood}) {
+    GarageOrbit g;
+    const float floor = pivot.y - floor_below;
+    const AimedPose seat = AimedOrbit(pivot, 6.4f, 0.4f, 0.0f);
+    CHECK(LatchGarageOrbit(g, pivot, floor, {seat.pos, seat.back}));
+    float last = GaragePose(g).pos.y;
+    for (int i = 0; i < 240; ++i) {
+      StepGarageOrbit(g, 127, 0, 1.0f / 60.0f);
+      CHECK(GaragePose(g).pos.y >= last - 1.0e-4f);
+      last = GaragePose(g).pos.y;
+    }
+    // Zoom all the way out and back in while raised.
+    for (float radius = 3.0f; radius <= 8.6f; radius += 0.05f) {
+      g.radius = radius;
+      StepGarageOrbit(g, 127, 0, 1.0f / 60.0f);
+      const float height = GaragePose(g).pos.y - floor;
+      CHECK(height <= kGarageCameraHeight + 1.0e-3f);
+      // Zoomed in, the angle stops the camera first; zoomed out, the height does.
+      if (radius * std::sin(0.773f) + floor_below < kGarageCameraHeight) CHECK(Near(g.elevation, 0.773f, 1e-5f));
+      else CHECK(std::fabs(height - kGarageCameraHeight) < 1.0e-3f);
+    }
+    last = GaragePose(g).pos.y;
+    for (float radius = 8.6f; radius >= 3.0f; radius -= 0.05f) {
+      g.radius = radius;
+      StepGarageOrbit(g, 127, 0, 1.0f / 60.0f);
+      CHECK(std::fabs(GaragePose(g).pos.y - last) < 0.2f);
+      last = GaragePose(g).pos.y;
+    }
+  }
 }
 
 void TestGarageRelatch() {
@@ -404,10 +439,11 @@ void TestGarageZoom() {
       run.Hold(127, 0, 2.0f);
       run.Hold(127, 127, 0.5f);
       const float top = run.orbit.elevation, turned = run.orbit.yaw, per_frame = fast ? 0.2f : 2.0f / fps;
-      CHECK(Near(top, 0.773f, 1e-5f));
+      // Raised all the way, the angle stops the camera or, with an arm this long, the height does.
+      CHECK(Near(top, std::min(0.773f, std::asin((kGarageCameraHeight - run.pivot.y) / far_radius)), 1e-4f));
       for (int round = 0; round < 3; ++round) {
         run.Zoom(3.2f, per_frame);
-        CHECK(run.orbit.yaw == turned && run.orbit.elevation == top && run.orbit.base_elevation == low);
+        CHECK(run.orbit.yaw == turned && Near(run.orbit.elevation, top, 1e-4f) && run.orbit.base_elevation == low);
         CHECK(Near(run.orbit.radius, far_radius - 3.2f, 1e-3f));
         // Close in, the range is the same as far out.
         run.Hold(127, 255, 2.0f);
@@ -560,9 +596,55 @@ void TestShortBoomRig() {
 
 void TestFovScale() {
   using namespace larecomp::camorbit;
-  Check(FovScaleForCamera(1, 1.2, 1.5) == 1.2, "fov: cockpit takes the cockpit scale", __LINE__);
-  for (int chase : {2, 3, 4}) Check(FovScaleForCamera(chase, 1.2, 1.5) == 1.5, "fov: chase views take the chase scale", __LINE__);
-  for (int other : {-1, 0, 5, 6}) Check(FovScaleForCamera(other, 1.2, 1.5) == 1.0, "fov: bumper, cutscene and menus keep the game's", __LINE__);
+  const uint32_t boom = 0x82044DB4, track = 0x820449DC, unknown = 0;
+  // Every state but the orbit cameras takes the setting of the camera's number: driving, the track cameras, photo mode, one not read.
+  for (uint32_t state : {boom, track, 0x82044B74u, 0x820441C4u, unknown}) {
+    const CameraStateFacts facts{state};
+    Check(FovScaleForCamera(1, facts, 1.2, 1.5) == 1.2, "fov: cockpit takes the cockpit scale", __LINE__);
+    for (int chase : {2, 3, 4}) Check(FovScaleForCamera(chase, facts, 1.2, 1.5) == 1.5, "fov: chase views take the chase scale", __LINE__);
+    for (int other : {-1, 0, 5, 6})
+      Check(FovScaleForCamera(other, facts, 1.2, 1.5) == 1.0, "fov: bumper, cutscene and menus keep the game's", __LINE__);
+  }
+  for (uint32_t state : {kCamStatePolar, kCamStatePolarCollide, kCamStateMcPolar})
+    for (int camera : {0, 1, 2, 3, 4, 5, 6})
+      Check(FovScaleForCamera(camera, {state}, 2.0, 2.0) == 1.0, "fov: the orbit cameras keep the game's", __LINE__);
+}
+
+// A move between states: the game's field is from + (to - from) * weight, and the drawn field must start and end on what the two
+// states draw by themselves, with no step in between. Leaving the garage, entering it, and moves between two states of a kind.
+void TestFovStateBlend() {
+  using namespace larecomp::camorbit;
+  const uint32_t boom = 0x82044DB4;
+  struct Move {
+    uint32_t from, to;
+    double from_fov, to_fov;
+  };
+  const Move moves[] = {{kCamStatePolar, boom, 37.5, 25.0}, {boom, kCamStatePolar, 25.0, 37.5},
+                        {boom, boom, 25.0, 35.0},           {kCamStatePolar, kCamStateMcPolar, 37.5, 30.0}};
+  for (const Move& m : moves)
+    for (double scale : {0.7, 1.0, 1.6, 2.0}) {
+      const double first = m.from_fov * FovScaleForCamera(3, {m.from}, 1.0, scale);
+      const double final = m.to_fov * FovScaleForCamera(3, {m.to}, 1.0, scale);
+      constexpr int kFrames = 48;  // 0.8 s at 60 frames a second
+      double last = first;
+      for (int i = 0; i <= kFrames; ++i) {
+        const float weight = static_cast<float>(i) / kFrames;
+        const double game = m.from_fov + (m.to_fov - m.from_fov) * weight;
+        const double out = game * FovScaleForCamera(3, {kCamStateBlend, m.from, m.to, weight}, 1.0, scale);
+        if (i == 0) Check(std::fabs(out - first) < 1e-9, "fov move: starts on the first state's field", __LINE__);
+        if (i == kFrames / 2 && m.from == boom && m.to == boom)
+          Check(std::fabs(out - (first + final) / 2) < 1e-9, "fov move: between driving views the set angle all the way", __LINE__);
+        // The two factors move at once, so a frame may step somewhat more than an even share, never a multiple of it.
+        Check(std::fabs(out - last) <= (std::fabs(final - first) + std::fabs(m.to_fov - m.from_fov) * std::fabs(scale - 1.0)) * 2.0 / kFrames + 1e-9,
+              "fov move: no jump", __LINE__);
+        last = out;
+      }
+      Check(std::fabs(last - final) < 1e-9, "fov move: ends on the second state's field", __LINE__);
+    }
+  const CameraStateFacts half{kCamStateBlend, kCamStatePolar, boom, 0.5f};
+  Check(FovScaleForCamera(3, half, 1.0, 2.0) == 1.5, "fov move: halfway between the two scales", __LINE__);
+  Check(FovScaleForCamera(3, {kCamStateBlend, kCamStatePolar, boom, -1.0f}, 1.0, 2.0) == 1.0, "fov move: weight below 0", __LINE__);
+  Check(FovScaleForCamera(3, {kCamStateBlend, kCamStatePolar, boom, 2.0f}, 1.0, 2.0) == 2.0, "fov move: weight above 1", __LINE__);
 }
 
 // The pause screen: the game blends the field of view from the driving angle to the shot's. The scale follows that blend, so no frame
@@ -690,10 +772,12 @@ int main(int argc, char** argv) {
   TestGarageZoomWhileTurning();
   TestGaragePivotBounds();
   TestGarageFloorClamp();
+  TestGarageHeight();
   TestLegacyGate();
   TestPlayerAdjust();
   TestShortBoomRig();
   TestFovScale();
+  TestFovStateBlend();
   TestFovPauseBlend();
   for (int i = 1; i < argc; ++i) {
     const int r = Replay(argv[i]);

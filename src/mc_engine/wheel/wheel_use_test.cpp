@@ -141,6 +141,28 @@ void TestHandover() {
     CHECK(h.Claimed(0.0f, 1.0f, 0.5f));
 }
 
+// A pedal set plugged in later (its rest arrives as a change from 0) is not the player using the wheel.
+void TestRebase() {
+    Use u;
+    int64_t now = 0;
+    Raw r = Rest();
+    Hold(u, r, now, 1500);
+    u.Rebase(uint64_t(1) << 32, uint64_t(1) << 32, 0b011);  // came back with a lever down
+    r.pedal[0] = r.pedal[1] = 0;
+    r.buttons = uint64_t(1) << 32;
+    CHECK(!u.Feed(r, now += 4));
+    r.pedal[0] = r.pedal[1] = -32768;
+    CHECK(!u.Feed(r, now += 4));
+    u.Rebase(uint64_t(1) << 32, 0, 0b011);  // pulled out
+    r.pedal[0] = r.pedal[1] = 0;
+    r.buttons = 0;
+    CHECK(!u.Feed(r, now += 4));
+    r.pedal[0] = -32768;
+    u.Feed(r, now += 4);
+    r.pedal[0] = 32767;
+    CHECK(u.Feed(r, now += 4));
+}
+
 }  // namespace
 
 int main() {
@@ -153,6 +175,7 @@ int main() {
     TestModes();
     TestFeedbackAtOnce();
     TestHandover();
+    TestRebase();
     if (g_failed) return 1;
     std::printf("wheel_use_test: passed\n");
     return 0;

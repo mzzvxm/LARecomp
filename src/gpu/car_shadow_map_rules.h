@@ -42,6 +42,7 @@
 #include <string>
 #include <string_view>
 
+#include "car_mirror_patch_rules.h"
 #include "gpu_class.h"
 #include "temporal_math.h"
 
@@ -672,6 +673,10 @@ constexpr PositionKind VariantKind(uint32_t key) { return PositionKind(key & 3u)
 constexpr uint32_t VariantTopology(uint32_t key) { return (key >> 2) & 0x3Fu; }
 constexpr uint32_t VariantStride(uint32_t key) { return (key >> 8) & 0xFFFFFu; }
 inline constexpr uint32_t kDamagedVariant = 0x80000000u;  // or-ed in: the dented vertex shader
+
+// Whether a part of the car goes into the map, by its pixel shader. A pane the camera looks through does not: the sun comes in
+// through it, as the traced sun rays do (car_rt_ao_rules.h kRayParts). Drawn as a solid caster it put the whole cabin in shadow.
+inline bool CastsSunShadow(uint64_t ps) { return !car_mirror::IsSeeThroughShader(ps); }
 
 // A vertex view that can be drawn from: the element fits in the stride, the offset in the view.
 constexpr bool PositionUsable(PositionKind kind, uint32_t offset, uint32_t stride, uint64_t view_bytes) {

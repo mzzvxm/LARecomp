@@ -66,6 +66,14 @@ public:
         if (r.buttons != buttons_ || r.hat != hat_) used_ = true;
         return used_;
     }
+    // Another device with controls of this wheel appeared or went away: its buttons (those in `buttons`, as they
+    // are now in `now`) and its pedals (bit 0..2 in `pedals`) start over, so that alone does not count as use.
+    void Rebase(uint64_t buttons, uint64_t now, unsigned pedals) {
+        buttons_ = (buttons_ & ~buttons) | (now & buttons);
+        for (int i = 0; i < 3; ++i) {
+            if (pedals & (1u << i)) pedal_[i] = 0;
+        }
+    }
     bool used() const { return used_; }
     // The wheel has read something and its steering has not moved for this long (force feedback's own
     // check pushes the wheel, so a wheel nobody has set up waits for that).

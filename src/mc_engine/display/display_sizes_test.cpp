@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "display_sizes.h"
+#include "window_size_refusal.h"
 
 using mcla::display::Size;
 using namespace mcla::display::sizes;
@@ -878,7 +879,33 @@ void CheckResolutionIsNotFullscreensSize() {
 
 }  // namespace
 
+void CheckSizeRefusal() {
+  mcla::display::SizeRefusal plain;
+  Check(!plain.LookAgain(true, false), "a window that has its size is left alone elsewhere");
+  Check(plain.LookAgain(false, false) && !plain.LookAgain(false, true), "a missing size is looked at until the last");
+  plain.Refused(true);
+  Check(!plain.Fixed(), "another compositor's refusal leaves the row usable");
+
+  mcla::display::SizeRefusal gamescope;
+  gamescope.SetGamescope(true);
+  Check(!gamescope.Fixed(), "under gamescope the row starts usable");
+  Check(gamescope.LookAgain(true, false), "a size gamescope can still take back is looked at again");
+  Check(!gamescope.LookAgain(true, true) && !gamescope.LookAgain(false, true), "the last look is the last");
+  // A second size picked while the first is still looked at: the queued tenth look is the first one
+  // of the new size, and a size that was never asked for is not a refusal.
+  gamescope.SettingChanged();
+  Check(gamescope.StartLook(10) == 0, "a new setting starts the looks again");
+  Check(gamescope.StartLook(4) == 4, "without one the count goes on");
+  gamescope.Refused(false);
+  Check(!gamescope.Fixed(), "a size that was never asked for is not refused");
+  gamescope.Refused(true);
+  Check(gamescope.Fixed(), "a refused size greys the row under gamescope");
+  gamescope.ModeChanged();
+  Check(!gamescope.Fixed(), "another display mode asks afresh");
+}
+
 int main() {
+  CheckSizeRefusal();
   Check1080pMonitor();
   CheckSwitchedLookAfterTheOwn();
   CheckWrongLookFirst();

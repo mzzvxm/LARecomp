@@ -1,5 +1,6 @@
 // The rows online play adds to the SYSTEM LINK and XBOX LIVE menus (system_link_rows.h).
 #include "system_link_rows.h"
+#include "../online/name_resolver_game.h"
 #include "../online/online_switch_check.h"
 #include "../online/server_alias.h"
 #include "../online/server_alias_game.h"
@@ -36,7 +37,9 @@ void ConfiguredServer(std::string& host, uint16_t& port) {
     host = configured_host;
     port = configured_port;
 }
-online_version::Range CachedQueryRange(const std::string&, uint16_t, int) {
+std::string queried_host;
+online_version::Range CachedQueryRange(const std::string& host, uint16_t, int) {
+    queried_host = host;
     ++cached_queries;
     return range;
 }
@@ -46,6 +49,19 @@ bool LookupCachedRange(const std::string&, uint16_t, online_version::Range* out)
     return true;
 }
 }  // namespace larecomp::relay_info
+namespace larecomp::online {
+std::string name_address;  // what a server name answers; empty: it never does
+std::vector<std::string> awaited;
+bool AwaitServerAddress(const std::string& host, std::string* number) {
+    awaited.push_back(host);
+    *number = ServerNames::IsNumber(host) ? host : name_address;
+    return !number->empty();
+}
+}  // namespace larecomp::online
+namespace larecomp::server_auto {
+void StartForGame() {}
+void BeforeOnline() {}
+}  // namespace larecomp::server_auto
 namespace larecomp::server_alias {
 void StartForGame(Resolver) {}
 }  // namespace larecomp::server_alias
@@ -118,6 +134,8 @@ void SetDeferred(const char* key, const char* value) {
 }
 bool SystemLinkOnlineSettingCvar() { return false; }
 void SystemLinkOnlineRequest(bool on) { requests.push_back(on); }
+bool client_gave_up = false;
+bool SystemLinkClientGaveUp() { return client_gave_up; }
 void StartOnlineSwitchCheck(const std::string& host, uint16_t port, bool from_f4) {
     started_checks.push_back({host, port, from_f4});
 }
@@ -204,6 +222,47 @@ int main() {
     Check(refused_called && refusal_from_f4 && refusal_message.find("too old") != std::string::npos &&
               requests.empty() && deferred.empty(),
           "F4 cached refusal shows the version words and makes no request");
+
+    // Off from F4 is kept for the file; the client giving up is not.
+    requests.clear();
+    deferred.clear();
+    if (cvar::callback) cvar::callback(kOnlineEnableCvar, "false");
+    Check(requests == std::vector<bool>{false} && deferred == std::vector<std::string>{"mcla_online_enable=false"},
+          "F4 off saves the player's choice");
+    requests.clear();
+    deferred.clear();
+    client_gave_up = true;
+    if (cvar::callback) cvar::callback(kOnlineEnableCvar, "false");
+    Check(requests == std::vector<bool>{false} && deferred.empty(), "a client that gave up leaves the choice saved");
+    client_gave_up = false;
+
+    // Boot online on a server with a name: the game's thread only waits for the address, and asks the number.
+    namespace names = larecomp::online;
+    larecomp::relay_info::range = {2, 2, true};
+    larecomp::relay_info::cached = true;
+    larecomp::relay_info::configured_host = "relay.example";
+    larecomp::toast_notices.clear();
+    cvar::flag = "true";
+    names::name_address = "192.0.2.7";
+    names::awaited.clear();
+    g_online_boot = -1;
+    InitOnlineSettings();
+    Check(g_online_boot == 1 && names::awaited == std::vector<std::string>{"relay.example"} &&
+              larecomp::relay_info::queried_host == "192.0.2.7",
+          "boot waits for the name and queries its address");
+
+    // And one that never answers: offline, said so, and no query of the name.
+    larecomp::relay_info::queried_host.clear();
+    cvar::writes.clear();
+    cvar::flag = "true";
+    names::name_address.clear();
+    g_online_boot = -1;
+    InitOnlineSettings();
+    Check(g_online_boot == 0 && larecomp::relay_info::queried_host.empty() &&
+              cvar::writes == std::vector<std::string>{"mcla_online_enable=false"} &&
+              larecomp::toast_notices == std::vector<std::string>{
+                                             "The server did not answer: online could not be switched on"},
+          "boot with a name that does not answer starts offline and says so");
 
     Rows rows;
     const mcla_menu::OnlineMenuIds lan = mcla_menu::AddSystemLinkRows(

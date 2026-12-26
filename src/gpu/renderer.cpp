@@ -1415,9 +1415,17 @@ void Renderer::ExecuteRecord(const RecordHeader& header, const uint8_t* payload,
           markers_.Pop(frames_.list(), PerfMarkers::kEvent);
           // The labels open here (Frame, Scene) stay open across the flush and end in the
           // frame's next list, on the same queue: the frame keeps one Frame.
-          plume::RenderCommandList* next = frames_.FlushBatch();
+          plume::RenderCommandSemaphore* batch_done = nullptr;
+#if defined(LARECOMP_GPU_HAS_METAL)
+          // Plume's Metal resources are untracked and its barriers end with their command
+          // list, so the write-back's own list has to wait for this batch explicitly.
+          batch_done = resolve_memory_.BatchDoneSemaphore();
+#endif
+          plume::RenderCommandList* next = frames_.FlushBatch(batch_done);
           if (!next) {
             markers_.Drop();
+          } else {
+            resolve_memory_.ReadbackWaitsFor(batch_done);
           }
           pass_timing_.ResumeList(next);
           scene_.OnListChanged(next);
@@ -2974,6 +2982,7 @@ void Renderer::ExecutePresentGenerated(PresentSource source) {
   markers_.Pop(list, PerfMarkers::kPhase);
   overlay_.Prepare(list, slot);
   const bool has_generated = RecordGeneratedPresent(list, slot, pair, source);
+  fg_.WaitForCopies();
 
   if (!frames_.Submit(nullptr, 0, nullptr, 0)) {
     fg_.ReturnSlot(pair);
@@ -3245,11 +3254,15 @@ void Renderer::ReportFrameStats() {
   }
 }
 
+// For DeviceWasLost (gpu.h), which outlives the renderer.
+std::atomic<bool> g_device_was_lost{false};
+
 void Renderer::ReportDeviceLost() {
   if (device_lost_reported_ || !device_.IsLost()) {
     return;
   }
   device_lost_reported_ = true;
+  g_device_was_lost.store(true, std::memory_order_release);
   latency::StopXellFrames();
   // What the renderer does about it is what it already did on D3D12: nothing more is submitted or
   // presented (Device::IsLost stops every creation, submit and wait), the guest runs on.
@@ -3416,12 +3429,17 @@ constexpr bool kFallbackWindows = false;
 
 // Whether the player took the failure box's offer (StartupChoseCompatibilityRenderer). Set once, on the UI thread, before Startup returns.
 std::atomic<bool> g_compatibility_chosen{false};
+std::atomic<bool> g_refuse_without_asking{false};
 
 // The box for a native renderer that could not start: what each graphics API said, why the game needs what it needs, and one plain way on
 // (renderer_fallback.h): a button that starts the game with the compatibility renderer, or, where a button cannot do it (a launch option
 // sets gpu.driver and beats larecomp.toml; the box with buttons cannot be shown), the line to use instead. True when the player pressed
 // the button.
 bool ShowRefusalBox(rex::ui::IUISystem& ui, const std::string& refusals) {
+  if (g_refuse_without_asking.load(std::memory_order_acquire)) {
+    REXLOG_ERROR("[gpu] the try of the normal renderer after an update was refused: {}", refusals);
+    return true;
+  }
 #if defined(__APPLE__)
   (void)ui;
   REXLOG_ERROR("[gpu] Metal renderer could not start: {}", refusals);
@@ -3467,6 +3485,8 @@ bool ShowRefusalBox(rex::ui::IUISystem& ui, const std::string& refusals) {
 }  // namespace
 
 bool StartupChoseCompatibilityRenderer() { return g_compatibility_chosen.load(std::memory_order_acquire); }
+void RefuseWithoutAsking() { g_refuse_without_asking.store(true, std::memory_order_release); }
+bool DeviceWasLost() { return g_device_was_lost.load(std::memory_order_acquire); }
 
 bool Startup(rex::ui::IUISystem& ui, const rex::NativeWindow& window) {
   if (!Enabled()) {

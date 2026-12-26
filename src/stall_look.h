@@ -36,10 +36,17 @@ inline const char* ReasonOf(Look look) {
   return "";
 }
 
-// The report's options for a look: the same capture and symbol budgets as the close's (the defaults of hangreport::Options, which close_watchdog.h's constants repeat), the
+// A look has more time than a close: nothing waits for it, and a report that ran out of time has no names. It still ends before the second look is due.
+inline constexpr int64_t kLookBudgetMs = 5000;
+inline constexpr int64_t kLookCaptureMs = 2000;
+static_assert(kLookBudgetMs < (kSecondLookSeconds - kFirstLookSeconds) * 1000);
+
+// The report's options for a look: the budgets above, the
 // thread that ticks the frame marked (`frame_tid` 0: it is not known yet, nothing is marked) and the watchdog's own thread left running (`watcher_tid`).
 inline hangreport::Options OptionsFor(Look look, uint32_t frame_tid, uint32_t watcher_tid) {
   hangreport::Options options;
+  options.budget_ms = kLookBudgetMs;
+  options.capture_ms = kLookCaptureMs;
   options.main_tid = frame_tid;
   options.watcher_tid = watcher_tid;
   options.words.reason = ReasonOf(look);

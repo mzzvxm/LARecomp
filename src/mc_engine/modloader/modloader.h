@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string_view>
+#include <span>
 #include <vector>
 #include <system_error>
 
@@ -77,6 +78,9 @@ void Init();
 // With the same path in two mods the first one is the one in the archive, and so the one named here.
 // Valid once Init() has run; before that it answers with an empty path.
 std::filesystem::path ModRawFile(std::string_view archive_path);
+
+// The mods whose file in the mod archive holds these bytes; empty when none does. Any thread, once Init() has run.
+std::vector<std::string> ModsWithData(std::span<const uint8_t> bytes);
 
 // Appends the mod archive to the ';'-separated list the engine just copied into
 // its parse buffer. `buffer` is the guest address of that buffer and `capacity`

@@ -638,9 +638,10 @@ void ScreenReflections::BeginFrame(gbuffer::PauseFxView pause_fx) {
     level = ssr::Level::kOff;  // the layout or a shader could not be made, or the owners are not there
   }
   level_ = level;
-  // Report that reflections are active for the DENOISER row (denoiser_setting.h). Ray Reconstruction can consume SSR's raw mode (rr::kConsumers), and the plan reads the
-  // board at the temporal system's frame boundary, which comes right after this call (frame_order.h kBeginSsr, kBeginTemporal: lag 0). Only a flag is set; with the plan not RR nothing else changes.
-  denoiser::NoteConsumer(rr::Consumer::kSsr, level_ != ssr::Level::kOff);
+  // Report to the DENOISER row (denoiser_setting.h) whether the reflections would hand Ray Reconstruction anything: only with their raw mode switched on (mcla_gpu_dlss_rr_ssr, off by default).
+  // The plan reads the board at the temporal system's frame boundary, which comes right after this call (frame_order.h kBeginSsr, kBeginTemporal: lag 0). Only a flag is set.
+  const bool raw_for_rr = rr::RawSwitchOn(int(larecomp::settings::mcla_gpu_dlss_rr_ssr.Get()));
+  denoiser::NoteConsumer(rr::Consumer::kSsr, raw_for_rr && level_ != ssr::Level::kOff);
   const bool classify = larecomp::settings::mcla_gpu_ssr_classify.Get();
   const bool env = env_fallback::Enabled();
   if (classify_enabled_ != classify || env_enabled_ != env) {
@@ -649,9 +650,9 @@ void ScreenReflections::BeginFrame(gbuffer::PauseFxView pause_fx) {
     env_enabled_ = env;
   }
   rt_.BeginFrame(garage ? ssr::Level::kOff : level_, classify_enabled_);   // Submit the fallback's level request. Garage views request off.
-  // The fallback is also a DENOISER consumer (rr::Consumer::kCityRtReflections). It reports demand only when the effect is enabled, the
+  // The fallback is also a DENOISER consumer (rr::Consumer::kCityRtReflections), under the same raw switch. It reports demand only when the effect is enabled, the
   // card traces and the setting does not say off; the plan reads the board at the temporal system's frame boundary, as for the effect itself.
-  denoiser::NoteConsumer(rr::Consumer::kCityRtReflections, rt_.wanted());
+  denoiser::NoteConsumer(rr::Consumer::kCityRtReflections, raw_for_rr && rt_.wanted());
   level = garage ? garage_level_ : level_;
   if (!logged_level_once_ || level != logged_level_) {
     logged_level_once_ = true;
@@ -1230,7 +1231,8 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
     temporal.Set(pk::kFlags, ssr::PackFlags(flags));
     temporal.SetFloat(pk::kHistoryWeight, flags.history ? history_weight : 0.0f);
     temporal.Set(pk::kVehTable, ssr::PackTemporalWord(vehicle_table_slot, resolve, upscaler_running,
-                                                     larecomp::settings::mcla_gpu_ssr_sparkle_resolve.Get()));
+                                                     larecomp::settings::mcla_gpu_ssr_sparkle_resolve.Get(),
+                                                     larecomp::settings::mcla_gpu_ssr_surface_history.Get()));
     temporal.Set(pk::kHistoryGuide, flags.history ? history_guide_[write_ ^ 1u].slot : trace_.slot);
     temporal.Set(pk::kTemporalGarage,
                  ssr::PackSlots(garage && facts.has_rt3 ? gf.slot[gbuffer::kPlaneMaterial] : screen::kNoSlot,

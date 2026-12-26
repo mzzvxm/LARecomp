@@ -651,7 +651,7 @@ void CheckSources(const std::string& dir) {
   Check(Has(cs, "const bool traced = trace.w != 0.0f && z_block < kSsrSky * 0.5f;"), "a texel is traced where the trace's alpha is not 0 (the trace's own class gate is the answer)");
   Check(Has(cs, "RgDepthTexel(false, 0.0f, depth_sign)") && Has(cs, "g_signal[pix] = float4(0.0f, 0.0f, 0.0f, 0.0f);"), "a texel that is not traced is passed through: all 0 and a depth outside the bounds");
   Check(Has(cs, "SsrPickInBlock(SsrLinearAt(t0), SsrLinearAt(t1), SsrLinearAt(t2), SsrLinearAt(t3), z_block)"), "the receiver is the one the trace picks (the pixel of the 2x2 block whose depth is the Hi-Z's)");
-  Check(Has(cs, "SsrRoughness(smoothness, pbr)") && Has(cs, "const bool pbr = SsrPbr();") && Has(cs, "SsrWetSmooth(surface.cls, surface.smoothness, SsrF(SSR_W_WET))"), "the roughness is the one the trace used: the wet road's smoothness, through the PBR switch (PBR 1C)");
+  Check(Has(cs, "SsrRoughness(smoothness, pbr)") && Has(cs, "const bool pbr = SsrPbr();") && Has(cs, "SsrWetSmooth(surface.cls, surface.flags, surface.smoothness, SsrF(SSR_W_WET))"), "the roughness is the one the trace used: the wet road's smoothness, through the PBR switch (PBR 1C)");
   Check(Has(cs, "SsrFresnel(surface.cls, surface.metal, albedo, have_albedo, smoothness, nov, pbr)") && Has(cs, "PbrScreenMetalness(surface.cls, surface.metal) > 0.0f") && Has(cs, "SsrRt2At(texel)"),
         "the specular albedo is the resolve's Fresnel (ssr_common.hlsli SsrFresnel, the apply's own function): the metal's albedo is read for a metal only");
   {

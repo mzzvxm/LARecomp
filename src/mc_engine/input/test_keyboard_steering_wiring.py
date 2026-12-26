@@ -74,6 +74,8 @@ std::atomic<bool> g_steer_wheel_allowed{false}, g_steer_fake_wheel{false};
 struct Shared { std::atomic<int64_t> steer_sample_ns{0}; } shared;
 Shared& S() { return shared; }
 uint8_t* GuestBase() { return memory; }
+bool replayed_quick=false; int noted_quick=0;
+namespace mc::replay_check { void NoteQuickSteer() { ++noted_quick; } bool ReplayedQuickSteer() { return replayed_quick; } }
 #define MC_WARN(...) (++warnings)
 bool HeapPtr(uint32_t address) { return address >= 0x40000000u && address < 0xe0000000u; }
 namespace larecomp { bool ServerBrowserCapturesInput() { return browser; }
@@ -128,6 +130,10 @@ namespace larecomp::mouselook { bool MenuDragAxes(int16_t&, int16_t&) { return f
 namespace larecomp { int photo_zoom = 0; int MenuMousePhotoZoom(const uint8_t*) { return photo_zoom; } }
 std::atomic<int16_t> g_photo_pan_x{0}, g_photo_pan_y{0};
 std::atomic<int> g_photo_key_zoom{0};
+std::atomic<bool> g_vinyl_edit{false};
+std::atomic<int16_t> g_vinyl_x{0}, g_vinyl_y{0};
+std::atomic<int> g_air_pitch{0};
+std::atomic<int> g_vinyl_height{0};
 std::atomic<int16_t> g_map_pan_x{0}, g_map_pan_y{0};
 bool map_listens = false;
 bool MapScreenTakesInput() { return map_listens; }
@@ -216,6 +222,29 @@ int main() {
     { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
     check(RdU16(memory,9)==0 && RdU16(memory,11)==0 && memory[7]==11 && memory[8]==22,"photo pan is gated by photo mode");
     g_photo_pan_x=g_photo_pan_y=0;
+    g_vinyl_edit=true; g_vinyl_x=19660; g_vinyl_y=-19660; memory[9]=memory[10]=memory[11]=memory[12]=0;
+    { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
+    check(RdU16(memory,9)==uint16_t(int16_t(19660)) && RdU16(memory,11)==uint16_t(int16_t(-19660)),"vinyl keys push the left stick");
+    g_vinyl_edit=false; memory[9]=memory[10]=memory[11]=memory[12]=0;
+    { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
+    check(RdU16(memory,9)==0 && RdU16(memory,11)==0,"vinyl keys are gated by the editor");
+    g_vinyl_x=g_vinyl_y=0;
+    g_air_pitch=1;
+    { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
+    check(RdU16(memory,11)==32767 && RdU16(memory,9)==0,"the lean in the air pushes the left stick forward");
+    g_air_pitch=-1; memory[11]=memory[12]=0;
+    { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
+    check(RdU16(memory,11)==uint16_t(int16_t(-32767)),"and back");
+    g_air_pitch=0; memory[11]=memory[12]=0;
+    g_vinyl_height=1; memory[5]=memory[6]=0;
+    { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
+    check(memory[5]==0 && memory[6]==1,"the camera's height holds d-pad up");
+    g_vinyl_height=-1; memory[6]=0;
+    { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
+    check(memory[6]==2,"and down");
+    g_vinyl_height=0; memory[6]=0;
+    { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
+    check(memory[6]==0,"and nothing without it");
     map_listens=true; g_map_pan_x=23170; g_map_pan_y=-23170; memory[9]=memory[10]=memory[11]=memory[12]=memory[13]=memory[14]=memory[15]=memory[16]=0;
     { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
     check(RdU16(memory,13)==uint16_t(int16_t(23170)) && RdU16(memory,15)==uint16_t(int16_t(-23170)) && RdU16(memory,9)==0 && RdU16(memory,11)==0,"map pan pushes the right stick only");
@@ -244,6 +273,11 @@ int main() {
     focused=true;
     g_steer_binding_bits[1]=2; g_keys.Down(65,false); frame_source.Begin(); Poll();
     for (int i=0;i<3;++i) check(Run(i)==4096,"each hook applies keyboard rate");
+    noted_quick=0; check(Run(0)==4096 && noted_quick==1,"the quick rate is noted for the replay");
+    g_steer_pressed=false; noted_quick=0; check(Run(0)==1.6 && noted_quick==0,"the game rate is not noted");
+    replayed_quick=true; for (int i=0;i<3;++i) check(Run(i)==4096,"a replay takes the quick rate its race took, no key held");
+    car_index=1; check(Run(0)==1.6,"only the player car takes it"); car_index=0; replayed_quick=false;
+    g_steer_pressed=true;
     g_keys.release_after_held=true;
     check(Run(0)==1.6 && g_steer_pressed.load(),"key-up after held read cancels ownership by release sequence");
     g_keys.Down(65,false); g_steer_poll_seq=g_steer_release_seq.load();

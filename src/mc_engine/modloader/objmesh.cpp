@@ -80,6 +80,57 @@ std::string RestOfLine(std::istringstream& stream) {
     return first == std::string::npos ? std::string() : text.substr(first, last - first + 1);
 }
 
+void DropNonFinite(Mesh& mesh) {
+    const auto finite = [](float a, float b, float c) {
+        return std::isfinite(a) && std::isfinite(b) && std::isfinite(c);
+    };
+    constexpr uint32_t kGone = 0xFFFFFFFFu;
+    std::vector<uint32_t> remap(mesh.vertices.size(), kGone);
+    uint32_t next = 0;
+    const bool skinned = mesh.skin.size() == mesh.vertices.size();
+    for (size_t i = 0; i < mesh.vertices.size(); ++i) {
+        MeshVertex vertex = mesh.vertices[i];
+        if (!finite(vertex.px, vertex.py, vertex.pz)) continue;
+        if (!finite(vertex.nx, vertex.ny, vertex.nz)) {
+            vertex.nx = vertex.nz = 0.0f;
+            vertex.ny = 1.0f;
+        }
+        if (!finite(vertex.u, vertex.v, 0.0f)) vertex.u = vertex.v = 0.0f;
+        mesh.vertices[next] = vertex;
+        if (skinned) mesh.skin[next] = mesh.skin[i];
+        remap[i] = next++;
+    }
+    if (next == mesh.vertices.size()) return;
+
+    for (MeshPart& part : mesh.parts) {
+        uint32_t first = kGone, count = 0;
+        for (size_t i = part.first_vertex;
+             i < size_t{part.first_vertex} + part.vertex_count && i < remap.size(); ++i) {
+            if (remap[i] == kGone) continue;
+            if (first == kGone) first = remap[i];
+            ++count;
+        }
+        part.first_vertex = first == kGone ? 0 : first;
+        part.vertex_count = count;
+    }
+    mesh.vertices.resize(next);
+    if (skinned) mesh.skin.resize(next);
+
+    size_t kept = 0;
+    for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+        uint32_t corner[3];
+        bool whole = true;
+        for (int c = 0; c < 3; ++c) {
+            const uint32_t index = mesh.indices[i + c];
+            corner[c] = index < remap.size() ? remap[index] : kGone;
+            whole = whole && corner[c] != kGone;
+        }
+        if (!whole) continue;
+        for (int c = 0; c < 3; ++c) mesh.indices[kept++] = corner[c];
+    }
+    mesh.indices.resize(kept);
+}
+
 bool LoadObj(const std::filesystem::path& path, Mesh& out, std::string& error) {
     std::ifstream in(path);
     if (!in) {
@@ -205,6 +256,7 @@ bool LoadObj(const std::filesystem::path& path, Mesh& out, std::string& error) {
     }
 
     close_run();
+    DropNonFinite(out);
 
     if (out.vertices.empty() || out.indices.empty()) {
         error = "no geometry in " + path.filename().string();

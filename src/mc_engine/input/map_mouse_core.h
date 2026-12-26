@@ -186,6 +186,13 @@ inline float MapPanDistance(float direction, float cursor_speed, float seconds) 
   return direction * cursor_speed * 25.0f * seconds;
 }
 
+// The cursor speed the pan above takes. The game keeps it for its cursor, and nothing says it is filled in on a map without one: a value that can't be a
+// speed at this height gives way to one about as fast as the game's at the same zoom.
+inline float MapPanSpeed(float cursor_speed, float camera_height) {
+  const float height = camera_height > 0.0f ? camera_height : 0.0f;
+  return cursor_speed > 0.0f && cursor_speed * 25.0f <= height * 10.0f ? cursor_speed : height * 0.024f;
+}
+
 // A tick's cursor steps are bounded, so after a jump of the pointer the cursor can be short of it. It goes on while it gets closer; one held by the
 // map's border does not.
 inline bool MapCursorStillBehind(float distance_before, float distance_after) {
@@ -210,5 +217,52 @@ class MapHoverTick {
 inline bool MapClickAccepts(bool map_takes_mouse, bool focused, bool overlay_up, bool button_bound_elsewhere) {
   return map_takes_mouse && focused && !overlay_up && !button_bound_elsewhere;
 }
+
+// The GPS map opened during a race takes input and draws no cursor. What the map takes: its view (pan, zoom, edge
+// pan and the keys), and its cursor (hover and click).
+struct MapTakes {
+  bool view = false;
+  bool cursor = false;
+};
+
+// A map without a cursor never writes its view stick and leaves its cursor at the camera: the stick reads as let go,
+// and the pointer is taken to the ground instead of the cursor's height.
+inline float MapViewAxis(bool cursor, float value) { return cursor ? value : 0.0f; }
+inline float MapPlaneHeight(bool cursor, float cursor_y) { return cursor ? cursor_y : 0.0f; }
+
+// Map ticks without a cursor before the map counts as one that has none; an opening map raises its cursor later than
+// its input.
+inline constexpr uint32_t kMapCursorlessTicks = 30;
+
+// A cursor taken away from a map that had one means something is in front of the map (the Active Missions list), and
+// the map takes nothing until the cursor is back. A map that never had one keeps its view.
+class MapGate {
+ public:
+  MapTakes Step(bool input_enabled, bool cursor_active, bool screen_active) {
+    if (!input_enabled || !screen_active) {
+      Closed();
+      return {};
+    }
+    if (cursor_active) {
+      had_cursor_ = true;
+      return {true, true};
+    }
+    if (had_cursor_) return {};
+    if (ticks_without_ < kMapCursorlessTicks) {
+      ++ticks_without_;
+      return {};
+    }
+    return {true, false};
+  }
+
+  void Closed() {
+    had_cursor_ = false;
+    ticks_without_ = 0;
+  }
+
+ private:
+  bool had_cursor_ = false;
+  uint32_t ticks_without_ = 0;
+};
 
 }  // namespace larecomp::mapmouse

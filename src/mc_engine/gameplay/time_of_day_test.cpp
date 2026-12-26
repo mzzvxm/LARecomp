@@ -4,6 +4,7 @@
 #include "time_of_day_rules.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -62,6 +63,17 @@ void CheckSources() {
     Check(ResolvePin(-1, -1, true, clock, held) == 0.0f, "held hour keeps its lower clamp");
 }
 
+void CheckPickedHour() {
+    using larecomp::tod::PickedHour;
+    Check(!PickedHour(12.0, -1.0f), "the hour of the settings file is no choice: the world has not been followed yet");
+    Check(!PickedHour(15.2500, 15.2503f), "the hour written while following the world is no choice");
+    Check(PickedHour(16.75, 15.25f) == 16.75f, "another hour is the player's");
+    Check(PickedHour(0.0, 23.9f) == 0.0f, "midnight can be picked");
+    Check(PickedHour(24.0, 23.0f) == 0.0f, "24H is midnight");
+    Check(!PickedHour(-1.0, 12.0f) && !PickedHour(25.0, 12.0f) && !PickedHour(std::nan(""), 12.0f),
+          "an hour that does not exist is ignored");
+}
+
 void CheckHooks(const std::filesystem::path& root) {
     // Both hooks run in sub_822C1FA8. The first must run before the fog call
     // and the second before the stock clock publishes the same sample.
@@ -101,8 +113,9 @@ void CheckHooks(const std::filesystem::path& root) {
     Check(publish.find("WriteF32(base, mgr + kTodCurrent, frame.hour);") <
           publish.find("mcla::gpu::world_clock::Publish("),
           "the late hook publishes the hour fog used even if the request has changed");
-    Check(publish.contains("if (s_pinned_manager == mgr)") &&
-          publish.contains("base[mgr + kTodAuto] = s_saved_auto;"),
+    Check(publish.contains("if (const auto runs = g_held_day.Release(mgr)) {") &&
+          publish.contains("base[mgr + kTodAuto] = *runs ? 1 : 0;") &&
+          publish.contains("g_held_day.Hold(mgr, base[mgr + kTodAuto] != 0);"),
           "release restores auto-advance on the manager that was pinned");
 }
 
@@ -243,11 +256,67 @@ void CheckWeatherRejections() {
     Check(stopping.applied.empty(), "stopping rejects the in-flight result");
 }
 
+// The sky is written again on every frame the game takes it back; the log names it once per change.
+void CheckForcedSkyLog() {
+    larecomp::tod::ForcedSkyLog log;
+    int lines = 0;
+    for (int i = 0; i < 1000; ++i) lines += log.Changed(2);
+    Check(lines == 1, "a sky forced on every frame is logged once");
+    Check(log.Changed(0), "another sky is logged");
+    Check(log.Changed(2), "going back is logged");
+    log.Released();
+    Check(log.Changed(2), "forcing the same sky again after a release is logged");
+}
+
+// The day runs again after a held hour, whatever the game did to its flag meanwhile.
+void CheckHeldDay() {
+    larecomp::tod::HeldDay day;
+    Check(!day.Release(1), "nothing is handed back when no hour was held");
+    day.Hold(1, true);
+    day.Hold(1, false);  // the hold cleared it
+    Check(day.Release(1) == true, "a running day runs on after the hold");
+    Check(!day.Release(1), "it is handed back once");
+
+    day.Hold(1, false);  // the session is loading
+    day.Hold(1, false);
+    day.Hold(1, true);  // loaded: the game turns its day on
+    day.Hold(1, false);
+    Check(day.Release(1) == true, "a day the game turned on during the hold runs after it");
+
+    day.Hold(1, false);
+    day.Hold(1, false);
+    Check(day.Release(1) == false, "a day the game stopped before the hold stays stopped");
+
+    // A script stops the day and puts back what it found, as the wrapped call does it.
+    const auto swap = [&day](bool runs) { const bool old = day.Runs(); day.Script(runs); return old; };
+    day.Hold(1, true);
+    const bool found = swap(false);
+    Check(found, "a script sees the game's own value under a hold, not the cleared flag");
+    day.Hold(1, false);
+    Check(day.Release(1) == false, "the day stays stopped when the hold ends inside a script that stopped it");
+    day.Hold(1, true);
+    swap(swap(false));
+    day.Hold(1, false);
+    Check(day.Release(1) == true, "a script that ran wholly under the hold leaves the day running");
+    day.Hold(1, false);  // the hold began while a script had the day stopped
+    swap(true);
+    day.Hold(1, false);
+    Check(day.Release(1) == true, "the script's own restore counts under the hold");
+    Check(!day.Holds(1), "nothing is held after the release");
+
+    day.Hold(1, true);
+    day.Hold(2, false);
+    Check(!day.Release(1), "another manager's flag is not handed back");
+}
+
 }  // namespace
 
 int main() {
     const auto root = std::filesystem::path(__FILE__).parent_path() / "../../..";
+    CheckForcedSkyLog();
     CheckSources();
+    CheckPickedHour();
+    CheckHeldDay();
     CheckHooks(root);
     CheckWeatherWake();
     CheckWeatherRejections();

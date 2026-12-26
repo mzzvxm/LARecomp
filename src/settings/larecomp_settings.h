@@ -78,6 +78,10 @@ void ApplyLegacyEnvironment();
 // `file` is app.config_file. Returns the keys relevant to choosing a graphics preset at renderer startup.
 // Call it AFTER ApplyStartupDefaults: both write the title layer, the last write wins.
 mcla::gpu::gfx_preset::FileFacts ApplyPlayerConfig(rex::ISettingsRegistry& registry, const std::filesystem::path& file);
+
+// The compatibility renderer (gpu/renderer_choice.h kXenia) `file` picks, as ApplyPlayerConfig and the SDK read it: its gpu.driver, else
+// what an old file's switches mean. Empty when it picks none or cannot be read.
+std::string FileCompatibilityDriver(const std::filesystem::path& file);
 // Normalize retired preset IDs after the SDK applies the file, environment and command line layers.
 void MigrateGraphicsPresetIds();
 

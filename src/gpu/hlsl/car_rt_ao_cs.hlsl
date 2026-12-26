@@ -25,7 +25,7 @@
 // above the tangent plane.
 //
 // THE SUN RAY: one ray, from the surface toward the sun spread over the sun's disc (the push's tangent), as long as the far side of the farthest box
-// it meets; it is cast only for a surface that faces the sun (kSunFacingLow, as the contact march's) and whose ray meets a box.
+// it meets; it is cast where the ray meets a box, on a vehicle only from a surface that faces the sun (kSunFacingLow, as the contact march's).
 //
 // THE PARTS THE RAYS HIT are the mask in noise.y (car_rt_ao_rules.h kRayPartsWithOthers: the player's body and tyres and every part of another
 // car); the primary ray that snaps a vehicle's pixel takes it too, so another car's pixels are snapped onto its own triangles.
@@ -378,9 +378,11 @@ float4 TracePixel(uint2 pixel, uint2 size)
         open_ao = 1.0 - blocked / float(rays);
     }
 
-    // The sun ray: from a surface that faces the sun, over the sun's disc, to the car's far side.
+    // The sun ray, over the sun's disc, to the car's far side. A vehicle's pixel gets one only where it faces the sun. Every other pixel gets one
+    // whatever n says: n is the depth's facet here, and a character's light wraps past the edge of the smooth normal the contact march weighs
+    // the ray by, so a ray left uncast would leave jagged lit patches on a driver's head and neck.
     float open_sun = 1.0;
-    if (want_sun && dot(n, to_sun) > kSunFacingLow)
+    if (want_sun && (!vehicle || dot(n, to_sun) > kSunFacingLow))
     {
         const float2 sun_noise = CarRtSunNoise(int(pixel.x), int(pixel.y), (g_push.noise.x & kBlueNoiseFlag) != 0u, g_push.noise.z & 1023u);
         const float u1 = sun_noise.x;

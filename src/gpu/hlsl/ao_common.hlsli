@@ -203,6 +203,32 @@ float3 AoNormalFromImage(uint slot, int2 p, int2 size, float tc, float3 pc) {
   return len > 1e-20f ? n / len : float3(0.0f, 0.0f, -1.0f);
 }
 
+// THE NORMAL IMAGE'S CHARACTER MARK (the image ao_normal_ps makes, not RT1): the lowest bit of x in the 16 bit unorm texel says the pixel is a
+// character's skin or clothes. One step of x is 0.003 degrees, so GbOctDecode reads the texel as it is.
+float2 GbNormalPack(float3 n, bool skin) {
+  float2 e = GbOctEncode(n);
+  float code = floor(saturate(e.x) * 65535.0f * 0.5f) * 2.0f + (skin ? 1.0f : 0.0f);
+  return float2(code / 65535.0f, e.y);
+}
+bool GbNormalSkin(float2 texel) {
+  return (uint(texel.x * 65535.0f + 0.5f) & 1u) != 0u;
+}
+
+// A CHARACTER IS LIT PAST THE SUN'S EDGE: the game's skin and cloth shaders wrap their sun light round the head and the arms, so a surface
+// turned a little away from the sun still gets some. A shadow has to take it as far as it goes, or a lit band is left between the shadowed
+// front and the back. kSkinSunWrap is how far past the edge (the cosine to the sun) that light is taken to reach. KEEP IN STEP with
+// contact_trace.h.
+static const float kSkinSunWrap = 0.25f;
+static const float kSkinSunRamp = 0.15f;  // the cosine over which the shadow comes in, from -kSkinSunWrap
+// The sun's part of a character's light at this cosine (what the apply takes in place of N.L).
+float GbSkinSunCosine(float cosine) {
+  return saturate((cosine + kSkinSunWrap) / (1.0f + kSkinSunWrap));
+}
+// The weight of the car's map and of the traced sun on a character's pixel.
+float GbSkinSunWeight(float cosine) {
+  return smoothstep(-kSkinSunWrap, kSkinSunRamp - kSkinSunWrap, cosine);
+}
+
 // THE NORMAL IMAGE (ao_normal_ps.hlsl, ao_gbuffer_normal.hlsli, ao_gbuffer.h): where the frame has the G-buffer's normal plane one pass makes the unit view-space normal of every
 // pixel of the traced image once (R16G16_UNORM, octahedral: the plane's normal turned into view space where a pixel has one that faces the camera, the depth's normal, this file's
 // AoNormalFromImage, where it has not) and the passes load it here. `normal_slot` is the image's bindless slot, 0 for none (the heap's reserved null texture): without the image,

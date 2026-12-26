@@ -40,6 +40,8 @@ int main(int argc, char** argv) {
   };
 
   using mcla::gpu::PresentTopology;
+  check(mcla::gpu::SwapChainBuffers(2, false) == 3, "a chain has one buffer more than the frames in flight");
+  check(mcla::gpu::SwapChainBuffers(2, true) == 4, "holding two back buffers at once takes one more");
   check(mcla::gpu::XessDisplayAllowed(PresentTopology::kSameAdapter), "XeSS allows same-adapter display");
   check(!mcla::gpu::XessDisplayAllowed(PresentTopology::kCrossAdapter), "XeSS refuses cross-adapter display");
   check(mcla::gpu::XessDisplayAllowed(PresentTopology::kUnknown), "XeSS allows unknown display topology");
@@ -330,6 +332,10 @@ int main(int argc, char** argv) {
   check(Before(make_chain, "return CreateSwapChainWithFallback(", "XessProxy::Create") &&
             Before(make_chain, "XessProxy::Release(xess_proxy_)", "return Queue()->createSwapChain(desc)"),
         "the native XeSS create hook restores plain presentation after proxy refusal");
+  check(Before(make_chain, "const uint32_t buffers = SwapChainBuffers(", "hdr_desc(") &&
+            make_chain.find("SharesNativeQueue(") != std::string_view::npos &&
+            make_chain.find("kFramesInFlight + ") == std::string_view::npos,
+        "every chain asks for the buffers the rule gives, one more on a shared queue");
   const auto unusable = FunctionBody(chain_source, "bool ChainIsUnusable(");
   check(unusable.find("SwapChainUnusable(") != std::string_view::npos &&
             unusable.find(".surface == VK_NULL_HANDLE") != std::string_view::npos &&

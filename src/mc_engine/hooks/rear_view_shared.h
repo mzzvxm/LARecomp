@@ -213,6 +213,28 @@ inline bool SkipCameraClear(bool shared, const vlink::Request& req) { return sha
 // Does the guest ask for the mirror's phase (and keep its rectangle, its racers and its camera)? The HUD mirror, or the side mirrors while the guest half is on.
 inline bool PhaseWanted(const Mode& m) { return m.hud || (m.shared && m.side_need); }
 
+// THE WORLD OFF. The photo album and other screens that show their own pictures switch the world off (DisableCity): they decode those pictures into memory the world's passes resolve
+// into, so nothing may draw. The game then asks for exactly one phase mask (0x28000000), and its city update (sub_822F3BD8) leaves the mask alone only while it is exactly that: with any
+// other bit it puts the shadow phases back, and the world is drawn over the screen's pictures (noise in the album). The mirror's bit can stay in the mask two ways, and both rules below
+// keep it out: the mirror's update queued it before DisableCity ran (the new mask is (mask & ~clear) | set, so a queued bit survives the clear), or a held frame of the cadence took the
+// bit out on the render thread and put it back after the mask had already been replaced.
+struct PhaseChange {
+  uint32_t clear;
+  uint32_t set;
+};
+
+// The queued change the game is about to apply (renderer + 428 and + 424, sub_822E5B60).
+inline PhaseChange ApplyWithWorld(PhaseChange queued, bool world_off, uint32_t mirror_bit) {
+  if (world_off) {
+    queued.clear |= mirror_bit;
+    queued.set &= ~mirror_bit;
+  }
+  return queued;
+}
+
+// Does a held frame put the mirror's bit back into the mask?
+inline bool PutHeldBitBack(bool world_off) { return !world_off; }
+
 // The phase is asked for with the HUD form hidden: the side mirrors only. No frame, no stamp.
 inline bool SideOnly(const Mode& m) { return !m.hud && m.shared && m.side_need; }
 

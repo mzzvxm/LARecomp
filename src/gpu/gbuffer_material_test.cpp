@@ -191,7 +191,15 @@ void NameChecks() {
   const auto interior = gb::MaterialOfShaderName("xCityBumpSpec__PSMultiLightInterior");
   Check(interior.known && interior.cls == SurfaceClass::kInterior, "the interior light model's entry makes a world surface an interior one");
   const auto road_interior = gb::MaterialOfShaderName("xCityRoad__PSMultiLightInterior");
-  Check(road_interior.cls == SurfaceClass::kRoad && (road_interior.flags & gb::kMaterialFlagSsr) != 0, "the interior entry of a road is still a road");
+  Check(road_interior.cls == SurfaceClass::kRoad, "the interior entry of a road is still a road");
+  for (const char* name : {"xCityRoad__PSMultiLightInterior", "xCityRoadStud__PSMultiLightInterior", "xCityTunnelRoad__PSMultiLightInterior"}) {
+    const auto dry = gb::MaterialOfShaderName(name);
+    Check(dry.known && dry.cls == SurfaceClass::kRoad && (dry.flags & gb::kMaterialFlagSsr) == 0, "a covered road is drawn dry by the game: no reflections there");
+  }
+  for (const char* name : {"xCityRoad__PSMultiLight", "xCityRoad__PSCityRoad", "xCityTunnelRoad__PSMultiLight", "xCityTunnelRoad__PSCityTunnelRoad", "xCityRiverRoad__PSMultiLightInterior",
+                           "xCitySidewalk__PSMultiLightInterior"}) {
+    Check((gb::MaterialOfShaderName(name).flags & gb::kMaterialFlagSsr) != 0, "a road or sidewalk whose shader has the reflection parameters keeps its reflections");
+  }
   const auto glass_interior = gb::MaterialOfShaderName("xCityWindowLower__PSMultiLightInterior");
   Check(glass_interior.cls == SurfaceClass::kGlass, "and of a window still glass");
   const auto neon = gb::MaterialOfShaderName("xCityNeon__PSMultiLight");

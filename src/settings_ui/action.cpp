@@ -8,6 +8,7 @@
 #include "settings_ui_data.h"
 
 #include "larecomp_version.h"
+#include "settings/game_screen.h"
 #include "settings/larecomp_settings.h"
 
 #include <rex/app_info.h>
@@ -48,6 +49,8 @@ void ApplyHeadlessDefaults() {
         {"gpu.driver", "larecomp"},
         {"gpu.vsync", "false"},
         {"ui.video_mode_refresh_rate", "60"},
+        {"ui.video_mode_width", settings::kGameScreenWidth},
+        {"ui.video_mode_height", settings::kGameScreenHeight},
         {"ui.title", "LARecomp"},
         {"gpu.anisotropic_override", "5"},
         {"gpu.xenos.texture_cache_memory_limit_soft", "1536"},

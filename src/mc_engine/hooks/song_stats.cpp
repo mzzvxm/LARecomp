@@ -21,6 +21,7 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include <rex/ppc/recompiled_code.h>
 #include <rex/ppc/context.h>
+#include <rex/memory/mapped_ptr.h>
 
 #include <cstdint>
 
@@ -50,9 +51,12 @@ extern "C" REX_FUNC(rex_sub_822D1A78) {
     const uint32_t buffer = ctx.r4.u32;
     const uint32_t room = ctx.r5.u32;
     if (buffer) {
-        const uint32_t dropped = song_stats::DropSongEntries(base + buffer, room);
+        // The buffer may be physical memory, which a Mac keeps 4 KB further on
+        // than base + address.
+        uint8_t* const data = rex::memory::GuestPtr(base, buffer);
+        const uint32_t dropped = song_stats::DropSongEntries(data, room);
         if (dropped) {
-            const uint32_t left = ReadGuestU32(base, buffer + song_stats::kCountOffset);
+            const uint32_t left = ReadGuestU32(data, song_stats::kCountOffset);
             LARECOMP_APP_INFO("[song-stats] {} song entries taken out of the save's stats: {} of {} in use, was {}",
                               dropped, left, song_stats::kMaxEntries, left + dropped);
         }

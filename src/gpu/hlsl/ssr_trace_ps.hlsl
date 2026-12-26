@@ -95,7 +95,7 @@ float4 SsrTraceBody(float4 position) {
   uint screen_id = kReflHitNone;
 #endif
   const float gain = SsrReceiverGain(surface.cls, surface.flags, SsrW(SSR_W_FRAME));
-  const float smoothness = SsrWetSmooth(surface.cls, surface.smoothness, SsrF(SSR_W_WET));
+  const float smoothness = SsrWetSmooth(surface.cls, surface.flags, surface.smoothness, SsrF(SSR_W_WET));
   if (!(gain > 0.0f) || smoothness < SsrF(SSR_W_MIN_SMOOTH)) {
     return float4(0.0f, 0.0f, 0.0f, 0.0f);
   }

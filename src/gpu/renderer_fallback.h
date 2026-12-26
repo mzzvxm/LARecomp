@@ -13,6 +13,9 @@
 //   * the box at the start after two starts in a row that never got going (StartWatch below).
 // The debug menu's RENDERER row (menus/pause_menu.cpp, RENDERING page) is the tester's way, in both directions.
 //
+// A player on the compatibility renderer is told so at every start (mc_engine/ui/renderer_notice.h) and can go back from there; a new
+// build also tries the normal renderer once by itself (renderer_retry.h).
+//
 // All of them only write the SDK's gpu.driver into larecomp.toml (gpu.driver is startup-only, so it applies at the next start) and
 // start the game again; renderer_choice.h says what each value means. This header is the part that needs no game, the SDK or the
 // graphics libraries (standard library only): the words of the boxes, the line that is written, and the memory of unfinished starts.
@@ -27,6 +30,7 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -107,6 +111,23 @@ inline std::string UnfinishedStartsText(int starts) {
 }
 inline constexpr std::string_view kKeepTryingText = "Keep trying";
 
+// The pop-up at every start on the compatibility renderer (mc_engine/ui/renderer_notice.h). It cannot be turned off.
+inline constexpr const char* kNoticeTitle = "COMPATIBILITY RENDERER";
+inline constexpr const char* kNoticeText =
+    "You're on the compatibility renderer. It's much slower and has fewer graphics options. It's only meant for graphics cards that "
+    "can't run the normal renderer.";
+inline constexpr const char* kNoticeBack = "Use the normal renderer";
+inline constexpr const char* kNoticeContinue = "Continue anyway";
+// Added when a command line option or an environment variable chose it: larecomp.toml cannot win against those, so no way back is offered.
+inline constexpr const char* kNoticeLaunchOption = "A launch option is choosing it (gpu.driver). Remove it to use the normal renderer.";
+// Added when the line could not be taken out.
+inline constexpr const char* kNoticeCouldNotWrite =
+    "The game couldn't change larecomp.toml. Delete the gpu.driver line from it and start the game again.";
+// Added when the line is out and only the new start failed.
+inline constexpr const char* kNoticeCouldNotRestart = "The normal renderer is set, but the game couldn't restart. Start the game again.";
+// What to say when the way back did not finish: `written` is whether larecomp.toml was changed.
+constexpr const char* NoticeFailureText(bool written) { return written ? kNoticeCouldNotRestart : kNoticeCouldNotWrite; }
+
 // The line of the shader build's failure dialog (it has RETRY, LOG FOLDER and QUIT already).
 inline constexpr const char* kShaderDialogText =
     "The compatibility renderer needs none of these shaders, and has fewer graphics options.";
@@ -126,7 +147,8 @@ inline std::string ManualText(std::string_view driver, bool written) {
 // the pause menu's QUIT, a failed start that told the player). A start that is still unfinished when the next one begins was ended from
 // outside: a crash or a kill. The count of such starts is one number in a file next to the log (renderer_start.txt); no file means 0. At
 // kOfferAfterUnfinished in a row the next start offers the compatibility renderer, once: choosing "keep trying" starts the count again.
-// Only the native renderer arms it, so the XENIA renderer, the batch actions and a PC with no file access never count anything.
+// Only the native renderer arms it, so the XENIA renderer, the batch actions and a PC with no file access never count anything, and neither
+// does a copy started while another one is running (ArmStart).
 inline constexpr int kOfferAfterUnfinished = 2;
 inline constexpr int kFramesToFinish = 120;
 inline constexpr std::string_view kStartFileName = "renderer_start.txt";
@@ -172,6 +194,26 @@ class StartWatch {
     return before;
   }
 
+  // Arm for a start of the game. While another copy of it is running (game_marker.h) this one counts nothing and leaves the file alone:
+  // that copy may only be slow to start, and the count in the file is its own. `trying` is the one try of the normal renderer after an
+  // update (renderer_retry.h): only a start that found itself alone begins one, so it is counted even if a second copy has appeared since,
+  // and its count begins clean, because the try has its own way back.
+  int ArmStart(std::filesystem::path file, bool other_copy, bool trying) {
+    if (other_copy && !trying) {
+      return 0;
+    }
+    if (trying) {
+      ClearUnfinished(file);
+    }
+    return Arm(std::move(file));
+  }
+
+  // Called once when a start has presented its frames, on the guest thread. Set before Arm.
+  void OnPresented(std::function<void()> call) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    on_presented_ = std::move(call);
+  }
+
   // One guest frame was presented (the guest thread, at the rate of the frames: one load while nothing is armed).
   void NoteFrame() {
     if (!armed_.load(std::memory_order_acquire)) {
@@ -179,6 +221,12 @@ class StartWatch {
     }
     if (frames_.fetch_add(1, std::memory_order_relaxed) + 1 == kFramesToFinish) {
       Finish();
+      std::function<void()> call;
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        call = on_presented_;
+      }
+      if (call) call();
     }
   }
 
@@ -205,6 +253,7 @@ class StartWatch {
  private:
   std::mutex mutex_;
   std::filesystem::path file_;
+  std::function<void()> on_presented_;
   std::atomic<bool> armed_{false};
   std::atomic<int> frames_{0};
 };

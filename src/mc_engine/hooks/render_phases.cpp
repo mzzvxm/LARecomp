@@ -21,10 +21,12 @@
 #include "larecomp_log.h"
 #include "larecomp_guest.h"
 #include "stall_look.h"
+#include "mc_engine/hooks/read_retry.h"
 
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/cut_request.h"
 #include "gpu/env_hold_link.h"
+#include "gpu/gpu_class.h"
 #include "gpu/gpu.h"
 #include "gpu/hud_map_hold.h"
 #include "gpu/menu_world.h"
@@ -143,6 +145,7 @@ thread_local env::Eye g_env_view_eye{};
 thread_local uint32_t g_env_renderer = 0;
 thread_local uint32_t g_env_marker = 0;
 thread_local bool g_env_have_capture = false;
+thread_local uint64_t g_env_last_ns = 0;
 thread_local hold::MapSample g_map_sample{};
 thread_local bool g_map_scope = false;
 
@@ -196,12 +199,16 @@ void ApplyEnvViewHold(PPCRegister& effective, const PPCRegister& renderer) {
         g_env_have_capture = false;
         return;
     }
-    now.time_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
+    // The scene clock follows the take's own time during a capture.
+    now.time_ns = uint64_t(mc::cinematic::SceneClockNowNs());
+    now.frame_ns = now.time_ns > g_env_last_ns ? now.time_ns - g_env_last_ns : 0;
+    g_env_last_ns = now.time_ns;
     const bool sharp = env::Resolution(larecomp::settings::mcla_gpu_env_resolution.Get()) == "on";
     // A rig swap can be a cut even when both cameras point along the road.
     const uint32_t rig = uint32_t(CurrentRenderedCameraRig()) & 0xFFu;
-    now.world = ViewWorld(base) | (uint32_t(sharp) << 4) | (rig << 8);
+    const uint32_t world = ViewWorld(base);
+    now.frozen = (world & 7u) != 0;  // paused, photo mode or the garage
+    now.world = world | (uint32_t(sharp) << 4) | (rig << 8);
     now.clock_jumps = world_clock::HourJumps();
     now.weather = world_clock::Weather();
     now.brightness = env::g_brightness.load(std::memory_order_relaxed);
@@ -211,7 +218,8 @@ void ApplyEnvViewHold(PPCRegister& effective, const PPCRegister& renderer) {
 
     // CHECK: inspect both APIs on a fast turn and across tunnel/menu transitions.
     const bool can_hold = g_env_have_capture && ready && !env::g_scene_refresh.Pending(g_env_view_eye.refresh);
-    if (hold::Decide({}, g_env_capture, now, can_hold) == hold::Decision::kHold) {
+    const bool low = mcla::gpu::gpu_class::Current() == mcla::gpu::gpu_class::GpuClass::kLow;
+    if (hold::Decide(hold::EnvLimits(low), g_env_capture, now, can_hold) == hold::Decision::kHold) {
         effective.u64 &= ~uint64_t(kEnvPhases);
         g_env_marker = env::kHeld;
         return;
@@ -469,6 +477,8 @@ void StartFreezeWatchdog() {
                 ReadGuestU32(base, renderer + kPhaseEnableMask),
                 ReadGuestU32(base, renderer + kPhaseRequested),
                 ReadGuestU32(base, renderer + kPhaseEffective));
+            // Set by a failed file read; while it is set the render thread never reports a frame done (read_retry.h).
+            LARECOMP_APP_ERROR("[Watchdog] read-failed flag={}", base[larecomp::readretry::kReadFailedFlag]);
             LARECOMP_APP_ERROR("[Watchdog] perf_no_shadows={} bits={} no_trees={} no_impostors={}",
                                larecomp::cvar::GetFlagByName("perf_no_shadows"),
                                larecomp::cvar::GetFlagByName("perf_shadow_phase_bits"),

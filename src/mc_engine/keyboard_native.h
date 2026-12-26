@@ -125,6 +125,8 @@ uint32_t PhotoPanIcon();
 
 // The game proper has started (the player's control map has been built: the title and the sign-in steps are behind). Any thread.
 bool GameEntered();
+// The keyboard steering ramp is holding the left stick's X axis.
+bool SteeringKeysHoldAxis();
 // What the keys are doing for the controller button a script asks about (input/script_keys.h). Nothing before the game is entered (the
 // keys are in the controller's record then), with the keyboard off, or while an overlay has the keyboard. Game thread.
 void ScriptButtonKeys(uint32_t button, bool& down, bool& pressed);

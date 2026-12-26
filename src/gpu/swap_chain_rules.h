@@ -46,6 +46,12 @@ bool ApplySwapChainBoundary(Lost lost, Recover recover, ApplyHdr apply_hdr,
   return hdr_changed || frame_generation_changed;
 }
 
+// Back buffers to ask a chain for: one more than the frames in flight, and one more again when two are
+// held at once (frame generation on a present queue that is the render queue, frame_generation.h).
+constexpr uint32_t SwapChainBuffers(uint32_t frames_in_flight, bool holds_two_at_once) {
+  return frames_in_flight + (holds_two_at_once ? 2 : 1);
+}
+
 constexpr bool StartsSwapChainBoundaryAtPresent(bool frame_open, bool guest_present) {
   return !frame_open && guest_present;
 }

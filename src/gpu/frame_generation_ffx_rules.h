@@ -36,6 +36,48 @@ constexpr PairTiming PresentPair(bool has_generated, int64_t delay, int64_t now,
   return RealPresentTiming(has_generated, presented, shown_at, delay, now, PaceFromAttempts);
 }
 
+// A frame's fence that the pacer had to wait less than this for was already signalled when it got
+// there.
+inline constexpr int64_t kFenceReadyUs = 1000;
+
+// The part of the time between two guest hand-overs that the pacer paces from. The render thread's
+// wait for a free slot is left out only when the pacer itself caused it: it found the frame's fence
+// already signalled, so the GPU was ahead of it, and keeping the wait in would feed the pacer's own
+// slowness back into its pace. When the pacer had to wait for the fence, the GPU is behind, the slot
+// wait is part of what a frame takes, and leaving it out puts the two presents too close together.
+// With both pictures copied early the pacer asks for a second back buffer before it looks at the
+// fence, and that wait can already cover the GPU's frame: it counts with the fence's.
+constexpr int64_t PacingGap(int64_t handed_apart_us, int64_t slot_wait_us, int64_t fence_wait_us,
+                            int64_t second_image_wait_us = 0) {
+  return fence_wait_us + second_image_wait_us < kFenceReadyUs ? handed_apart_us - slot_wait_us
+                                                              : handed_apart_us;
+}
+
+// A second back buffer that does not come free costs its wait on every frame for as long as the
+// pacer asks for two at once. After kMissedLimit pairs in a row without one it stops asking, for that
+// swap chain: `chain` is any number that changes when the chain is made or resized.
+class SecondImage {
+ public:
+  static constexpr uint32_t kMissedLimit = 5;
+
+  bool Wanted(uint64_t chain) const { return chain != chain_ || missed_ < kMissedLimit; }
+
+  // What a pair that asked for two got. True once, when this one reaches the limit.
+  bool Note(uint64_t chain, bool missed) {
+    if (chain != chain_) {
+      chain_ = chain;
+      missed_ = 0;
+    }
+    if (missed_ >= kMissedLimit) return false;  // a pair handed over before the limit was reached
+    missed_ = missed ? missed_ + 1 : 0;
+    return missed_ == kMissedLimit;
+  }
+
+ private:
+  uint64_t chain_ = 0;
+  uint32_t missed_ = 0;
+};
+
 enum class PacerWait { kAcquire, kFrameFence, kCopyFence, kDrainFence, kPause, kRetainedStop, kStop };
 
 constexpr std::chrono::seconds WaitLimit(PacerWait kind) {

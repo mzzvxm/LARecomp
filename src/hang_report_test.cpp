@@ -1618,14 +1618,32 @@ void TestTheCrashPathWithoutDbghelp() {
 
 // The words a caller gives the lines. The stall watchdog's look marks the thread that ticks the frame and names itself in the header; the close keeps its own words (the other
 // tests read them).
+void TestTheGameThreadsComeFirst() {
+  FakeOps* ops = NewOps();
+  CollectSink sink;
+  sink.ops = ops;
+  ops->threads = {Thread(1, "larecomp gpu render"), Thread(2, "SDLAudioP1"), Thread(9, "XThread0560 (F8000710)"), Thread(3, "Main XThread (00000000)"),
+                  Thread(7, "XThread02D4 (F80006EC)")};
+  Options options = TestOptions();
+  options.main_tid = 9;
+  Report* report = NewReport();
+  Run(*ops, *report, options, sink);
+  const uint32_t expected[] = {9, 3, 7, 2, 1};
+  bool right = report->rows_used == 5;
+  for (int i = 0; right && i < 5; ++i) right = report->rows[i].tid == expected[i];
+  Check(right, "the marked thread, the game's threads, the rest, the renderer last");
+}
+
 void TestTheStallLookWords() {
   using namespace larecomp::stalllook;
   Check(LookDue(0) == Look::kNone && LookDue(5) == Look::kNone && LookDue(6) == Look::kFirst && LookDue(7) == Look::kNone, "the first look is at 6 s of a stalled frame");
   Check(LookDue(11) == Look::kNone && LookDue(12) == Look::kSecond && LookDue(13) == Look::kNone && LookDue(24) == Look::kNone, "the second at 12 s, and no other second has one");
   const Options close;
   const Options first = OptionsFor(Look::kFirst, 300, 9001);
-  Check(first.budget_ms == larecomp::closewatch::kReportBudgetMs && first.capture_ms == larecomp::closewatch::kReportCaptureMs, "a look has the close's capture and symbol budgets");
-  Check(first.budget_ms == close.budget_ms && first.capture_ms == close.capture_ms && first.capture_grace_ms == close.capture_grace_ms, "which are the report's own defaults");
+  Check(close.budget_ms == larecomp::closewatch::kReportBudgetMs && close.capture_ms == larecomp::closewatch::kReportCaptureMs, "the report's own budgets are the close's");
+  Check(first.budget_ms == kLookBudgetMs && first.capture_ms == kLookCaptureMs && first.budget_ms > close.budget_ms && first.capture_ms > close.capture_ms,
+        "a look has more time than a close");
+  Check(first.capture_grace_ms == close.capture_grace_ms, "and the same grace");
 
   for (int which = 0; which < 3; ++which) {
     FakeOps* ops = NewOps();
@@ -2230,6 +2248,7 @@ int main(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) g_print = g_print || std::strcmp(argv[i], "--print") == 0;
   TestTheLines();
   TestTheCapsAndTheOrder();
+  TestTheGameThreadsComeFirst();
   TestSkippedThreadsAndFailures();
   TestTheBudget();
   TestThePlantedViolationsAreCaught();

@@ -766,9 +766,9 @@ class GPUSettings final : public rex::SettingOwner {
     "Only while Ray Reconstruction is the plan (mcla_gpu_dlss_rr on). Live.",
     rex::kDebugOnly, rex::Range{0, 3});
 
-  REX_SETTING(i32, mcla_gpu_dlss_rr_ssr, 1, "Debug (A/B, Ray Reconstruction): what the screen-space reflections do while Ray Reconstruction takes the frame. "
-    "1 (the default): they hand it their raw one-ray-a-pixel result straight into the colour (no accumulation over frames of their own: Ray Reconstruction is the denoiser) and write how far each ray went into "
-    "its hit distance guide. 0: they keep their own accumulation even then (the picture to compare with). With Ray Reconstruction not the plan (Super Resolution, FSR, no upscaler) nothing changes, "
+  REX_SETTING(i32, mcla_gpu_dlss_rr_ssr, 0, "Debug (A/B, Ray Reconstruction): what the screen-space reflections do while Ray Reconstruction takes the frame. "
+    "0 (the default): they keep their own accumulation even then. 1: they hand it their raw one-ray-a-pixel result straight into the colour (no accumulation over frames of their own: Ray Reconstruction is the denoiser) and write how far each ray went into "
+    "its hit distance guide (the picture to compare with: a wet road's reflection broke into blocks and coloured dots this way while the camera moved). With Ray Reconstruction not the plan (Super Resolution, FSR, no upscaler) nothing changes, "
     "whatever this says. Live.",
     rex::kDebugOnly, rex::Range{0, 1});
 
@@ -861,6 +861,13 @@ class GPUSettings final : public rex::SettingOwner {
     "generation = dlss): 2 makes one in between, 3 two, 4 three. 3 and 4 need an RTX 50 series card "
     "(the plugin says how many the card takes; a higher number than it takes is lowered). The frame "
     "cap counts rendered frames (mcla_gpu_frame_generation_fps_limit). Live.", rex::Range{2, 4});
+
+  REX_SETTING(bool, mcla_gpu_frame_generation_early_copy, true, "Vulkan on a card with one graphics queue (RADV, the Steam Deck and other AMD cards on Linux): "
+    "frame generation copies both pictures to the screen's images as soon as they are handed over, ahead of the next frame's drawing. "
+    "Off copies each after its frame is done, which then waits behind the next frame: for comparing. Read when frame generation switches on.", rex::kDebugOnly);
+
+  REX_SETTING(bool, mcla_gpu_frame_generation_shared_queue, false, "Vulkan: frame generation presents on the render queue's own native queue, as a card with one graphics queue does. "
+    "For testing that case on a card that has two. Read when frame generation switches on.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_frame_generation_tearing, false, "Frame generation presents with vertical sync (FIFO), so a frame is never torn and a variable "
     "refresh display follows the frames. On presents immediately instead, which tears. Live: read at "
@@ -1037,6 +1044,7 @@ class GPUSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, mcla_gpu_ssr_resolve, true, "Diagnostic (screen-space reflections): filters wet-road normals, fades uncertain hits into the fallback, and accumulates reflections using their own motion and the receiving surface. Off uses the original centre-sample resolve. Live.", rex::kDebugOnly);
   REX_SETTING(bool, mcla_gpu_ssr_sparkle_resolve, true, "A/B for screen-space reflections with temporal upscaling. Preserve more of a slow reflection across sparse ray hits. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_ssr_surface_history, true, "Screen-space reflections: where a moving picture has no history for the reflected image, keep what the road's own place had last frame. Off shows the older behaviour, loose dots and blocks. Live.", rex::kDebugOnly);
 
   REX_SETTING(u32, mcla_gpu_ghost_log_interval, 0, "Diagnostic: log one live frame in every N with the 1280x720 scene clears "
     "and three-stripe resolves, plus all EDRAM target creations and growths. 0: off; 1: every "
@@ -1326,6 +1334,10 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(bool, mcla_gpu_shadow_stable_fit, true, "Align enhanced sun cascades to the world and snap them to shadow texels. Live.", rex::kDebugOnly);
   REX_SETTING(bool, mcla_gpu_shadow_filter_early_out, true, "Skip remaining sun shadow samples when the PCSS probes agree. Live.", rex::kDebugOnly);
   REX_SETTING(bool, mcla_gpu_traffic_shadows_reach, true, "Skip traffic and opponent draws that cannot reach a sun cascade. Live.", rex::kDebugOnly);
+
+  REX_SETTING(bool, mcla_gpu_motion_blur_log, false, "Diagnostic: log one line a frame with the length of the game's motion blur streak as drawn, for the vehicles and for the world, in guest pixels (the paused car effect test reads it). Live.", rex::kDebugOnly);
+
+  REX_SETTING(bool, mcla_gpu_pause_car_blur_fix, true, "In a menu that stops the game (pause, map, photo mode, offline) the vehicles get no motion blur: the game's own matrices for them change from frame to frame there and smear a car that stands still. Off, for A/B pictures: the game's own matrices. Live.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_pause_vehicle_vectors, false, "Diagnostic: in the pause menu's world, the garage and the map, take the game's own per-vehicle motion for a "
     "vehicle's pixels in the temporal upscalers' motion vectors, as in the game view. Off (the default): a vehicle "
@@ -2377,8 +2389,10 @@ constinit inline auto& mcla_gpu_flicker_probe = g_gpu.mcla_gpu_flicker_probe;
 constinit inline auto& mcla_gpu_flicker_probe_dumps = g_gpu.mcla_gpu_flicker_probe_dumps;
 constinit inline auto& mcla_gpu_flicker_probe_shots = g_gpu.mcla_gpu_flicker_probe_shots;
 constinit inline auto& mcla_gpu_frame_generation = g_gpu.mcla_gpu_frame_generation;
+constinit inline auto& mcla_gpu_frame_generation_early_copy = g_gpu.mcla_gpu_frame_generation_early_copy;
 constinit inline auto& mcla_gpu_frame_generation_fps_limit = g_gpu.mcla_gpu_frame_generation_fps_limit;
 constinit inline auto& mcla_gpu_frame_generation_multiplier = g_gpu.mcla_gpu_frame_generation_multiplier;
+constinit inline auto& mcla_gpu_frame_generation_shared_queue = g_gpu.mcla_gpu_frame_generation_shared_queue;
 constinit inline auto& mcla_gpu_frame_generation_tearing = g_gpu.mcla_gpu_frame_generation_tearing;
 constinit inline auto& mcla_gpu_fsr = g_gpu.mcla_gpu_fsr;
 constinit inline auto& mcla_gpu_fsr31_mode = g_gpu.mcla_gpu_fsr31_mode;
@@ -2435,6 +2449,7 @@ constinit inline auto& mcla_gpu_ssr_classify = g_gpu.mcla_gpu_ssr_classify;
 constinit inline auto& mcla_gpu_ssr_handoff = g_gpu.mcla_gpu_ssr_handoff;
 constinit inline auto& mcla_gpu_ssr_resolve = g_gpu.mcla_gpu_ssr_resolve;
 constinit inline auto& mcla_gpu_ssr_sparkle_resolve = g_gpu.mcla_gpu_ssr_sparkle_resolve;
+constinit inline auto& mcla_gpu_ssr_surface_history = g_gpu.mcla_gpu_ssr_surface_history;
 constinit inline auto& mcla_gpu_ghost_log_interval = g_gpu.mcla_gpu_ghost_log_interval;
 constinit inline auto& mcla_gpu_glow_neutral = g_gpu.mcla_gpu_glow_neutral;
 constinit inline auto& mcla_gpu_glow_visibility = g_gpu.mcla_gpu_glow_visibility;
@@ -2523,6 +2538,8 @@ constinit inline auto& mcla_gpu_shadow_stable_fit = g_gpu.mcla_gpu_shadow_stable
 constinit inline auto& mcla_gpu_shadow_visible_far = g_gpu.mcla_gpu_shadow_visible_far;
 constinit inline auto& mcla_gpu_shadow_filter_early_out = g_gpu.mcla_gpu_shadow_filter_early_out;
 constinit inline auto& mcla_gpu_traffic_shadows_reach = g_gpu.mcla_gpu_traffic_shadows_reach;
+constinit inline auto& mcla_gpu_motion_blur_log = g_gpu.mcla_gpu_motion_blur_log;
+constinit inline auto& mcla_gpu_pause_car_blur_fix = g_gpu.mcla_gpu_pause_car_blur_fix;
 constinit inline auto& mcla_gpu_pause_vehicle_vectors = g_gpu.mcla_gpu_pause_vehicle_vectors;
 constinit inline auto& mcla_gpu_garage_fx = g_gpu.mcla_gpu_garage_fx;
 constinit inline auto& mcla_gpu_pause_world_fx = g_gpu.mcla_gpu_pause_world_fx;

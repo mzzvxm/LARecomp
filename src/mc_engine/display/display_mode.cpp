@@ -3,6 +3,7 @@
 #include "display_mode.h"
 #include "settings/immortal.h"
 #include "display_sizes.h"
+#include "window_size_refusal.h"
 
 #include <algorithm>
 #include <atomic>
@@ -54,8 +55,8 @@ std::atomic<void*> g_native{nullptr};
 // A change is queued for the UI thread (the settings that decide it are read when it runs).
 std::atomic<bool> g_pending{false};
 #if !defined(_WIN32)
-// The compositor decides the window's size (gamescope). Set once, with the window.
-std::atomic<bool> g_size_fixed{false};
+// Under gamescope, and whether it has refused a size (window_size_refusal.h).
+SizeRefusal g_size_refusal;
 #endif
 
 // How many times after the first the settings are looked at again while the window is still catching
@@ -143,7 +144,12 @@ void LogMode(Mode mode) {
 
 void ScheduleApply(int pass);
 
-void SettingChanged(std::string_view, std::string_view) { ScheduleApply(0); }
+void SettingChanged(std::string_view, std::string_view) {
+#if !defined(_WIN32)
+  g_size_refusal.SettingChanged();
+#endif
+  ScheduleApply(0);
+}
 
 }  // namespace
 
@@ -161,9 +167,9 @@ bool LiveResize() {
 #if defined(_WIN32)
   return true;
 #else
-  // SDL_SetWindowSize needs the SDK's SDL window (Initialize found it), and a compositor that lets
-  // the window have a size.
-  return g_native.load(std::memory_order_acquire) != nullptr && !g_size_fixed.load();
+  // SDL_SetWindowSize needs the SDK's SDL window (Initialize found it), and a compositor that has
+  // not refused a size.
+  return g_native.load(std::memory_order_acquire) != nullptr && !g_size_refusal.Fixed();
 #endif
 }
 
@@ -171,7 +177,7 @@ bool WindowSizeFixed() {
 #if defined(_WIN32)
   return false;
 #else
-  return g_size_fixed.load();
+  return g_size_refusal.Fixed();
 #endif
 }
 
@@ -1003,6 +1009,7 @@ bool ResizeWindow(SDL_Window* sdl, Size want, bool last_look) {
   const uint32_t slack = uint32_t(std::ceil(PixelDensity(sdl)));
   const auto reached = [slack](uint32_t a, uint32_t b) { return (a > b ? a - b : b - a) <= slack; };
   if (!giving_back && reached(have.width, want.width) && reached(have.height, want.height)) {
+    if (g_size_refusal.LookAgain(true, last_look)) return true;
     g_asked = {};
     return false;
   }
@@ -1012,8 +1019,11 @@ bool ResizeWindow(SDL_Window* sdl, Size want, bool last_look) {
     MC_WARN("[display] WINDOWED: asked for a client area of {}x{}, the window has {}x{} ({}: the "
             "window manager or compositor keeps it there)",
             want.width, want.height, have.width, have.height, driver ? driver : "no video driver");
-    g_refused_want = want;
-    g_refused_got = have;
+    if (g_asked == want) {
+      g_refused_want = want;
+      g_refused_got = have;
+    }
+    g_size_refusal.Refused(g_asked == want);
     return false;
   }
   if (flags & SDL_WINDOW_FULLSCREEN) return true;  // not given back yet
@@ -1032,7 +1042,8 @@ bool ResizeWindow(SDL_Window* sdl, Size want, bool last_look) {
             want.width, want.height, have.width, have.height, density, driver ? driver : "none");
   }
   SDL_SetWindowSize(sdl, width, height);
-  CentreWindow(sdl, width, height);
+  // gamescope places its windows itself, at the screen's corner, and scales them from there.
+  if (!g_size_refusal.Gamescope()) CentreWindow(sdl, width, height);
   return true;
 }
 
@@ -1041,21 +1052,27 @@ std::atomic<int> g_last_mode{-1};
 
 void ApplyNow(int pass) {
   if (!g_ui.load()) return;
+  const int look = g_size_refusal.StartLook(pass);
+  if (look == 0) g_asked = {};
   bool again = false;
   LogMode(WantedMode());
   const int wanted = WantedMode() == Mode::kWindowed ? 0 : 1;
   const int before = g_last_mode.exchange(wanted);
   const int opened_as = WindowIsFullscreen() ? 1 : 0;
+  if (before >= 0 && before != wanted) {
+    g_size_refusal.ModeChanged();
+    g_refused_want = {};
+  }
   if (WantedMode() == Mode::kWindowed) {
     if ((before < 0 ? opened_as : before) != wanted) again = true;
     // The size comes from `resolution` alone (see AskedWindowedSize). Not asked of a compositor that
-    // sets it (gamescope), nor when the SDK's SDL window was not found.
+    // has refused one (gamescope), nor when the SDK's SDL window was not found.
     Size asked;
     if (LiveResize() && AskedWindowedSize(&asked)) {
-      again |= ResizeWindow(SdlWindow(), asked, pass >= kLastPass);
+      again |= ResizeWindow(SdlWindow(), asked, look >= kLastPass);
     }
   }
-  if (again && pass < kLastPass) ScheduleApply(pass + 1);
+  if (again && look < kLastPass) ScheduleApply(look + 1);
 }
 
 // The timer's thread only hands the pass to the UI thread, as the SDK's cursor auto-hide timer does.
@@ -1080,13 +1097,11 @@ void InitSdl(rex::ui::IUISystem& ui) {
   SDL_Window* sdl = FindSdlWindow(ui);
   g_native.store(sdl, std::memory_order_release);
   // gamescope puts its own Wayland socket's name in this variable for the clients it starts (Steam in
-  // Game Mode, or a game run under it by hand); it sets the size of a client's window and answers
-  // any other with the size it wants.
+  // Game Mode, or a game run under it by hand).
   // CHECK: the variable is set for the game under gamescope on a Steam Deck and a desktop (the log's
-  // "gamescope:" ending of the SDL window line); when it is not, the window manager's refusal is the
-  // log's "asked for a client area of ..., the window has ..." line and the row stays live.
+  // "gamescope:" ending of the SDL window line).
   const char* gamescope = std::getenv("GAMESCOPE_WAYLAND_DISPLAY");
-  g_size_fixed.store(gamescope && *gamescope);
+  g_size_refusal.SetGamescope(gamescope && *gamescope);
   if (!sdl) {
     MC_WARN("[display] the UI system's window is not an SDL window (NativeWindow::sdl is null): "
             "the window's size is read at the next start");
@@ -1101,8 +1116,8 @@ void InitSdl(rex::ui::IUISystem& ui) {
           driver ? driver : "none", own.width, own.height, PixelDensity(sdl), view.desktop.width,
           view.desktop.height, view.work.width, view.work.height, view.frame.width,
           view.frame.height,
-          g_size_fixed.load() ? "; gamescope: the compositor sets the window's size, RESOLUTION is grey"
-                              : "");
+          g_size_refusal.Gamescope() ? "; gamescope: a window size is asked and looked at again"
+                                     : "");
 }
 
 }  // namespace

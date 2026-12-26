@@ -65,6 +65,8 @@ class DiagnosticsSettings final : public rex::SettingOwner {
   // only way to see a tune's live layout, so it stays.
   REX_SETTING(bool, tune_field_probe, false, "Log every tune field name as it registers.", rex::kDebugOnly);
 
+  REX_SETTING(i32, race_camera_test, 0, "Testing aid for the race camera watch. 1 = keep the next race start camera after its scene; 2 = treat the picture as a menu camera with the HUD off; 3 = switch the HUD form off 3 s into a race. 0 = off.", rex::kDebugOnly, rex::Range{0, 3});
+
   REX_SETTING(bool, ui_color_log, false, "Log every distinct Flash UI color (movie, draw site, ARGB, bound texture) "
     "with a running count, to measure the families ui_theme_* recolors.", rex::kDebugOnly);
 
@@ -101,6 +103,7 @@ constinit inline auto& mcla_traffic_probe_detail = g_diagnostics.mcla_traffic_pr
 constinit inline auto& mcla_traffic_probe_model = g_diagnostics.mcla_traffic_probe_model;
 constinit inline auto& mcla_traffic_probe_spawn = g_diagnostics.mcla_traffic_probe_spawn;
 constinit inline auto& photo_ui_trace = g_diagnostics.photo_ui_trace;
+constinit inline auto& race_camera_test = g_diagnostics.race_camera_test;
 constinit inline auto& tune_field_probe = g_diagnostics.tune_field_probe;
 constinit inline auto& ui_color_log = g_diagnostics.ui_color_log;
 constinit inline auto& warp_transition_test_miss = g_diagnostics.warp_transition_test_miss;

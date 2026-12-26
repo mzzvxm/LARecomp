@@ -70,7 +70,10 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <thread>
 
+#include "damaged_file.h"
+#include "damaged_file_core.h"
 #include "larecomp_log.h"
 #include "lzx_stream.h"
 
@@ -253,6 +256,12 @@ bool CheckedCall(Slot& s, PPCContext& ctx, uint8_t* base) {
     return true;
 }
 
+// The test of the damaged-file pop-up (mcla_lzx_damage_stream): the stream whose first input is to be spoiled.
+std::atomic<int> g_resets{0};
+std::atomic<uint32_t> g_damage_ctx{0};
+
+thread_local larecomp::damaged::StreamStall tl_stall;
+
 }  // namespace
 
 // Start of a stream.
@@ -260,6 +269,9 @@ extern "C" REX_FUNC(rex_sub_8244FEF8) {
     const uint32_t gctx = ctx.r3.u32;
     __imp__rex_sub_8244FEF8(ctx, base);
     const bool reset_ok = ctx.r3.u32 == 0;
+
+    const int damage = larecomp::settings::mcla_lzx_damage_stream.Get();
+    if (damage > 0 && g_resets.fetch_add(1) + 1 == damage) g_damage_ctx.store(gctx);
 
     Slot* s = FindSlot(gctx);
     if (s && s->mode == Mode::kChecked && s->calls > 0 && s->clean) {  // the stream that just ended matched all the way
@@ -309,8 +321,9 @@ extern "C" REX_FUNC(rex_sub_8244FEF8) {
     }
 }
 
-// XMemDecompressStream(context, dst, &dst_size, src, &src_size).
-extern "C" REX_FUNC(rex_sub_8244FF20) {
+namespace {
+
+void Decompress(PPCContext& ctx, uint8_t* base) {
     Slot* s = FindSlot(ctx.r3.u32);
     if (!s || s->mode == Mode::kInactive) {
         __imp__rex_sub_8244FF20(ctx, base);
@@ -364,6 +377,35 @@ extern "C" REX_FUNC(rex_sub_8244FF20) {
             if (last != 0) LogStats("native decoder, periodic");
         }
     }
+}
+
+}  // namespace
+
+// XMemDecompressStream(context, dst, &dst_size, src, &src_size). Whichever decoder runs, a stream that stops moving is a file the game
+// cannot unpack (damaged_file_core.h).
+extern "C" REX_FUNC(rex_sub_8244FF20) {
+    const uint32_t gctx = ctx.r3.u32, p_dst = ctx.r5.u32, src = ctx.r6.u32, p_src = ctx.r7.u32;
+    if (!RangeOk(p_dst, 4) || !RangeOk(p_src, 4)) {
+        Decompress(ctx, base);
+        return;
+    }
+    const uint32_t room = LoadBe32(HostPtr(base, p_dst));
+    const uint32_t offered = LoadBe32(HostPtr(base, p_src));
+    if (offered != 0 && RangeOk(src, offered)) {
+        tl_stall.Input(gctx, HostPtr(base, src), offered);
+        uint32_t expected = gctx;
+        // Past the chunk header and the first word: the block's trees become zeros.
+        if (offered > 128 && g_damage_ctx.compare_exchange_strong(expected, 0u)) {
+            LARECOMP_APP_WARN("[damaged] mcla_lzx_damage_stream: spoiling the input of this stream on purpose");
+            std::memset(HostPtr(base, src) + 8, 0, 96);
+        }
+    }
+    Decompress(ctx, base);
+    if (!tl_stall.Note(gctx, room, LoadBe32(HostPtr(base, p_dst)), LoadBe32(HostPtr(base, p_src)))) return;
+    larecomp::damaged::Report(tl_stall.sample());
+    // The streamer's loop only ends when its buffer is full or a read fails, and either one, made up here, would hand the game a broken
+    // resource. So it goes on asking, slowly.
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
 }
 // The native decoder starts with fresh state for each stream.
 //

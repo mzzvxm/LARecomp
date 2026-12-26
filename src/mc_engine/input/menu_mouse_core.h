@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -321,6 +322,39 @@ inline StageScale FrameScale(float screen_w, float kx, float screen_h, float ky,
     return s;
 }
 
+// ── the screen's size, from the game's current viewport ─────────────────
+
+// The viewport's fields FrameScale needs: the width and height (ints) and their factors (floats).
+constexpr uint32_t kViewportKx = 648;
+constexpr uint32_t kViewportKy = 652;
+constexpr uint32_t kViewportW = 688;
+constexpr uint32_t kViewportH = 692;
+
+struct ScreenState {
+    int32_t w = 0, h = 0;
+    float kx = 0.0f, ky = 0.0f;
+};
+
+// The game keeps one "current viewport" pointer that the render thread changes while it draws, and the menu mouse reads it from outside that drawing. A player crashed on leaving a settings page
+// (issue 148) because the pointer was read a byte at a time while it changed, which gave half of one address and half of another. Every word is asked for (`readable`) before it is loaded
+// (`word`, in host byte order), so a pointer that leads nowhere is never followed.
+// When the viewport cannot be read, or holds no screen size, the answer is the last one that did (`last`; all zeros before the first, which FrameScale takes as 1:1).
+template <class Readable, class Word>
+ScreenState ReadScreen(uint32_t viewport, Readable&& readable, Word&& word, ScreenState* last) {
+    for (const uint32_t offset : {kViewportKx, kViewportKy, kViewportW, kViewportH}) {
+        if (!readable(viewport + offset)) return *last;
+    }
+    ScreenState s;
+    s.w = int32_t(word(viewport + kViewportW));
+    s.h = int32_t(word(viewport + kViewportH));
+    s.kx = std::bit_cast<float>(uint32_t(word(viewport + kViewportKx)));
+    s.ky = std::bit_cast<float>(uint32_t(word(viewport + kViewportKy)));
+    // A 1280 x 720 frame: only the screen's own numbers are being judged.
+    if (!FrameScale(float(s.w), s.kx, float(s.h), s.ky, 1280.0f, 720.0f).applied) return *last;
+    *last = s;
+    return s;
+}
+
 // A matrix in the movie's units -> the same matrix to the stage.
 inline Affine Scaled(const Affine& m, const StageScale& s) {
     Affine r;
@@ -358,6 +392,49 @@ inline void ListWindow(int count, bool scrolls, int scroll, int max_rows, int* f
     }
     *first = scroll;
     *end = std::min(scroll + std::max(max_rows, 0), count);
+}
+
+// The same window from the list's own two answers, the questions the renderer asks it: the first row it draws (vfunc 660) and the row past the last one (664). Only a scrolling list's class
+// keeps a scroll at +256 / +260; for the other list classes those offsets are past the object, in whatever the heap has there, so they are not read. `false`: the answers are not a window of
+// `count` rows. A list that draws all its rows does not count as scrolling.
+struct RowWindow {
+    bool scrolls = false;
+    int scroll = 0;    // the first row drawn
+    int rows_fit = 0;  // the rows drawn
+};
+inline bool WindowFromAnswers(int count, int first, int end, RowWindow* out) {
+    if (first < 0 || end <= first || end > count) return false;
+    out->scrolls = first != 0 || end != count;
+    out->scroll = first;
+    out->rows_fit = end - first;
+    return true;
+}
+
+// The two questions, asked of the list itself. `ask(slot, &answer)` calls the list's vtable slot and returns false when it cannot.
+inline constexpr uint32_t kVfFirstRow = 660;
+inline constexpr uint32_t kVfEndRow = 664;
+template <class Ask>
+bool AskRowWindow(Ask&& ask, int count, RowWindow* out) {
+    int first = 0, end = 0;
+    return ask(kVfFirstRow, &first) && ask(kVfEndRow, &end) && WindowFromAnswers(count, first, end, out);
+}
+
+// A list the renderer hands over whole can still show only some of its rows: the movie scrolls its own slots, so slot j shows row ScrollOffset + j. The list keeps no top row; the movie's
+// script does, in its _global, beside the slot its highlight is on (List_Selection = highlight - ScrollOffset) and the number of its slots (tempListMax).
+inline constexpr int kPauseListSlots = 6;
+struct MovieScroll {
+    bool read = false;  // all of them could be read
+    int offset = 0;
+    int highlight_slot = 0;
+    int slots = 0;
+};
+// The row the first slot shows; -1 when it cannot be told, and then the menu is not pointed at (a click accepts the highlighted row). A list with a slot on screen for every row starts at
+// 0. Otherwise the movie's answer is taken only when it agrees with the list: a highlight the movie has not drawn yet, or numbers left by another page, do not.
+inline int MovieTopRow(int rows, int on_screen, int highlight, const MovieScroll& m) {
+    if (on_screen >= rows) return 0;
+    if (!m.read || m.slots < 1 || m.offset < 0 || m.offset + on_screen > rows) return -1;
+    if (m.highlight_slot < 0 || m.highlight_slot >= m.slots || m.offset + m.highlight_slot != highlight) return -1;
+    return m.offset;
 }
 
 // The clip tree and the list agree: at least one row is shown and every shown row is one the list draws. A list the movie is not showing (an older one) shows rows outside its window or

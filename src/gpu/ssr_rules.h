@@ -408,6 +408,7 @@ inline constexpr uint32_t kVehTable = kRt2Rt3;
 inline constexpr uint32_t kTemporalFirstResolve = 1;
 inline constexpr uint32_t kTemporalUpscaler = 2;
 inline constexpr uint32_t kTemporalSparkleResolve = 4;
+inline constexpr uint32_t kTemporalSurfaceHistory = 8u;
 inline constexpr uint32_t kRoadViewApply = kHiz01;
 
 // The flag bits of the flags word, above the 12 low bits (sample0, the Hi-Z's and the colour's levels).
@@ -449,9 +450,11 @@ static_assert(sizeof(Push) == 128, "the passes' push range is 128 bytes");
 constexpr uint32_t Slot16(uint32_t slot) { return slot < push::kNoSlot16 ? slot : push::kNoSlot16; }
 constexpr uint32_t PackSlots(uint32_t lo, uint32_t hi) { return Slot16(lo) | (Slot16(hi) << 16); }
 // The sparkle resolve restores a clip floor for slow reflections under temporal upscaling.
-constexpr uint32_t PackTemporalWord(uint32_t vehicle_table_slot, bool resolve, bool upscaler, bool sparkle_resolve) {
+constexpr uint32_t PackTemporalWord(uint32_t vehicle_table_slot, bool resolve, bool upscaler, bool sparkle_resolve,
+                                    bool surface_history = false) {
   const uint32_t options = (resolve ? 0u : push::kTemporalFirstResolve) | (upscaler ? push::kTemporalUpscaler : 0u) |
-                           (resolve && upscaler && sparkle_resolve ? push::kTemporalSparkleResolve : 0u);
+                           (resolve && upscaler && sparkle_resolve ? push::kTemporalSparkleResolve : 0u) |
+                           (resolve && surface_history ? push::kTemporalSurfaceHistory : 0u);
   return Slot16(vehicle_table_slot) | (options << 16);
 }
 // A size (a picture's width and height, below 65536) in a word, the same two halves.

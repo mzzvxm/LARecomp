@@ -18,6 +18,12 @@
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_NO_STDIO  // buffers only, never a path
+// Only what a mod, a key cap or a profile picture may be: no other parser is built in.
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_BMP
+#define STBI_ONLY_TGA
+#define STBI_MAX_DIMENSIONS 16384
 #if defined(__clang__) || defined(__GNUC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -223,7 +229,50 @@ std::vector<uint8_t> DecodeDds(const std::vector<uint8_t>& encoded, uint32_t& wi
     return out;
 }
 
-// Decodes any format stb understands, plus .dds, to tightly packed R8G8B8A8.
+namespace {
+
+// The most pixels a picture may have, an 8192 x 8192 one: 256 MB once decoded.
+constexpr uint64_t kMaxPicturePixels = 8192ull * 8192ull;
+
+// A progressive JPEG is decoded again for every scan, so their number is bounded. Ordinary files have about
+// ten; an embedded thumbnail adds its own.
+constexpr int kMaxJpegScans = 200;
+
+bool TooManyJpegScans(const uint8_t* data, size_t size) {
+    size_t at = 0;
+    while (at < size && data[at] == 0xFF) ++at;
+    if (at == 0 || at >= size || data[at] != 0xD8) return false;  // not a JPEG
+    int scans = 0;
+    for (size_t i = at + 1; i + 1 < size; ++i) {
+        if (data[i] == 0xFF && data[i + 1] == 0xDA && ++scans > kMaxJpegScans) return true;
+    }
+    return false;
+}
+
+// PNG, JPEG, TGA or BMP to R8G8B8A8, freed with stbi_image_free; null when refused. The size is read and
+// checked before anything is allocated for the pixels.
+stbi_uc* LoadPicture(const uint8_t* data, size_t size, int& width, int& height) {
+    int channels = 0;
+    if (!ImageDimensions(data, size, width, height) || width > STBI_MAX_DIMENSIONS || height > STBI_MAX_DIMENSIONS ||
+        static_cast<uint64_t>(width) * static_cast<uint64_t>(height) > kMaxPicturePixels ||
+        TooManyJpegScans(data, size)) {
+        width = 0;
+        height = 0;
+        return nullptr;
+    }
+    stbi_uc* pixels = stbi_load_from_memory(data, static_cast<int>(size), &width, &height, &channels, 4);
+    if (!pixels || width <= 0 || height <= 0) {
+        if (pixels) stbi_image_free(pixels);
+        width = 0;
+        height = 0;
+        return nullptr;
+    }
+    return pixels;
+}
+
+}  // namespace
+
+// Decodes a PNG, JPEG, TGA, BMP or .dds to tightly packed R8G8B8A8.
 std::vector<uint8_t> DecodeImage(const std::vector<uint8_t>& encoded, uint32_t& width,
                                  uint32_t& height) {
     width = 0;
@@ -236,13 +285,9 @@ std::vector<uint8_t> DecodeImage(const std::vector<uint8_t>& encoded, uint32_t& 
         return rgba;
     }
 
-    int decoded_width = 0, decoded_height = 0, channels = 0;
-    stbi_uc* pixels = stbi_load_from_memory(encoded.data(), static_cast<int>(encoded.size()),
-                                            &decoded_width, &decoded_height, &channels, 4);
-    if (!pixels || decoded_width <= 0 || decoded_height <= 0) {
-        if (pixels) stbi_image_free(pixels);
-        return {};
-    }
+    int decoded_width = 0, decoded_height = 0;
+    stbi_uc* pixels = LoadPicture(encoded.data(), encoded.size(), decoded_width, decoded_height);
+    if (!pixels) return {};
 
     width = static_cast<uint32_t>(decoded_width);
     height = static_cast<uint32_t>(decoded_height);
@@ -686,6 +731,7 @@ void MeasureTiles(Cell& cell) {
 
 bool BuildMeshAtlas(Mesh& mesh, uint32_t cell_size, Image& atlas, std::string& error,
                     uint32_t* out_cells, uint32_t max_cell) {
+    error.clear();
     if (out_cells) *out_cells = 0;
     if (mesh.images.empty()) {
         error = "the model carries no textures";
@@ -727,11 +773,13 @@ bool BuildMeshAtlas(Mesh& mesh, uint32_t cell_size, Image& atlas, std::string& e
     }
 
     const size_t referenced = cells.size();
+    size_t refused = 0;
     for (auto it = cells.begin(); it != cells.end();) {
         uint32_t width = 0, height = 0;
         std::vector<uint8_t> rgba =
             DecodeImage(mesh.images[static_cast<size_t>(it->image)], width, height);
         if (rgba.empty()) {
+            ++refused;
             cell_of_image[static_cast<size_t>(it->image)] = -1;
             it = cells.erase(it);
             continue;
@@ -880,6 +928,10 @@ bool BuildMeshAtlas(Mesh& mesh, uint32_t cell_size, Image& atlas, std::string& e
             vertex.v = origin_v + inset_v + w * (span - 2.0f * inset_v);
         }
     }
+    if (refused != 0) {
+        error = std::to_string(refused) + " of the model's " + std::to_string(referenced) +
+                " pictures could not be decoded and those parts are left plain";
+    }
     return true;
 }
 
@@ -907,22 +959,18 @@ Image DecodePicture(const std::vector<uint8_t>& encoded) {
 
 bool ImageDimensions(const uint8_t* data, size_t size, int& width, int& height) {
     int channels = 0;
-    return data && size && size <= std::numeric_limits<int>::max() &&
-           stbi_info_from_memory(data, int(size), &width, &height, &channels);
+    if (!data || !size || size > std::numeric_limits<int>::max() ||
+        !stbi_info_from_memory(data, int(size), &width, &height, &channels)) {
+        return false;
+    }
+    // A BMP stored top row first states a negative height.
+    if (height < 0 && height > std::numeric_limits<int>::min()) height = -height;
+    return width > 0 && height > 0;
 }
 
 std::vector<uint8_t> DecodeImageRGBA(const uint8_t* data, size_t size, int& width, int& height) {
-    width = 0;
-    height = 0;
-    if (!data || size == 0 || size > static_cast<size_t>(std::numeric_limits<int>::max())) return {};
-    int channels = 0;
-    stbi_uc* pixels = stbi_load_from_memory(data, static_cast<int>(size), &width, &height, &channels, 4);
-    if (!pixels || width <= 0 || height <= 0) {
-        if (pixels) stbi_image_free(pixels);
-        width = 0;
-        height = 0;
-        return {};
-    }
+    stbi_uc* pixels = LoadPicture(data, size, width, height);
+    if (!pixels) return {};
     std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> owner(pixels, stbi_image_free);
     return {pixels, pixels + static_cast<size_t>(width) * static_cast<size_t>(height) * 4};
 }

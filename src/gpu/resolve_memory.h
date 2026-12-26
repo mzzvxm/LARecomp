@@ -288,6 +288,14 @@ class ResolveMemory {
   BindResult Bind(const TextureKey& key, uint16_t host_swizzle, plume::RenderCommandList* list,
                   uint32_t* slot, bool* state_changed, std::string* why);
 
+  // For a backend that does not order one command list's reads after an earlier
+  // list's writes by itself (Metal): `submit_recorded` has its batch signal this
+  // semaphore, then names it here, and the write-back's copy waits for it.
+  plume::RenderCommandSemaphore* BatchDoneSemaphore();
+  void ReadbackWaitsFor(plume::RenderCommandSemaphore* batch_done) {
+    readback_wait_ = batch_done;
+  }
+
   // A range of guest physical memory.
   struct AddressRange {
     uint32_t address = 0;
@@ -485,6 +493,8 @@ class ResolveMemory {
   // The lock write-back's own list, fence and readback buffer: the copy runs
   // after the work it reads, and the CPU waits for it.
   bool EnsureReadback(uint64_t bytes);
+  std::unique_ptr<plume::RenderCommandSemaphore> batch_done_;
+  plume::RenderCommandSemaphore* readback_wait_ = nullptr;
   std::unique_ptr<plume::RenderCommandList> readback_list_;
   std::unique_ptr<plume::RenderCommandFence> readback_fence_;
   std::unique_ptr<plume::RenderBuffer> readback_buffer_;

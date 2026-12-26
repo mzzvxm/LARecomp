@@ -207,6 +207,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/frame_timing.cpp
     src/mc_engine/hooks/frame_pacing.cpp
     src/mc_engine/hooks/timer_precision.cpp
+    src/mc_engine/hooks/replay_check.cpp
     src/mc_engine/hooks/timing_log.cpp
     src/mc_engine/hooks/graphics.cpp
     src/mc_engine/hooks/dev_options.cpp
@@ -246,6 +247,8 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/vibration.cpp
     src/mc_engine/hooks/stick_deadzone.cpp
     src/mc_engine/hooks/warper.cpp
+    src/mc_engine/hooks/race_camera.cpp
+    src/mc_engine/hooks/anim_node_check.cpp
     src/mc_engine/hooks/ui_state_trace.cpp
     src/mc_engine/hooks/ui_transitions.cpp
     src/mc_engine/hooks/photo_album.cpp
@@ -259,6 +262,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/title_road_plane.cpp
     src/mc_engine/hooks/script_input.cpp
     src/mc_engine/hooks/checkpoint_sweep.cpp
+    src/mc_engine/hooks/state_watch.cpp
     src/mc_engine/hooks/checkpoint_effect_fade.cpp
     src/mc_engine/hooks/livery_input.cpp
     src/mc_engine/hooks/neon_pulse.cpp
@@ -269,6 +273,9 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/race_line.cpp
     src/mc_engine/hooks/vol_lamps.cpp
     src/mc_engine/hooks/lzx_native.cpp
+    src/mc_engine/hooks/damaged_file.cpp
+    src/mc_engine/hooks/read_retry.cpp
+    src/mc_engine/ui/damaged_file_notice.cpp
 
     src/mc_engine/core/guest_profiler.cpp
     src/mc_engine/gameplay/carbon_parts.cpp
@@ -363,6 +370,8 @@ set(LARECOMP_SOURCES
     # the Director panel's own needs: path.set (a route written again) and the camera's path in the snapshot
     src/mc_engine/cinematic/director/handlers_panel.cpp
 
+    src/mc_engine/gameplay/achievement_awards.cpp
+    src/mc_engine/gameplay/achievement_test.cpp
     src/mc_engine/gameplay/map_warp.cpp
     src/mc_engine/gameplay/real_weather.cpp
     src/mc_engine/gameplay/squash_stretch.cpp
@@ -378,6 +387,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/input/adaptive_triggers.cpp
     src/mc_engine/input/steering_feedback.cpp
     src/mc_engine/input/steering_trace.cpp
+    src/mc_engine/input/pad_response.cpp
     src/mc_engine/input/device_watch.cpp
     src/mc_engine/input/impulse_triggers.cpp
     src/mc_engine/input/impulse_wgi.cpp
@@ -440,6 +450,9 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/relay_info.cpp
     src/mc_engine/online/relay_info_config.cpp
     src/mc_engine/online/server_alias_game.cpp
+    src/mc_engine/online/server_auto_control.cpp
+    src/mc_engine/online/name_resolver_game.cpp
+    src/mc_engine/online/server_auto_game.cpp
     src/mc_engine/online/online_toast.cpp
     src/mc_engine/online/chat/chat.cpp
     src/mc_engine/online/xbox_live.cpp
@@ -568,6 +581,7 @@ set(LARECOMP_SOURCES
     src/saveporter/larecomp_save_porter.cpp
     src/profile/larecomp_profile_store.cpp
     src/profile/larecomp_profile_picker.cpp
+    src/mc_engine/ui/renderer_notice.cpp
     src/bootprogress/larecomp_boot_progress.cpp
     src/bootprogress/larecomp_shader_build.cpp
     src/bootprogress/larecomp_city_pack.cpp
@@ -577,6 +591,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/ui/debug_overlay.cpp
     src/gpu/performance_card.cpp
     src/mc_engine/ui/controller_toast.cpp
+    src/mc_engine/ui/wheel_setup.cpp
     src/mc_engine/ui/mod_file_toast.cpp
     src/mc_engine/ui/pad_vendor.cpp
     src/mc_engine/core/restart.cpp
@@ -648,6 +663,9 @@ add_executable(larecomp_backend_choice_test EXCLUDE_FROM_ALL src/gpu/backend_cho
 add_executable(larecomp_compat_switches_test EXCLUDE_FROM_ALL src/gpu/compat_switches_test.cpp)
 target_include_directories(larecomp_compat_switches_test PRIVATE thirdparty/plume)
 target_compile_features(larecomp_compat_switches_test PRIVATE cxx_std_20)
+# Where the exported photos go, on all three systems (no game, no SDK).
+add_executable(larecomp_photo_folder_test EXCLUDE_FROM_ALL src/mc_engine/hooks/photo_folder_test.cpp)
+target_compile_features(larecomp_photo_folder_test PRIVATE cxx_std_20)
 # Wire format and delivery rules of the lobby chat (no game, no SDK, no network).
 add_executable(larecomp_session_address_test EXCLUDE_FROM_ALL src/mc_engine/online/session_address_test.cpp)
 add_executable(larecomp_room_leader_test EXCLUDE_FROM_ALL src/mc_engine/online/room_leader_test.cpp)
@@ -666,6 +684,9 @@ target_compile_features(larecomp_friends_test PRIVATE cxx_std_20)
 add_executable(larecomp_card_choice_test EXCLUDE_FROM_ALL src/mc_engine/online/friends/card_choice_test.cpp
     thirdparty/monocypher/monocypher.c)
 target_compile_features(larecomp_card_choice_test PRIVATE cxx_std_20)
+# Achievements the save says are earned and the file lacks (gameplay/achievement_awards_core.h).
+add_executable(larecomp_achievement_awards_test EXCLUDE_FROM_ALL src/mc_engine/gameplay/achievement_awards_test.cpp)
+target_compile_features(larecomp_achievement_awards_test PRIVATE cxx_std_20)
 # The online window's key closing it (ui/close_key_latch.h).
 add_executable(larecomp_close_key_latch_test EXCLUDE_FROM_ALL src/mc_engine/ui/close_key_latch_test.cpp)
 target_compile_features(larecomp_close_key_latch_test PRIVATE cxx_std_20)
@@ -675,6 +696,30 @@ target_compile_features(larecomp_identity_schedule_test PRIVATE cxx_std_20)
 # Dates from the friends list and the identity server, including ones that cannot be converted.
 add_executable(larecomp_local_date_test EXCLUDE_FROM_ALL src/mc_engine/online/local_date_test.cpp)
 target_compile_features(larecomp_local_date_test PRIVATE cxx_std_20)
+# A file the game cannot unpack (src/mc_engine/hooks/damaged_file_core.h): a damaged stream the test builds itself is noticed, and the
+# file and the mod behind its bytes are found.
+#   cmake --build <build dir> --target larecomp_damaged_file_test, then run <build dir>/larecomp_damaged_file_test (exit 0 = passed).
+add_executable(larecomp_damaged_file_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/damaged_file_test.cpp
+    src/mc_engine/modloader/rpf3.cpp
+    src/mc_engine/modloader/aes256.cpp
+    src/mc_engine/modloader/texture.cpp)
+target_compile_features(larecomp_damaged_file_test PRIVATE cxx_std_20)
+target_include_directories(larecomp_damaged_file_test PRIVATE src/mc_engine/hooks src/mc_engine/modloader)
+
+# A file read that failed once must not stop the frames (src/mc_engine/hooks/read_retry.h).
+#   cmake --build <build dir> --target larecomp_read_retry_test, then run <build dir>/larecomp_read_retry_test (exit 0 = passed).
+add_executable(larecomp_read_retry_test EXCLUDE_FROM_ALL src/mc_engine/hooks/read_retry_test.cpp)
+target_compile_features(larecomp_read_retry_test PRIVATE cxx_std_20)
+target_include_directories(larecomp_read_retry_test PRIVATE src)
+
+# What the mod loader's picture decoder accepts and refuses (no game, no SDK).
+add_executable(larecomp_picture_decode_test EXCLUDE_FROM_ALL
+    src/mc_engine/modloader/picture_decode_test.cpp
+    src/mc_engine/modloader/texture.cpp)
+target_compile_features(larecomp_picture_decode_test PRIVATE cxx_std_20)
+target_include_directories(larecomp_picture_decode_test PRIVATE src/mc_engine/modloader)
+
 # The one-session mod policy has a host test.
 add_executable(larecomp_mod_session_test EXCLUDE_FROM_ALL src/mc_engine/modloader/mod_session_test.cpp)
 target_compile_features(larecomp_mod_session_test PRIVATE cxx_std_20)
@@ -730,6 +775,14 @@ add_executable(larecomp_content_merge_test EXCLUDE_FROM_ALL
     src/mc_engine/modloader/content_merge.cpp)
 target_include_directories(larecomp_content_merge_test PRIVATE src/mc_engine/modloader)
 target_compile_features(larecomp_content_merge_test PRIVATE cxx_std_23)
+# The modloader rules that need no game (src/mc_engine/modloader/mod_rules.h):
+#   cmake --build <build dir> --target larecomp_mod_rules_test, then run <build dir>/larecomp_mod_rules_test (exit 0 = passed).
+add_executable(larecomp_mod_rules_test EXCLUDE_FROM_ALL
+    src/mc_engine/modloader/mod_rules_test.cpp
+    src/mc_engine/modloader/objmesh.cpp
+    src/mc_engine/modloader/rim_shop.cpp)
+target_include_directories(larecomp_mod_rules_test PRIVATE src/mc_engine/modloader)
+target_compile_features(larecomp_mod_rules_test PRIVATE cxx_std_23)
 # The lists the restored GT-R is added to (src/mc_engine/modloader/gtr_lists.h: the roster and the numbered sample lists the game reads) have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_gtr_lists_test, then run <build dir>/larecomp_gtr_lists_test (exit 0 = passed).
 add_executable(larecomp_gtr_lists_test EXCLUDE_FROM_ALL
@@ -743,11 +796,28 @@ add_executable(larecomp_statechart_table_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/statechart_table_test.cpp)
 target_include_directories(larecomp_statechart_table_test PRIVATE src/mc_engine/hooks)
 target_compile_features(larecomp_statechart_table_test PRIVATE cxx_std_23)
+# What the log lines of the state watch read and how often they speak (src/mc_engine/hooks/state_watch.h) have a check that needs no game:
+#   cmake --build <build dir> --target larecomp_state_watch_test, then run <build dir>/larecomp_state_watch_test (exit 0 = passed).
+add_executable(larecomp_state_watch_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/state_watch_test.cpp)
+target_include_directories(larecomp_state_watch_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_state_watch_test PRIVATE cxx_std_23)
 # The guard of the game's bound-node test (src/mc_engine/hooks/bound_node_guard.h: which nodes it must not read) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_bound_node_guard_test, then run <build dir>/larecomp_bound_node_guard_test (exit 0 = passed).
 add_executable(larecomp_bound_node_guard_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/bound_node_guard_test.cpp)
 target_include_directories(larecomp_bound_node_guard_test PRIVATE src/mc_engine/hooks)
+# The guard of the sound a pursuit plays from its lead police car (src/mc_engine/hooks/police_sound_guard.h) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_police_sound_guard_test, then run <build dir>/larecomp_police_sound_guard_test (exit 0 = passed).
+add_executable(larecomp_police_sound_guard_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/police_sound_guard_test.cpp)
+target_include_directories(larecomp_police_sound_guard_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_police_sound_guard_test PRIVATE cxx_std_20)
+# Which swaps of an animation node the game makes are logged (src/mc_engine/hooks/anim_node_check.h), without the game:
+#   cmake --build <build dir> --target larecomp_anim_node_check_test, then run <build dir>/larecomp_anim_node_check_test (exit 0 = passed).
+add_executable(larecomp_anim_node_check_test EXCLUDE_FROM_ALL src/mc_engine/hooks/anim_node_check_test.cpp)
+target_include_directories(larecomp_anim_node_check_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_anim_node_check_test PRIVATE cxx_std_23)
 # The native versions of the game's helper functions (hooks/host_helpers.h) against reference models, on random inputs (exit 0 = passed):
 #   cmake --build <build dir> --target larecomp_host_helpers_test, then run <build dir>/larecomp_host_helpers_test.
 # With the game's recompiled functions as the oracle (tools/host_helpers_extract.py writes hh_originals.inc from a generated folder; that file is the
@@ -756,6 +826,15 @@ target_include_directories(larecomp_bound_node_guard_test PRIVATE src/mc_engine/
 add_executable(larecomp_host_helpers_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/host_helpers_test.cpp)
 target_include_directories(larecomp_host_helpers_test PRIVATE src src/mc_engine/hooks)
+# The clock that carries its fraction of a millisecond (timer_carry.h) and the record a replay is checked against (replay_check_rules.h) need no game:
+#   cmake --build <build dir> --target larecomp_timer_carry_test larecomp_replay_check_test, then run them (exit 0 = passed).
+add_executable(larecomp_timer_carry_test EXCLUDE_FROM_ALL src/mc_engine/hooks/timer_carry_test.cpp)
+add_executable(larecomp_replay_check_test EXCLUDE_FROM_ALL src/mc_engine/hooks/replay_check_test.cpp)
+target_compile_features(larecomp_timer_carry_test PRIVATE cxx_std_20)
+target_compile_features(larecomp_replay_check_test PRIVATE cxx_std_20)
+# The lengths of UI transitions (transition_time.h) likewise: build larecomp_transition_time_test and run it.
+add_executable(larecomp_transition_time_test EXCLUDE_FROM_ALL src/mc_engine/hooks/transition_time_test.cpp)
+target_compile_features(larecomp_transition_time_test PRIVATE cxx_std_20)
 # The native versions of the Race Line's two hottest functions (hooks/race_line_native.h) against reference checks (exit 0 = passed):
 #   cmake --build <build dir> --target larecomp_race_line_test, then run <build dir>/larecomp_race_line_test.
 # This target runs the reference checks without game codegen. For the comparisons against the recompiled functions and the path twins,
@@ -850,10 +929,15 @@ add_executable(larecomp_sdl_instance_test EXCLUDE_FROM_ALL
     src/mc_engine/input/sdl_instance_test.cpp)
 target_include_directories(larecomp_sdl_instance_test PRIVATE src src/mc_engine)
 target_compile_definitions(larecomp_sdl_instance_test PRIVATE LARECOMP_SHARED_SDL=1 "LARECOMP_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")  # as the exe: one SDL here (see larecomp_sdl3 below)
+add_executable(larecomp_wheel_ffb_test EXCLUDE_FROM_ALL src/mc_engine/wheel/wheel_ffb_test.cpp)  # the direction of a force, and what the player is told
 add_executable(larecomp_wheel_use_test EXCLUDE_FROM_ALL src/mc_engine/wheel/wheel_use_test.cpp)  # when a plugged-in wheel counts
+add_executable(larecomp_wheel_multi_test EXCLUDE_FROM_ALL src/mc_engine/wheel/wheel_multi_test.cpp)  # pedals and buttons on their own devices
+add_executable(larecomp_wheel_setup_test EXCLUDE_FROM_ALL src/mc_engine/wheel/wheel_setup_test.cpp)  # the steps of the wheel setup
 add_executable(larecomp_pad_diagnostics_test EXCLUDE_FROM_ALL src/mc_engine/input/pad_diagnostics_test.cpp)
 add_executable(larecomp_steering_trace_test EXCLUDE_FROM_ALL src/mc_engine/input/steering_trace_test.cpp)
 add_executable(larecomp_steering_feedback_test EXCLUDE_FROM_ALL src/mc_engine/input/steering_feedback_test.cpp)
+add_executable(larecomp_pad_response_test EXCLUDE_FROM_ALL src/mc_engine/input/pad_response_test.cpp)  # STEERING and TRIGGER RESPONSE
+target_compile_features(larecomp_pad_response_test PRIVATE cxx_std_20)
 target_include_directories(larecomp_pad_diagnostics_test PRIVATE src/mc_engine/input)
 # The legacy Direct3D 12 native graphics runtime (native_gfx/d3d12, 27.8k lines, plus native_gfx.cpp, geometry.cpp,
 # telemetry.cpp, guest/sampler_state.cpp): "no longer offered" since the renderer choice was Plume or XENIA, and it sits on
@@ -1475,6 +1559,11 @@ add_executable(larecomp_boom_unturn_test EXCLUDE_FROM_ALL
     src/mc_engine/camera/boom_unturn_test.cpp)
 target_include_directories(larecomp_boom_unturn_test PRIVATE src src/mc_engine)
 
+# When a race camera that was never handed back is reported and given back (hooks/race_camera_rule.h).
+add_executable(larecomp_race_camera_rule_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/race_camera_rule_test.cpp)
+target_include_directories(larecomp_race_camera_rule_test PRIVATE src)
+
 # What the loading wait before a warp is held by, when the log says so and when it is ended (hooks/warper_wait.h).
 add_executable(larecomp_warper_wait_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/warper_wait_test.cpp)
@@ -1970,6 +2059,16 @@ else()
         target_link_libraries(larecomp_sdl3 INTERFACE "${LARECOMP_SDL3_LIBRARY}")
     endif()
     target_link_libraries(larecomp PRIVATE larecomp_sdl3)
+    # The wheel thread with a fake wheel of two and three devices (SDL's virtual joysticks, a made-up DirectInput reader):
+    # the setup, driving with the saved profile, pulling the pedals out. No wheel, window or game. io_test/ stands in for
+    # the settings and the log, and the virtual joysticks are made to count as real ones.
+    #   cmake --build <build dir> --target larecomp_wheel_io_test, then run <build dir>/larecomp_wheel_io_test (exit 0 = passed).
+    add_executable(larecomp_wheel_io_test EXCLUDE_FROM_ALL
+        src/mc_engine/wheel/wheel_input.cpp
+        src/mc_engine/wheel/wheel_io_test.cpp)
+    target_include_directories(larecomp_wheel_io_test BEFORE PRIVATE src/mc_engine/wheel/io_test src/mc_engine/wheel src)
+    target_compile_definitions(larecomp_wheel_io_test PRIVATE SDL_IsJoystickVirtual=TestIsVirtual)
+    target_link_libraries(larecomp_wheel_io_test PRIVATE larecomp_sdl3)
 
     if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
     # libmspack (LGPL-2.1, https://github.com/kyz/libmspack, v1.12): lzxd.c only, the LZX decoder of the modloader's
@@ -2405,9 +2504,8 @@ else()
             if(LARECOMP_OBJCOPY AND NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
                 larecomp_stage(larecomp "$<TARGET_FILE_NAME:larecomp>.debug" other OPTIONAL)
                 add_custom_command(TARGET larecomp POST_BUILD
-                    COMMAND "${LARECOMP_OBJCOPY}" --only-keep-debug "$<TARGET_FILE:larecomp>" "$<TARGET_FILE:larecomp>.debug"
-                    COMMAND "${LARECOMP_OBJCOPY}" --strip-all "$<TARGET_FILE:larecomp>"
-                    COMMAND "${LARECOMP_OBJCOPY}" "--add-gnu-debuglink=$<TARGET_FILE:larecomp>.debug" "$<TARGET_FILE:larecomp>"
+                    COMMAND "${CMAKE_COMMAND}" "-DOBJCOPY=${LARECOMP_OBJCOPY}" "-DEXE=$<TARGET_FILE:larecomp>"
+                            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/SplitDebugInfo.cmake"
                     COMMENT "Splitting the debug information off larecomp.exe"
                     VERBATIM)
             elseif(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
@@ -2422,6 +2520,9 @@ else()
     # The shape of a photo taken in a window that is not 16:9 (src/mc_engine/display/picture_shape.h) has a check that needs no game:
     # cmake --build <dir> --target larecomp_picture_shape_test, then run it (exit 0 = passed).
     add_executable(larecomp_picture_shape_test EXCLUDE_FROM_ALL src/mc_engine/display/picture_shape_test.cpp)
+    # The game's screen stays 1280x720 at every window size (src/settings/game_screen.h):
+    # cmake --build <dir> --target larecomp_game_screen_test, then run it (exit 0 = passed).
+    add_executable(larecomp_game_screen_test EXCLUDE_FROM_ALL src/settings/game_screen_test.cpp)
     # The FULLSCREEN RESOLUTION list's rules (mc_engine/display/display_sizes.h) have a check that needs no
     # display, no SDK and no GPU: cmake --build <dir> --target larecomp_display_sizes_test, then run
     # larecomp_display_sizes_test (exit 0 = passed).
@@ -2657,6 +2758,18 @@ else()
     endif()
 
     add_dependencies(larecomp_relay_handover_test larecomp_relay_server)
+
+    # Friends across two linked relays (relay_link.h): runs two relay processes on loopback.
+    add_executable(larecomp_relay_link_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/relay_server/relay_link_test.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    if(WIN32)
+        target_link_libraries(larecomp_relay_link_test PRIVATE ws2_32)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_relay_link_test PRIVATE Threads::Threads)
+    endif()
+    add_dependencies(larecomp_relay_link_test larecomp_relay_server)
     # Load tool for the relay capacity runs: never shipped, built with only
     # the wire protocol header and Linux sockets. It and its loopback relay
     # check are Linux-only (WSL and the VPS); the pure logic check is portable.
@@ -2994,6 +3107,20 @@ else()
         src/mc_engine/online/rate_my_ride/rmr_net.cpp)
     if(WIN32)
         target_link_libraries(larecomp_server_alias_test PRIVATE ws2_32)
+    endif()
+    # Server names looked up away from the game's thread (name_cache.h): pure logic, about eight seconds.
+    add_executable(larecomp_name_cache_test EXCLUDE_FROM_ALL src/mc_engine/online/name_cache_test.cpp)
+    # A switch on and a change of server while a name is slow or wrong (system_link_switch.inc): no network.
+    add_executable(larecomp_system_link_switch_test EXCLUDE_FROM_ALL src/mc_engine/online/system_link_switch_test.cpp)
+    # Which of the two official servers AUTO and Quick Match pick (server_auto.h): pure logic.
+    add_executable(larecomp_server_auto_test EXCLUDE_FROM_ALL src/mc_engine/online/server_auto_test.cpp)
+    # AUTO against two made-up servers on this machine (server_auto_control.h).
+    add_executable(larecomp_server_auto_control_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/server_auto_control_test.cpp src/mc_engine/online/server_auto_control.cpp
+        src/mc_engine/online/server_browser/browser_query.cpp src/mc_engine/online/relay_info.cpp
+        src/mc_engine/online/rate_my_ride/rmr_net.cpp src/mc_engine/online/rate_my_ride/rmr_protocol.cpp)
+    if(WIN32)
+        target_link_libraries(larecomp_server_auto_control_test PRIVATE ws2_32)
     endif()
     add_executable(larecomp_online_version_test EXCLUDE_FROM_ALL src/mc_engine/online/online_version_test.cpp)
     # Which tournament replies may still be written into the game, and the server browser's refresh pace and master-list reuse:

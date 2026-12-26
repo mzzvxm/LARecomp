@@ -417,10 +417,14 @@ inline bool UsesPbr(const Light& l, const Material& m) {
   return m.on && (l.flags & kLightFlagGameLit) == 0 && (m.vehicle || l.law != LightLaw::kHeadlight);
 }
 
-// How the law faces the surface: saturate(N.L), or the headlight's wrap (LpFacing).
+// The least distance of a surface to a neon light's sphere, for its highlight, in radii (LP_NEON_CLEAR).
+inline constexpr float kNeonClear = 1.1f;
+
+// How the law faces the surface: saturate(N.L), or the headlight's or the neon's wrap, the factor the law's scale holds (LpFacing).
 inline float Facing(const Light& l, const float normal[3], const float to_light[3], float len2) {
   const float nd = (normal[0] * to_light[0] + normal[1] * to_light[1] + normal[2] * to_light[2]) / std::sqrt(len2);
   if (l.law == LightLaw::kHeadlight) return std::clamp(light_laws::kSurfaceWrap + (1.0f - light_laws::kSurfaceWrap) * nd, 0.0f, 1.0f);
+  if (l.law == LightLaw::kNeon) return std::clamp((nd + light_laws::kNeonWrap) * (1.0f / (1.0f + light_laws::kNeonWrap)), 0.0f, 1.0f);
   return std::clamp(nd, 0.0f, 1.0f);
 }
 
@@ -445,10 +449,13 @@ inline void PixelLightPbr(const Light& l, const Units& u, const float camera[3],
   const float k = irradiance * lit * night * u.gain * u.exposure * OcclusionFactor(u.occ, world[1]);
   const pbr::Surface surface = pbr::MakeSurface({normal[0], normal[1], normal[2]}, {albedo[0], albedo[1], albedo[2]}, mat.roughness, mat.metalness, mat.f0);
   const float inv_eye = 1.0f / std::sqrt(eye2);
-  const pbr::SphereLobes o = pbr::SphereLightLobes(surface, {to_eye[0] * inv_eye, to_eye[1] * inv_eye, to_eye[2] * inv_eye}, {to_light[0], to_light[1], to_light[2]},
-                                                   pbr::LightRadius(uint32_t(l.source)));
+  const float radius = pbr::LightRadius(uint32_t(l.source));
+  const float out_to = l.law == LightLaw::kNeon && len2 < kNeonClear * kNeonClear * radius * radius ? kNeonClear * radius / std::sqrt(len2) : 1.0f;
+  const pbr::SphereLobes o = pbr::SphereLightLobes(surface, {to_eye[0] * inv_eye, to_eye[1] * inv_eye, to_eye[2] * inv_eye},
+                                                   {to_light[0] * out_to, to_light[1] * out_to, to_light[2] * out_to}, radius);
   const float w[3] = {l.color[0] * (pbr::kPi * k), l.color[1] * (pbr::kPi * k), l.color[2] * (pbr::kPi * k)};
-  const float d[3] = {o.diffuse.x * facing + o.specular.x, o.diffuse.y * facing + o.specular.y, o.diffuse.z * facing + o.specular.z};
+  const float highlight = l.law == LightLaw::kNeon ? std::clamp(facing * ((1.0f + light_laws::kNeonWrap) / light_laws::kNeonWrap), 0.0f, 1.0f) : 1.0f;  // (LpPixelLightPbr)
+  const float d[3] = {o.diffuse.x * facing + o.specular.x * highlight, o.diffuse.y * facing + o.specular.y * highlight, o.diffuse.z * facing + o.specular.z * highlight};
   for (int i = 0; i < 3; ++i) out[i] = d[i] * w[i];
 }
 // What one light adds at a pixel: the model's, or the first model's where the model does not shade the light (LpLightAt).

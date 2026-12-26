@@ -63,10 +63,12 @@
 #include <rex/ppc/context.h>
 #include <rex/kernel/title_runtime.h>
 #include <rex/path_settings.h>
+#include <rex/memory/mapped_ptr.h>
 
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -87,6 +89,7 @@
 
 #include "hooks.h"
 #include "hooks_internal.h"
+#include "photo_folder.h"
 #include "mc_engine/core/logging.h"
 
 REX_EXTERN(__imp__rex_sub_82289AB0);  // net.AuthenticateGamer(netui, kind)
@@ -369,24 +372,70 @@ fs::path PathFromUtf8(const std::string& s) {
     return fs::path(std::u8string(s.begin(), s.end()));
 }
 
-fs::path ExportDir() {
-    const std::string configured = larecomp::settings::photo_album_export_dir.Get();
-    if (!configured.empty()) return PathFromUtf8(configured);
+// What the folder rule (photo_folder.h) needs from this system.
+larecomp::photo_folder::Places ExportPlaces() {
+    namespace pf = larecomp::photo_folder;
+    pf::Places places;
+    auto* rt = REX_RUNTIME();
+    if (rt) places.user_root = PathUtf8(rex::GetPathSettings().user_root.Get());
+    const auto env = [](const char* name) {
+        const char* value = std::getenv(name);
+        return std::string(value ? value : "");
+    };
 #ifdef _WIN32
+    places.os = pf::Os::kWindows;
+    const wchar_t* profile = _wgetenv(L"USERPROFILE");
+    if (profile) places.home = PathUtf8(fs::path(profile));
     // FOLDERID_Pictures, spelled out so the GUID needs no import library.
     static const GUID kFolderPictures = {
         0x33E28130, 0x4E1E, 0x4676, {0x83, 0x5A, 0x98, 0x39, 0x5C, 0x3B, 0xC3, 0xBB}};
     PWSTR pictures = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(kFolderPictures, 0, nullptr, &pictures)) && pictures) {
-        fs::path p = fs::path(pictures) / "LARecomp";
-        CoTaskMemFree(pictures);
-        return p;
-    }
+    if (SUCCEEDED(SHGetKnownFolderPath(kFolderPictures, 0, nullptr, &pictures)) && pictures)
+        places.pictures = PathUtf8(fs::path(pictures));
     if (pictures) CoTaskMemFree(pictures);
+#elif defined(__APPLE__)
+    places.os = pf::Os::kMac;
+    places.home = env("HOME");
+#else
+    places.os = pf::Os::kLinux;
+    places.home = env("HOME");
+    std::string config = env("XDG_CONFIG_HOME");
+    if (config.empty() && !places.home.empty()) config = places.home + "/.config";
+    if (!config.empty()) {
+        std::ifstream file(PathFromUtf8(config) / "user-dirs.dirs", std::ios::binary);
+        if (file) {
+            std::string text(64 * 1024, '\0');
+            file.read(text.data(), static_cast<std::streamsize>(text.size()));
+            text.resize(static_cast<size_t>(file.gcount()));
+            places.user_dirs = std::move(text);
+        }
+    }
 #endif
-    auto* rt = REX_RUNTIME();
-    fs::path root = rt ? rex::GetPathSettings().user_root.Get() : fs::path{};
-    return (root.empty() ? fs::path(".") : root) / "photos";
+    return places;
+}
+
+// Makes the folder and tries a file in it: a folder that exists can still refuse writes.
+bool CanWriteTo(const std::string& folder) {
+    const fs::path dir = PathFromUtf8(folder);
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    const fs::path probe = dir / ".larecomp-write-test";
+    bool written = false;
+    {
+        std::ofstream out(probe, std::ios::binary | std::ios::trunc);
+        out << 'x';
+        out.flush();
+        written = out.good();
+    }
+    fs::remove(probe, ec);
+    if (!written) MC_WARN("[photo-export] {} cannot be written, using the folder beside the saves", folder);
+    return written;
+}
+
+fs::path ExportDir() {
+    const std::string configured = larecomp::settings::photo_album_export_dir.Get();
+    if (!configured.empty()) return PathFromUtf8(configured);
+    return PathFromUtf8(larecomp::photo_folder::ExportFolder(ExportPlaces(), CanWriteTo));
 }
 
 // Length of the JPEG at p: the album's own size field when it frames a whole JPEG,
@@ -454,11 +503,14 @@ ExportResult WriteAlbum(const uint8_t* base, uint32_t album) {
         return r;
     }
 
+    // The buffer is in physical memory, where a Mac's host address is not base + guest address (16 KB pages).
+    const uint8_t* buffer = rex::memory::GuestPtr<const uint8_t*>(const_cast<uint8_t*>(base), save);
+
     bool failed = false;
     for (int slot = 0; slot < kSlots; ++slot) {
         if (!(mask & (1u << slot))) continue;
-        const uint8_t* jpeg = base + save + kSaveFirstJpeg + kSaveSlotBytes * uint32_t(slot);
-        const uint32_t stated = R32(base, save + kSaveSlotTable + 12 * uint32_t(slot) + 4);
+        const uint8_t* jpeg = buffer + kSaveFirstJpeg + kSaveSlotBytes * uint32_t(slot);
+        const uint32_t stated = ReadGuestU32(buffer, kSaveSlotTable + 12 * uint32_t(slot) + 4);
         const size_t len = JpegLength(jpeg, kSaveSlotBytes, stated);
         if (!len) {
             MC_WARN("[photo-export] slot {} holds no JPEG, skipped", slot);
@@ -560,9 +612,9 @@ void ExportAlbum(PPCContext& ctx, uint8_t* base) {
     if (r.ok) {
         const std::string pattern =
             Replace(r.photos == 1 ? t.done_one : t.done_many, "{n}", std::to_string(r.photos));
-        SetKeyText(ctx, base, kKeyDone, WithDir(pattern, r.dir));
+        SetKeyText(ctx, base, kKeyDone, WithDir(pattern, PhotoExportShownDirUtf8(r.dir)));
     } else {
-        SetKeyText(ctx, base, kKeyFail, WithDir(t.fail, r.dir));
+        SetKeyText(ctx, base, kKeyFail, WithDir(t.fail, PhotoExportShownDirUtf8(r.dir)));
     }
 
     PostAlbumEvent(ctx, base, kEvUploadAlbumStart);
@@ -587,6 +639,10 @@ bool GuestStrIEquals(const uint8_t* base, uint32_t ea, std::string_view want) {
 }  // namespace
 
 std::string PhotoExportDirUtf8() { return PathUtf8(ExportDir()); }
+
+std::string PhotoExportShownDirUtf8(const std::string& folder_utf8) {
+    return larecomp::photo_folder::DisplayFolder(folder_utf8, ExportPlaces());
+}
 
 bool PhotoAlbumExportCommand(PPCContext& ctx, uint8_t* base, uint32_t cmd) {
     if (!larecomp::settings::photo_album_export.Get()) {

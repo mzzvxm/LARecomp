@@ -56,6 +56,11 @@ struct Event {
     std::string nick;
 };
 
+// What the list reports again for everybody once it has been cleared for a change of server: not news then.
+inline bool ReportedAgainAfterAMove(Event::Type type) {
+    return type == Event::Type::kOnline || type == Event::Type::kInvite || type == Event::Type::kRequest;
+}
+
 struct Command {
     std::string reply;          // what to show
     std::optional<Op> op;       // an action to send
@@ -231,6 +236,7 @@ class List {
     // ---- relay ----
 
     bool sync_now = true;
+    bool can_move = false;  // this game can join a friend on the other official server
 
     bool CanUpload() const { return !sync_now && !waiting_; }
 
@@ -271,7 +277,8 @@ class List {
             head.flags = static_cast<uint8_t>((inbox_open ? 0 : kSyncInboxClosed) |
                                               (code_enabled ? kSyncCodeEnabled : 0) |
                                               (show_last_seen ? kSyncShowLastSeen : 0) |
-                                              (show_presence ? 0 : kSyncHidePresence));
+                                              (show_presence ? 0 : kSyncHidePresence) |
+                                              (can_move ? kSyncAcross : 0));
             if (show_presence) {
                 head.activity = static_cast<uint8_t>(activity);
                 std::memcpy(head.car, car.data(), std::min(car.size(), kCarSize - 1));

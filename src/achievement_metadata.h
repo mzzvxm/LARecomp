@@ -3,6 +3,9 @@
 #include <cstddef>
 #include <string_view>
 
+namespace rex::filesystem {
+class IXDBFTitleData;
+}
 namespace rex::xam {
 class IAchievementManager;
 }
@@ -20,8 +23,14 @@ namespace larecomp {
 // sub-tables keyed by the user's language ([achievements.Portuguese]) override
 // the base text.
 //
+// `keep_title_texts`: an entry the title's own table has filled keeps its label and descriptions; the document's are for the rest.
+//
 // Returns the number of entries applied.
-size_t LoadAchievementMetadata(rex::xam::IAchievementManager& manager, std::string_view toml_text,
+size_t LoadAchievementMetadata(rex::xam::IAchievementManager& manager, std::string_view toml_text, bool keep_title_texts,
                                std::string_view source_name = "<memory>");
+
+// Whether the title's own table has its texts in the player's language. The game comes with proper translations into a few languages; the
+// document's are for the others.
+bool TitleHasPlayersLanguage(const rex::filesystem::IXDBFTitleData* table);
 
 }  // namespace larecomp

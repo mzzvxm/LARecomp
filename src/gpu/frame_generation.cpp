@@ -613,6 +613,11 @@ bool FrameGeneration::MakeQueue(plume::RenderFormat format) {
       REXLOG_ERROR("[gpu] frame generation: a second queue for the presents could not be made");
       return false;
     }
+    if (larecomp::settings::mcla_gpu_frame_generation_shared_queue.Get()) {
+      backend::ShareNativeQueue(device_->queue(), present_queue_.get());
+    }
+    shared_queue_ = backend::SharesNativeQueue(device_->queue(), present_queue_.get());
+    early_copy_ = shared_queue_ && larecomp::settings::mcla_gpu_frame_generation_early_copy.Get();
     bool ok = true;
     for (Lane& lane : lanes_) {
       lane.acquire = dev->createCommandSemaphore();
@@ -694,6 +699,7 @@ void FrameGeneration::CompleteSwitch(Change change, bool ok) {
       idle_ = false;
       busy_ = false;
       queue_.clear();
+      copies_pending_ = false;
       for (bool& free : slot_free_) free = true;
       running_ = true;
     }
@@ -721,6 +727,12 @@ void FrameGeneration::CompleteSwitch(Change change, bool ok) {
                                                           ? std::to_string(HalfDisplayCap(refresh_hz_))
                                                           : std::string("not offered here, fps_limit"))
                     : std::to_string(larecomp::settings::mcla_gpu_frame_generation_fps_limit.Get()));
+    REXLOG_INFO("[gpu] frame generation: the present queue {}",
+                !shared_queue_ ? "is its own; each picture is copied once its frame is done"
+                : early_copy_  ? "is shared with the render queue; both pictures of a pair are copied "
+                                 "as it is handed over, ahead of the next frame"
+                               : "is shared with the render queue; each picture is copied once its "
+                                 "frame is done (mcla_gpu_frame_generation_early_copy is off)");
     return;
   }
   // Off: the swap chain is back on the render queue (or could not be made at all).
@@ -805,6 +817,9 @@ bool FrameGeneration::Submit(const Pair& pair, bool has_generated, uint64_t late
     item.has_generated = has_generated;
     item.latency_frame = latency_frame;
     item.guest_frame = guest_frame;
+    item.chain = swap_chain_->display_revision();
+    item.early_copy = early_copy_ && second_image_.Wanted(item.chain);
+    copies_pending_ = item.early_copy;
     item.handed_us = NowUs();
     if (guest_frame) {
       item.slot_wait_us = pending_slot_wait_us_;
@@ -818,6 +833,22 @@ bool FrameGeneration::Submit(const Pair& pair, bool has_generated, uint64_t late
   }
   slot_cursor_ = (slot_cursor_ + 1) % kSlots;
   return true;
+}
+
+void FrameGeneration::WaitForCopies() {
+  std::unique_lock lock(mu_);
+  if (!copies_pending_) {
+    return;
+  }
+  // Not left out of the rendered interval as a slot wait is: the GPU still has the frame before to
+  // draw, so this holds back the submission and not the pace.
+  const auto begin = Clock::now();
+  ++stats_.copy_waits;
+  const ScopedGpuWait gpu_wait;
+  cv_.wait_for(lock, kStallTimeout, [&] {
+    return !copies_pending_ || stop_ || !running_ || device_->IsLost() || PresentationBlocked();
+  });
+  stats_.copy_wait_ms += std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
 }
 
 FrameGeneration::Generated FrameGeneration::Generate(plume::RenderCommandList* list,
@@ -1063,7 +1094,8 @@ std::string FrameGeneration::TakeSummary() {
       "into presents {:.2f} ms apart (over {} pairs) | pacer thread, of {:.0f} ms: {:.0f} ms waiting "
       "for a frame, {:.0f} the frame's fence, {:.0f} timer, {:.0f} Present, {:.0f} acquire, {:.0f} "
       "copy recording, {:.0f} copy fence (per image: Present {:.2f} ms, copy fence {:.2f} ms, "
-      "frame fence {:.2f} ms per pair) | {:.0f} MiB",
+      "frame fence {:.2f} ms per pair) | shared queue: {} images copied ahead, {} late, {} frames "
+      "held for the copies ({:.1f} ms) | {:.0f} MiB",
       s.guest_frames, s.generated, s.not_generated_frame, s.not_generated_context,
       s.not_generated_memory, s.not_generated_reset, s.dropped, s.slot_waits, s.slot_wait_ms,
       s.handed_while_busy, pacer.presents, pacer.generated_presents, mean_gap, pacer.gaps,
@@ -1073,7 +1105,8 @@ std::string FrameGeneration::TakeSummary() {
       pacer.paced_pairs, window_ms, pacer.wait_frame_ms, pacer.frame_fence_ms, pacer.timer_ms,
       pacer.present_ms, pacer.acquire_ms, pacer.copy_record_ms, pacer.copy_fence_ms,
       pacer.present_ms / images, pacer.copy_fence_ms / images,
-      pacer.frame_fence_ms / double(std::max<uint64_t>(pacer.items, 1)),
+      pacer.frame_fence_ms / double(std::max<uint64_t>(pacer.items, 1)), pacer.early_images,
+      pacer.late_images, s.copy_waits, s.copy_wait_ms,
       double(HeldBytes()) / double(1u << 20));
 }
 
@@ -1300,24 +1333,67 @@ void FrameGeneration::PacerMain() {
 
 void FrameGeneration::Process(const Item& item) {
   Slot& slot = slots_[item.slot];
+  // A shared queue: both copies go in now, behind this frame's work and ahead of the next frame's
+  // (frame_generation.h "One graphics queue"). What is acquired here is presented below.
+  Copy copies[2];
+  bool copied[2] = {false, false};
+#if !defined(LARECOMP_GPU_HAS_METAL)
+  if (item.early_copy) {
+    if (!pacer_timed_out_.load() && !FrameGenerationWindowHidden()) {
+      if (item.has_generated) {
+        copied[0] = CopyImage(slot.generated, 0, true, false, &copies[0]);
+      }
+      // With the first copy failed the real picture is left to the usual path: never a wait for
+      // an image without a bound while one is held.
+      if (!item.has_generated || copied[0]) {
+        copied[1] = CopyImage(slot.real, 1, true, copied[0], &copies[1]);
+      }
+    }
+    std::lock_guard lock(mu_);
+    pacer_stats_.early_images += uint64_t(copied[0]) + uint64_t(copied[1]);
+    pacer_stats_.late_images += uint64_t(copied[0] && !copied[1]);
+    if (copied[0] && second_image_.Note(item.chain, copies[1].no_second_image)) {
+      REXLOG_WARN("[gpu] frame generation: no second swap chain image came free for {} frames in a row; "
+                  "each picture is now copied after its frame is done, until the swap chain is remade",
+                  ffx_fg::SecondImage::kMissedLimit);
+    }
+    copies_pending_ = false;
+    cv_.notify_all();
+  }
+#endif
   // The frame's work (and so both present images) is complete when its fence is.
   const int64_t fence_begin_us = NowUs();
   if (!WaitFence(slot.frame_done.get(), ffx_fg::PacerWait::kFrameFence,
                  "frame generation item fence wait", "after frame generation item fence wait")) return;
 #ifndef _WIN32
-  if (pacer_timed_out_.load() || FrameGenerationWindowHidden()) return;
-  {
+  // Images already copied are presented, whatever has been asked for since.
+  if (!copied[0] && !copied[1]) {
+    if (pacer_timed_out_.load() || FrameGenerationWindowHidden()) return;
     std::lock_guard lock(mu_);
     if (stop_ || pause_) return;
   }
 #endif
-  const double fence_ms = double(NowUs() - fence_begin_us) / 1000.0;
+  const int64_t fence_wait_us = NowUs() - fence_begin_us;
+  const double fence_ms = double(fence_wait_us) / 1000.0;
+  for (uint32_t i = 0; i < 2; ++i) {
+    if (!copied[i]) continue;
+    const int64_t copy_begin_us = NowUs();
+    if (!WaitFence(lanes_[i].fence.get(), ffx_fg::PacerWait::kCopyFence,
+                   "frame generation copy fence wait", "after frame generation copy fence wait")) {
+      std::lock_guard lock(mu_);
+      ++pacer_stats_.failed;
+      return;
+    }
+    std::lock_guard lock(mu_);
+    pacer_stats_.copy_fence_ms += double(NowUs() - copy_begin_us) / 1000.0;
+  }
 
   // The rendered interval as the pacer sees it: the time between the hand-overs of the last ten guest
-  // frames, less the time the render thread waited for a free slot before each; a pause of over half
-  // a second starts the window again, a shorter hitch stays in it.
+  // frames, less the time the render thread waited for a free slot before each when the pacer caused
+  // that wait (ffx_fg::PacingGap); a pause of over half a second starts the window again, a shorter
+  // hitch stays in it.
   //
-  // The wait is the pacer's own doing, and it has to stay out. A pacer that is a little slower than
+  // A wait of the pacer's own doing has to stay out. A pacer that is a little slower than
   // the pace it was given holds the render thread back (all slots full); the hand-overs are then as
   // far apart as the pacer's own presents, the delay made from them is half of that, and the pacer
   // is as slow as before or slower: the rate settles wherever a stall or a hitch left it (77 presents
@@ -1330,7 +1406,14 @@ void FrameGeneration::Process(const Item& item) {
   if (item.guest_frame) {
     if (last_handed_us_ != 0) {
       const int64_t raw = item.handed_us - last_handed_us_;
-      const int64_t gap = raw - item.slot_wait_us;
+      // On Windows a wait for a back buffer is a wait for the screen, not for the GPU.
+#if defined(_WIN32)
+      const int64_t second_image_wait_us = 0;
+#else
+      const int64_t second_image_wait_us = copies[1].acquire_wait_us;
+#endif
+      const int64_t gap =
+          ffx_fg::PacingGap(raw, item.slot_wait_us, fence_wait_us, second_image_wait_us);
       if (raw > 0 && raw < 500'000) {
         // A frame that took under a millisecond of its own says nothing about the pace.
         if (gap >= 1000) {
@@ -1382,7 +1465,8 @@ void FrameGeneration::Process(const Item& item) {
   constexpr bool pace_from_attempts = false;
 #endif
   const auto timing = ffx_fg::PresentPair<pace_from_attempts>(item.has_generated, delay_us, now, [&](bool* ok) {
-    return PresentImage(slot.generated, 0, recent ? last_present_us_ + delay_us : now, 0, ok
+    return PresentImage(copied[0] ? &copies[0] : nullptr, slot.generated, 0,
+                        recent ? last_present_us_ + delay_us : now, 0, ok
 #if defined(LARECOMP_GPU_HAS_METAL)
                         , item.metal_log
 #endif
@@ -1397,25 +1481,25 @@ void FrameGeneration::Process(const Item& item) {
   }
   if (device_->IsLost()) return;
   bool real_presented;
-  PresentImage(slot.real, 1, timing.real_due, item.latency_frame, &real_presented
+  PresentImage(copied[1] ? &copies[1] : nullptr, slot.real, 1, timing.real_due, item.latency_frame,
+               &real_presented
 #if defined(LARECOMP_GPU_HAS_METAL)
                , item.metal_log
 #endif
                );
 }
 
-int64_t FrameGeneration::PresentImage(HostImage& image, uint32_t lane_index, int64_t due_us,
-                                      uint64_t latency_frame, bool* ok
+bool FrameGeneration::CopyImage(HostImage& image, uint32_t lane_index,
+                                [[maybe_unused]] bool try_acquire, [[maybe_unused]] bool second,
+                                Copy* out
 #if defined(LARECOMP_GPU_HAS_METAL)
-                                      , const metal_frame_log::Token& metal_log
+                                , const metal_frame_log::Token& metal_log
 #endif
-                                      ) {
-  *ok = false;
-  if (pacer_timed_out_.load() || FrameGenerationWindowHidden()) return 0;
+                                ) {
   const auto fail = [&]() {
     std::lock_guard lock(mu_);
     ++pacer_stats_.failed;
-    return int64_t(0);
+    return false;
   };
   if (abandon_pacer_.load() || !device_ || device_->CheckLost("frame generation acquire") || !swap_chain_ ||
       swap_chain_->empty() || image.slot == kInvalidBindlessSlot) {
@@ -1429,23 +1513,44 @@ int64_t FrameGeneration::PresentImage(HostImage& image, uint32_t lane_index, int
   Lane& lane = lanes_[lane_index];
   uint32_t back = 0;
   const int64_t acquire_begin_us = NowUs();
-#if defined(_WIN32) || defined(LARECOMP_GPU_HAS_METAL)
-  const auto acquired = swap_chain_->Acquire(lane.acquire.get(), &back);
+  AcquireResult acquired = AcquireResult::kUnavailable;
+#if !defined(LARECOMP_GPU_HAS_METAL)
+#if defined(_WIN32)
+  if (!try_acquire) {
+    acquired = swap_chain_->Acquire(lane.acquire.get(), &back);
+  } else
+#endif
+  {
+    // A suspended compositor may have no image. Resize and shutdown must be able to park the pacer.
+    // A second image held at once may never come free (the chain has too few): a short wait, then the
+    // caller copies it after the first is presented.
+    const auto acquire_start = Clock::now();
+    while ((acquired = swap_chain_->Acquire(lane.acquire.get(), &back, PresentPath::kVulkanTryAcquire)) ==
+           AcquireResult::kUnavailable) {
+      if (device_->CheckLost("frame generation acquire retry")) return fail();
+      if (second && Clock::now() - acquire_start >= std::chrono::milliseconds(50)) {
+        out->no_second_image = true;
+        out->acquire_wait_us = NowUs() - acquire_begin_us;
+        return false;
+      }
+      if (ffx_fg::WaitExpired(ffx_fg::PacerWait::kAcquire, acquire_start, Clock::now())) {
+        PacerTimedOut("image acquisition");
+        return fail();
+      }
+      std::unique_lock lock(mu_);
+      if (cv_.wait_for(lock, std::chrono::milliseconds(1),
+          [this] { return stop_ || pause_ || FrameGenerationWindowHidden(); })) {
+#ifndef _WIN32
+        return false;
 #else
-  // A suspended compositor may have no image. Resize and shutdown must be able to park the pacer.
-  const auto acquire_start = Clock::now();
-  AcquireResult acquired;
-  while ((acquired = swap_chain_->Acquire(lane.acquire.get(), &back, PresentPath::kVulkanTryAcquire)) ==
-         AcquireResult::kUnavailable) {
-    if (device_->CheckLost("frame generation acquire retry")) return fail();
-    if (ffx_fg::WaitExpired(ffx_fg::PacerWait::kAcquire, acquire_start, Clock::now())) {
-      PacerTimedOut("image acquisition");
-      return fail();
+        lock.unlock();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+#endif
+      }
     }
-    std::unique_lock lock(mu_);
-    if (cv_.wait_for(lock, std::chrono::milliseconds(1),
-        [this] { return stop_ || pause_ || FrameGenerationWindowHidden(); })) return 0;
   }
+#else
+  acquired = swap_chain_->Acquire(lane.acquire.get(), &back);
 #endif
   if (acquired != AcquireResult::kAcquired) {
     device_->CheckLost("frame generation acquire failure");
@@ -1475,17 +1580,52 @@ int64_t FrameGeneration::PresentImage(HostImage& image, uint32_t lane_index, int
                  plume::RenderTextureBarrier(target, plume::RenderTextureLayout::PRESENT));
   list->end();
 #if defined(LARECOMP_GPU_HAS_METAL)
-  const auto metal_copy = metal_log ? metal_frame_log::TrackCopy(list) : nullptr;
+  out->metal_copy = metal_log ? metal_frame_log::TrackCopy(list) : nullptr;
 #endif
   plume::RenderCommandSemaphore* waits[] = {lane.acquire.get()};
   plume::RenderCommandSemaphore* signals[] = {swap_chain_->render_semaphore(back)};
   const plume::RenderCommandList* lists[] = {list};
   present_queue_->executeCommandLists(lists, 1, waits, 1, signals, 1, lane.fence.get());
-  const int64_t fence_begin_us = NowUs();
-  if (!WaitFence(lane.fence.get(), ffx_fg::PacerWait::kCopyFence,
-                 "frame generation copy fence wait", "after frame generation copy fence wait")) {
-    return fail();  // the acquired image stays with the swap chain for teardown
+  out->back = back;
+  if (second) out->acquire_wait_us = record_begin_us - acquire_begin_us;
+  {
+    std::lock_guard lock(mu_);
+    pacer_stats_.acquire_ms += double(record_begin_us - acquire_begin_us) / 1000.0;
+    pacer_stats_.copy_record_ms += double(NowUs() - record_begin_us) / 1000.0;
   }
+  return true;
+}
+
+int64_t FrameGeneration::PresentImage(const Copy* ready, HostImage& image, uint32_t lane_index,
+                                      int64_t due_us, uint64_t latency_frame, bool* ok
+#if defined(LARECOMP_GPU_HAS_METAL)
+                                      , const metal_frame_log::Token& metal_log
+#endif
+                                      ) {
+  *ok = false;
+  const auto fail = [&]() {
+    std::lock_guard lock(mu_);
+    ++pacer_stats_.failed;
+    return int64_t(0);
+  };
+  Copy own;
+  double copy_fence_ms = 0.0;
+  if (!ready) {
+    if (pacer_timed_out_.load() || FrameGenerationWindowHidden()) return 0;
+    if (!CopyImage(image, lane_index, false, false, &own
+#if defined(LARECOMP_GPU_HAS_METAL)
+                   , metal_log
+#endif
+                   )) return 0;
+    const int64_t fence_begin_us = NowUs();
+    if (!WaitFence(lanes_[lane_index].fence.get(), ffx_fg::PacerWait::kCopyFence,
+                   "frame generation copy fence wait", "after frame generation copy fence wait")) {
+      return fail();  // the acquired image stays with the swap chain for teardown
+    }
+    copy_fence_ms = double(NowUs() - fence_begin_us) / 1000.0;
+    ready = &own;
+  }
+  const uint32_t back = ready->back;
   const int64_t wait_begin_us = NowUs();
 
   WaitUntil(due_us);
@@ -1501,7 +1641,7 @@ int64_t FrameGeneration::PresentImage(HostImage& image, uint32_t lane_index, int
   }
   const bool presented = swap_chain_->Present(back
 #if defined(LARECOMP_GPU_HAS_METAL)
-      , PresentPath::kDefault, nullptr, metal_log, lane_index == 0, metal_copy
+      , PresentPath::kDefault, nullptr, metal_log, lane_index == 0, ready->metal_copy
 #endif
       ) == PresentResult::kPresented;
   if (latency_frame != 0) {
@@ -1522,9 +1662,7 @@ int64_t FrameGeneration::PresentImage(HostImage& image, uint32_t lane_index, int
     std::lock_guard lock(mu_);
     ++pacer_stats_.presents;
     ++pacer_stats_.images;
-    pacer_stats_.acquire_ms += double(record_begin_us - acquire_begin_us) / 1000.0;
-    pacer_stats_.copy_record_ms += double(fence_begin_us - record_begin_us) / 1000.0;
-    pacer_stats_.copy_fence_ms += double(wait_begin_us - fence_begin_us) / 1000.0;
+    pacer_stats_.copy_fence_ms += copy_fence_ms;
     pacer_stats_.timer_ms += double(present_begin_us - wait_begin_us) / 1000.0;
     pacer_stats_.present_ms += double(present_end_us - present_begin_us) / 1000.0;
     if (present_begin_us - due_us > 1000) {

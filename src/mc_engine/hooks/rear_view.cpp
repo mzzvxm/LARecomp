@@ -184,6 +184,18 @@ static bool FindRearView(const uint8_t* base, uint32_t& form, uint32_t& widget) 
     return ReadGuestU32(base, widget) == kRearViewVtable;
 }
 
+int GuestHudShown(const uint8_t* base) {
+    uint32_t form = 0, widget = 0;
+    if (!FindRearView(base, form, widget)) return -1;
+    return (ReadGuestU32(base, form + kWidgetFlags) & kWidgetVisible) != 0 ? 1 : 0;
+}
+
+void HideGuestHud(uint8_t* base) {
+    uint32_t form = 0, widget = 0;
+    if (!FindRearView(base, form, widget)) return;
+    WriteGuestU32(base, form + kWidgetFlags, ReadGuestU32(base, form + kWidgetFlags) & ~kWidgetVisible);
+}
+
 // What the mirror draws. The renderer keeps 13 render-list clients at renderer+128
 // (sub_822E5138 registers one per slot); each is an mcRenderClass<Class, slot, mask>
 // whose [client+4] is the mask of phases it takes part in, and the phase loop
@@ -222,6 +234,8 @@ static void SetClientMirrorPhase(uint8_t* base, uint32_t renderer, const MirrorC
 
 // --- the cheap options: guest layout and state (the file comment says what each hook is) ---------------------------------------------------------------
 static constexpr uint32_t kRendererPhaseMask    = 364u;         // renderer + 364: the phases the loop may run (the begin steps test it too)
+static constexpr uint32_t kRendererPhaseSet     = 424u;         // renderer + 424 / + 428: bits queued to set and to clear (sub_822E5B60 applies them)
+static constexpr uint32_t kRendererPhaseClear   = 428u;
 static constexpr uint32_t kRendererMainViewports = 180u;        // renderer + 180 + 4 * buffer: the main viewport of the render buffer (traffic_shadow.cpp)
 static constexpr uint32_t kRenderBufferGlobal   = 0x827E5640u;  // dword_827E5640: the render buffer, 0..3
 static constexpr uint32_t kViewportEye          = 112u;         // a viewport's eye: three floats (traffic_shadow.cpp)
@@ -873,6 +887,16 @@ void Patch_RearViewCityLod(PPCRegister& f1) {
     }
 }
 
+// Ends a held frame: the mirror's bit goes back into the mask it was taken from, unless the world was switched off in between (rear_view_shared.h, THE WORLD OFF).
+static void PutHeldMirrorBitBack(uint8_t* base) {
+    if (g_masked_renderer == 0) return;
+    if (shared::PutHeldBitBack(GameWorldOff())) {
+        const uint32_t now = ReadGuestU32(base, g_masked_renderer + kRendererPhaseMask);
+        WriteGuestU32(base, g_masked_renderer + kRendererPhaseMask, now | kMirrorPhase);
+    }
+    g_masked_renderer = 0;
+}
+
 // Hooked at 0x822E6634 in the renderer's phase loop (sub_822E6408), the `cmpwi cr6,r10,0` right after `and r21,r17,r11` (r17 = [r27+364], the phases the renderer
 // may run; r21 = r17 & the requested ones; r27 = the renderer). Once a frame, before the first phase. With rearview_every above 1 the frames in between the mirror's
 // turns are held: the mirror's bit leaves r17 and r21 (the clients' test) and renderer+364 (the begin steps' test, sub_82306500 for 0x10000 and 0x1000000), so no
@@ -889,11 +913,7 @@ static void RearViewCadenceStep(PPCRegister& r17, PPCRegister& r21, PPCRegister&
     if (!base || !PlausibleGuestPtr(r27.u32)) return;
     RestoreMirrorCars(base);  // also recovers a phase whose end hook was missed
     const uint32_t renderer = r27.u32;
-    if (g_masked_renderer != 0) {  // the end hook did not run last frame: put the bit back before anything reads it
-        const uint32_t now = ReadGuestU32(base, g_masked_renderer + kRendererPhaseMask);
-        WriteGuestU32(base, g_masked_renderer + kRendererPhaseMask, now | kMirrorPhase);
-        g_masked_renderer = 0;
-    }
+    PutHeldMirrorBitBack(base);  // the end hook did not run last frame: put the bit back before anything reads it
     // The mirror is up when the HUD mirror is on or, with the guest half, the side mirrors ask for the view (a held frame is the view's too: the host keeps its image).
     const shared::Mode mode = CurrentMode();
     const auto request = vlink::CurrentRequest();
@@ -979,14 +999,17 @@ void Patch_RearViewPhaseEnd(PPCRegister& r30) {
         SendMirrorMarker(vlink::kMarkerEnd);
     }
     g_frame_held = false;
-    if (g_masked_renderer != 0) {
-        auto* base = larecomp::guest::Membase();
-        if (base) {
-            const uint32_t now = ReadGuestU32(base, g_masked_renderer + kRendererPhaseMask);
-            WriteGuestU32(base, g_masked_renderer + kRendererPhaseMask, now | kMirrorPhase);
-        }
-        g_masked_renderer = 0;
-    }
+    if (auto* base = larecomp::guest::Membase()) PutHeldMirrorBitBack(base);
+}
+
+// Hooked at the entry of sub_822E5B60, where the game's frame applies the queued change to the phase mask (r3 = the renderer).
+void Patch_WorldOffPhases(PPCRegister& r3) {
+    auto* base = larecomp::guest::Membase();
+    if (!base || !PlausibleGuestPtr(r3.u32) || !GameWorldOff()) return;
+    const shared::PhaseChange change = shared::ApplyWithWorld(
+        {ReadGuestU32(base, r3.u32 + kRendererPhaseClear), ReadGuestU32(base, r3.u32 + kRendererPhaseSet)}, true, kMirrorPhase);
+    WriteGuestU32(base, r3.u32 + kRendererPhaseClear, change.clear);
+    WriteGuestU32(base, r3.u32 + kRendererPhaseSet, change.set);
 }
 
 // What a switched-off mirror must never do is draw or request its phase, and both
@@ -1074,4 +1097,5 @@ bool Patch_RearViewCameraClear() { return false; }
 void Patch_RearViewCityLod(PPCRegister& f1) {}
 void Patch_RearViewCadence(PPCRegister& r17, PPCRegister& r21, PPCRegister& r27) {}
 void Patch_RearViewPhaseEnd(PPCRegister& r30) {}
+void Patch_WorldOffPhases(PPCRegister& r3) {}
 #endif // REXGLUE_HAS_XEO3_TARGET

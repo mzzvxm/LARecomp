@@ -216,6 +216,80 @@ bool MergeStringTable(const Bytes* stock, const Bytes& under, const Bytes& over,
     return true;
 }
 
+uint32_t StringKeyHash(const std::string& key) {
+    uint32_t hash = 0;
+    for (const char c : Lower(key)) {
+        hash += static_cast<uint8_t>(c == '\\' ? '/' : c);
+        hash += hash << 10;
+        hash ^= hash >> 6;
+    }
+    hash += hash << 3;
+    hash ^= hash >> 11;
+    hash += hash << 15;
+    return hash;
+}
+
+bool StringKeys(const Bytes& table, std::set<uint32_t>& hashes, std::string& error) {
+    Table parsed;
+    if (!Parse(table, parsed, error)) return false;
+    for (const Entry& entry : parsed.languages[0]) hashes.insert(entry.hash);
+    return true;
+}
+
+std::u16string StringText(const Bytes& table, const std::string& key) {
+    Table parsed;
+    std::string error;
+    std::u16string text;
+    if (!Parse(table, parsed, error)) return text;
+    const uint32_t hash = StringKeyHash(key);
+    for (const Entry& entry : parsed.languages[0]) {
+        if (entry.hash != hash) continue;
+        // Parse checked the lengths.
+        Cursor cursor(entry.raw, 6, entry.raw.size());
+        uint32_t font = 0, units = 0;
+        if (!cursor.U32(font) || !cursor.Skip(font) || !cursor.U32(units)) return text;
+        for (uint32_t i = 0; i < units; ++i) {
+            const size_t at = cursor.at() + 2 * i;
+            const char16_t unit =
+                static_cast<char16_t>(entry.raw[at] | (entry.raw[at + 1] << 8));
+            if (unit == 0) break;
+            text.push_back(unit);
+        }
+        return text;
+    }
+    return text;
+}
+
+Bytes BuildStringTable(const std::vector<std::pair<std::string, std::u16string>>& texts) {
+    constexpr size_t kLanguages = 11;
+    constexpr uint32_t kShippedUnk = 512;
+    constexpr uint32_t kOne = 0x3F800000;  // both text scales
+    const std::string font = "nofont";
+    Table table;
+    table.unk = kShippedUnk;
+    std::vector<Entry> entries;
+    for (const auto& [key, text] : texts) {
+        table.keys.push_back(key);
+        Entry entry;
+        entry.hash = StringKeyHash(key);
+        Put32(entry.raw, entry.hash);
+        entry.raw.insert(entry.raw.end(), {1, 0});  // flags; 0 drops the entry
+        Put32(entry.raw, static_cast<uint32_t>(font.size()));
+        entry.raw.insert(entry.raw.end(), font.begin(), font.end());
+        Put32(entry.raw, static_cast<uint32_t>(text.size() + 1));
+        for (const char16_t unit : text + u'\0') {
+            entry.raw.push_back(static_cast<uint8_t>(unit));
+            entry.raw.push_back(static_cast<uint8_t>(unit >> 8));
+        }
+        Put32(entry.raw, kOne);
+        Put32(entry.raw, kOne);
+        entry.raw.insert(entry.raw.end(), {0, 0});
+        entries.push_back(std::move(entry));
+    }
+    table.languages.assign(kLanguages, entries);
+    return Build(table);
+}
+
 bool MergeSampleList(const Bytes& under, const Bytes& over, Bytes& out, std::string& error) {
     std::vector<Sample> below, above;
     if (!ParseSamples(under, below, error) || !ParseSamples(over, above, error)) return false;

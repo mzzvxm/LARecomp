@@ -251,11 +251,18 @@ bool LpUsesPbr(LlLight l, LpMaterial m) {
   return m.on > 0.5f && (l.flags & LL_FLAG_GAME_LIT) == 0u && (m.vehicle || l.law != LL_LAW_HEADLIGHT);
 }
 
-// How the law faces the surface: the term's own N.L (a street lamp's, a police and neon light's: saturate(N.L)), or the headlight's wrap, the factor LlLightScale holds inside `scale`.
+#define LP_NEON_CLEAR 1.1f  // the least distance of a surface to a neon light's sphere, for its highlight, in radii
+
+// How the law faces the surface: the factor LlLightScale holds inside `scale`. A street lamp's and a police light's is saturate(N.L); a headlight and a neon light wrap it.
+// This has to be the law's own factor: the model divides it out of `scale` to get the irradiance. With saturate(N.L) for a neon light, a surface nearly edge on to the tube
+// got that irradiance hundreds or thousands of times too high, and its highlight drew hard white lines.
 float LpFacing(LlLight l, float3 normal, float3 to_light, float len2) {
   float nd = dot(normal, to_light) / sqrt(len2);
   if (l.law == LL_LAW_HEADLIGHT) {
     return saturate(LL_SURFACE_WRAP + (1.0f - LL_SURFACE_WRAP) * nd);
+  }
+  if (l.law == LL_LAW_NEON) {
+    return saturate((nd + LL_NEON_WRAP) * (1.0f / (1.0f + LL_NEON_WRAP)));
   }
   return saturate(nd);
 }
@@ -277,9 +284,18 @@ float3 LpPixelLightPbr(LlLight l, LpGlobals g, float3 world, float3 normal, floa
   float night = (l.law == LL_LAW_HEADLIGHT) ? 1.0f : g.night;
   float k = irradiance * lit * night * g.gain * g.exposure * LpOcclusion(g.occ, world.y);
   PbrSurface s = PbrMakeSurface(normal, albedo, mat.roughness, mat.metalness, mat.f0);
-  PbrSphereLobes o = PbrSphereLightLobes(s, to_eye * (1.0f / sqrt(eye2)), to_light, PbrLightRadius(l.source));
+  // The sphere the highlight is taken from has no inside: its nearest point to the mirror ray swaps sides there and the highlight switches on or off along a hard line.
+  // A tube's is wide (half a metre) and surfaces come that near it, so for the highlight a surface is never nearer to it than a little over its radius.
+  float radius = PbrLightRadius(l.source);
+  float3 to_sphere = to_light;
+  if (l.law == LL_LAW_NEON && len2 < LP_NEON_CLEAR * LP_NEON_CLEAR * radius * radius) {
+    to_sphere = to_light * (LP_NEON_CLEAR * radius / sqrt(len2));
+  }
+  PbrSphereLobes o = PbrSphereLightLobes(s, to_eye * (1.0f / sqrt(eye2)), to_sphere, radius);
   float3 radiance = l.color * (kPbrPi * k);
-  return (o.diffuse * facing + o.specular) * radiance;
+  // A neon light's highlight goes out with its wrap, over the angles past edge on: the law ends there, and near the tube the highlight does not otherwise depend on it.
+  float highlight = l.law == LL_LAW_NEON ? saturate(facing * ((1.0f + LL_NEON_WRAP) / LL_NEON_WRAP)) : 1.0f;
+  return (o.diffuse * facing + o.specular * highlight) * radiance;
 }
 
 // A car's underglow points at the ground, and the car's body is between its tubes and anyone standing by it. On a character it fades with the height above the tube

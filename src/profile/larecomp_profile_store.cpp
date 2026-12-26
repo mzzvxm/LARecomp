@@ -409,6 +409,12 @@ std::string QuoteTomlString(std::string_view value) {
   return result;
 }
 
+bool WriteWhole(std::ostream& out, std::string_view data) {
+  out.write(data.data(), static_cast<std::streamsize>(data.size()));
+  out.flush();  // a full disk shows here, not at the write
+  return static_cast<bool>(out);
+}
+
 bool EditConfig(const fs::path& config, const std::vector<ConfigEdit>& edits) {
   // The settings panel and the pause menu save from different threads; both
   // read the file, change it and write it back, and share one temporary name.
@@ -566,10 +572,11 @@ bool EditConfig(const fs::path& config, const std::vector<ConfigEdit>& edits) {
     if (!o) {
       return false;
     }
-    o.write(out.data(), static_cast<std::streamsize>(out.size()));
-    if (!o) {
-      o.close();
-      fs::remove(temp, ec);
+    bool whole = WriteWhole(o, out);
+    o.close();
+    whole = whole && !o.fail();
+    if (!whole) {
+      fs::remove(temp, ec);  // a full disk: the old file stays as it was
       return false;
     }
   }
@@ -582,8 +589,14 @@ bool EditConfig(const fs::path& config, const std::vector<ConfigEdit>& edits) {
   if (!direct) {
     return false;
   }
-  direct.write(out.data(), static_cast<std::streamsize>(out.size()));
-  return static_cast<bool>(direct);
+  if (WriteWhole(direct, out)) {
+    return true;
+  }
+  // Cut short: put the old text back.
+  direct.close();
+  std::ofstream again(config, std::ios::binary | std::ios::trunc);
+  WriteWhole(again, text);
+  return false;
 }
 
 }  // namespace larecomp::profiles

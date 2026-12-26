@@ -107,7 +107,7 @@ class LarecompApp final : public rex::app::TitleApp, private rex::ui::IUIEventLi
   void OnUIEvent(const rex::ui::UIEvent& event) override;
   void OnInputEvent(rex::InputEvent& event) override;
 
-  enum class SetupStep : uint8_t { kProfile, kInstall, kSaveOffer, kDone };
+  enum class SetupStep : uint8_t { kRendererNotice, kProfile, kInstall, kSaveOffer, kDone };
 
   void ApplyStartupDefaults(rex::SettingsRegistry& settings);
   void ApplyCommandLineSettings(rex::SettingsRegistry& settings);  // OnConfigure: the setting options PrepareCommandLine kept back
@@ -125,6 +125,10 @@ class LarecompApp final : public rex::app::TitleApp, private rex::ui::IUIEventLi
   bool LaunchSetsRendererDriver() const;           // a command line option or an environment variable sets gpu.driver: a saved choice cannot win
   bool SwitchToCompatibilityRenderer();            // writes gpu.driver into larecomp.toml and starts the game again; false (with a box) if it could not
   bool OfferCompatibilityRendererAfterCrashes();   // OnInit: arms the start watch; true when the player took the offer made after two unfinished starts
+  // The way back from it (gpu/renderer_retry.h, mc_engine/ui/renderer_notice.h).
+  std::filesystem::path ConfigFilePath() const;
+  void TryNormalRendererAfterUpdate(const std::filesystem::path& config);  // OnConfigure, before larecomp.toml is read
+  bool ShowRendererNotice();                       // the setup's first step; false when there is nothing to show
 
   BatchMode batch_ = BatchMode::kNone;
   bool also_build_city_pack_ = false;
@@ -139,7 +143,11 @@ class LarecompApp final : public rex::app::TitleApp, private rex::ui::IUIEventLi
   // MF: per-start state, kept on the UI thread.
   std::filesystem::path machine_output_;
   larecomp::machine::GamePublisher machine_facts_;
-  SetupStep step_ = SetupStep::kProfile;
+  SetupStep step_ = SetupStep::kRendererNotice;
+  bool trying_normal_renderer_ = false;  // this start is the one try after an update
+  bool normal_renderer_failed_ = false;  // in this start: closing it then does not leave the try undecided
+  std::string session_log_;              // this session's log, UTF-8, for the record of a try (gpu/renderer_retry.h)
+  int renderer_notice_answer_ = 0;       // 1: back to the normal renderer
   bool remembered_install_rejected_ = false;
   bool step_started_ = false;
   std::atomic<bool> step_done_{false};

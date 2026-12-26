@@ -1215,80 +1215,150 @@ constexpr int kOcclusionRays = 12;
 // baked lane because a baked one carries bounce light this does not.
 constexpr float kOcclusionContrast = 52.0f / 77.0f;
 
+// The mesh's triangles in a tree of boxes, so a ray only tests what is closer it.
+//
+// This was a grid of cells an eighth of a metre wide, and a whole wheel is four of
+// them across: nearly every ray tested nearly every triangle, which is minutes for
+// one 50,000-triangle wheel at the first start after installing it.
+class TriangleTree {
+ public:
+    explicit TriangleTree(const Mesh& mesh) {
+        triangles_.reserve(mesh.indices.size() / 3);
+        for (size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+            const MeshVertex& a = mesh.vertices[mesh.indices[t]];
+            const MeshVertex& b = mesh.vertices[mesh.indices[t + 1]];
+            const MeshVertex& c = mesh.vertices[mesh.indices[t + 2]];
+            Triangle triangle;
+            triangle.a = Vec3{a.px, a.py, a.pz};
+            triangle.e1 = Vec3{b.px - a.px, b.py - a.py, b.pz - a.pz};
+            triangle.e2 = Vec3{c.px - a.px, c.py - a.py, c.pz - a.pz};
+            const float p[3][3] = {{a.px, a.py, a.pz}, {b.px, b.py, b.pz}, {c.px, c.py, c.pz}};
+            for (int i = 0; i < 3; ++i) {
+                triangle.low[i] = std::min({p[0][i], p[1][i], p[2][i]});
+                triangle.high[i] = std::max({p[0][i], p[1][i], p[2][i]});
+            }
+            triangles_.push_back(triangle);
+        }
+        if (!triangles_.empty()) Build(0, static_cast<uint32_t>(triangles_.size()));
+    }
+
+    // Whether anything stands on the ray within kOcclusionReach of its origin.
+    bool Blocked(const float* origin, const float* direction) const {
+        if (nodes_.empty()) return false;
+        uint32_t stack[64];  // halving a mesh never goes this deep
+        int depth = 0;
+        stack[depth++] = 0;
+        while (depth > 0) {
+            const uint32_t index = stack[--depth];
+            const Node& node = nodes_[index];
+            if (!Reaches(node, origin, direction)) continue;
+            if (node.count == 0) {
+                stack[depth++] = node.right;
+                stack[depth++] = index + 1;
+                continue;
+            }
+            for (uint32_t t = node.first; t < node.first + node.count; ++t)
+                if (Hits(triangles_[t], origin, direction)) return true;
+        }
+        return false;
+    }
+
+ private:
+    struct Triangle {
+        Vec3 a, e1, e2;
+        float low[3], high[3];
+    };
+    // The left child follows its parent; a leaf has a count.
+    struct Node {
+        float low[3], high[3];
+        uint32_t first = 0, count = 0, right = 0;
+    };
+    static constexpr uint32_t kLeaf = 4;
+    // Boxes are widened by this much: a flat one has no inside to enter.
+    static constexpr float kSkin = 1e-5f;
+
+    uint32_t Build(uint32_t first, uint32_t count) {
+        const uint32_t index = static_cast<uint32_t>(nodes_.size());
+        Node node;
+        float middle_low[3], middle_high[3];
+        for (int i = 0; i < 3; ++i) {
+            node.low[i] = middle_low[i] = std::numeric_limits<float>::max();
+            node.high[i] = middle_high[i] = std::numeric_limits<float>::lowest();
+            for (uint32_t t = first; t < first + count; ++t) {
+                const float middle = triangles_[t].low[i] + triangles_[t].high[i];
+                node.low[i] = std::min(node.low[i], triangles_[t].low[i]);
+                node.high[i] = std::max(node.high[i], triangles_[t].high[i]);
+                middle_low[i] = std::min(middle_low[i], middle);
+                middle_high[i] = std::max(middle_high[i], middle);
+            }
+            node.low[i] -= kSkin;
+            node.high[i] += kSkin;
+        }
+        nodes_.push_back(node);
+        if (count <= kLeaf) {
+            nodes_[index].first = first;
+            nodes_[index].count = count;
+            return index;
+        }
+        int axis = 0;
+        for (int i = 1; i < 3; ++i)
+            if (middle_high[i] - middle_low[i] > middle_high[axis] - middle_low[axis]) axis = i;
+        const uint32_t half = count / 2;
+        std::nth_element(triangles_.begin() + first, triangles_.begin() + first + half,
+                         triangles_.begin() + first + count,
+                         [axis](const Triangle& x, const Triangle& y) {
+                             return x.low[axis] + x.high[axis] < y.low[axis] + y.high[axis];
+                         });
+        Build(first, half);
+        const uint32_t right = Build(first + half, count - half);
+        nodes_[index].right = right;
+        return index;
+    }
+
+    static bool Reaches(const Node& node, const float* origin, const float* direction) {
+        float enter = 0.0f, leave = kOcclusionReach;
+        for (int i = 0; i < 3; ++i) {
+            if (std::fabs(direction[i]) < 1e-12f) {
+                if (origin[i] < node.low[i] || origin[i] > node.high[i]) return false;
+                continue;
+            }
+            const float inverse = 1.0f / direction[i];
+            float closer = (node.low[i] - origin[i]) * inverse;
+            float farther = (node.high[i] - origin[i]) * inverse;
+            if (closer > farther) std::swap(closer, farther);
+            enter = std::max(enter, closer);
+            leave = std::min(leave, farther);
+            if (enter > leave) return false;
+        }
+        return true;
+    }
+
+    // Moller-Trumbore, the usual one.
+    static bool Hits(const Triangle& triangle, const float* origin, const float* direction) {
+        const Vec3 ray{direction[0], direction[1], direction[2]};
+        const Vec3 h = Cross(ray, triangle.e2);
+        const float det = Dot(triangle.e1, h);
+        if (std::fabs(det) < 1e-9f) return false;
+        const float inverse = 1.0f / det;
+        const Vec3 sv{origin[0] - triangle.a.x, origin[1] - triangle.a.y, origin[2] - triangle.a.z};
+        const float u = inverse * Dot(sv, h);
+        if (u < 0.0f || u > 1.0f) return false;
+        const Vec3 q = Cross(sv, triangle.e1);
+        const float v = inverse * Dot(ray, q);
+        if (v < 0.0f || u + v > 1.0f) return false;
+        const float distance = inverse * Dot(triangle.e2, q);
+        return distance > 1e-4f && distance < kOcclusionReach;
+    }
+
+    std::vector<Triangle> triangles_;
+    std::vector<Node> nodes_;
+};
+
 void BakeOcclusion(const Mesh& mesh, std::vector<uint8_t>& out) {
     out.assign(mesh.vertices.size(), 255);
     if (mesh.indices.size() < 3 || mesh.vertices.empty()) return;
 
-    float low[3], high[3];
-    mesh.Bounds(low, high);
-    const float cell = kOcclusionReach * 0.5f;
-    if (cell <= 0.0f) return;
-
-    // A uniform grid over the triangles, so a ray only tests what is near it.
-    auto cell_of = [&](const float* p, int* c) {
-        for (int i = 0; i < 3; ++i) {
-            c[i] = static_cast<int>(std::floor((p[i] - low[i]) / cell));
-        }
-    };
-    std::map<std::array<int, 3>, std::vector<uint32_t>> grid;
-    for (size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
-        std::array<int, 3> seen[3];
-        for (int k = 0; k < 3; ++k) {
-            const MeshVertex& v = mesh.vertices[mesh.indices[t + k]];
-            const float p[3] = {v.px, v.py, v.pz};
-            int c[3];
-            cell_of(p, c);
-            seen[k] = {c[0], c[1], c[2]};
-        }
-        for (int k = 0; k < 3; ++k) {
-            if (k && seen[k] == seen[0]) continue;
-            if (k == 2 && seen[2] == seen[1]) continue;
-            grid[seen[k]].push_back(static_cast<uint32_t>(t));
-        }
-    }
-
-    // Moller-Trumbore, the usual one.
-    auto blocked = [&](const float* origin, const float* direction) {
-        const int steps = static_cast<int>(kOcclusionReach / cell) + 2;
-        for (int s = 0; s < steps; ++s) {
-            const float p[3] = {origin[0] + direction[0] * s * cell,
-                                origin[1] + direction[1] * s * cell,
-                                origin[2] + direction[2] * s * cell};
-            int c[3];
-            cell_of(p, c);
-            for (int dx = -1; dx <= 1; ++dx) {
-                for (int dy = -1; dy <= 1; ++dy) {
-                    for (int dz = -1; dz <= 1; ++dz) {
-                        const auto found =
-                            grid.find({c[0] + dx, c[1] + dy, c[2] + dz});
-                        if (found == grid.end()) continue;
-                        for (uint32_t t : found->second) {
-                            const MeshVertex& a = mesh.vertices[mesh.indices[t]];
-                            const MeshVertex& b = mesh.vertices[mesh.indices[t + 1]];
-                            const MeshVertex& cc = mesh.vertices[mesh.indices[t + 2]];
-                            const Vec3 e1{b.px - a.px, b.py - a.py, b.pz - a.pz};
-                            const Vec3 e2{cc.px - a.px, cc.py - a.py, cc.pz - a.pz};
-                            const Vec3 ray{direction[0], direction[1], direction[2]};
-                            const Vec3 h = Cross(ray, e2);
-                            const float det = Dot(e1, h);
-                            if (std::fabs(det) < 1e-9f) continue;
-                            const float inverse = 1.0f / det;
-                            const Vec3 sv{origin[0] - a.px, origin[1] - a.py,
-                                          origin[2] - a.pz};
-                            const float u = inverse * Dot(sv, h);
-                            if (u < 0.0f || u > 1.0f) continue;
-                            const Vec3 q = Cross(sv, e1);
-                            const float v = inverse * Dot(ray, q);
-                            if (v < 0.0f || u + v > 1.0f) continue;
-                            const float distance = inverse * Dot(e2, q);
-                            if (distance > 1e-4f && distance < kOcclusionReach) return true;
-                        }
-                    }
-                }
-            }
-        }
-        return false;
-    };
+    const TriangleTree tree(mesh);
 
     // A fixed set of directions rather than a random one, so two runs of the
     // same build produce the same lane and a difference in game is a difference
@@ -1317,7 +1387,7 @@ void BakeOcclusion(const Mesh& mesh, std::vector<uint8_t>& out) {
             direction = direction * (1.0f / size);
             if (Dot(direction, normal) < 0.0f) direction = direction * -1.0f;
             const float d[3] = {direction.x, direction.y, direction.z};
-            if (blocked(origin, d)) ++hits;
+            if (tree.Blocked(origin, d)) ++hits;
         }
         const float open = 1.0f - static_cast<float>(hits) / kOcclusionRays;
         out[i] = static_cast<uint8_t>(std::clamp(open * 255.0f, 0.0f, 255.0f));
@@ -2938,8 +3008,21 @@ bool RewriteDrawableGeometry(Rsc5Resource& resource, Mesh mesh, uint32_t bone,
       }
       const size_t slots_to_grow = offset.grow_probe ? size_t(1) : geometries.size();
       for (size_t growing = 0; growing < slots_to_grow; ++growing) {
-        if (have_vertices >= mesh.vertices.size() && have_indices >= mesh.indices.size()) break;
         GeometryRef& target = geometries[growing];
+        // See MeshOffset::share_blocks. How the vertices fall across the slots is
+        // only known once they are dealt, so every slot gets the same room.
+        constexpr uint32_t kMaxDrawIndices = 65535;  // explained below
+        const size_t mesh_vertex_bytes = mesh.vertices.size() * target.layout.stride;
+        const size_t mesh_index_bytes = std::min<size_t>(mesh.indices.size(), kMaxDrawIndices) * 2;
+        const bool shared =
+            offset.share_blocks && offset.block_align != 0 &&
+            (mesh_vertex_bytes > offset.block_align ||
+             (geometries.size() > 1 &&
+              mesh_vertex_bytes + mesh_index_bytes + offset.grow_slack + 512 > offset.block_align));
+        if (!shared && have_vertices >= mesh.vertices.size() &&
+            have_indices >= mesh.indices.size()) {
+            break;
+        }
         const uint32_t had_vertices = target.vertex_count;
         const uint32_t had_indices = target.index_count;
 
@@ -2965,8 +3048,15 @@ bool RewriteDrawableGeometry(Rsc5Resource& resource, Mesh mesh, uint32_t bone,
             mesh.indices.size() > have_indices
                 ? (mesh.indices.size() - have_indices) * 5 / 4 + 3072
                 : 0;
+        // Never more than the mesh has, though: a slot holds each vertex once. The
+        // worst case alone asked for 65,535 vertices, 1.8 MB of a wheel's, which no
+        // block can hold: the buffer ran into the next allocation and the wheel
+        // came out as polygons across the screen.
         uint32_t want_vertices = static_cast<uint32_t>(std::min<size_t>(
-            growing == 0 ? mesh.vertices.size() : target.vertex_count + indices_short,
+            growing == 0 ? mesh.vertices.size()
+                         : std::max<size_t>(target.vertex_count,
+                                            std::min<size_t>(target.vertex_count + indices_short,
+                                                             mesh.vertices.size())),
             0xFFFFu));
         // Indices have a ceiling of their own, and it is not the buffer's.
         //
@@ -2990,10 +3080,19 @@ bool RewriteDrawableGeometry(Rsc5Resource& resource, Mesh mesh, uint32_t bone,
         //
         // 65535 is a whole number of triangles, 21845, so the cap costs nothing
         // beyond the triangles it leaves for the other slots.
-        constexpr uint32_t kMaxDrawIndices = 65535;
         uint32_t want_indices = static_cast<uint32_t>(std::min<size_t>(
-            growing == 0 ? mesh.indices.size() : target.index_count + indices_short,
+            growing == 0 || shared ? mesh.indices.size() : target.index_count + indices_short,
             kMaxDrawIndices));
+        if (shared) {
+            // One block holds the slot whole: vertices, a full index buffer, the
+            // slack after them and the alignment between them.
+            const uint32_t beside = kMaxDrawIndices * 2 + offset.grow_slack + 512;
+            const uint32_t room = offset.block_align > beside ? offset.block_align - beside : 0;
+            want_vertices = std::max<uint32_t>(
+                target.vertex_count,
+                static_cast<uint32_t>(std::min<size_t>(mesh.vertices.size(),
+                                                       room / target.layout.stride)));
+        }
         if (growing == 0 && mesh.indices.size() > kMaxDrawIndices) {
             say("the mesh states " + std::to_string(mesh.indices.size()) +
                 " indices; one submesh can be asked for at most " +
@@ -5678,79 +5777,289 @@ bool ReplaceDictionaryTexture(Rsc5Resource& resource, const Image& image, std::s
     return true;
 }
 
-// swfFILE, the movie's root, holds the character table: pointer at +0x18, u16
-// count at +0x1C. The table has a fixed size and most of it is filler, so a
-// slot counts only when it reads as a character: 0 at +4, the type at +8 and
-// "pad" after it. A bitmap is type 4 and its grcTexture sits at +0x0C (0 when
-// the art lives in another file).
-bool ReplaceMovieTexture(Rsc5Resource& resource, const std::string& name, const Image& image,
-                         std::string& error, TextureStats* stats) {
+// The garage movie's brand logos.
+//
+// swfFILE, the movie's root, is a sprite (frames at +12, u16 count at +16) with
+// the character table at +24 and the u16 number of characters at +50. Every
+// character has 0 at +4, its type at +8 and "pad" after it. The shop draws a
+// brand as frame N of the sprite placed under the name "vs_brands": a command
+// chain that places one shape (sub_8260A830 walks it: type at +4, next at +12,
+// character at +24) and stops. The shape (type 1) has 40-byte fills at +12,
+// counted at +28, lines at +16 and +24 words of edges at +20; the fill's +32 is
+// a bitmap (type 4), whose +12 is a grcTexture.
+//
+// A frame, a shape, a bitmap and a texture are added per picture, all copied
+// from a logo the movie ships, so nothing in it is written over but the root's
+// and the sprite's table pointers and counts.
+bool AddMovieLogos(Rsc5Resource& resource, const std::vector<Image>& pictures,
+                   std::vector<uint32_t>& frames, std::string& error) {
     constexpr uint32_t kTypeMovie = 27;
-    constexpr uint32_t kCharacters = 0x18;
-    constexpr uint32_t kCharacterCount = 0x1C;
-    constexpr uint8_t kBitmap = 4;
-    constexpr uint32_t kBitmapTexture = 0x0C;
-    if (image.empty() || resource.type != kTypeMovie) {
-        error = image.empty() ? "no image to write" : "not a Flash movie";
+    constexpr uint32_t kFrames = 12, kFrameCount = 16, kCharacters = 24, kCharacterCount = 50;
+    constexpr uint32_t kBitmapSize = 32, kShapeSize = 48, kFillSize = 40;
+    constexpr uint32_t kPlaceSize = 36, kActionSize = 32, kActionsSize = 16;
+    constexpr uint32_t kTextureSize = 64, kD3dSize = 52, kNameSize = 32;
+    // The end of a resource does not arrive intact; see PadResourceTail.
+    constexpr uint32_t kTail = 64 * 1024;
+
+    frames.clear();
+    if (pictures.empty()) return true;
+    if (resource.type != kTypeMovie) {
+        error = "not a Flash movie";
         return false;
     }
 
-    Rsc5View view(resource.data, resource.virtual_size);
-    uint32_t table = 0;
-    uint16_t count = 0;
-    if (!view.U32(kVirtualBase + kCharacters, table) ||
-        !view.U16(kVirtualBase + kCharacterCount, count)) {
-        error = "the movie has no character table";
-        return false;
-    }
+    // Worked on a copy: a failure half way leaves the movie as it was.
+    Rsc5Resource movie = resource;
+    uint32_t sprite = 0, donor_place = 0, donor_action = 0, donor_shape = 0, donor_bitmap = 0;
+    uint32_t table = 0, old_frames = 0, fills = 0, lines = 0, edges = 0, edge_words = 0;
+    uint16_t characters = 0, frame_count = 0, fill_count = 0;
+    TextureRef donor;
+    {
+        Rsc5View view(movie.data, movie.virtual_size);
+        const auto read = [&view](uint32_t address) {
+            uint32_t value = 0;
+            view.U32(address, value);
+            return value;
+        };
+        const auto half = [&view](uint32_t address) {
+            uint16_t value = 0;
+            view.U16(address, value);
+            return value;
+        };
+        const auto kind = [&view](uint32_t address) {
+            uint8_t value = 0xFF;
+            view.U8(address, value);
+            return value;
+        };
+        table = read(kVirtualBase + kCharacters);
+        characters = half(kVirtualBase + kCharacterCount);
+        const auto character = [&](uint32_t index) {
+            return index != 0 && index < characters ? read(table + 4 * index) : 0u;
+        };
 
-    std::vector<uint32_t> allocations;
-    TextureRef target;
-    bool found = false;
-    for (uint16_t i = 0; i < count; ++i) {
-        uint32_t character = 0, zero = 1, texture_address = 0;
-        uint8_t kind = 0, p = 0, a = 0, d = 0;
-        if (!view.U32(table + i * 4u, character) || !view.U32(character + 4, zero) || zero != 0 ||
-            !view.U8(character + 8, kind) || kind != kBitmap || !view.U8(character + 9, p) ||
-            !view.U8(character + 10, a) || !view.U8(character + 11, d) || p != 'p' || a != 'a' ||
-            d != 'd' || !view.U32(character + kBitmapTexture, texture_address) ||
-            texture_address == 0) {
-            continue;
+        for (uint32_t i = 1; i < characters && sprite == 0; ++i) {
+            const uint32_t owner = character(i);
+            if (owner == 0 || kind(owner + 8) != 2) continue;
+            const uint32_t list = read(owner + kFrames);
+            for (uint32_t f = 0; f < half(owner + kFrameCount) && sprite == 0; ++f) {
+                uint32_t command = read(list + 8 * f + 4);
+                for (int guard = 0; command != 0 && guard < 4096; ++guard) {
+                    std::string name;
+                    if (kind(command + 4) == 1 && view.String(read(command + 60), name) &&
+                        name == "vs_brands") {
+                        sprite = character(half(command + 24));
+                        break;
+                    }
+                    command = read(command + 12);
+                }
+            }
         }
-        TextureRef texture;
-        if (!ReadTexture(view, texture_address, texture)) continue;
-        if (texture.base) allocations.push_back(texture.base);
-        if (texture.mip) allocations.push_back(texture.mip);
-        const size_t slash = texture.name.find_last_of("/\\");
-        const std::string leaf =
-            slash == std::string::npos ? texture.name : texture.name.substr(slash + 1);
-        if (!found && leaf == name) {
-            target = texture;
-            found = true;
+        if (sprite == 0 || kind(sprite + 8) != 2) {
+            error = "the movie has no brand logos";
+            return false;
+        }
+
+        old_frames = read(sprite + kFrames);
+        frame_count = half(sprite + kFrameCount);
+        for (uint32_t f = 0; f < frame_count && donor_bitmap == 0; ++f) {
+            const uint32_t place = read(old_frames + 8 * f + 4);
+            const uint32_t action = place ? read(place + 12) : 0;
+            if (action == 0 || kind(place + 4) != 0 || kind(action + 4) != 3 ||
+                read(action + 12) != 0 || read(place + 16) != 0 || read(place + 28) != 0)
+                continue;
+            const uint32_t shape = character(half(place + 24));
+            if (shape == 0 || kind(shape + 8) != 1) continue;
+            const uint16_t shape_fills = half(shape + 28);
+            uint32_t bitmap = 0;
+            size_t bitmaps = 0;
+            for (uint32_t n = 0; n < shape_fills; ++n) {
+                const uint32_t fill = read(shape + 12) + kFillSize * n;
+                if (read(fill + 36) != 0) bitmaps = 2;  // a gradient is not copied
+                if (const uint32_t found = read(fill + 32)) {
+                    bitmap = found;
+                    ++bitmaps;
+                }
+            }
+            TextureRef texture;
+            if (bitmaps != 1 || kind(bitmap + 8) != 4 || read(bitmap + 12) == 0 ||
+                !ReadTexture(view, read(bitmap + 12), texture) || !texture.supported ||
+                texture.format != BlockFormat::kBc3 || texture.width != 256 ||
+                texture.height != 64 || texture.mip != 0)
+                continue;
+            donor = texture;
+            donor_place = place;
+            donor_action = action;
+            donor_shape = shape;
+            donor_bitmap = bitmap;
+            fill_count = shape_fills;
+            fills = read(shape + 12);
+            lines = read(shape + 16);
+            edges = read(shape + 20);
+            edge_words = read(shape + 24);
+        }
+        if (donor_bitmap == 0 || edge_words == 0 || edge_words > 4096) {
+            error = "no logo of the movie can be copied";
+            return false;
         }
     }
-    if (!found) {
-        error = "the movie has no bitmap named " + name;
-        return false;
-    }
-    if (!target.supported || target.base == 0) {
-        error = name + " is in a format this cannot write";
-        return false;
-    }
-    std::sort(allocations.begin(), allocations.end());
-    allocations.erase(std::unique(allocations.begin(), allocations.end()), allocations.end());
 
-    uint32_t levels = 0;
-    if (!WriteTextureInPlace(view, resource, allocations, target, image, levels)) {
-        error = "no room to write " + name + " in place";
+    const uint32_t wanted = static_cast<uint32_t>(pictures.size());
+    if (characters + 2ull * wanted >= 0xFFFF || frame_count + uint64_t(wanted) >= 0x7FFF) {
+        error = "too many logos";
         return false;
     }
-    if (stats) {
-        stats->name = target.name;
-        stats->width = target.width;
-        stats->height = target.height;
-        stats->levels = levels;
+
+    // Room for everything, with what is lost stepping over block ends. Every
+    // object has to sit inside one of the blocks the game allocates.
+    const auto aligned = [](uint32_t bytes) { return (bytes + 15u) & ~15u; };
+    const uint32_t each = aligned(kBitmapSize) + aligned(kShapeSize) +
+                          aligned(kFillSize * fill_count) + kActionsSize + aligned(4 * edge_words) +
+                          aligned(kPlaceSize) + aligned(kActionSize) + aligned(kTextureSize) +
+                          aligned(kD3dSize) + aligned(kNameSize) + 16;
+    const uint32_t tables = aligned(4 * (characters + 2 * wanted)) + aligned(8 * (frame_count + wanted));
+    const uint32_t picture_bytes = StoredTextureSize(donor.width, donor.height, donor.format);
+    const auto ends_of = [](const SegmentPlacement& placement) {
+        std::vector<uint32_t> ends;
+        uint32_t at = 0;
+        for (const uint32_t chunk : placement.chunks) ends.push_back(at += chunk);
+        return ends;
+    };
+    const std::vector<uint32_t> old_virtual = ends_of(PlaceVirtualSegment(movie.flag));
+    const std::vector<uint32_t> old_physical = ends_of(PlacePhysicalSegment(movie.flag));
+    const uint32_t virtual_start = movie.virtual_size, physical_start = movie.physical_size;
+    if (!GrowVirtualSegment(movie, 2 * (tables + each * wanted) + kTail, error) ||
+        !GrowPhysicalSegment(movie, 2 * picture_bytes * wanted + kTail, error))
+        return false;
+    const std::vector<uint32_t> new_virtual = ends_of(PlaceVirtualSegment(movie.flag));
+    const std::vector<uint32_t> new_physical = ends_of(PlacePhysicalSegment(movie.flag));
+
+    // What the movie ships was laid out for its own blocks, so a block may only
+    // end where one did, or past it.
+    const auto keeps = [](const std::vector<uint32_t>& before, const std::vector<uint32_t>& after) {
+        return std::all_of(after.begin(), after.end(), [&](uint32_t end) {
+            return end >= before.back() || std::find(before.begin(), before.end(), end) != before.end();
+        });
+    };
+    if (old_virtual.empty() || old_physical.empty() || !keeps(old_virtual, new_virtual) ||
+        !keeps(old_physical, new_physical)) {
+        error = "growing the movie would cut what it ships";
+        return false;
     }
+
+    const auto take = [](uint32_t& next, uint32_t bytes, uint32_t align, uint32_t limit,
+                         const std::vector<uint32_t>& ends) {
+        uint32_t at = (next + align - 1) & ~(align - 1);
+        const auto end = std::upper_bound(ends.begin(), ends.end(), at);
+        if (end != ends.end() && at + bytes > *end) at = *end;
+        const auto last = std::upper_bound(ends.begin(), ends.end(), at);
+        if (last == ends.end() || at + bytes > *last || at + bytes > limit) return ~0u;
+        next = at + bytes;
+        return at;
+    };
+    uint32_t virtual_next = virtual_start, physical_next = physical_start;
+    bool full = false;
+    Rsc5View view(movie.data, movie.virtual_size);
+    // A copy of `bytes` at `from`, or zeroes when `from` is 0.
+    const auto copy = [&](uint32_t from, uint32_t bytes, uint32_t room = 0) -> uint32_t {
+        const uint32_t at = take(virtual_next, std::max(bytes, room), 16,
+                                 movie.virtual_size - kTail / 2, new_virtual);
+        size_t source = 0;
+        if (at == ~0u || (from != 0 && !view.Offset(from, bytes, source))) {
+            full = true;
+            return kVirtualBase;
+        }
+        if (from != 0) std::memcpy(movie.data.data() + at, movie.data.data() + source, bytes);
+        return kVirtualBase + at;
+    };
+
+    const uint32_t new_table = copy(table, 4u * characters, 4 * (characters + 2 * wanted));
+    const uint32_t new_frames = copy(old_frames, 8u * frame_count, 8 * (frame_count + wanted));
+    uint32_t donor_d3d = 0, donor_actions = 0;
+    view.U32(donor.address + kTextureD3d, donor_d3d);
+    view.U32(donor_action + 16, donor_actions);
+    for (uint32_t i = 0; i < wanted && !full; ++i) {
+        const uint32_t pixels = take(physical_next, picture_bytes, 4096,
+                                     movie.physical_size - kTail / 2, new_physical);
+        if (pixels == ~0u) {
+            full = true;
+            break;
+        }
+        const uint32_t d3d = copy(donor_d3d, kD3dSize);
+        const uint32_t name = copy(0, kNameSize);
+        const uint32_t texture = copy(donor.address, kTextureSize);
+        const uint32_t bitmap = copy(donor_bitmap, kBitmapSize);
+        const uint32_t new_fills = copy(fills, kFillSize * fill_count);
+        const uint32_t new_lines = lines ? copy(lines, 16) : 0;
+        const uint32_t new_edges = copy(edges, 4 * edge_words);
+        const uint32_t shape = copy(donor_shape, kShapeSize);
+        const uint32_t actions = copy(donor_actions, kActionsSize);
+        const uint32_t action = copy(donor_action, kActionSize);
+        const uint32_t place = copy(donor_place, kPlaceSize);
+        if (full) break;
+
+        uint32_t word = 0;
+        view.U32(d3d + kFetchBaseWord, word);
+        view.SetU32(d3d + kFetchBaseWord,
+                    (word & ~kAddressMask) | ((kPhysicalBase + pixels) & kAddressMask));
+        const std::string file = "rim_shop_logo_" + std::to_string(i) + ".dds";
+        std::memcpy(movie.data.data() + (name - kVirtualBase), file.c_str(), file.size() + 1);
+        view.SetU32(texture + kTextureName, name);
+        view.SetU32(texture + kTextureD3d, d3d);
+        view.SetU32(bitmap + 12, texture);
+        for (uint32_t n = 0; n < fill_count; ++n) {
+            uint32_t held = 0;
+            view.U32(new_fills + kFillSize * n + 32, held);
+            if (held != 0) view.SetU32(new_fills + kFillSize * n + 32, bitmap);
+        }
+        view.SetU32(shape + 12, new_fills);
+        view.SetU32(shape + 16, new_lines);
+        view.SetU32(shape + 20, new_edges);
+        const uint32_t index = characters + 2 * i;
+        view.SetU32(new_table + 4 * index, bitmap);
+        view.SetU32(new_table + 4 * (index + 1), shape);
+        view.SetU16(place + 24, static_cast<uint16_t>(index + 1));
+        view.SetU32(place + 12, action);
+        view.SetU32(action + 8, place);
+        view.SetU32(action + 12, 0);
+        view.SetU32(action + 16, actions);
+        view.SetU32(new_frames + 8 * (frame_count + i), 0);
+        view.SetU32(new_frames + 8 * (frame_count + i) + 4, place);
+
+        // The picture keeps its shape: what is missing on two sides is clear.
+        const Image& picture = pictures[i];
+        if (picture.empty()) {
+            frames.clear();
+            error = "no image to write";
+            return false;
+        }
+        Image padded;
+        padded.width = std::max(picture.width, (picture.height * donor.width + donor.height - 1) / donor.height);
+        padded.height = std::max(picture.height, (picture.width * donor.height + donor.width - 1) / donor.width);
+        padded.rgba.assign(size_t(padded.width) * padded.height * 4, 0);
+        const size_t left = (padded.width - picture.width) / 2, top = (padded.height - picture.height) / 2;
+        for (size_t row = 0; row < picture.height; ++row)
+            std::memcpy(padded.rgba.data() + ((top + row) * padded.width + left) * 4,
+                        picture.rgba.data() + row * picture.width * 4, size_t(picture.width) * 4);
+        TextureRef slot;
+        uint32_t levels = 0;
+        if (!ReadTexture(view, texture, slot) ||
+            !WriteTextureInPlace(view, movie, {}, slot, padded, levels)) {
+            frames.clear();
+            error = "a logo could not be written";
+            return false;
+        }
+        frames.push_back(frame_count + i);
+    }
+    if (full) {
+        frames.clear();
+        error = "no room for the logos";
+        return false;
+    }
+    view.SetU32(kVirtualBase + kCharacters, new_table);
+    view.SetU16(kVirtualBase + kCharacterCount, static_cast<uint16_t>(characters + 2 * wanted));
+    view.SetU32(sprite + kFrames, new_frames);
+    view.SetU16(sprite + kFrameCount, static_cast<uint16_t>(frame_count + wanted));
+    resource = std::move(movie);
     return true;
 }
 

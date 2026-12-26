@@ -7,6 +7,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <utility>
 
 namespace {
@@ -298,6 +299,51 @@ int main(int argc, char** argv) {
         Check(!merge::AddStreamableNames(Bytes(unclosed.begin(), unclosed.end()), {"y"}, out, added,
                                          error),
               "streamables: a list with no closing brace is refused");
+    }
+
+    {
+        // The hash a shipped mod's table holds for this key.
+        Check(merge::StringKeyHash("whl_am_TIS_02") == 0x1A39F46C, "names: the game's hash");
+        const Bytes first = merge::BuildStringTable({{"whl_am_a", u"First"}, {"whl_am_b", u"B"}});
+        const Bytes second = merge::BuildStringTable({{"whl_am_a", u"Second"}, {"whl_am_c", u"C"}});
+        std::set<uint32_t> keys;
+        Check(merge::StringKeys(first, keys, error) && keys.size() == 2 &&
+                  keys.contains(merge::StringKeyHash("whl_am_b")), "names: keys");
+        Check(merge::StringText(first, "whl_am_a") == u"First", "names: text");
+        Check(merge::StringText(first, "whl_am_c").empty(), "names: no such key");
+        Bytes both;
+        Check(merge::MergeStringTable(nullptr, second, first, both, error), "names: merged");
+        Check(merge::StringText(both, "whl_am_a") == u"First" &&
+                  merge::StringText(both, "whl_am_b") == u"B" &&
+                  merge::StringText(both, "whl_am_c") == u"C", "names: every mod's text is in it");
+    }
+
+    {
+        // What the game needs of a built table: a block for each of its 11
+        // languages, and entry flags that are not 0, which drops the entry.
+        const Bytes built = merge::BuildStringTable({{"whl_am_a", u"A"}, {"whl_am_b", u"B"}});
+        const auto at = [&](size_t offset) {
+            uint32_t value = 0;
+            for (int i = 3; i >= 0; --i)
+                value = (value << 8) | (offset + i < built.size() ? built[offset + i] : 0);
+            return value;
+        };
+        const uint32_t languages = at(0);
+        bool whole = languages == 11;
+        for (uint32_t language = 0; whole && language < languages; ++language) {
+            size_t entry = at(4 + 4 * language);
+            whole = at(entry) == 2;
+            entry += 4;
+            for (int i = 0; whole && i < 2; ++i) {
+                whole = at(entry) == merge::StringKeyHash(i == 0 ? "whl_am_a" : "whl_am_b") &&
+                        entry + 10 <= built.size() && built[entry + 4] == 1;
+                const size_t font = at(entry + 6);
+                const size_t units = at(entry + 10 + font);
+                whole = whole && units == 2;
+                entry += 14 + font + 2 * units + 10;
+            }
+        }
+        Check(whole, "names: every language has every entry, none marked as dropped");
     }
 
     Check(merge::KindOf("UI/mc4stringtable.strtbl") == merge::Kind::kStringTable, "kind strtbl");

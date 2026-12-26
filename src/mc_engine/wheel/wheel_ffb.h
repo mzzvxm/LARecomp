@@ -15,6 +15,8 @@
 // The device is DirectInput, not SDL: the SDK's SDL3 is built without haptic support.
 //
 
+#include "wheel_ffb_core.h"
+
 #include <chrono>
 #include <cstdint>
 
@@ -33,7 +35,11 @@ void PostEffect(bool update, const int32_t* words);
 void PostOperation(int32_t id, bool start);
 void PostReset();  // DeviceControl: drop every effect
 
+// What became of force feedback the last time the device was open. Any thread.
+Report LastReport();
+
 // Wheel thread.
+void NoteReleased();  // the handle is being closed because it was stopping the wheel's input
 void DeviceOpened(bool virtual_device, uint16_t vid, uint16_t pid);
 void DeviceClosing();  // stops, destroys and closes the force-feedback device
 
@@ -52,6 +58,8 @@ struct TickIn {
     bool driving;       // the wheel (not the gamepad) is driving
     uint64_t frame;     // the guest's input frame counter (its heartbeat)
     float speed_ms;     // the car's speed (the HUD hook); 0 when unknown
+    bool reading = true;      // the wheel reads something: all exact zeros is a wheel nobody is hearing
+    bool car_moving = false;  // a car is being driven and is not standing: no nudge
 };
 void Tick(const TickIn& in);
 
