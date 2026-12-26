@@ -646,16 +646,21 @@ set_target_properties(larecomp_gpu larecomp_ffx_shader_tables_test larecomp_ffx_
     PROPERTIES LINKER_LANGUAGE CXX)
 if(TARGET larecomp_ffx_vk)
     set_target_properties(larecomp_ffx_vk larecomp_ffx_fsr3upscaler_lookup_check
-        larecomp_ffx_opticalflow_lookup_check larecomp_ffx_frameinterpolation_lookup_check PROPERTIES LINKER_LANGUAGE CXX)
+        larecomp_ffx_opticalflow_lookup_check larecomp_ffx_frameinterpolation_lookup_check
+        larecomp_ffx_memory_types_check PROPERTIES LINKER_LANGUAGE CXX)
 endif()
 get_target_property(deps larecomp_gpu MANUALLY_ADDED_DEPENDENCIES)
 file(WRITE "${CMAKE_BINARY_DIR}/ffx-deps.txt" "${deps}")
 ''')
     for name in ('src/gpu/dummy.cpp', 'src/gpu/temporal_ffx.cpp', 'src/gpu/temporal_ffx_vk.cpp',
                  'cmake/fidelityfx/ffx_shader_tables_test.cpp', 'cmake/fidelityfx/ffx_shader_tables.cpp',
-                 'cmake/fidelityfx/ffx_linux.cpp', 'src/gpu/frame_generation_ffx.cpp', 'src/gpu/frame_generation_ffx_rules_test.cpp'):
+                 'cmake/fidelityfx/ffx_linux.cpp', 'cmake/fidelityfx/ffx_memory_types_check.cpp',
+                 'src/gpu/frame_generation_ffx.cpp', 'src/gpu/frame_generation_ffx_rules_test.cpp'):
         write(source / name)
     vendor = source / 'ffx-kit'
+    # The two function headers the memory type search is cut out between, and the descriptor pool's rows.
+    search = ('uint32_t findMemoryTypeIndex(', 'VkBufferUsageFlags ffxGetVKBufferUsageFlagsFromResourceUsage(')
+    sets = 'backendContext->maxEffectContexts * FFX_MAX_RESOURCE_COUNT * FFX_MAX_PASS_COUNT'
     sdk_files = {
         'api/internal/ffx_provider.h': 'ffxProvider* GetProvider(',
         'upscalers/fsr3/include/ffx_fsr3upscaler.h': '(FFX_SDK_DEFAULT_CONTEXT_SIZE)',
@@ -664,6 +669,9 @@ file(WRITE "${CMAKE_BINARY_DIR}/ffx-deps.txt" "${deps}")
             'vkCreateImage(', '= vkGetDeviceProcAddr;', '#include "../../api/internal/ffx_blob_decompress.h"',
             'ffxDecompressShaderBlob(pShaderBlob->data, pShaderBlob->size, shaderCodeScratch, &shaderCodeData, &shaderCodeSize);',
             '(bool)shaderFloat18Int8Features.shaderFloat16', 'if (requestedProperties == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT',
+            search[0], 'uint32_t bestCandidate = UINT32_MAX;', search[1],
+            f'VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, {sets}',
+            f'{sets} * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME }}',
         )),
     }
     for effect in ('frameinterpolation', 'opticalflow'):
@@ -721,7 +729,9 @@ file(WRITE "${CMAKE_BINARY_DIR}/ffx-deps.txt" "${deps}")
     for index, (name, data) in enumerate(list(sdk_files.items())[:4]):
         for fragment in data.splitlines():
             diagnostic = (diagnostics[index] if index < len(diagnostics) else
-                          'expected Vulkan calls' if fragment == 'vkCreateImage(' else 'backend overlay expected')
+                          'expected Vulkan calls' if fragment == 'vkCreateImage(' else
+                          "expected the backend's memory type search" if fragment in search else
+                          'backend overlay expected')
             write(vendor / name, data.replace(fragment, '', 1))
             configure(cmake, source, fixture / 'enabled', windows=False, gpu=False, runtime='.', options=options,
                       error=diagnostic)

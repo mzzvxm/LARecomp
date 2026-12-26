@@ -38,7 +38,9 @@ def main():
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <mutex>
 #include <thread>
+#include "mc_engine/input/camera_prompt_core.h"
 #include "mc_engine/input/kbm_input.h"
 #include "mc_engine/input/mouse_look_core.h"
 #include "mc_engine/input/keyboard_steering_policy.h"
@@ -77,6 +79,8 @@ uint8_t* GuestBase() { return memory; }
 bool replayed_quick=false; int noted_quick=0;
 namespace mc::replay_check { void NoteQuickSteer() { ++noted_quick; } bool ReplayedQuickSteer() { return replayed_quick; } }
 #define MC_WARN(...) (++warnings)
+#define MC_INFO(...) ((void)0)
+int64_t SteadyMs() { return 1000; }
 bool HeapPtr(uint32_t address) { return address >= 0x40000000u && address < 0xe0000000u; }
 namespace larecomp { bool ServerBrowserCapturesInput() { return browser; }
 namespace settings { struct Setting { bool value=true; bool Get() { return value; } } keyboard_native, kb_steer_ramp; }
@@ -134,7 +138,8 @@ std::atomic<bool> g_vinyl_edit{false};
 std::atomic<int16_t> g_vinyl_x{0}, g_vinyl_y{0};
 std::atomic<int> g_air_pitch{0};
 std::atomic<int> g_vinyl_height{0};
-std::atomic<bool> g_vinyl_ls{false};
+std::mutex g_vinyl_ls_mutex;
+larecomp::prompts::StickPressHold g_vinyl_ls;
 std::atomic<int16_t> g_replay_x{0};
 std::atomic<int16_t> g_map_pan_x{0}, g_map_pan_y{0};
 bool map_listens = false;
@@ -247,10 +252,10 @@ int main() {
     g_vinyl_height=0; memory[6]=0;
     { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
     check(memory[6]==0,"and nothing without it");
-    g_vinyl_ls=true; memory[5]=memory[6]=0;
+    g_vinyl_ls.Key(true,1); memory[5]=memory[6]=0;
     { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
     check(memory[5]==0 && memory[6]==0x40,"the layer list's key presses the left stick");
-    g_vinyl_ls=false; memory[6]=0;
+    g_vinyl_ls.Drop(); memory[6]=0;
     { larecomp::keyboard::KeySteerScope scope{memory,0,1,status,&outcome}; }
     check(memory[6]==0,"and lets go");
     g_replay_x=-32767; memory[9]=memory[10]=memory[11]=memory[12]=0;
