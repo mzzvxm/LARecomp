@@ -653,6 +653,11 @@ add_executable(larecomp_owned_car_mark_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/owned_car_mark_test.cpp)
 target_include_directories(larecomp_owned_car_mark_test PRIVATE src/mc_engine/hooks)
 target_compile_features(larecomp_owned_car_mark_test PRIVATE cxx_std_20)
+# The wheel Rate My Ride keeps on the player's own car (src/mc_engine/hooks/rim_own_ride.h): no game, no SDK.
+add_executable(larecomp_rim_own_ride_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/rim_own_ride_test.cpp)
+target_include_directories(larecomp_rim_own_ride_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_rim_own_ride_test PRIVATE cxx_std_20)
 add_executable(larecomp_vinyl_finalize_guard_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/vinyl_finalize_guard_test.cpp)
 target_include_directories(larecomp_vinyl_finalize_guard_test PRIVATE src/mc_engine/hooks)
