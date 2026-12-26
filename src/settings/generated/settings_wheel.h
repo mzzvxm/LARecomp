@@ -43,13 +43,13 @@ class WheelSettings final : public rex::SettingOwner {
     "above 0 the driver's spring is switched off (two springs would fight). Takes effect when the wheel is "
     "opened.", rex::kDebugOnly);
 
-  REX_SETTING(i32, wheel_ffb_boost, 200, "Multiplies the forces the GAME asks for (constant, vibration, its spring and damper), 100-500 %, before "
-    "wheel_ffb_strength. The game's forces are mostly 10-40% of its scale, written for a light 360 wheel, so on a "
-    "strong base they feel weak: 200 doubles them, with the result capped at the wheel's full force. Centring "
-    "added by this program (wheel_ffb_centering) is not multiplied.");
+  REX_SETTING(i32, wheel_ffb_boost, 100, "Makes the forces the game sends to the wheel stronger (the pull in corners, hits, its centring "
+    "and damping), 100-500 %, before wheel_ffb_strength limits them. 100 is the game's own level. If the wheel feels "
+    "too weak, go up a step at a time: a direct drive wheel gets strong quickly. The road buzz stays gentle at any "
+    "value, and the centring added by wheel_ffb_centering is not multiplied.");
 
-  REX_SETTING(i32, wheel_ffb_centering, 40, "Centring added by this program while the game is not running its own spring (it does not while "
-    "free-roaming), 0-100: the most force the centring spring can reach, before wheel_ffb_strength. It is "
+  REX_SETTING(i32, wheel_ffb_centering, 40, "Centring added by this program while the game is not running its own spring, "
+    "0-100: the most force the centring spring can reach, before wheel_ffb_strength. It is "
     "about a third of that when parked and grows with the car's speed, like the self-aligning force of a real "
     "car, so the wheel returns to centre when let go. It is a native DirectInput spring (the wheel's firmware "
     "does the work) when the wheel allows one. 0 leaves the wheel slack between the game's effects.");
@@ -72,10 +72,8 @@ class WheelSettings final : public rex::SettingOwner {
     "device with short pushes both ways, with the car standing still and your hands off the wheel; normal / inverted: skip the test. If the game's "
     "constant forces push into the turn instead of against it, set the other one.", rex::Allowed("auto", "normal", "inverted"));
 
-  REX_SETTING(i32, wheel_ffb_strength, 70, "Force feedback strength, 0-100: the share of the wheel's full force that the game's strongest effect "
-    "reaches. The game's own forces are mostly 10-40% of its scale (it was written for a light 360 wheel), so a "
-    "direct-drive wheel needs this high to feel them; a belt or gear wheel may want it lower. Check "
-    "wheel_ffb_trace for the peak force the game actually asks for.");
+  REX_SETTING(i32, wheel_ffb_strength, 70, "Force feedback strength, 0-100: how much of the wheel's full force the game may use. With a "
+    "strong wheel, such as a direct drive one, start low and raise it until it feels right. 0 turns the forces off.");
 
   REX_SETTING(bool, wheel_ffb_trace, false, "Log the force sent to the wheel about four times a second, every device call's result, and every state "
     "change.", rex::kDebugOnly);

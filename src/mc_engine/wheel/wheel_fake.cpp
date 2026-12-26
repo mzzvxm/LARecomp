@@ -82,6 +82,7 @@ REX_EXTERN(__imp__rex_sub_8275CB08);
 REX_EXTERN(__imp__rex_sub_8275C9E0);
 REX_EXTERN(__imp__rex_sub_8275CA40);
 REX_EXTERN(__imp__rex_sub_8275CAA0);
+REX_EXTERN(__imp__rex_sub_824659B8);
 REX_EXTERN(__imp__rex_sub_8260C4D0);
 
 namespace {
@@ -478,6 +479,15 @@ extern "C" REX_FUNC(rex_sub_8275CAA0) {
                           op == 2 ? "play" : (op == 1 ? "stop" : "?"));
     }
     ctx.r3.u64 = 0;
+}
+
+// sub_824659B8(wheels, pad, value): the pull against the front tyres, worked out every frame a car is being
+// driven (from sub_822A1738) and at no other time. Not every way out of driving stops that force.
+extern "C" REX_FUNC(rex_sub_824659B8) {
+#ifndef REXGLUE_HAS_XEO3_TARGET
+    larecomp::wheel::ffb::NoteCarDriven();
+#endif
+    __imp__rex_sub_824659B8(ctx, base);
 }
 
 // ---------------------------------------------------------------------------
