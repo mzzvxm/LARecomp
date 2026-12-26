@@ -2693,8 +2693,9 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
   }
   Lap(Stage::kTextures);
   if (const uint32_t ids = temporal::StencilIdsWritten(d.state) & ~1u;  // a vehicle's part, and where it stands
-      ids && paused_blur::Keeps(larecomp::settings::mcla_gpu_pause_car_blur_keep.Get(),
-                                larecomp::settings::disable_motion_blur.Get())) {
+      ids && paused_blur::Collects(paused_blur::Keeps(larecomp::settings::mcla_gpu_pause_car_blur_keep.Get(),
+                                                      larecomp::settings::disable_motion_blur.Get()),
+                                   larecomp::settings::mcla_gpu_motion_blur_log.Get())) {
     // The main view's only: a side pass (a mirror, a reflection) writes the same IDs at other places, on some frames.
     bool main_view = !larecomp::settings::mcla_gpu_pause_car_blur_steady.Get();
     if (!main_view) {

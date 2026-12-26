@@ -68,6 +68,10 @@ bool CameraMotion(const float* host_bank, double step, temporal::Mat4* out);
 // Whether a paused frame keeps the streak: with the player's MOTION BLUR on, and not switched off for comparison.
 constexpr bool Keeps(bool keep_setting, bool motion_blur_disabled) { return keep_setting && !motion_blur_disabled; }
 
+// Whether the vehicles' draws are collected: for the kept streak, or for the motion blur's log, which counts the vehicles
+// a frame drew with the streak switched off too.
+constexpr bool Collects(bool keeps, bool blur_log) { return keeps || blur_log; }
+
 class PausedBlur {
  public:
   // The frame's anchor has used the draws collected so far: the next draw starts a new set.

@@ -776,6 +776,9 @@ void TestOption() {
   Check(paused_blur::Keeps(true, false), "MOTION BLUR on: the streak is kept");
   Check(!paused_blur::Keeps(true, true), "MOTION BLUR off: none");
   Check(!paused_blur::Keeps(false, false), "the comparison switch off: none");
+  Check(paused_blur::Collects(true, false), "the streak is kept: the vehicles' draws are collected");
+  Check(paused_blur::Collects(false, true), "the motion blur's log is on: collected too, to count the vehicles");
+  Check(!paused_blur::Collects(false, false), "neither: nothing is collected");
 }
 
 // The kept streak can come and go from frame to frame, so it is off until that is solved: a paused car is sharp.
