@@ -52,6 +52,23 @@ static void StartRules() {
     Check(b.Start(other[0].who, 12, other, 10).answer == Answer::kStarted, "another room votes on its own");
 }
 
+static void LateCaller() {
+    Book b;
+    auto room = Room(1, 4);
+    b.Start(room[0].who, 4, room, 0);
+    b.Tick(room, 15'000);
+    room.push_back(Make(9));
+    b.Tick(room, 19'000);
+    Check(b.Start(room[4].who, 4, room, 19'000).answer == Answer::kTargetWait,
+          "a player who came in after a failed vote waits as well");
+    Check(b.Start(room[4].who, 2, room, 19'000).answer == Answer::kStarted, "but may call one on another player");
+    b.Tick(room, 34'000);
+    b.Tick(room, 38'000);
+    auto elsewhere = Room(21, 23, 21);
+    elsewhere.push_back(Make(4, 21));
+    Check(b.Start(elsewhere[0].who, 4, elsewhere, 38'000).answer == Answer::kStarted, "another room has its own say");
+}
+
 static void PassAndFail() {
     Book b;
     const auto room = Room(1, 6);  // five may vote: three pass it
@@ -211,6 +228,7 @@ static void SameAddress() {
 
 int main() {
     StartRules();
+    LateCaller();
     PassAndFail();
     Leaving();
     KeepingOut();
