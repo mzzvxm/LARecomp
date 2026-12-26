@@ -1,0 +1,278 @@
+// Player-made decals inside the game.
+//
+// Shapes. The shape catalog (*kShapeDb, built by sub_8239A5D8 from vinyl_shapes.list)
+// holds 23 groups of names, and the shape library (*kShapeLib, sub_8236E400) one
+// streaming descriptor per name. Group 9 ("stock") has 21 shapes no menu shows; it is
+// grown to 1000 (decal_format.h says which index is what). Every index we add streams one
+// of the game's own 512 x 512 shapes, and the pixels are replaced as the game places the
+// loaded resource (sub_82370BE0), before anything draws it.
+
+#ifndef REXGLUE_HAS_XEO3_TARGET
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
+
+#include <rex/platform/file.h>
+#include <rex/ppc/context.h>
+#include <rex/ppc/recompiled_code.h>
+
+#include "decal_image.h"
+#include "decal_library.h"
+#include "larecomp_guest.h"
+#include "larecomp_log.h"
+#include "mc_engine/hooks/hooks_internal.h"
+#include "mc_engine/online/rate_my_ride/rmr_client.h"
+#include "settings/immortal.h"
+
+REX_EXTERN(__imp__rex_sub_8239A5D8);  // shape catalog: read vinyl_shapes.list
+REX_EXTERN(__imp__rex_sub_82399E08);  // shape catalog: read vinyl_aspect_ratios.list
+REX_EXTERN(__imp__rex_sub_8236E400);  // shape library: one descriptor per name
+REX_EXTERN(__imp__rex_sub_82370BE0);  // shape library: a loaded shape is placed
+REX_EXTERN(__imp__rex_sub_82130528);  // operator new
+REX_EXTERN(__imp__rex_sub_821D2A58);  // string = text
+REX_EXTERN(__imp__rex_sub_821E2748);  // streaming descriptor constructor
+
+namespace larecomp::decals {
+namespace {
+
+using larecomp::guest::Call;
+
+constexpr uint32_t kShapeDb = 0x828CD0F8;
+constexpr uint32_t kShapeLib = 0x8288DFC4;
+
+constexpr uint32_t kDbGroups = 96;    // +8*group: names*, u16 count, u16 capacity
+constexpr uint32_t kDbAspects = 288;  // +8*group: u8 flags*, u16 count, u16 capacity
+constexpr uint32_t kLibCounts = 12;
+constexpr uint32_t kLibDescriptors = 4 * 26;
+constexpr uint32_t kLibRefs = 4 * 49;
+constexpr uint32_t kLibStamps = 4 * 72;
+constexpr uint32_t kDescriptorBytes = 16;
+constexpr uint32_t kLoaded = 0x30000000;
+
+constexpr const char* kTemplate = "vnyl_animal_00";
+
+inline uint16_t Read16(const uint8_t* base, uint32_t ea) {
+    return uint16_t((uint32_t(base[ea]) << 8) | base[ea + 1]);
+}
+inline void Write16(uint8_t* base, uint32_t ea, uint16_t v) {
+    base[ea] = uint8_t(v >> 8);
+    base[ea + 1] = uint8_t(v);
+}
+inline bool IsPtr(uint32_t ea) { return ea >= 0x10000u && ea < 0xFFFF0000u; }
+
+std::filesystem::path DataDir() { return rmr::client::UserDataRoot() / "decals"; }
+
+Library& TheLibrary() {
+    static Library& library = [&]() -> Library& {
+        Library& l = larecomp::Leak<Library>(
+            rex::platform::GetExecutableFolder() / "decals", DataDir(),
+            [](bool warning, const std::string& text) {
+                if (warning)
+                    LARECOMP_APP_WARN("[decals] {}", text);
+                else
+                    LARECOMP_APP_INFO("[decals] {}", text);
+            });
+        l.Load();
+        l.Scan();
+        return l;
+    }();
+    return library;
+}
+
+const SharedBytes& Placeholder() {
+    static const SharedBytes& tex = larecomp::Leak<SharedBytes>([] {
+        Bytes out;
+        BuildTex(PlaceholderPicture(), out);
+        return std::make_shared<const Bytes>(std::move(out));
+    }());
+    return tex;
+}
+
+// Null: nothing to show, the shape stays clear.
+SharedBytes TexOf(uint32_t index) {
+    if (index == kPlaceholder) return Placeholder();
+    Decal d;
+    if (!IsLibraryIndex(index) || !TheLibrary().ByIndex(index, d)) return nullptr;
+    return TheLibrary().store().Tex(d.hash);
+}
+
+// ------------------------------------------------------------ pixels
+
+bool g_shapes_ready = false;  // the group was grown and the descriptors made
+uint32_t g_names = 0;       // guest: char*[kGroupSize], the grown group
+uint32_t g_first_ours = 0;  // group indices below are the game's (or a mod's)
+
+uint8_t* TexelMemory(uint32_t address) {
+    auto* memory = larecomp::guest::AddressSpace();
+    if (!memory || !address) return nullptr;
+    // Through the window the game itself wrote them, so the renderer sees the write.
+    return address >= 0xA0000000u ? memory->TranslateVirtual<uint8_t*>(address)
+                                  : memory->TranslatePhysical<uint8_t*>(address & 0x1FFFFFFFu);
+}
+
+// `wrapper` is the engine's texture. Its fetch constant must be the one of the texture
+// our bytes are laid out for; anything else (a mod's template) is left alone.
+bool WriteTexels(uint8_t* base, uint32_t wrapper, bool icon, const SharedBytes& tex) {
+    const uint32_t d3d = IsPtr(wrapper) ? ReadGuestU32(base, wrapper + 0x1C) : 0;
+    if (!IsPtr(d3d)) return false;
+    uint32_t fetch[6];
+    for (uint32_t i = 0; i < 6; ++i) fetch[i] = ReadGuestU32(base, d3d + 0x1C + 4 * i);
+    const uint32_t pitch = (fetch[0] >> 22) & 0x1FF;
+    const bool dxt5_8in16 = (fetch[1] & 0xFF) == 0x54;
+    const bool expected = (fetch[0] >> 31) && dxt5_8in16 && pitch == (icon ? 4u : 16u) &&
+                          (fetch[2] & 0x3FFFFFF) == (icon ? 0x7E03Fu : 0x3FE1FFu);
+    if (!expected) {
+        static bool said = false;
+        if (!std::exchange(said, true))
+            LARECOMP_APP_ERROR("[decals] {} is not the texture the game shipped ({:08X} {:08X} {:08X}): "
+                               "custom decals cannot be shown",
+                               kTemplate, fetch[0], fetch[1], fetch[2]);
+        return false;
+    }
+    uint8_t* top = TexelMemory(fetch[1] & 0xFFFFF000u);
+    if (!top) return false;
+    const auto put = [&](uint8_t* to, size_t from, size_t bytes) {
+        if (tex)
+            std::memcpy(to, tex->data() + from, bytes);
+        else
+            std::memset(to, 0, bytes);
+    };
+    if (icon) {
+        put(top, kShapeBytes, kIconBytes);
+        return true;
+    }
+    constexpr size_t kTop = kPictureBytes;
+    put(top, 0, kTop);
+    if (uint8_t* mips = TexelMemory(fetch[5] & 0xFFFFF000u)) put(mips, kTop, kShapeBytes - kTop);
+    return true;
+}
+
+uint32_t DescriptorOf(const uint8_t* base, uint32_t index) {
+    const uint32_t lib = ReadGuestU32(base, kShapeLib);
+    const uint32_t table = IsPtr(lib) ? ReadGuestU32(base, lib + kLibDescriptors + 4 * kGroup) : 0;
+    return IsPtr(table) ? table + kDescriptorBytes * index : 0;
+}
+
+void WriteShape(uint8_t* base, uint32_t descriptor, uint32_t index) {
+    const uint32_t shape = ReadGuestU32(base, descriptor);
+    if (IsPtr(shape)) WriteTexels(base, ReadGuestU32(base, shape + 8), false, TexOf(index));
+}
+
+// Grows group 9 to kGroupSize names. The strings are the game's own kind, so the
+// catalog can free them.
+void GrowGroup(uint8_t* base, uint32_t db) {
+    const uint32_t group = db + kDbGroups + 8 * kGroup;
+    const uint32_t old = ReadGuestU32(base, group);
+    const uint32_t count = Read16(base, group + 4);
+    if (!IsPtr(old) || count == 0 || count > kBlankIndex) {
+        LARECOMP_APP_ERROR("[decals] shape group {} has {} names: no custom decals", kGroup, count);
+        return;
+    }
+    const uint32_t names = Call<uint32_t>(__imp__rex_sub_82130528, 4 * kGroupSize);
+    auto* memory = larecomp::guest::AddressSpace();
+    const uint32_t text = memory ? memory->SystemHeapAlloc(32, 16) : 0;
+    if (!IsPtr(names) || !text) return;
+    std::memcpy(base + names, base + old, 4 * count);
+    std::memset(base + names + 4 * count, 0, 4 * (kGroupSize - count));
+    for (uint32_t i = count; i < kGroupSize; ++i) {
+        std::snprintf(reinterpret_cast<char*>(base + text), 32, "vnyl_custom_%03u", i);
+        Call<void>(__imp__rex_sub_821D2A58, names + 4 * i, text);
+    }
+    WriteGuestU32(base, group, names);
+    Write16(base, group + 4, uint16_t(kGroupSize));
+    Write16(base, group + 6, uint16_t(kGroupSize));
+    g_names = names;
+    g_first_ours = count;
+}
+
+// The library's tables of the grown group, made as sub_8236E400 makes them, every index
+// of ours reading the template's file.
+void MakeDescriptors(uint8_t* base, uint32_t lib) {
+    const uint32_t old = ReadGuestU32(base, lib + kLibDescriptors + 4 * kGroup);
+    const uint32_t games = ReadGuestU32(base, lib + kLibDescriptors);  // group 0, index 0
+    const uint32_t handle = IsPtr(games) ? ReadGuestU32(base, games + 4) : 0xFFFFFFFFu;
+    const uint32_t block = Call<uint32_t>(__imp__rex_sub_82130528, kDescriptorBytes * kGroupSize + 16);
+    const uint32_t refs = Call<uint32_t>(__imp__rex_sub_82130528, 4 * kGroupSize);
+    const uint32_t stamps = Call<uint32_t>(__imp__rex_sub_82130528, 4 * kGroupSize);
+    if (handle == 0xFFFFFFFFu || !IsPtr(old) || !IsPtr(block) || !IsPtr(refs) || !IsPtr(stamps)) {
+        LARECOMP_APP_ERROR("[decals] no {}: no custom decals", kTemplate);
+        return;
+    }
+    const uint32_t table = block + 16;
+    WriteGuestU32(base, table - 4, kGroupSize);
+    std::memset(base + refs, 0, 4 * kGroupSize);
+    std::memset(base + stamps, 0, 4 * kGroupSize);
+    std::memcpy(base + table, base + old, kDescriptorBytes * g_first_ours);
+    for (uint32_t i = g_first_ours; i < kGroupSize; ++i) {
+        const uint32_t d = table + kDescriptorBytes * i;
+        Call<void>(__imp__rex_sub_821E2748, d);
+        WriteGuestU32(base, d, 0);
+        WriteGuestU32(base, d + 4, handle);
+        WriteGuestU32(base, d + 8, ReadGuestU32(base, games + 8) & ~kLoaded);
+        WriteGuestU32(base, d + 12, 0);
+    }
+    WriteGuestU32(base, lib + kLibCounts + 4 * kGroup, kGroupSize);
+    WriteGuestU32(base, lib + kLibDescriptors + 4 * kGroup, table);
+    WriteGuestU32(base, lib + kLibRefs + 4 * kGroup, refs);
+    WriteGuestU32(base, lib + kLibStamps + 4 * kGroup, stamps);
+    g_shapes_ready = true;
+    LARECOMP_APP_INFO("[decals] {} in the library, folder {}", TheLibrary().Listed().size(),
+                      TheLibrary().pictures().string());
+}
+
+}  // namespace
+
+}  // namespace larecomp::decals
+
+// ------------------------------------------------------------ hooks
+
+using namespace larecomp::decals;
+
+extern "C" REX_FUNC(rex_sub_8239A5D8) {
+    const uint32_t db = ctx.r3.u32;
+    __imp__rex_sub_8239A5D8(ctx, base);
+    GrowGroup(base, db);
+}
+
+extern "C" REX_FUNC(rex_sub_82399E08) {
+    const uint32_t db = ctx.r3.u32;
+    __imp__rex_sub_82399E08(ctx, base);
+    if (!g_names) return;
+    // Square pictures, like the template.
+    const uint32_t games = ReadGuestU32(base, db + kDbAspects);
+    const uint32_t flags = ReadGuestU32(base, db + kDbAspects + 8 * kGroup);
+    if (!IsPtr(games) || !IsPtr(flags)) return;
+    std::memset(base + flags + g_first_ours, base[games], kGroupSize - g_first_ours);
+    Write16(base, db + kDbAspects + 8 * kGroup + 4, uint16_t(kGroupSize));
+}
+
+extern "C" REX_FUNC(rex_sub_8236E400) {
+    const uint32_t lib = ctx.r3.u32;
+    const uint32_t db = ReadGuestU32(base, kShapeDb);
+    const uint32_t count = db + kDbGroups + 8 * kGroup + 4;
+    // It opens a file per name: only for those that have one.
+    if (g_names) Write16(base, count, uint16_t(g_first_ours));
+    __imp__rex_sub_8236E400(ctx, base);
+    if (!g_names) return;
+    Write16(base, count, uint16_t(kGroupSize));
+    MakeDescriptors(base, lib);
+}
+
+extern "C" REX_FUNC(rex_sub_82370BE0) {
+    const uint32_t descriptor = ctx.r3.u32;
+    __imp__rex_sub_82370BE0(ctx, base);
+    if (!g_shapes_ready) return;
+    const uint32_t first = DescriptorOf(base, 0);
+    if (descriptor < first + kDescriptorBytes * g_first_ours ||
+        descriptor >= first + kDescriptorBytes * kGroupSize)
+        return;
+    WriteShape(base, descriptor, (descriptor - first) / kDescriptorBytes);
+}
+
+#endif  // REXGLUE_HAS_XEO3_TARGET
