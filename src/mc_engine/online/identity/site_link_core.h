@@ -89,6 +89,24 @@ inline bool PlausibleSiteCode(const std::string& code) {
     return true;
 }
 
+// The website's own time, when it refused the request because this PC's clock is wrong; else 0.
+inline int64_t SiteTime(long http, const std::string& body) {
+    std::map<std::string, std::string> f;
+    ParseFields(body, f);
+    return http != 0 && f["status"] == "bad_clock" ? ParseServerTime(f["server_time"]) : 0;
+}
+
+// Asks the website, signed with this PC's time `now`; a request refused because that clock is wrong is signed once
+// more with the website's time (the signature names the website). `post` takes the body and returns something with
+// `status` and `body`.
+template <class Post>
+auto PostSiteRequest(const SiteAddress& site, const KeyPair& keys, const Ticket& ticket, int64_t now, Post post) {
+    auto reply = post(SiteLinkBody(site, keys, ticket, now, NewSalt()));
+    if (const int64_t site_time = SiteTime(reply.status, reply.body))
+        reply = post(SiteLinkBody(site, keys, ticket, site_time, NewSalt()));
+    return reply;
+}
+
 // `http` = 0 when the site did not answer. No text of the site's own reaches the screen
 // but a code of the right shape.
 inline SiteLinkAnswer ReadSiteLinkAnswer(long http, const std::string& body) {

@@ -1347,13 +1347,10 @@ void TestNetwork(const fs::path& tmp) {
         CheckEq(wrong.code(), "bad_code", "a wrong recovery code");
         CheckEq(wrong.doc.Str("error.master_status"), "bad_code", "...is the master's bad_code");
         CheckInt(master.posts(), 3, "...it was sent");
-        Run clock = Id(recover_args(B, server, {"--clock-offset-sec", "3600"}), {code_a});
-        CheckEq(clock.code(), "bad_clock", "a clock an hour off");
-        Check(clock.doc.Str("error.message").find("clock") != std::string::npos, "...and the sentence is about the clock");
-        CheckInt(int64_t(master.nicks()), 1, "the nick is still the first player's");
         const int64_t t0 = idn::NowUnix();
-        Run ok = Id(recover_args(B, server, {}), {code_a});
-        Check(ok.ok(), "the right code is accepted");
+        Run ok = Id(recover_args(B, server, {"--clock-offset-sec", "3600"}), {code_a});
+        Check(ok.ok(), "the right code is accepted, from a PC whose clock is an hour off");
+        CheckInt(int64_t(master.nicks()), 1, "the nick is still the first player's");
         CheckEq(ok.doc.Str("result"), "pending", "the transfer is pending");
         Check(ok.doc.Num("until") >= t0 + 2 && ok.doc.Num("until") <= t0 + 10, "the master holds the nick for its hold time");
         CheckEq(ok.doc.Str("master"), master.Address(), "the master asked is the one the relay named");
@@ -1443,10 +1440,9 @@ void TestNetwork(const fs::path& tmp) {
 
         TestProfile k = MakeProfile(root / "pcK", "Clock1", 110);
         Run ck = Id(check_args(k, {"--claim", "--clock-offset-sec", "3600"}));
-        CheckEq(ck.doc.Str("status.state"), "failed", "a clock an hour off fails the claim");
-        CheckEq(ck.doc.Str("status.master_status"), "bad_clock", "...as bad_clock");
-        Check(ck.doc.Str("status.detail").find("clock") != std::string::npos, "...and the sentence is about the clock");
-        Check(core::ReadTicketFile(k.identity_dir, k.id).empty(), "nothing stored");
+        CheckEq(ck.doc.Str("status.state"), "verified", "a clock an hour off still claims");
+        CheckEq(ck.doc.Str("status.master_status"), "ok", "...with the master's time");
+        Check(!core::ReadTicketFile(k.identity_dir, k.id).empty(), "the ticket is stored");
     }
 
     // ---- rename with a claim ----

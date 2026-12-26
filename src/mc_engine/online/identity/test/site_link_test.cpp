@@ -104,6 +104,51 @@ void TestAnswer() {
     }
 }
 
+// The website refuses a request more than ten minutes from its own clock and says its time.
+void TestWrongClock() {
+    struct Reply {
+        long status;
+        std::string body;
+    };
+    id::SiteAddress site;
+    id::ParseSite("https://larecomp.com", site);
+    const int64_t real = id::NowUnix();
+    const int64_t off = 179 * 60;
+    // The PC's clock, changed between requests.
+    for (const int64_t pc : {real + off, real - off, real, real + off}) {
+        int asked = 0;
+        const auto reply = id::PostSiteRequest(site, Player(), MadeUpTicket(), pc, [&](const std::string& body) {
+            ++asked;
+            std::map<std::string, std::string> f;
+            id::ParseFields(body, f);
+            const int64_t signed_at = std::atoll(f["time"].c_str());
+            if (std::llabs(signed_at - real) > 600)
+                return Reply{400, "status=bad_clock\nserver_time=" + std::to_string(real) + "\n"};
+            return Reply{200, "status=ok\ncode=AB12-CD34\nexpires_in=600\n"};
+        });
+        Check(id::ReadSiteLinkAnswer(reply.status, reply.body).code == "AB12-CD34", "a code whatever the clock says");
+        Check(asked == (pc == real ? 1 : 2), "asked again only when refused");
+    }
+    const std::pair<const char*, int> nonsense[] = {
+        {"status=bad_clock\n", 1},
+        {"status=bad_clock\nserver_time=soon\n", 1},
+        {"status=bad_clock\nserver_time=-1\n", 1},
+        {"status=bad_clock\nserver_time=1\n", 1},
+        {"status=bad_clock\nserver_time=99999999999999999999\n", 1},
+        {"status=bad_clock\nserver_time=2000000000\n", 2},
+        {"status=not_owner\nserver_time=2000000000\n", 1},
+    };
+    for (const auto& [body, times] : nonsense) {
+        int asked = 0;
+        const auto reply = id::PostSiteRequest(site, Player(), MadeUpTicket(), real, [&, answer = body](const std::string&) {
+            ++asked;
+            return Reply{400, answer};
+        });
+        Check(asked == times && id::ReadSiteLinkAnswer(reply.status, reply.body).code.empty(),
+              std::string("no code, asked ") + std::to_string(times) + " times: " + body);
+    }
+}
+
 void TestRequests() {
     larecomp::cvar::SetFlagByName("online_site", "http://localhost:1");
     id::RequestSiteCode();
@@ -149,6 +194,7 @@ int main(int argc, char** argv) {
     TestAddress();
     TestBody();
     TestAnswer();
+    TestWrongClock();
     TestRequests();
     if (g_failures == 0) std::printf("site_link_test: all checks passed\n");
     return g_failures == 0 ? 0 : 1;
