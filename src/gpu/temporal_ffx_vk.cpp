@@ -8,6 +8,9 @@
 
 #ifdef _WIN32
 #include "ffx_vk_pool.h"
+#else
+#include <cstdlib>
+#include <rex/logging/log_category.h>
 #endif
 
 namespace mcla::gpu::ffx_glue::vulkan {
@@ -17,6 +20,14 @@ bool FillBackendDesc(const backend::NativeDevice& device, BackendDesc* out) {
   if (!device.device || !device.physical_device || !device.get_device_proc_addr) {
     return false;
   }
+#ifndef _WIN32
+  // The library's switches (cmake/fidelityfx/ffx_memory_types.h), so that a log says which were on.
+  for (const char* name : {"LARECOMP_FFX_MEMORY", "LARECOMP_FFX_DCC", "LARECOMP_FFX_SYNC", "LARECOMP_FFX_POOL"}) {
+    if (const char* value = std::getenv(name)) {
+      REXLOG_INFO("[gpu] FidelityFX switch {}={}", name, value);
+    }
+  }
+#endif
   auto* desc = new (out->storage) ffxCreateBackendVKDesc{};
   desc->header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK;
   desc->deviceContext.vkDevice = reinterpret_cast<VkDevice>(device.device);
