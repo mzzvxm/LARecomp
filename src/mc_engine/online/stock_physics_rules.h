@@ -255,9 +255,18 @@ struct Plan {
     explicit operator bool() const { return !changes.empty(); }
 };
 
-// Calls visit(Place, name) for every value that is physics. The upgrade records are visited as many as `image` has.
-template <class Image, class Visit>
-void ForEachValue(const Image& image, uint32_t type, Visit&& visit) {
+inline Place UpgradeCountPlace(const Upgrades& upgrades) {
+    return Place{kUpgradeTable, 0, static_cast<uint16_t>(upgrades.slot + 4), 2};
+}
+template <class Image>
+uint32_t UpgradeCount(const Image& image, uint32_t type, const Upgrades& upgrades) {
+    const uint8_t* count = Follow(image, type, UpgradeCountPlace(upgrades));
+    return count ? Load(count, 2) : 0;
+}
+
+// Calls visit(Place, name) for every value that is physics, but for the upgrade table's.
+template <class Visit>
+void ForEachValue(Visit&& visit) {
     const auto object = [&](uint16_t first, uint16_t second, std::span<const Field> fields) {
         for (const Field& field : fields)
             for (uint16_t i = 0; i < field.count; ++i)
@@ -268,21 +277,14 @@ void ForEachValue(const Image& image, uint32_t type, Visit&& visit) {
         if (!root.sim) continue;
         for (const Part& part : kSimParts) object(root.slot, part.slot, part.fields);
     }
-    for (const Upgrades& upgrades : kUpgrades) {
-        const uint8_t* count =
-            Follow(image, type, Place{kUpgradeTable, 0, static_cast<uint16_t>(upgrades.slot + 4), 2});
-        const uint32_t records = count ? Load(count, 2) : 0;
-        if (records > kMaxUpgradeRecords) continue;
-        for (uint32_t at = 0; at < records * upgrades.record; at += 2)
-            visit(Place{kUpgradeTable, upgrades.slot, static_cast<uint16_t>(at), 2}, "upgrade levels");
-    }
 }
 
-// The values `mod` and `stock` differ in. The stock file says how many upgrade records there are.
+// The values `mod` and `stock` differ in. Of the upgrade records the stock file's count: more of them are cut off by the
+// count, and for fewer there is no room in the loaded file, so those are only counted as missing.
 template <class Mod, class Stock>
 Plan Compare(const Mod& mod, uint32_t mod_type, const Stock& stock, uint32_t stock_type) {
     Plan plan;
-    ForEachValue(stock, stock_type, [&](const Place& place, const char* name) {
+    const auto compare = [&](const Place& place, const char* name) {
         const uint8_t* theirs = Follow(mod, mod_type, place);
         const uint8_t* ours = Follow(stock, stock_type, place);
         if (!theirs || !ours) {
@@ -291,7 +293,17 @@ Plan Compare(const Mod& mod, uint32_t mod_type, const Stock& stock, uint32_t sto
         }
         const uint32_t from = Load(theirs, place.size), to = Load(ours, place.size);
         if (from != to) plan.changes.push_back(Change{place, from, to, name});
-    });
+    };
+    ForEachValue(compare);
+    for (const Upgrades& upgrades : kUpgrades) {
+        const uint32_t ours = UpgradeCount(stock, stock_type, upgrades);
+        const uint32_t theirs = UpgradeCount(mod, mod_type, upgrades);
+        if (ours > kMaxUpgradeRecords) continue;
+        for (uint32_t at = 0; at < std::min(ours, theirs) * upgrades.record; at += 2)
+            compare(Place{kUpgradeTable, upgrades.slot, static_cast<uint16_t>(at), 2}, "upgrade levels");
+        if (theirs > ours) compare(UpgradeCountPlace(upgrades), "upgrade count");
+        if (theirs < ours) plan.missing += (ours - theirs) * upgrades.record / 2;
+    }
     return plan;
 }
 

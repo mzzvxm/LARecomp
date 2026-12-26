@@ -107,8 +107,36 @@ void CheckMadeUp() {
     Check(Write(FileImage{broken}, kType, partial, true) == 0, "a plan holds values that were missing");
     Bytes shorter(b.begin(), b.begin() + 64);
     Check(Compare(FileImage{shorter}, kType, stock_image, kType).changes.empty(), "a cut file has values");
+    const uint32_t table = Load(a.data() + kUpgradeTable, 4) - kType;
+    const uint32_t first_count = table + kUpgrades[0].slot + 4;
+    const uint32_t first_records = Load(a.data() + first_count - 4, 4) - kType;
+
+    // Levels the game does not have are cut off by the count, and come back.
+    Bytes longer = b;
+    Store(longer.data() + first_count, 2, 3);
+    CheckSwap("one level more", a, longer);
+    {
+        Bytes loaded = longer;
+        const FileImage more{loaded};
+        Write(more, kType, Compare(more, kType, stock_image, kType), true);
+        Check(UpgradeCount(more, kType, kUpgrades[0]) == 2, "the extra level is still there");
+    }
+    // For fewer levels than the game has there is no room: what follows them is not touched.
+    Bytes fewer = b;
+    Store(fewer.data() + first_count, 2, 1);
+    {
+        const Bytes before = fewer;
+        const FileImage less{fewer};
+        const Plan plan_less = Compare(less, kType, stock_image, kType);
+        Check(plan_less.missing == kUpgrades[0].record / 2u, "a level less is not counted as missing");
+        Write(less, kType, plan_less, true);
+        const uint32_t end = first_records + kUpgrades[0].record;
+        Check(std::equal(before.begin() + end, before.begin() + end + kUpgrades[0].record, fewer.begin() + end),
+              "a write past the levels of the file");
+        Check(UpgradeCount(less, kType, kUpgrades[0]) == 1, "the count grew past the levels of the file");
+    }
+
     Bytes full = a;
-    const uint32_t table = Load(full.data() + kUpgradeTable, 4) - kType;
     Store(full.data() + table + 12 + 4, 2, 0xFFFF);
     Check(Compare(image, kType, FileImage{full}, kType).missing == 0, "a wild record count is followed");
 }
