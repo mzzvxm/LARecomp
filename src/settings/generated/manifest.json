@@ -13708,7 +13708,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/Multiplayer",
-  "help": "\"Show a message box when a rigged car was fixed (broken vinyl layers, or \"\n    \"tuning values the game cannot produce) -- another player's, a Rate My \"\n    \"Ride ride or your own garage car once you drive it. The car is fixed \"\n    \"either way.\"",
+  "help": "\"Say when a rigged car was fixed (broken vinyl layers, or tuning values \"\n    \"the game cannot produce): a message box for your own garage car once \"\n    \"you drive it, a line in the chat for another player's. The car is fixed \"\n    \"either way.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0
