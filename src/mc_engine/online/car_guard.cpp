@@ -857,6 +857,8 @@ void Tick() {
   if (Clock::now() - road_since < std::chrono::seconds(3)) return;
   if (!larecomp::settings::online_car_guard_notice.Get()) return;
 
+  if (larecomp::stock_physics::InTimedEvent()) return;  // the clock runs: after it
+
   Pending p;
   if (TakeCurrentCarReport(mem, p)) {
     const std::string head = "Sus ride, huh? Your " + CarNameOr(mem, owned_cars::CarAddress(p.slot)) +
