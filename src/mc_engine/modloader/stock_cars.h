@@ -24,6 +24,10 @@ struct StockTune {
 // The loader built `car` out of `donor`.
 void NoteCarDonor(std::string_view car, std::string_view donor);
 
+// The file the game, or an installed content package, ships under that name, unpacked. It may be the one every car without
+// physics of its own has (traffic), which FindStockTune does not take for an answer.
+bool ReadShippedTune(std::string_view car, std::vector<uint8_t>& out);
+
 // `rating` and `motorcycle` are the mod's word on a car that has neither a file of the game's nor a donor. False when the
 // archives cannot be read. Opens and reads archives: for when a car loads, not for every frame.
 bool FindStockTune(std::string_view car, const larecomp::stock_physics::Samples& rating, bool motorcycle, StockTune& out);
