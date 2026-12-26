@@ -45,6 +45,11 @@ class DiagnosticsSettings final : public rex::SettingOwner {
     "the LOD), the ambient and layout pools (capacity, live count, free slots), the opponent and racer pools and the police patrols, and one "
     "SUMMARY line, all as '[traffic-probe]' lines. It reads the game and changes nothing. 0 = off.", rex::kDebugOnly, rex::Range{0, 36000});
 
+  REX_SETTING(bool, mcla_traffic_trace, false, "Debug, live, never saved: log one line a frame with where the nearest traffic cars are in the simulation and on screen, "
+    "for measuring whether they move evenly.", rex::kDebugOnly);
+
+  REX_SETTING(i32, mcla_traffic_trace_jitter_ms, 0, "Debug: make frames uneven by adding a random wait of up to this many milliseconds to every update.", rex::kDebugOnly, rex::Range{0, 50});
+
   REX_SETTING(f64, mcla_traffic_probe_ahead, 25.0, "Debug: how far in front of the player's car, in metres, the spawn test places the car.", rex::kDebugOnly, rex::Range{5.0, 100.0});
 
   REX_SETTING(i32, mcla_traffic_probe_detail, 1, "Debug: how much of each traffic probe sample is logged. 0 = the pools, the census and the SUMMARY line; 1 = and the 20 nearest cars; 2 = "
@@ -106,6 +111,8 @@ constinit inline auto& mcla_traffic_probe_ahead = g_diagnostics.mcla_traffic_pro
 constinit inline auto& mcla_traffic_probe_detail = g_diagnostics.mcla_traffic_probe_detail;
 constinit inline auto& mcla_traffic_probe_model = g_diagnostics.mcla_traffic_probe_model;
 constinit inline auto& mcla_traffic_probe_spawn = g_diagnostics.mcla_traffic_probe_spawn;
+constinit inline auto& mcla_traffic_trace = g_diagnostics.mcla_traffic_trace;
+constinit inline auto& mcla_traffic_trace_jitter_ms = g_diagnostics.mcla_traffic_trace_jitter_ms;
 constinit inline auto& photo_ui_trace = g_diagnostics.photo_ui_trace;
 constinit inline auto& race_camera_test = g_diagnostics.race_camera_test;
 constinit inline auto& tune_field_probe = g_diagnostics.tune_field_probe;
