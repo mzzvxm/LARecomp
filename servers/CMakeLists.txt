@@ -165,6 +165,16 @@ larecomp_servers_target(larecomp_relay_version_test
 larecomp_servers_target(larecomp_vote_kick_test
     "${LARECOMP_ONLINE_DIR}/relay_server/vote_kick_test.cpp"
 )
+larecomp_servers_target(larecomp_relay_service_test
+    "${LARECOMP_ONLINE_DIR}/relay_server/relay_service_test.cpp"
+    "${LARECOMP_MONOCYPHER}"
+)
+target_compile_definitions(larecomp_relay_service_test PRIVATE LARECOMP_RELAY_TESTING LARECOMP_RELAY_INDEX_CHECKS)
+larecomp_servers_target(larecomp_relay_handover_test
+    "${LARECOMP_ONLINE_DIR}/relay_server/relay_handover_test.cpp"
+    "${LARECOMP_MONOCYPHER}"
+)
+add_dependencies(larecomp_relay_handover_test larecomp_relay_server)
 larecomp_servers_target(larecomp_relay_vote_test
     "${LARECOMP_ONLINE_DIR}/relay_server/relay_vote_test.cpp"
     "${LARECOMP_MONOCYPHER}"
@@ -315,6 +325,8 @@ foreach(test_target
     larecomp_relay_state_test
     larecomp_relay_version_test
     larecomp_relay_vote_test
+    larecomp_relay_service_test
+    larecomp_relay_handover_test
     larecomp_vote_kick_test
     larecomp_rmr_log_test
     larecomp_rmr_server_test
