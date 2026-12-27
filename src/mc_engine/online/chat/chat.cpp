@@ -241,9 +241,10 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     }
 
  private:
-    // One line's text around its name: the text goes on under the name.
+    // One line's text around its name: the rows below go on under the name, set in from where names start.
     struct Flow {
         float stamp_w = 0, name_w = 0;
+        float indent = 0;  // of the rows below the first
         const char* first_end = nullptr;  // of the part next to the name
         const char* rest = nullptr;
         float height = 0;
@@ -409,8 +410,9 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             if (font->CalcTextSizeA(size, FLT_MAX, 0.0f, begin, word_end).x <= width) flow.first_end = begin;
         }
         flow.rest = std::find_if(flow.first_end, end, [](char c) { return c != ' '; });
+        flow.indent = flow.stamp_w + size;
         flow.height = size;
-        if (flow.rest != end) flow.height += font->CalcTextSizeA(size, FLT_MAX, width, flow.rest, end).y;
+        if (flow.rest != end) flow.height += font->CalcTextSizeA(size, FLT_MAX, width - flow.indent, flow.rest, end).y;
         return flow;
     }
 
@@ -458,7 +460,9 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         } else {
             const ImVec4& color = line.name.empty() ? mcla::ui::kColorWarn : mcla::ui::kColorTextWhite;
             if (flow.first_end != begin) Shadowed(text_at, color, begin, flow.first_end);
-            if (flow.rest != end) Shadowed(ImVec2(at.x, at.y + size), color, flow.rest, end, width);
+            if (flow.rest != end) {
+                Shadowed(ImVec2(at.x + flow.indent, at.y + size), color, flow.rest, end, width - flow.indent);
+            }
         }
         ImGui::SetCursorScreenPos(at);
         ImGui::Dummy(ImVec2(width, muted ? size : flow.height));
