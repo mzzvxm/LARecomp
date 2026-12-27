@@ -497,6 +497,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/identity/identity_client.cpp
     src/mc_engine/online/identity/identity_ui.cpp
     src/mc_engine/online/identity/site_link.cpp
+    src/mc_engine/online/identity/site_post.cpp
     thirdparty/monocypher/monocypher.c
     # Mod browser and the mod check/download the server browser uses too.
     src/mc_engine/modloader/modsbrowser/mod_download.cpp
@@ -3178,6 +3179,7 @@ else()
     add_executable(larecomp_site_link_test EXCLUDE_FROM_ALL
         src/mc_engine/online/identity/test/site_link_test.cpp
         src/mc_engine/online/identity/site_link.cpp
+        src/mc_engine/online/identity/site_post.cpp
         src/os/curl_get.cpp
         thirdparty/monocypher/monocypher.c
     )
