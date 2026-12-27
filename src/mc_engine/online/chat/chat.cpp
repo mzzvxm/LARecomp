@@ -253,6 +253,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     void Close(bool keep_draft) {
         if (!open_) return;
         open_ = focus_ = scroll_ = jump_ = options_ = false;
+        moving_ = focused_ = false;
         unread_ = 0;
         popup_until_ms_ = 0;
         if (!keep_draft) std::memset(draft_, 0, sizeof(draft_));
@@ -260,6 +261,8 @@ class ChatDialog final : public mcla::ui::PanelDialog {
 
     void Escape() {
         held_key_ = ImGuiKey_Escape;
+        // The field would take this Escape as "undo my typing": it is let go of first when the press is for a panel.
+        if (options_) ImGui::ClearActiveID();
         if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
             ImGui::ClosePopupToLevel(0, false);
             focus_ = true;
@@ -563,7 +566,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         ImGui::PushStyleColor(ImGuiCol_Border, border);
         if (ImGui::Begin("##larecomp_chat", nullptr,
                          ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar |
-                             ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse |
+                             ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove |
                              ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav)) {
             const ImVec2 pos = ImGui::GetWindowPos();
             const ImVec2 size = ImGui::GetWindowSize();
@@ -576,12 +579,14 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * TextScale());
             DrawLines();
             DrawInput();
+            MoveBox();
             ImGui::PopFont();
             box = {pos.x, pos.y, size.x, size.y};
         }
         ImGui::End();
         ImGui::PopStyleColor();
         box_drawn_ = open_;
+        KeepKeyboard();
         if (options_) {
             DrawOptions(box, screen);
         } else {
@@ -589,7 +594,47 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         }
     }
 
-    // The title, by which the box is moved, and the options.
+    // The box is moved by its title row or by the frame around its contents, nowhere else: a drag over the messages
+    // or a name leaves it where it is. The edges size it, which ImGui does.
+    void MoveBox() {
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        const ImVec2 pos = ImGui::GetWindowPos();
+        if (moving_) {
+            if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                ImGui::SetWindowPos(ImVec2(mouse.x - grab_.x, mouse.y - grab_.y));
+                return;
+            }
+            moving_ = false;
+        }
+        const ImVec2 size = ImGui::GetWindowSize();
+        const ImVec2 pad = ImGui::GetStyle().WindowPadding;
+        // The window itself: not the list of messages, an item or an edge being sized.
+        if (!ImGui::IsWindowHovered() || ImGui::IsAnyItemHovered() || ImGui::IsAnyItemActive()) return;
+        const bool title = mouse.y < pos.y + header_height_;
+        const bool frame = mouse.x < pos.x + pad.x || mouse.x > pos.x + size.x - pad.x ||
+                           mouse.y > pos.y + size.y - pad.y;
+        if (!title && !frame) return;
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            moving_ = true;
+            grab_ = ImVec2(mouse.x - pos.x, mouse.y - pos.y);
+        }
+    }
+
+    // A click on anything else in the chat leaves the keyboard with the text field once the button is up. The name
+    // menu keeps it while it is open.
+    void KeepKeyboard() {
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+            focused_ = false;
+            return;
+        }
+        if (open_ && !focus_ && !focused_ && !ImGui::IsAnyItemActive() &&
+            !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
+            focus_ = true;
+        }
+    }
+
+    // The title row and the options.
     void DrawHeader() {
         const ImVec2 at = ImGui::GetCursorScreenPos();
         const float width = ImGui::GetContentRegionAvail().x;
@@ -610,15 +655,13 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         }
         ImGui::PopFont();
 
-        if (ImGui::IsMouseHoveringRect(at, ImVec2(at.x + width - button_w, at.y + row)) && ImGui::IsWindowHovered()) {
-            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
-        }
         ImGui::SetCursorScreenPos(ImVec2(at.x + width - button_w, at.y));
         if (ImGui::Button("Options")) {
             options_ = !options_;
             focus_ = !options_;
         }
         ImGui::Separator();
+        header_height_ = ImGui::GetCursorScreenPos().y - ImGui::GetWindowPos().y;
     }
 
     void DrawLines() {
@@ -715,6 +758,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
                          ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
                              ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_AlwaysAutoResize)) {
             namespace ls = larecomp::settings;
+            ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
             ImGui::TextColored(mcla::ui::kColorYellow, "CHAT OPTIONS");
             ImGui::Separator();
             Slider("Background", "online_chat_opacity", ls::online_chat_opacity.Get(), 0, 100, "%d%%");
@@ -747,7 +791,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
                 lines_.clear();
                 unread_ = 0;
             }
-            ImGui::TextDisabled("Drag the box to move it, its edges to resize it.");
+            ImGui::TextDisabled("Drag the title or the frame to move the box, an edge to resize it.");
             options_size_ = ImGui::GetWindowSize();
         }
         ImGui::End();
@@ -775,6 +819,9 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     int unread_ = 0;
     uint32_t last_serial_ = 0;
     ImGuiKey held_key_ = ImGuiKey_None;
+    bool moving_ = false;
+    ImVec2 grab_{};
+    float header_height_ = 0.0f;
     chat::SentHistory sent_;
     std::string nick_;
     int64_t nick_read_ms_ = -kNickReadMs;
