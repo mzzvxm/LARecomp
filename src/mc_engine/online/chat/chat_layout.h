@@ -80,6 +80,24 @@ inline Box PopupBox(const Box& box, float height, float screen_h) {
 
 inline char LowerAscii(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; }
 
+inline bool WordByte(char c) {
+    const uint8_t u = static_cast<uint8_t>(c);
+    return u >= 0x80 || c == '_' || (c >= '0' && c <= '9') || (LowerAscii(c) >= 'a' && LowerAscii(c) <= 'z');
+}
+
+// Whether `text` says `nick` as a word of its own, in any case.
+inline bool Mentions(std::string_view text, std::string_view nick) {
+    if (nick.empty()) return false;
+    for (size_t at = 0; at + nick.size() <= text.size(); ++at) {
+        const bool same = std::equal(nick.begin(), nick.end(), text.begin() + static_cast<std::ptrdiff_t>(at),
+                                     [](char a, char b) { return LowerAscii(a) == LowerAscii(b); });
+        if (!same) continue;
+        const size_t end = at + nick.size();
+        if ((at == 0 || !WordByte(text[at - 1])) && (end == text.size() || !WordByte(text[end]))) return true;
+    }
+    return false;
+}
+
 // Which of `count` colours a name gets: the same one on every PC.
 inline size_t NameColorIndex(std::string_view name, size_t count) {
     uint32_t hash = 2166136261u;
