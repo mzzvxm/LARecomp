@@ -14,6 +14,7 @@
 #include <string>
 
 #include "mc_engine/core/logging.h"
+#include "mc_engine/core/player_save.h"
 
 REX_EXTERN(__imp__rex_sub_822247A8);  // UI logic tick (runs the state change machine)
 REX_EXTERN(__imp__rex_sub_826375B0);  // state: set / clear 0x20
@@ -159,6 +160,7 @@ extern "C" REX_FUNC(rex_sub_82637738) {
 }
 
 extern "C" REX_FUNC(rex_sub_8268B770) {
+    if (PlayerSaveEvent(base, ctx.r4.u32)) return;  // the pause menu's SAVE GAME
     if (!mc::log::mc.IsEnabled(rex::log::Level::kDebug)) {
         __imp__rex_sub_8268B770(ctx, base);
         return;
