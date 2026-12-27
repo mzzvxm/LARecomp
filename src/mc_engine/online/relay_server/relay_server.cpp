@@ -203,6 +203,10 @@ constexpr int64_t kLinkTtlMs = 20000;
 // Two players are together for a vote to kick once they have traded game data for
 // this long. A game that only looks at a room, or tries to join it, does so for less.
 constexpr int64_t kSettledMs = 30000;
+// The room list counts a player, and the room's chat reaches one, once both sides
+// have gone on trading game data this long after they first did. A join that the
+// host turns down is over well before that.
+constexpr int64_t kTogetherMs = 10000;
 // A host counts as live if it answered a LAN search this recently, or has
 // players in its room. A game that already left its session keeps advertising
 // itself as host, so this is what tells a real session from a stale one.
@@ -230,6 +234,7 @@ std::atomic<int64_t> g_test_recompute_ms{kRoomRecomputeMs};
 std::atomic<int64_t> g_test_host_grace_ms{kHostGraceMs};
 std::atomic<int64_t> g_test_link_ttl_ms{kLinkTtlMs};
 std::atomic<int64_t> g_test_settled_ms{kSettledMs};
+std::atomic<int64_t> g_test_together_ms{kTogetherMs};
 std::atomic<int64_t> g_test_lan_reach_ms{kLanReachMs};
 std::atomic<int64_t> g_test_session_timeout_ms{static_cast<int64_t>(kSessionTimeoutSec) * 1000};
 std::atomic<int64_t> g_test_kick_cooldown_ms{kKickCooldownMs};
@@ -419,6 +424,13 @@ int64_t SettledMs() {
   return kSettledMs;
 #endif
 }
+int64_t TogetherMs() {
+#ifdef LARECOMP_RELAY_TESTING
+  return g_test_together_ms.load(std::memory_order_relaxed);
+#else
+  return kTogetherMs;
+#endif
+}
 int64_t LanReachMs() {
 #ifdef LARECOMP_RELAY_TESTING
   return g_test_lan_reach_ms.load(std::memory_order_relaxed);
@@ -529,6 +541,7 @@ struct Peer {
   uint64_t sid = 0;         // the client's session id: this peer's identity
   uint32_t virtual_ip = 0;  // assigned identity (host order)
   uint32_t room = 0;        // lowest vip among the peers it trades game data with
+  uint32_t together = 0;    // the same from links that have lasted TogetherMs() only
   SessionInfo info{};       // last registered session (is_host says if advertised)
   int64_t last_seen_ms = 0;
   int64_t connect_ms = 0;   // first seen (for the "connected for" column)
@@ -3869,6 +3882,7 @@ int main(int argc, char** argv) {
     }
     p.version_one = SessionOnlineVersion(s) == 1;
     p.room = p.virtual_ip;
+    p.together = p.virtual_ip;
     auto inserted = peers.emplace(sid, p);
     if (!inserted.second) return &inserted.first->second;
     bool vip_added = false, addr_added = false, ip_added = false, room_added = false;
@@ -4130,15 +4144,22 @@ int main(int argc, char** argv) {
     std::unordered_map<uint32_t, uint32_t> parent;
     parent.reserve(peers.size() * 2 + 1);
     for (const auto& kv : peers) parent[kv.second.virtual_ip] = kv.second.virtual_ip;
-    auto root = [&](uint32_t x) {
+    auto find_root = [](std::unordered_map<uint32_t, uint32_t>& tree, uint32_t x) {
       uint32_t r = x;
-      while (parent[r] != r) r = parent[r];
-      while (parent[x] != r) {
-        uint32_t next = parent[x];
-        parent[x] = r;
+      while (tree[r] != r) r = tree[r];
+      while (tree[x] != r) {
+        uint32_t next = tree[x];
+        tree[x] = r;
         x = next;
       }
       return r;
+    };
+    auto root = [&](uint32_t x) { return find_root(parent, x); };
+    // The same again over the links both sides have kept up for TogetherMs().
+    std::unordered_map<uint32_t, uint32_t> together = parent;
+    auto last_sent = [&](uint32_t from, uint32_t to) {
+      const auto at = dir_seen.find((static_cast<uint64_t>(from) << 32) | to);
+      return at == dir_seen.end() ? int64_t{0} : at->second;
     };
     for (auto it = links.begin(); it != links.end();) {
       const uint32_t a = static_cast<uint32_t>(it->first >> 32);
@@ -4147,17 +4168,19 @@ int main(int argc, char** argv) {
         it = links.erase(it);
         continue;
       }
-      uint32_t ra = root(a), rb = root(b);
-      if (ra != rb) {
-        // Hang the larger root under the smaller, so every root is its component's minimum.
-        if (ra < rb)
-          parent[rb] = ra;
-        else
-          parent[ra] = rb;
-      }
+      // Hang the larger root under the smaller, so every root is its component's minimum.
+      auto join = [&](std::unordered_map<uint32_t, uint32_t>& tree) {
+        const uint32_t ra = find_root(tree, a), rb = find_root(tree, b);
+        if (ra != rb) tree[(std::max)(ra, rb)] = (std::min)(ra, rb);
+      };
+      join(parent);
+      if ((std::min)(last_sent(a, b), last_sent(b, a)) - it->second.first_ms >= TogetherMs()) join(together);
       ++it;
     }
-    for (auto& kv : peers) kv.second.room = root(kv.second.virtual_ip);
+    for (auto& kv : peers) {
+      kv.second.room = root(kv.second.virtual_ip);
+      kv.second.together = find_root(together, kv.second.virtual_ip);
+    }
     room_members.clear();
     for (auto& kv : peers) room_members[kv.second.room].push_back(&kv.second);
     host_peers.clear();
@@ -4237,6 +4260,19 @@ int main(int argc, char** argv) {
   // How many peers each room holds, read from room_members (kept current by
   // every join, leave and merge) instead of counting all peers per query.
   auto room_sizes = [&]() { return RoomSizes{&room_members}; };
+  // Whether two players of one room have been in it long enough to be counted
+  // and to hear each other (kTogetherMs). One is always together with oneself.
+  auto are_together = [&](const Peer& a, const Peer& b) {
+    return &a == &b || (a.room == b.room && (TogetherMs() <= 0 || a.together == b.together));
+  };
+  // The players a room list gives for `host`'s room.
+  auto players_with = [&](const Peer& host) {
+    const auto at = room_members.find(host.room);
+    if (at == room_members.end()) return 1;
+    int count = 0;
+    for (const Peer* member : at->second) count += are_together(host, *member) ? 1 : 0;
+    return (std::max)(count, 1);
+  };
   uint32_t list_seed = 0;  // players new to the host list start at different rooms
 
   // A game packet can join two whole rooms. Check before forwarding it,
@@ -5039,9 +5075,8 @@ int main(int argc, char** argv) {
     const std::string_view name = usable ? tag : std::string_view("Player");
     std::memcpy(line.name, name.data(), name.size());
     line.text.assign(text);
-    const uint32_t room = sp->room;
     for (auto& [sid, pr] : peers) {
-      if (pr.room != room) continue;
+      if (!are_together(*sp, pr)) continue;
       chat_queue(pr, line, now);
       chat_tick(pr, now);
     }
@@ -5370,8 +5405,7 @@ int main(int argc, char** argv) {
               br::Room& r = a.rooms[a.count++];
               r.host_vip = h.virtual_ip;
               r.host_rtt_ms = h.rtt_ms < 0 ? 0xFFFF : static_cast<uint16_t>(h.rtt_ms > 0xFFFE ? 0xFFFE : h.rtt_ms);
-              auto it = sizes.find(h.room);
-              const int cur = it == sizes.end() ? 1 : it->second;
+              const int cur = players_with(h);
               r.cur_players = static_cast<uint8_t>(cur > 255 ? 255 : cur);
               r.max_players = room_limit(h.info.max_players);
               r.flags = order[i].first ? br::kRoomActive : 0;
@@ -5636,16 +5670,14 @@ int main(int argc, char** argv) {
               if (++requester->query_n > kQueriesPerPeerPerSec) break;
             }
             const uint64_t self = requester->sid;
-            const auto sizes = room_sizes();
             int count = 0;
             auto add = [&](const Peer& pr) {
-              // Advertise the REAL current player count = peers in this host's
-              // room (the client only knows its own tally).
+              // Advertise the REAL current player count = the peers in this host's
+              // room that have stayed (the client only knows its own tally).
               SessionInfo si = pr.info;
               StripReservedSessionProps(si);
               si.max_players = room_limit(si.max_players);
-              auto it = sizes.find(pr.room);
-              int cur = it == sizes.end() ? 1 : it->second;
+              const int cur = players_with(pr);
               si.cur_players = static_cast<uint8_t>(cur > 255 ? 255 : cur);
               si.host_ip = 0;  // players' real IPs are not handed out (the client never uses it)
               std::memcpy(out + sizeof(ListMsg) + count * sizeof(SessionInfo), &si,
@@ -5678,8 +5710,7 @@ int main(int argc, char** argv) {
                 continue;  // never return the requester's own session to itself
               if (has_hint && sid == hinted)
                 continue;  // already first
-              auto it = sizes.find(pr.room);
-              const int cur = it == sizes.end() ? 1 : it->second;
+              const int cur = players_with(pr);
               const int limit = room_limit(pr.info.max_players);
               tiers[limit && cur >= limit ? kRoomFull : cur > 1 ? kRoomActive : kRoomAlone]
                   .push_back(&pr);
