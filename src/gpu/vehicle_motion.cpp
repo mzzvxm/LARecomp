@@ -13,12 +13,6 @@ namespace mcla::gpu::temporal {
 
 namespace {
 
-// How far a slot may be from a rigid transform. The census of the real game saw, over driven stretches
-// of some 120,000 slot-frames, a determinant of 0.99995 to 1.00013, an orthonormality error of 1e-7 to
-// 3e-4 and a last column error of 1e-7 to 4e-4 (float32 entries of 1e5 to 1e6); the slots of a car placed
-// in that frame hold garbage a long way off (a last column error of 33).
-constexpr double kRigidTolerance = 2e-3;
-
 float Reg(const uint8_t* bank, uint32_t reg, uint32_t comp) {
   return std::bit_cast<float>(LoadBe32(bank + reg * 16 + comp * 4));
 }
@@ -43,31 +37,6 @@ bool SanePrevious(const Mat4& a) {
   }
   const double biggest = MaxAbs(a);
   return biggest >= 1e-3 && biggest <= 1e12;
-}
-
-// A rigid transform of row vectors: the rotation block has orthonormal rows and determinant 1, and the
-// last column is (0, 0, 0, 1).
-bool IsRigid(const Mat4& t) {
-  double last = std::fabs(t.m[3][3] - 1.0);
-  for (int r = 0; r < 3; ++r) {
-    last = std::fmax(last, std::fabs(t.m[r][3]));
-  }
-  double orthonormal = 0.0;
-  for (int i = 0; i < 3; ++i) {
-    for (int j = 0; j < 3; ++j) {
-      double dot = 0.0;
-      for (int k = 0; k < 3; ++k) {
-        dot += t.m[i][k] * t.m[j][k];
-      }
-      orthonormal = std::fmax(orthonormal, std::fabs(dot - (i == j ? 1.0 : 0.0)));
-    }
-  }
-  const double determinant =
-      t.m[0][0] * (t.m[1][1] * t.m[2][2] - t.m[1][2] * t.m[2][1]) -
-      t.m[0][1] * (t.m[1][0] * t.m[2][2] - t.m[1][2] * t.m[2][0]) +
-      t.m[0][2] * (t.m[1][0] * t.m[2][1] - t.m[1][1] * t.m[2][0]);
-  return last <= kRigidTolerance && orthonormal <= kRigidTolerance &&
-         std::fabs(determinant - 1.0) <= kRigidTolerance;
 }
 
 }  // namespace
@@ -136,10 +105,13 @@ VehicleStats ReadVehicleMotion(const uint8_t* ps_bank, uint32_t ids, VehicleMoti
 }
 
 VehicleStats BuildVehicleTable(const uint8_t* ps_bank, uint32_t ids, const Camera& now,
-                               const Camera& before, VehicleTable* out) {
+                               const Camera& before, VehicleTable* out, const PlayerCar& car, PlayerHold* hold) {
   *out = VehicleTable{};
   VehicleMotion motion;
   VehicleStats stats = ReadVehicleMotion(ps_bank, ids, &motion);
+  if (hold && !stats.no_world) {
+    stats.held = HoldPlayerMotion(car, ids, &motion, hold);
+  }
   if (motion.valid == 0) {
     return stats;
   }
@@ -156,7 +128,9 @@ VehicleStats BuildVehicleTable(const uint8_t* ps_bank, uint32_t ids, const Camer
     }
     const Mat4 c = Mul(Mul(to_world, motion.world[k]), from_world);
     if (!Finite(c)) {
-      --stats.taken;
+      if (stats.taken > 0) {
+        --stats.taken;
+      }
       ++stats.not_finite;
       continue;
     }

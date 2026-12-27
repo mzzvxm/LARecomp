@@ -666,6 +666,7 @@ class TemporalSystem {
     double max_move = 0.0;   // the largest own motion of a usable row, world units
     double max_turn = 0.0;   // ... and the largest turn, degrees
   };
+  temporal::PlayerHold player_hold_;  // the player's car's last motion from the game's slot (vehicle_motion_rules.h)
   PauseSlotCounts pause_slots_;
 
   // Step 1b: the passes and what they keep (temporal_mv.h), and what the anchor told them.

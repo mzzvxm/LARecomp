@@ -311,6 +311,7 @@ bool TemporalMotion::Record(plume::RenderCommandList* list, const Frame& f, bool
       counts_.not_sane += s.not_sane;
       counts_.not_rigid += s.not_rigid;
       counts_.not_finite += s.not_finite;
+      counts_.held += s.held;
       counts_.max_ids = std::max(counts_.max_ids, s.asked);
     }
     counts_.no_world += s.no_world;
@@ -477,9 +478,9 @@ std::string TemporalMotion::Summary() const {
   if (c.with_ids != 0) {
     out = std::format("vehicle vectors: {} of {} frames had vehicle IDs (up to {} a frame): {} IDs "
                       "asked, {} taken, left out: not sane {}, not rigid {}, not finite {}; frames "
-                      "whose c69 was not usable {}; tables drawn in {} frames",
+                      "whose c69 was not usable {}; frames the player's car kept its last motion {}; tables drawn in {} frames",
                       c.with_ids, c.frames, c.max_ids, c.ids, c.taken, c.not_sane, c.not_rigid,
-                      c.not_finite, c.no_world, c.tables);
+                      c.not_finite, c.no_world, c.held, c.tables);
   }
   const std::string mask = masks_.Summary();
   if (!mask.empty()) {

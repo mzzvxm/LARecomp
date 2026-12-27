@@ -47,12 +47,10 @@
 
 #include "draw_state.h"
 #include "temporal_camera.h"
+#include "vehicle_motion_rules.h"
 
 namespace mcla::gpu::temporal {
 
-// The slots the anchor's shader can address: IDs 0 (the world) to 23. The shader's next constant,
-// the frame size at c165, is the register after them.
-inline constexpr uint32_t kVehicleIds = 24;
 // The first register of the slots and the registers each takes.
 inline constexpr uint32_t kVehicleFirstRegister = 69;
 
@@ -63,14 +61,6 @@ struct VehicleTable {
   float columns[kVehicleIds][12] = {};
 };
 
-// The vehicles' own motion of one frame, in world coordinates: T_k = c(69 + 4 k) * inverse(c69), row
-// vectors, takes the world position of a point of vehicle k in this frame to its world position one
-// frame ago (a rigid transform). Bit k (1 to 23) of `valid` says that world[k] is usable.
-struct VehicleMotion {
-  uint32_t valid = 0;
-  Mat4 world[kVehicleIds];
-};
-
 // What one BuildVehicleTable (or ReadVehicleMotion) found, for the summary line.
 struct VehicleStats {
   uint32_t asked = 0;       // IDs 1 to 23 the main view wrote
@@ -79,6 +69,7 @@ struct VehicleStats {
   uint32_t not_rigid = 0;   // c(69 + 4 ID) times inverse(c69) is not a rigid transform
   uint32_t not_finite = 0;  // the result is not finite
   bool no_world = false;    // c69 is not usable: nothing could be made
+  bool held = false;        // the player's car kept the frame before's motion (HoldPlayerMotion)
 };
 
 // The IDs (bit k, 0 to 23) the draw writes into the stencil: a REPLACE on pass with a reference of
@@ -98,6 +89,6 @@ VehicleStats ReadVehicleMotion(const uint8_t* ps_bank, uint32_t ids, VehicleMoti
 // (`before`: this renderer's own camera of that frame). `ps_bank`: the anchor's 256 pixel registers,
 // raw big-endian bytes. `ids`: the IDs the frame's main view draws wrote before the anchor (bit k).
 VehicleStats BuildVehicleTable(const uint8_t* ps_bank, uint32_t ids, const Camera& now,
-                               const Camera& before, VehicleTable* out);
+                               const Camera& before, VehicleTable* out, const PlayerCar& car = {}, PlayerHold* hold = nullptr);
 
 }  // namespace mcla::gpu::temporal

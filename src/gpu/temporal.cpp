@@ -2503,8 +2503,15 @@ bool TemporalSystem::OnAnchor(const DrawFacts& f, const SharedConstants& shared)
     // own history (vehicle_motion.h); the anchor's constants are only at hand here. Not in the pause view (the
     // pause menu, the garage, the map): a vehicle there takes the camera's motion, as the occlusion's history
     // does (temporal_menu.h says why).
+    temporal::PlayerCar player;
+    player.frame = fr.frame;
+    if (car_frame_) {
+      car_frame_->RequestPlayerIdentity();
+      player.id = car_frame_->PlayerDepthId();
+      player.ids = car_frame_->PlayerDepthStencilMask();
+    }
     pending_.vehicle_stats = temporal::BuildVehicleTable(f.banks->ps.data(), fr.stencil_ids, camera,
-                                                         *pending_.previous, &pending_.vehicles);
+                                                         *pending_.previous, &pending_.vehicles, player, &player_hold_);
   } else if (fr.view == temporal::View::kPause) {
     ProbePauseSlots(f.banks->ps.data(), fr.stencil_ids);
   }
