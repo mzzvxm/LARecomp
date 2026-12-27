@@ -1,12 +1,13 @@
 #pragma once
 //
-// The request that asks the website for a code to register this player's name there,
-// and the reading of its answer. No SDK, no network: site_link.cpp sends it.
+// What the game asks the website, and the reading of its answers. No SDK, no network:
+// site_link.cpp sends it.
 //
 //   POST <site>/api/game/v1/code, text/plain, one key=value per line
-//     op=link  nick  pubkey  time  salt  ticket (the master's, in hex)
+//     op      link     a code that registers this player's name there
+//     nick  pubkey  time  salt  ticket (the master's, in hex)
 //     sig = the player's signature over
-//           LRID-site-v1|<site host>|link|<nick>|<pubkey>|<time>|<salt>|<ticket>
+//           LRID-site-v1|<site host>|<op>|<nick>|<pubkey>|<time>|<salt>|<ticket>
 //   status=ok, code=XXXX-XXXX, expires_in=<seconds>; or another status.
 //
 // The site's name is signed, so the request is worth nothing on another site.
@@ -61,16 +62,25 @@ inline bool ParseSite(const std::string& text, SiteAddress& out) {
     return true;
 }
 
-inline std::string SiteLinkBody(const SiteAddress& site, const KeyPair& keys, const Ticket& ticket, int64_t time,
+struct SiteQuestion {
+    std::string op;      // link, recover, status
+    std::string nick;
+    std::string ticket;  // hex
+};
+inline SiteQuestion AskWithTicket(const char* op, const Ticket& ticket) {
+    return {op, TicketNick(ticket), ToHex(reinterpret_cast<const uint8_t*>(&ticket), sizeof(ticket))};
+}
+
+inline std::string SiteLinkBody(const SiteAddress& site, const KeyPair& keys, const SiteQuestion& question, int64_t time,
                                 const std::string& salt) {
-    const std::string nick = TicketNick(ticket);
+    const std::string& nick = question.nick;
     const std::string pub = ToHex(keys.pub, sizeof(keys.pub));
     const std::string when = std::to_string(time);
-    const std::string ticket_hex = ToHex(reinterpret_cast<const uint8_t*>(&ticket), sizeof(ticket));
+    const std::string& ticket_hex = question.ticket;
     uint8_t sig[64];
-    Sign(sig, keys, "LRID-site-v1|" + site.authority + "|link|" + nick + "|" + pub + "|" + when + "|" + salt + "|" +
+    Sign(sig, keys, "LRID-site-v1|" + site.authority + "|" + question.op + "|" + nick + "|" + pub + "|" + when + "|" + salt + "|" +
                         ticket_hex);
-    return "op=link\nnick=" + nick + "\npubkey=" + pub + "\ntime=" + when + "\nsalt=" + salt + "\nticket=" +
+    return "op=" + question.op + "\nnick=" + nick + "\npubkey=" + pub + "\ntime=" + when + "\nsalt=" + salt + "\nticket=" +
            ticket_hex + "\nsig=" + ToHex(sig, sizeof(sig)) + "\n";
 }
 
@@ -100,10 +110,10 @@ inline int64_t SiteTime(long http, const std::string& body) {
 // more with the website's time (the signature names the website). `post` takes the body and returns something with
 // `status` and `body`.
 template <class Post>
-auto PostSiteRequest(const SiteAddress& site, const KeyPair& keys, const Ticket& ticket, int64_t now, Post post) {
-    auto reply = post(SiteLinkBody(site, keys, ticket, now, NewSalt()));
+auto PostSiteRequest(const SiteAddress& site, const KeyPair& keys, const SiteQuestion& question, int64_t now, Post post) {
+    auto reply = post(SiteLinkBody(site, keys, question, now, NewSalt()));
     if (const int64_t site_time = SiteTime(reply.status, reply.body))
-        reply = post(SiteLinkBody(site, keys, ticket, site_time, NewSalt()));
+        reply = post(SiteLinkBody(site, keys, question, site_time, NewSalt()));
     return reply;
 }
 

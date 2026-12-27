@@ -78,7 +78,7 @@ void TestBody() {
     id::SiteAddress site;
     id::ParseSite("https://larecomp.com", site);
     std::map<std::string, std::string> f;
-    id::ParseFields(id::SiteLinkBody(site, Player(), MadeUpTicket(), 1234567890, "0123456789abcdef"), f);
+    id::ParseFields(id::SiteLinkBody(site, Player(), id::AskWithTicket("link", MadeUpTicket()), 1234567890, "0123456789abcdef"), f);
     Check(f["op"] == "link" && f["nick"] == "Test Racer" && f["time"] == "1234567890" && f["salt"] == "0123456789abcdef", "the fields");
     Check(f["ticket"].size() == 244 && f["sig"].size() == 128 && f["pubkey"].size() == 64, "the sizes of the hex fields");
     uint8_t sig[64];
@@ -117,7 +117,7 @@ void TestWrongClock() {
     // The PC's clock, changed between requests.
     for (const int64_t pc : {real + off, real - off, real, real + off}) {
         int asked = 0;
-        const auto reply = id::PostSiteRequest(site, Player(), MadeUpTicket(), pc, [&](const std::string& body) {
+        const auto reply = id::PostSiteRequest(site, Player(), id::AskWithTicket("link", MadeUpTicket()), pc, [&](const std::string& body) {
             ++asked;
             std::map<std::string, std::string> f;
             id::ParseFields(body, f);
@@ -140,7 +140,7 @@ void TestWrongClock() {
     };
     for (const auto& [body, times] : nonsense) {
         int asked = 0;
-        const auto reply = id::PostSiteRequest(site, Player(), MadeUpTicket(), real, [&, answer = body](const std::string&) {
+        const auto reply = id::PostSiteRequest(site, Player(), id::AskWithTicket("link", MadeUpTicket()), real, [&, answer = body](const std::string&) {
             ++asked;
             return Reply{400, answer};
         });

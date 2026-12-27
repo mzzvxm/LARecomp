@@ -131,7 +131,7 @@ SiteLinkAnswer Ask() {
         out.problem = "Your name is not verified yet. Go online, wait for Verified, then try again.";
         return out;
     }
-    const Reply reply = PostSiteRequest(site, Keys(), ticket, NowUnix(),
+    const Reply reply = PostSiteRequest(site, Keys(), AskWithTicket("link", ticket), NowUnix(),
                                         [&site](const std::string& body) { return Post(site, body); });
     out = ReadSiteLinkAnswer(reply.status, reply.body);
     // The code itself stays out of the log: players send their logs to each other.
