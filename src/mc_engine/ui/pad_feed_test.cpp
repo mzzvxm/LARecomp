@@ -68,6 +68,37 @@ void TestMerge() {
     CHECK(Near(tie.lx, 0.5f));
 }
 
+void TestTouchGate() {
+    using larecomp::padfeed::MergeInto;
+    using larecomp::padfeed::PadSample;
+    using larecomp::padfeed::TouchGate;
+    const auto read = [](TouchGate& gate, float lx, float ry, uint16_t buttons = 0) {
+        PadSample p;
+        p.connected = true, p.lx = lx, p.ry = ry, p.buttons = buttons;
+        gate.Apply(p);
+        return p;
+    };
+    // A device with no feeder: nothing first, then a stick in the corner for good.
+    TouchGate idle;
+    read(idle, 0.0f, 0.0f);
+    for (int i = 0; i < 3; ++i) {
+        const PadSample p = read(idle, -1.0f, 1.0f);
+        CHECK(p.lx == 0.0f && p.ry == 0.0f);
+    }
+    // A pad in the hand passes, all the way to the end.
+    TouchGate hand;
+    read(hand, 0.0f, 0.0f);
+    CHECK(read(hand, 0.6f, 0.0f).lx == 0.6f);
+    CHECK(read(hand, 1.0f, 0.0f).lx == 1.0f);
+    // Held as it connects: nothing until let go.
+    TouchGate held;
+    CHECK(read(held, 1.0f, 0.0f, 0x1000).lx == 0.0f);
+    CHECK(read(held, 1.0f, 0.0f, 0x1000).buttons == 0);
+    read(held, 0.0f, 0.0f);
+    const PadSample again = read(held, 1.0f, 0.0f, 0x1000);
+    CHECK(again.lx == 1.0f && again.buttons == 0x1000);
+}
+
 void TestAxis() {
     CHECK(Near(AxisToUnit(0), 0.0f));
     CHECK(Near(AxisToUnit(32767), 1.0f));
@@ -187,6 +218,7 @@ void TestEnumeratePolicy() {
 
 int main() {
     TestMerge();
+    TestTouchGate();
     TestAxis();
     TestDeadZone();
     TestBackoff();

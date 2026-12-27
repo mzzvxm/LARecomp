@@ -117,7 +117,9 @@ class OverlayPadReader {
         enumerate_.Done(now, generation);
       }
       for (auto& [id, pad] : pads_) {
-        larecomp::padfeed::MergeInto(merged, ReadSdl(pad));
+        larecomp::padfeed::PadSample sample = ReadSdl(pad);
+        gates_[id].Apply(sample);
+        larecomp::padfeed::MergeInto(merged, sample);
       }
     }
     LogChange();
@@ -131,6 +133,7 @@ class OverlayPadReader {
   void Release() {
     for (auto& [id, pad] : pads_) SDL_CloseGamepad(pad);
     pads_.clear();
+    gates_.clear();
     enumerate_.Forget();
 #if defined(_WIN32)
     slots_.Reset();
@@ -231,6 +234,8 @@ class OverlayPadReader {
 #endif
 
   std::unordered_map<SDL_JoystickID, SDL_Gamepad*> pads_;
+  // By SDL's id, which a pad that comes back does not reuse.
+  std::unordered_map<SDL_JoystickID, larecomp::padfeed::TouchGate> gates_;
   larecomp::padfeed::EnumeratePolicy enumerate_;
   // For the log line when the dialog closes: what a reading cost.
   uint64_t reads_ = 0;

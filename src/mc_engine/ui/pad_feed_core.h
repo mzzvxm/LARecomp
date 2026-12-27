@@ -27,6 +27,47 @@ struct PadSample {
   float lx = 0.0f, ly = 0.0f, rx = 0.0f, ry = 0.0f;
 };
 
+// Keeps the controls of one SDL pad that nobody has touched out of the merge. Some devices report a
+// stick at the end of its travel while nothing holds it (a vJoy device with no feeder program),
+// and the merge takes the furthest push. The SDK does the same for the game's own input.
+// A stick axis at an end counts for nothing until it has been seen well away from where it was
+// first read, or back from the end; a button held at the first reading, until it is let go.
+class TouchGate {
+public:
+    void Apply(PadSample& pad) {
+        if (!started_) {
+            started_ = true;
+            first_ = pad;
+            held_ = pad.buttons;
+        }
+        held_ = uint16_t(held_ & pad.buttons);
+        pad.buttons = uint16_t(pad.buttons & ~held_);
+        Axis(0, first_.lx, pad.lx);
+        Axis(1, first_.ly, pad.ly);
+        Axis(2, first_.rx, pad.rx);
+        Axis(3, first_.ry, pad.ry);
+    }
+
+private:
+    void Axis(int index, float first, float& value) {
+        const unsigned bit = 1u << index;
+        if (live_ & bit) return;
+        const float out = value < 0 ? -value : value;
+        if (out >= 0.976f) {
+            pinned_ |= bit;
+            value = 0.0f;
+            return;
+        }
+        const float moved = value - first;
+        if (moved >= 0.25f || moved <= -0.25f || ((pinned_ & bit) && out < 0.73f)) live_ |= bit;
+    }
+
+    bool started_ = false;
+    PadSample first_;
+    uint16_t held_ = 0;
+    unsigned pinned_ = 0, live_ = 0;
+};
+
 // Adds one pad's reading to the merged one: a button is down when any pad holds it, an axis takes
 // the pad that is pushed furthest (so a resting second pad never cancels the one in use).
 inline void MergeInto(PadSample& merged, const PadSample& pad) {
