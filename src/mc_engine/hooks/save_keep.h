@@ -122,10 +122,10 @@ inline std::string SafeDate(const std::string& date) {
 // with the same mc4.sav bytes exists or kMaxCopies copies are present.
 inline Result KeepSaveBeforeDrop(const fs::path& copy_parent, const fs::path& save_file,
                                  const std::vector<fs::path>& side_dirs,
-                                 const std::string& date) {
+                                 const std::string& date, const char* folder_name = kFolderName) {
     Result result;
     try {
-        const fs::path base = copy_parent / kFolderName;
+        const fs::path base = copy_parent / folder_name;
         auto fail = [&](const fs::path& folder, const std::string& why) {
             result.outcome = Outcome::kFailed;
             result.folder = folder;

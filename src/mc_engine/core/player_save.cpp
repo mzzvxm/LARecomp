@@ -12,6 +12,8 @@
 //                 and calls the manager itself. +10092 and +10850 are not both 0
 //                 while a save or what follows it is under way. Vtable +8
 //                 starts a save.
+//                 +10273 is 0 until a career has been loaded or saved in this
+//                 run; a save then goes over whatever file is there.
 //   sub_822003A8  a save's completion; the event at +84 is the one that means
 //                 "written". The +10851 byte is not enough: it also reads 1
 //                 after "continue without saving".
@@ -20,6 +22,9 @@
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "logging.h"
+#include "discord_rpc/discord_rpc.h"  // RpcActivity: the garage is open
+#include "mc_engine/hooks/owned_cars.h"
+#include "mc_engine/menus/pause_menu.h"
 #include "mc_engine/ui/save_notice.h"
 #include "player_save_rules.h"
 
@@ -48,9 +53,11 @@ constexpr uint32_t kSaveDisabled = 0x8286D850;  // the game's own "disablesave"
 constexpr uint32_t kState = 10092;
 constexpr uint32_t kSaveOff = 10096;
 constexpr uint32_t kSaveRunning = 10850;
+constexpr uint32_t kLoadedOrSaved = 10273;
+constexpr uint32_t kEventTable = 0x8286D810;
+constexpr uint32_t kSendEvent = 0x8268B770;     // (table, name, argument)
+constexpr uint32_t kAutosaveName = 0x820BD01C;  // "CAREER_AUTOSAVE"
 constexpr uint32_t kWrittenEvent = 84;
-constexpr uint32_t kStartSaveSlot = 8;        // the manager's vtable: (manager, file name, 1)
-constexpr uint32_t kCareerFile = 0x8201C590;  // "mc4.sav"
 constexpr uint32_t kAutosaveEvent = 8504;     // in the career's listener
 constexpr uint32_t kCareerMaySave = 292;
 
@@ -94,13 +101,11 @@ void Started(uint8_t* base, bool allowed, uint32_t written_before) {
 void Act(uint8_t* base, Step step) {
     if (step == Step::kNone || step == Step::kWait) return;
     if (step == Step::kSaveAgain) {
-        const uint32_t manager = Load32(base, kSaveManager);
-        const uint32_t vtable = manager ? Load32(base, manager) : 0;
-        PPCFunc* start = vtable ? GuestFunction(Load32(base, vtable + kStartSaveSlot)) : nullptr;
+        // The event again, not the manager's start: the career's handler, with its
+        // own refusals, decides as it did for the press.
         LetThrough(base);
-        const uint32_t before = g_written.load(std::memory_order_acquire);
-        if (start) larecomp::guest::Call<uint32_t>(start, manager, kCareerFile, 1u);
-        Started(base, true, before);
+        if (PPCFunc* send = GuestFunction(kSendEvent))
+            larecomp::guest::Call<uint32_t>(send, Load32(base, kEventTable), kAutosaveName, 0u);
         return;
     }
     const bool closing = g_save.closing();
@@ -134,13 +139,23 @@ bool PlayerSaveEvent(uint8_t* base, uint32_t name) {
 void PlayerSaveRequest(uint8_t* base, bool ready, void (*then_close)()) {
     if (then_close) g_then_close = then_close;
     if (!g_save.pending()) g_last = Clock::now();
-    const Step step = g_save.Request(then_close != nullptr, ready, Read(base));
+    SaveState state = Read(base);
+    state.older = state.manager && !base[state.manager + kLoadedOrSaved] && owned_cars::HasCareerSave();
+    // Asked a second time: the file goes only once a copy of it is kept.
+    if (state.older && g_save.asked() && !g_save.pending() && ready) ready = owned_cars::KeepCareerSave();
+    const Step step = g_save.Request(then_close != nullptr, ready, state);
+    if (step == Step::kAsk) {
+        MC_WARN("[save] an older save is there and none was loaded: nothing saved, asked again");
+        mcla::ui::ShowSaveReplaceNotice(then_close != nullptr);
+        return;
+    }
     LetThrough(base);
     Act(base, step);
 }
 
 void PlayerSaveTick(uint8_t* base) {
-    if (!g_save.pending() && !g_save.holding()) return;
+    if (!g_save.pending() && !g_save.holding() && !g_save.asked()) return;
+    if (g_save.asked() && !PauseMenuOpen() && RpcActivity() != LarecompDiscordState::Garage) g_save.Left();
     const auto now = Clock::now();
     const float dt = std::min(std::chrono::duration<float>(now - g_last).count(), 1.0f);
     g_last = now;
@@ -158,6 +173,7 @@ extern "C" REX_FUNC(rex_sub_826C1EB8) {
         __imp__rex_sub_826C1EB8(ctx, base);
         return;
     }
+    if (g_save.Swallow()) return;
     if (!g_save.pending()) {
         __imp__rex_sub_826C1EB8(ctx, base);
         return;

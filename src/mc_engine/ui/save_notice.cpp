@@ -57,6 +57,13 @@ void ShowSaveNotice(bool refused, bool stays_open) {
   g_shown_at.store(Clock::now().time_since_epoch().count(), std::memory_order_release);
 }
 
+void ShowSaveReplaceNotice(bool quit) {
+    g_words.store(quit ? "There is an older save here. Choose QUIT GAME again to replace it."
+                       : "There is an older save here. Press SAVE GAME again to replace it.",
+                  std::memory_order_relaxed);
+    g_shown_at.store(Clock::now().time_since_epoch().count(), std::memory_order_release);
+}
+
 void StartSaveNotice(rex::ui::IUISystem& ui) {
   if (g_started) return;
   g_started = true;
