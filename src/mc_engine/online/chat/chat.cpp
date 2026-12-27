@@ -100,6 +100,12 @@ struct Say {
     bool typed = true;  // by the player, who is told when it does not arrive
 };
 
+// Sets a setting now and in larecomp.toml, which is what the next start reads.
+void Keep(const char* name, const std::string& value) {
+    cvar::SetFlagByName(name, value);
+    profiles::EditConfig(rex::platform::GetExecutableFolder() / "larecomp.toml", {{name, value}});
+}
+
 chat::Layout SavedLayout() {
     const ChatSettings& s = Settings();
     return {s.online_chat_x.Get(), s.online_chat_y.Get(), s.online_chat_width.Get(), s.online_chat_height.Get()};
@@ -215,10 +221,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             opened_ms_ = now;
             io.InputQueueCharacters.resize(0);
         }
-        if (open_ && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-            Close();
-            held_key_ = ImGuiKey_Escape;
-        }
+        if (open_ && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) Escape();
         // Held until the key is up again, or the game would see the same press.
         if (held_key_ != ImGuiKey_None && !ImGui::IsKeyDown(held_key_)) held_key_ = ImGuiKey_None;
         if (!blocked) {
@@ -248,9 +251,19 @@ class ChatDialog final : public mcla::ui::PanelDialog {
 
     void Close() {
         if (!open_) return;
-        open_ = focus_ = scroll_ = jump_ = false;
+        open_ = focus_ = scroll_ = jump_ = options_ = false;
         popup_until_ms_ = 0;
         std::memset(draft_, 0, sizeof(draft_));
+    }
+
+    void Escape() {
+        held_key_ = ImGuiKey_Escape;
+        if (options_) {
+            options_ = false;
+            focus_ = true;
+        } else {
+            Close();
+        }
     }
 
     void Forget() {
@@ -463,7 +476,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             dragged_ = false;
             KeepLayout(chat::Dragged(SavedLayout(), box, live_, screen.x, screen.y));
             box = chat::Place(SavedLayout(), screen.x, screen.y, base);
-            focus_ = true;
+            focus_ = !options_;
         }
         if (!held) {
             ImGui::SetNextWindowPos(ImVec2(box.x, box.y));
@@ -486,12 +499,16 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             DrawHeader();
             DrawLines();
             DrawInput();
+            box = {pos.x, pos.y, size.x, size.y};
         }
         ImGui::End();
         box_drawn_ = open_;
+        if (options_) {
+            DrawOptions(box, screen);
+        }
     }
 
-    // The title, by which the box is moved.
+    // The title, by which the box is moved, and the options.
     void DrawHeader() {
         const ImVec2 at = ImGui::GetCursorScreenPos();
         const float width = ImGui::GetContentRegionAvail().x;
@@ -500,20 +517,25 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const char* title = "LOBBY CHAT";
         Shadowed(ImVec2(at.x, text_y), mcla::ui::kColorYellow, title);
         const float title_w = ImGui::CalcTextSize(title).x;
+        const float button_w = ImGui::CalcTextSize("Options").x + 2 * ImGui::GetStyle().FramePadding.x;
 
         const char* hint = "Enter sends, Esc closes";
         ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.8f);
         const float hint_x = at.x + title_w + 14.0f;
-        if (hint_x + ImGui::CalcTextSize(hint).x < at.x + width) {
+        if (hint_x + ImGui::CalcTextSize(hint).x < at.x + width - button_w - 8.0f) {
             Shadowed(ImVec2(hint_x, at.y + (row - ImGui::GetFontSize()) * 0.5f),
                      mcla::ui::kColorTextDim, hint);
         }
         ImGui::PopFont();
 
-        if (ImGui::IsMouseHoveringRect(at, ImVec2(at.x + width, at.y + row)) && ImGui::IsWindowHovered()) {
+        if (ImGui::IsMouseHoveringRect(at, ImVec2(at.x + width - button_w, at.y + row)) && ImGui::IsWindowHovered()) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
         }
-        ImGui::Dummy(ImVec2(width, row));
+        ImGui::SetCursorScreenPos(ImVec2(at.x + width - button_w, at.y));
+        if (ImGui::Button("Options")) {
+            options_ = !options_;
+            focus_ = !options_;
+        }
         ImGui::Separator();
     }
 
@@ -563,6 +585,41 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         }
     }
 
+    // A slider that shows its effect at once and is written to the file when it is let go.
+    static void Slider(const char* label, const char* name, int value, int low, int high, const char* format) {
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+        if (ImGui::SliderInt(label, &value, low, high, format, ImGuiSliderFlags_AlwaysClamp)) {
+            cvar::SetFlagByName(name, std::to_string(value));
+        }
+        if (ImGui::IsItemDeactivatedAfterEdit()) Keep(name, std::to_string(value));
+    }
+
+    void DrawOptions(const chat::Box& box, ImVec2 screen) {
+        // Next to the box, on the side with room.
+        const float gap = 8.0f;
+        float x = box.x + box.w + gap;
+        if (x + options_size_.x > screen.x - gap) x = box.x - gap - options_size_.x;
+        if (x < gap) x = std::max(gap, screen.x - gap - options_size_.x);
+        const float y = std::clamp(box.y, gap, std::max(gap, screen.y - gap - options_size_.y));
+        ImGui::SetNextWindowPos(ImVec2(x, y));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(screen.x - 2 * gap, screen.y - 2 * gap));
+        ImGui::SetNextWindowBgAlpha(0.95f);
+        if (ImGui::Begin("##larecomp_chat_options", nullptr,
+                         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_AlwaysAutoResize)) {
+            const ChatSettings& s = Settings();
+            ImGui::TextColored(mcla::ui::kColorYellow, "CHAT OPTIONS");
+            ImGui::Separator();
+            Slider("New lines stay for", "online_chat_popup_seconds", s.online_chat_popup_seconds.Get(), 0, 60,
+                   s.online_chat_popup_seconds.Get() ? "%d s" : "Never shown");
+            ImGui::Separator();
+            if (ImGui::Button("Reset position and size")) KeepLayout({});
+            ImGui::TextDisabled("Drag the box to move it, its edges to resize it.");
+            options_size_ = ImGui::GetWindowSize();
+        }
+        ImGui::End();
+    }
+
     chat::Outbox<Say> outbox_;
     bool sending_typed_ = true;  // the line in flight
     std::deque<Line> lines_;
@@ -576,9 +633,11 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     bool jump_ = false;    // to the last line, wherever the list is
     bool at_end_ = true;
     float scroll_max_ = 0.0f;
+    bool options_ = false;
     bool box_drawn_ = false;
     bool dragged_ = false;
     chat::Box live_;  // where the drag has the box
+    ImVec2 options_size_{};
     uint32_t last_serial_ = 0;
     ImGuiKey held_key_ = ImGuiKey_None;
     int64_t opened_ms_ = 0;
