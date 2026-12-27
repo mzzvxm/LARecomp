@@ -65,6 +65,7 @@ using decals::SharedBytes;
 using Clock = std::chrono::steady_clock;
 
 std::atomic<bool> g_open{false};
+std::atomic<bool> g_open_asked{false};
 
 constexpr float kNote = 17.0f;  // the smaller lines
 constexpr float kSideWidth = 350.0f;
@@ -366,6 +367,7 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
 
  protected:
     void OnDraw(ImGuiIO& io) override {
+        if (g_open_asked.exchange(false) && !g_open.load()) hub::Show(hub::kDecals);
         const bool open = g_open.load();
         pictures_.Trim(open);
         worker_.TakeResults();
@@ -1272,6 +1274,8 @@ void StartDecalsWindow(rex::ui::IUISystem& ui) {
     ui.AddDialog(std::make_unique<DecalsDialog>(ui));
 }
 
+void DecalsWindowOpen() { g_open_asked.store(true); }
+
 bool DecalsCapturesInput() { return g_open.load(std::memory_order_relaxed); }
 
 }  // namespace larecomp
@@ -1279,6 +1283,7 @@ bool DecalsCapturesInput() { return g_open.load(std::memory_order_relaxed); }
 #else  // REXGLUE_HAS_XEO3_TARGET
 namespace larecomp {
 void StartDecalsWindow(rex::ui::IUISystem&) {}
+void DecalsWindowOpen() {}
 bool DecalsCapturesInput() { return false; }
 }  // namespace larecomp
 #endif  // REXGLUE_HAS_XEO3_TARGET

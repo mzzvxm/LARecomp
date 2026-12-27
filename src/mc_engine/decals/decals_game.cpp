@@ -39,6 +39,7 @@
 #include "decal_image.h"
 #include "decal_library.h"
 #include "decal_online.h"
+#include "decals_ui.h"
 #include "decals_window.h"
 #include "larecomp_guest.h"
 #include "larecomp_log.h"
@@ -105,6 +106,8 @@ constexpr uint32_t kStripRows = 32;
 
 constexpr const char* kTemplate = "vnyl_animal_00";
 constexpr const char* kTabKey = "LAR_CustomDecals";
+constexpr const char* kRowKey = "LAR_EditorDecals";
+constexpr uint32_t kRowCommand = 130;  // garage.SetMiscColor: past the game's ids and the paint shop's
 
 inline uint16_t Read16(const uint8_t* base, uint32_t ea) {
     return uint16_t((uint32_t(base[ea]) << 8) | base[ea + 1]);
@@ -590,6 +593,7 @@ void Tick(uint8_t* base) {
     static uint32_t frame = 0;
     if (frame++ % 60 == 0) {
         mcla_menu::SetGameText(kTabKey, "CUSTOM");
+        mcla_menu::SetGameText(kRowKey, "DECALS");
     }
     static int64_t sweep = 0;
     if (const int64_t now = NowMs(); now > sweep) {
@@ -636,6 +640,31 @@ bool AmendShapesMenu(std::string& text) {
         "\r\n      </state>";
     text.insert(end + std::strlen("</include>"), tab);
     text.replace(tabs, count.size(), "nav.setFlashVar('tabs_count',23)");
+    return true;
+}
+
+bool AmendEditorMenu(std::string& text) {
+    if (text.find(kRowKey) != std::string::npos) return false;
+    const size_t menu = text.find("<state id=\"VinylEditor\"");
+    const size_t row = menu == std::string::npos ? menu : text.find("<state id=\"Create_Edit_Vinyls\"", menu);
+    const size_t close = row == std::string::npos ? row : text.find("</state>", row);
+    if (close == std::string::npos) return false;
+    // The label must be in the string table before the menu is built.
+    mcla_menu::SetGameText(kRowKey, "DECALS");
+    text.insert(close + std::strlen("</state>"),
+                std::string("\r\n    <state id=\"") + kRowKey + "\" desc=\"" + kRowKey +
+                    "\">"
+                    "\r\n      <transition event=\"uinput.action_pressed\">"
+                    "\r\n        <action expr=\"game.playSound('UI_MENU_SELECT')\"></action>"
+                    "\r\n        <action expr=\"garage.SetMiscColor(" + std::to_string(kRowCommand) +
+                    ")\"></action>"
+                    "\r\n      </transition>\r\n    </state>");
+    return true;
+}
+
+bool GarageCommand(uint32_t id) {
+    if (id != kRowCommand) return false;
+    DecalsWindowOpen();
     return true;
 }
 
@@ -1060,6 +1089,8 @@ extern "C" REX_FUNC(rex_sub_82393E20) {
 #include "decals.h"
 namespace larecomp::decals {
 bool AmendShapesMenu(std::string&) { return false; }
+bool AmendEditorMenu(std::string&) { return false; }
+bool GarageCommand(uint32_t) { return false; }
 void Tick(uint8_t*) {}
 void ExportBegin(uint8_t*, uint32_t) {}
 void ExportEnd(uint8_t*, uint32_t) {}

@@ -17,5 +17,7 @@ void StartDecalsWindow(rex::ui::IUISystem& ui);
 
 // True while the window is open.
 bool DecalsCapturesInput();
+// Shows the window on its Decals tab. Any thread.
+void DecalsWindowOpen();
 
 }  // namespace larecomp

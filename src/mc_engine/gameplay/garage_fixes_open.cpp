@@ -190,7 +190,7 @@ extern "C" REX_FUNC(rex_sub_821CA6A8) {
             : std::string();
     // A file a mod ships is the mod's to keep. The pause menu is amended anyway:
     // only the game's own save row is touched. The vinyl menu still gets the
-    // CUSTOM tab.
+    // CUSTOM tab and the DECALS row.
     if (path.empty() ||
         (!pause_menu && !vinyl_menu && !mc::modloader::ModRawFile(path).empty())) {
         __imp__rex_sub_821CA6A8(ctx, base);
@@ -220,7 +220,8 @@ extern "C" REX_FUNC(rex_sub_821CA6A8) {
         if (!g_scratch) return;  // the original is untouched, hand it over
         amended = ReadAll(base, original, text) &&
                   (vinyl_menu     ? ((mc::modloader::ModRawFile(path).empty() && AmendVinylMenu(text)) |
-                                     larecomp::decals::AmendShapesMenu(text)) != 0
+                                     larecomp::decals::AmendShapesMenu(text) |
+                                     larecomp::decals::AmendEditorMenu(text)) != 0
                    : photo_dialog ? AmendPhotoDialog(text)
                    : paint_menu   ? (AmendPaintMenu(text) | AmendCarbonMenu(text)) != 0
                    : pause_menu   ? AmendPauseMenu(text)

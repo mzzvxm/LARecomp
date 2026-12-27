@@ -46,6 +46,7 @@
 #include <string>
 
 #include "hooks_internal.h"
+#include "mc_engine/decals/decals.h"
 #include "livery_input.h"
 #include "larecomp_guest.h"
 #include "mc_engine/menus/pause_menu.h"
@@ -440,6 +441,7 @@ extern "C" REX_FUNC(rex_sub_826A33E0) {
 extern "C" REX_FUNC(rex_sub_82699A58) {
     const uint32_t state = ctx.r4.u32;
     const uint32_t id = ctx.r5.u32;
+    if (larecomp::decals::GarageCommand(id)) return;
     if (id >= 100) {
         uint32_t entity = 0;
         const uint32_t config = GarageCarConfig(base, &entity);

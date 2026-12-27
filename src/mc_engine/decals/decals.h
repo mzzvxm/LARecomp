@@ -15,6 +15,11 @@ namespace larecomp::decals {
 // the text is not what is expected.
 bool AmendShapesMenu(std::string& text);
 
+// The DECALS row in the same text: the vinyl editor's first menu, after CREATE / EDIT VINYLS.
+bool AmendEditorMenu(std::string& text);
+// A garage.SetMiscColor id: true, and the window opens, for the one that row sends.
+bool GarageCommand(uint32_t id);
+
 // Once a frame on the game's thread.
 void Tick(uint8_t* base);
 
