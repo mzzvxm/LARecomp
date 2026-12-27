@@ -368,7 +368,8 @@ bool Online::StepSheet(std::unique_lock<std::mutex>& lock) {
     const std::optional<net::Reply> a = send_(q);
     std::vector<uint32_t> ready;
     lock.lock();
-    if (!a || a->status != net::Status::kOk) {
+    // Refused: every picture of that car was blocked, and its empty sheet says the same.
+    if (!a || (a->status != net::Status::kOk && a->status != net::Status::kRefused)) {
         if (const auto it = sheets_.find(car); it != sheets_.end()) Later(it->second);
         return true;
     }

@@ -116,6 +116,10 @@ Reply Store::Handle(const Request& q, uint64_t owner, const std::string& address
     return {};
 }
 
+bool Store::IsBlocked(const Hash& hash) {
+    return Any("SELECT 1 FROM blocked WHERE hash = ?;", hash.data(), hash.size());
+}
+
 int64_t Store::NoUploadsUntil(uint64_t owner) {
     SqliteStatement s;
     bool ok = true;
@@ -149,7 +153,7 @@ Reply Store::Publish(const Request& q, uint64_t owner, std::string* line) {
         return a;
     }
     for (const SheetEntry& e : q.sheet)
-        if (Any("SELECT 1 FROM blocked WHERE hash = ?;", e.hash.data(), e.hash.size())) {
+        if (IsBlocked(e.hash)) {
             *line += "blocked picture " + Short(e.hash);
             a.status = Status::kRefused;
             return a;
@@ -206,7 +210,7 @@ Reply Store::Put(const Request& q, uint64_t owner, const std::string& address, s
         a.status = Status::kRefused;
         return a;
     }
-    if (Any("SELECT 1 FROM blocked WHERE hash = ?;", q.hash.data(), q.hash.size())) {
+    if (IsBlocked(q.hash)) {
         *line += "blocked";
         a.status = Status::kRefused;
         return a;
@@ -276,6 +280,12 @@ Reply Store::ReadSheet(const Request& q, std::string* line) {
     const int64_t used = s.ColumnInt(2);
     s.Finalize();
     Used("UPDATE sheets SET used = ?2 WHERE car = ?1;", q.car.data(), q.car.size(), used);
+    std::erase_if(a.sheet, [&](const SheetEntry& e) { return IsBlocked(e.hash); });
+    if (a.sheet.empty()) {  // it had nothing else
+        *line += "blocked";
+        a.status = Status::kRefused;
+        return a;
+    }
     a.status = Status::kOk;
     *line += "ok";
     return a;
@@ -285,7 +295,7 @@ Reply Store::Get(const Request& q, std::string* line) {
     Reply a;
     a.status = Status::kNotFound;
     *line = "get " + Short(q.hash) + ": ";
-    if (Any("SELECT 1 FROM blocked WHERE hash = ?;", q.hash.data(), q.hash.size())) {
+    if (IsBlocked(q.hash)) {
         *line += "blocked";
         a.status = Status::kRefused;
         return a;

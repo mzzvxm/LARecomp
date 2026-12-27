@@ -57,6 +57,7 @@ class Store {
     Reply Get(const Request& q, std::string* line);
     Reply Report(const Request& q, uint64_t owner, std::string* line);
 
+    bool IsBlocked(const Hash& hash);
     int64_t NoUploadsUntil(uint64_t owner);  // 0: may upload
     void Remember(uint64_t owner, const std::string& name);
     bool Any(const char* sql, const void* blob, size_t size);
