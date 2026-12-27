@@ -52,6 +52,7 @@ class ChatSettings final : public rex::SettingOwner {
                 "How long a new chat line stays on screen with the box closed. 0 = never shown that way.");
     REX_SETTING(rex::i32, online_chat_opacity, 85, "Chat box background, in percent. 0 = text only.",
                 rex::Range{0, 100});
+    REX_SETTING(rex::i32, online_chat_text_size, 100, "Chat text size, in percent.", rex::Range{60, 160});
     REX_SETTING(double, online_chat_x, -1.0,
                 "Chat box position, 0 = left edge, 1 = right edge. Set by dragging the box. -1 = default.",
                 rex::Range{-1, 1});
@@ -353,6 +354,10 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         return 0;
     }
 
+    static float TextScale() {
+        return static_cast<float>(std::clamp<int>(Settings().online_chat_text_size.Get(), 60, 160)) / 100.0f;
+    }
+
     static float Percent(int value) { return static_cast<float>(std::clamp(value, 0, 100)) / 100.0f; }
 
     // Text with a dark edge, readable over the road with no background at all.
@@ -440,6 +445,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const float width = box.w - 2 * padding.x;
         const float gap = 4.0f;
 
+        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * TextScale());
         const float hint = ImGui::GetFontSize();
         float height = 2 * padding.y + hint;
         size_t first = lines_.size();
@@ -468,6 +474,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         }
         ImGui::End();
         ImGui::PopStyleVar(4);
+        ImGui::PopFont();
     }
 
     void DrawBox(ImGuiIO& io) {
@@ -506,8 +513,10 @@ class ChatDialog final : public mcla::ui::PanelDialog {
                            std::abs(size.x - box.w) >= 1.0f || std::abs(size.y - box.h) >= 1.0f;
             }
             DrawHeader();
+            ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * TextScale());
             DrawLines();
             DrawInput();
+            ImGui::PopFont();
             box = {pos.x, pos.y, size.x, size.y};
         }
         ImGui::End();
@@ -553,7 +562,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const float footer = -ImGui::GetFrameHeightWithSpacing();
         if (ImGui::BeginChild("##lines", ImVec2(0.0f, footer), ImGuiChildFlags_None)) {
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 4.0f));
-            // Another size of the box moves the end: a list that was at its end stays there.
+            // Another box or text size moves the end: a list that was at its end stays there.
             const float scroll_max = ImGui::GetScrollMaxY();
             if (at_end_ && scroll_max != scroll_max_) jump_ = true;
             scroll_max_ = scroll_max;
@@ -621,6 +630,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             ImGui::TextColored(mcla::ui::kColorYellow, "CHAT OPTIONS");
             ImGui::Separator();
             Slider("Background", "online_chat_opacity", s.online_chat_opacity.Get(), 0, 100, "%d%%");
+            Slider("Text size", "online_chat_text_size", s.online_chat_text_size.Get(), 60, 160, "%d%%");
             Slider("New lines stay for", "online_chat_popup_seconds", s.online_chat_popup_seconds.Get(), 0, 60,
                    s.online_chat_popup_seconds.Get() ? "%d s" : "Never shown");
             ImGui::Separator();
