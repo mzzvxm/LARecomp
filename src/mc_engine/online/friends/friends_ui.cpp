@@ -734,9 +734,16 @@ private:
         const P p = view_.policy;
         if (Option("Who can join me", p == P::kFriends ? "Friends" : p == P::kInviteOnly ? "Invited only" : "Nobody"))
             fr::Do(std::string("join_policy ") + (p == P::kFriends ? "invite" : p == P::kInviteOnly ? "nobody" : "friends"));
-        if (Option("Friend requests", view_.inbox_open ? "On" : "Off"))
-            fr::Do(std::string("requests ") + (view_.inbox_open ? "off" : "on"));
-        if (Option("Add me by code", view_.code_enabled ? "On" : "Off"))
+        // "name" only differs from "met" while the website has the list: there a name is enough to ask.
+        const std::string& add = view_.add_policy;
+        const bool by_name = add == "name" && view_.share_site;
+        if (Option("Who can add me", add == "name" && !by_name ? "Players I meet, or my code" : view_.add_text))
+            fr::Do(std::string("add_policy ") + (by_name          ? "met"
+                                                 : add == "code"  ? "nobody"
+                                                 : add != "nobody" ? "code"
+                                                 : view_.share_site ? "name"
+                                                                    : "met"));
+        if (add != "code" && add != "nobody" && Option("Add me by code", view_.code_enabled ? "On" : "Off"))
             fr::Do(std::string("codes ") + (view_.code_enabled ? "off" : "on"));
         if (Option("Show when I was last seen", view_.show_last_seen ? "On" : "Off"))
             fr::Do(std::string("lastseen ") + (view_.show_last_seen ? "off" : "on"));
