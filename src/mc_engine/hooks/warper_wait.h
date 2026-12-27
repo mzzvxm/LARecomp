@@ -170,4 +170,53 @@ private:
     uint32_t taken_ = 0;
 };
 
+// A second log line, for a warper that stays busy whatever holds it: the Watch above only looks at the
+// loading states and stops while the game is paused. Busy is any state but idle, or the race script still
+// held behind the warp. After kSaySeconds the values are logged once, then again only when one changes.
+struct State {
+    uint32_t state = 29;       // warper +288
+    bool interlock = false;    // mcCineScript +293
+    bool scene_ready = false;  // mcCineScript +289
+    bool gps_hold = false;     // mcCineScript +292
+    bool first_move = false;   // warper +273
+    bool saving = false;       // save manager +10850
+    bool succeeded = false;    // save manager +10851
+    bool save_off = false;     // save manager +10096
+    bool paused = false;       // the pause menu reads as open
+    bool operator==(const State&) const = default;
+};
+
+inline bool Busy(const State& s) { return s.state != 29 || s.interlock; }
+
+inline constexpr int kStateLines = 20;  // a value that keeps flipping must not fill the log
+
+class StateLog {
+public:
+    enum class Say { kNothing, kState, kOver };
+
+    // Once a frame. After kState and kOver, seconds() is how long the warper has been busy.
+    Say Look(const State& s, float dt) {
+        if (!Busy(s)) {
+            const bool said = lines_ > 0;
+            if (said) over_ = seconds_;
+            seconds_ = 0.0f;
+            lines_ = 0;
+            return said ? Say::kOver : Say::kNothing;
+        }
+        seconds_ += dt;
+        if (seconds_ < kSaySeconds || lines_ >= kStateLines || (lines_ > 0 && s == said_)) return Say::kNothing;
+        said_ = s;
+        ++lines_;
+        return Say::kState;
+    }
+
+    float seconds() const { return seconds_ > 0.0f ? seconds_ : over_; }
+
+private:
+    State said_{};
+    float seconds_ = 0.0f;
+    float over_ = 0.0f;
+    int lines_ = 0;
+};
+
 }  // namespace mc::warper_wait

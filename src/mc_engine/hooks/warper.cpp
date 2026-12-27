@@ -275,6 +275,7 @@ struct LoadingWait {
     bool time_held = false;
 };
 LoadingWait g_loading;
+mc::warper_wait::StateLog g_state_log;
 
 void WriteGuestF32(uint8_t* base, uint32_t addr, float value) {
     uint32_t bits;
@@ -325,6 +326,32 @@ void BeforeUpdate(PPCContext& ctx, uint8_t* base, uint32_t warper) {
         f.speech_pending = scenario && ReadGuestU32(base, speech + kSpeechScenarioId) && !base[scenario + kScenarioLoaded];
     }
     f.paused = loading && PauseMenuOpen();
+
+    // The same values for any warper that stays busy, in a loading state or not, paused or not.
+    mc::warper_wait::State now_is;
+    now_is.state = f.state;
+    now_is.interlock = cine && base[cine + kCineGpsInterlock] != 0;
+    if (mc::warper_wait::Busy(now_is)) {
+        now_is.scene_ready = f.scene_ready;
+        now_is.gps_hold = f.gps_hold;
+        now_is.first_move = f.first_move_done;
+        now_is.saving = f.saving;
+        now_is.succeeded = save && base[save + kSaveSucceeded] != 0;
+        now_is.save_off = save && base[save + kSaveOff] != 0;
+        now_is.paused = PauseMenuOpen();
+    }
+    switch (g_state_log.Look(now_is, dt)) {
+        case mc::warper_wait::StateLog::Say::kState:
+            MC_INFO("[warper] busy for {:.0f} s: state {}, interlock {:d}, scene ready {:d}, GPS hold {:d}, first move {:d}, "
+                    "saving {:d}, save succeeded {:d}, autosave off {:d}, pause menu {:d}",
+                    g_state_log.seconds(), now_is.state, now_is.interlock, now_is.scene_ready, now_is.gps_hold,
+                    now_is.first_move, now_is.saving, now_is.succeeded, now_is.save_off, now_is.paused);
+            break;
+        case mc::warper_wait::StateLog::Say::kOver:
+            MC_INFO("[warper] no longer busy after {:.0f} s", g_state_log.seconds());
+            break;
+        case mc::warper_wait::StateLog::Say::kNothing: break;
+    }
 
     const mc::warper_wait::Say say = g_loading.watch.Look(f);
     if (say.went_on)

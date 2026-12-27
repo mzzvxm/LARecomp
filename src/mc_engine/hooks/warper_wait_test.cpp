@@ -190,6 +190,49 @@ int main() {
         Run(watch, finishing, 20.0f, seen);
         Check(seen.stuck == 2 && seen.blocker == Blocker::kOther, "but a wait that goes on lasting is");
     }
+    {
+        using mc::warper_wait::State;
+        using mc::warper_wait::StateLog;
+        auto frames = [](StateLog& log, const State& s, int n) {
+            int said = 0;
+            for (int i = 0; i < n; ++i)
+                if (log.Look(s, 0.5f) == StateLog::Say::kState) ++said;
+            return said;
+        };
+        StateLog log;
+        Check(frames(log, State{}, 100) == 0, "state line: idle says nothing");
+        State s;
+        s.state = 28;  // a state the loading watch does not look at
+        Check(frames(log, s, 19) == 0, "state line: nothing before ten seconds");
+        Check(frames(log, s, 1) == 1, "state line: said at ten seconds");
+        Check(frames(log, s, 200) == 0, "state line: not said again while nothing changes");
+        s.paused = true;
+        Check(frames(log, s, 50) == 1, "state line: a change is said once");
+        s.paused = false;
+        Check(frames(log, s, 50) == 1, "state line: and so is the change back");
+        Check(log.Look(State{}, 0.5f) == StateLog::Say::kOver, "state line: the end is said");
+        Check(log.seconds() > 100.0f, "state line: with how long it lasted");
+        Check(log.Look(State{}, 0.5f) == StateLog::Say::kNothing, "state line: once");
+
+        State held;  // idle, the script still held
+        held.interlock = true;
+        Check(frames(log, held, 40) == 1, "state line: the interlock alone counts as busy");
+        log.Look(State{}, 0.5f);
+
+        State brief;
+        brief.state = 1;
+        frames(log, brief, 10);
+        Check(log.Look(State{}, 0.5f) == StateLog::Say::kNothing, "state line: a short warp is silent");
+        Check(frames(log, brief, 19) == 0, "state line: the count starts over");
+
+        StateLog flips;
+        State a = brief, b = brief;
+        b.saving = true;
+        frames(flips, a, 20);
+        int said = 0;
+        for (int i = 0; i < 100; ++i) said += frames(flips, i % 2 ? a : b, 1);
+        Check(said == mc::warper_wait::kStateLines - 1, "state line: a flapping value is cut off");
+    }
     if (failures == 0) std::printf("warper_wait: all passed\n");
     return failures == 0 ? 0 : 1;
 }
