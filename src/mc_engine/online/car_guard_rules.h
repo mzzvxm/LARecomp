@@ -16,10 +16,11 @@ namespace larecomp::car_guard {
 //
 // `lines` are the values nobody gets without editing a save: the players hear about them. `quiet` are the ones an
 // honest player can carry (vinyl layers this game cannot draw, the worked-out mod value): the car is made safe and
-// only the log says so.
+// nobody hears of another player's. The owner is told of their own lost vinyl layers, in other words (VinylNotice).
 struct Report {
   std::vector<std::string> lines, quiet;
-  int count = 0;  // values changed, vinyl layers included
+  int count = 0;   // values changed, vinyl layers included
+  int layers = 0;  // vinyl layers taken off
 
   void Add(const std::string& label, const std::string& from, const std::string& to) {
     ++count;
@@ -32,7 +33,13 @@ struct Report {
     count += values;
     quiet.push_back(line);
   }
+  void AddVinyls(int removed) {
+    layers += removed;
+    AddQuiet("vinyls: " + std::to_string(removed) + " broken layer" + (removed == 1 ? "" : "s") + " removed", removed);
+  }
   explicit operator bool() const { return count != 0; }
+  // True when the owner of the car has something to be told, spoken values or lost layers.
+  bool TellOwner() const { return Spoken() || layers != 0; }
   // True when there is something to tell a player.
   bool Spoken() const { return !lines.empty(); }
   // Everything, for the log.
@@ -51,6 +58,12 @@ struct Report {
     return s;
   }
 };
+
+// What the owner reads when layers came off their own car. Lines of at most 36 characters for a car name of up to 33,
+// broken by the dialog's carriage return, and short enough for its smallest text buffer (127 bytes).
+inline std::string VinylNotice(const std::string& car) {
+  return "Some vinyl layers on your\r" + car + "\rcame from a mod that isn't\rinstalled. They were taken off.";
+}
 
 // The chat lines already given: one for a player's car in a whole room session.
 class RoomLines {
