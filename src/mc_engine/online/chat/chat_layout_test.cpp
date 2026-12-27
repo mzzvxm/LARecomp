@@ -89,6 +89,22 @@ int main() {
     for (int i = 0; i < 200; ++i) used[NameColorIndex("player" + std::to_string(i), 8)] = true;
     CHECK(std::all_of(std::begin(used), std::end(used), [](bool u) { return u; }));
 
+    SentHistory sent;
+    CHECK(!sent.Older("x") && !sent.Newer());
+    sent.Add("one");
+    sent.Add("two");
+    sent.Add("two");
+    CHECK(*sent.Older("typing") == "two");
+    CHECK(*sent.Older("two") == "one");
+    CHECK(!sent.Older("one"));
+    CHECK(*sent.Newer() == "two");
+    CHECK(*sent.Newer() == "typing");
+    CHECK(!sent.Newer());
+    for (int i = 0; i < 50; ++i) sent.Add(std::to_string(i));
+    int back = 0;
+    while (sent.Older("")) ++back;
+    CHECK(back == 20);
+
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
