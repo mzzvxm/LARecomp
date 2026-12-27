@@ -1,6 +1,8 @@
 // The request for a website code (site_link_core.h, site_link.cpp), with a made-up player and master. No game, no SDK.
 //   larecomp_site_link_test              the checks that need no website (exit 0 = passed)
 //   larecomp_site_link_test pubkey       the made-up master's public key, for SITE_MASTER_PUBKEY of a test website
+//   larecomp_site_link_test friends <address> <list file> [command...]
+//                                        carries the commands out on that friend list and shares it, as the game does
 //   larecomp_site_link_test <address>    asks that website for a code, as the game does (exit 0 = got one)
 #include <chrono>
 #include <cstdio>
@@ -15,6 +17,8 @@
 #include "mc_engine/online/identity/identity_store.h"
 #include "mc_engine/online/identity/site_link.h"
 #include "mc_engine/online/identity/site_link_core.h"
+#include "mc_engine/online/identity/site_post.h"
+#include "mc_engine/online/friends/site_friends_core.h"
 
 namespace {
 
@@ -166,6 +170,30 @@ void TestRequests() {
     Check(id::SiteName().empty() && id::SiteCodePage().empty(), "and it has no name to show");
 }
 
+// One round of the game's sharing (friends.cpp, Website): the state after it, and what the player is told.
+int ShareFriends(const char* address, const char* file, int commands, char** command) {
+    namespace fr = larecomp::friends;
+    id::SiteAddress site;
+    if (!id::ParseSite(address, site)) return 2;
+    fr::List list;
+    list.Load(file);
+    std::memcpy(list.self.data(), Player().pub, fr::kIdSize);
+    list.my_code = fr::CodeFor(Player().pub, list.code_epoch);
+    for (int i = 0; i < commands; ++i) std::printf("> %s\n", list.Run(command[i], id::NowUnix()).reply.c_str());
+    fr::SiteShare share;
+    const auto body = share.Tick(list, site, Player(), "Test Racer", true, id::NowUnix(), 1000);
+    if (body) {
+        const id::SiteReply reply = id::PostToSite(site, fr::kSiteFriendsPath, *body, fr::kSiteFriendsMostAnswer);
+        std::vector<std::string> said;
+        const auto wishes = share.Take(list, reply.status, reply.body, id::NowUnix(), 1000, said);
+        fr::SiteShare::Apply(list, wishes, id::NowUnix(), said);
+        std::printf("http=%ld state=%d wishes=%zu %s\n", reply.status, int(share.state()), wishes.size(), reply.why.c_str());
+        for (const std::string& line : said) std::printf("said: %s\n", line.c_str());
+    }
+    std::printf("share=%d stopping=%d add=%s\n%s", list.share_site, list.site_stop, list.AddPolicy(), list.Describe(id::NowUnix()).c_str());
+    return list.Save(file) ? 0 : 1;
+}
+
 }  // namespace
 
 // The player's identity, as site_link.cpp asks for it.
@@ -184,6 +212,7 @@ int main(int argc, char** argv) {
         std::printf("%s\n", id::ToHex(Master().pub, 32).c_str());
         return 0;
     }
+    if (argc >= 4 && std::strcmp(argv[1], "friends") == 0) return ShareFriends(argv[2], argv[3], argc - 4, argv + 4);
     if (argc == 2) {
         larecomp::cvar::SetFlagByName("online_site", argv[1]);
         id::RequestSiteCode();
