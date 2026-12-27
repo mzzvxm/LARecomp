@@ -386,6 +386,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/gameplay/garage_fixes_open.cpp
     src/mc_engine/gameplay/garage_part_unlock.cpp
     src/mc_engine/gameplay/borrowed_part_slots.cpp
+    src/mc_engine/hooks/part_attach_guard.cpp
     src/mc_engine/gameplay/car_part_owner.cpp
     src/mc_engine/gameplay/car_mesh_fixes.cpp
     src/mc_engine/gameplay/tire_camber.cpp
@@ -1540,6 +1541,10 @@ add_executable(larecomp_camera_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/spots.cpp
     src/mc_engine/cinematic/path_follow.cpp)
 target_include_directories(larecomp_camera_test PRIVATE src src/mc_engine/cinematic)
+# A car part with no instance (hooks/part_attach_guard.h): where the pointer is and what is done about a null one.
+add_executable(larecomp_part_attach_guard_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/part_attach_guard_test.cpp)
+target_include_directories(larecomp_part_attach_guard_test PRIVATE src)
 # The scene's named places (src/mc_engine/cinematic/spots.h: the spot words of a statement, the spots file's reader, the lookup of the files a scene uses) and the
 # way scene.cpp turns spot words into numbers have a check that needs no game (with scene files as arguments it prints their statements, spots resolved):
 #   cmake --build <build dir> --target larecomp_spots_test, then run <build dir>/larecomp_spots_test (exit 0 = passed).
