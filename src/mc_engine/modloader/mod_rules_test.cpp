@@ -346,6 +346,32 @@ void VertexColours() {
           "glTF: a colour without alpha is left out");
 }
 
+void SimplifiedMesh() {
+    // A flat 21 x 21 grid, all of it in one zone and one colour.
+    mc::modloader::Mesh mesh;
+    for (uint32_t y = 0; y < 21; ++y) {
+        for (uint32_t x = 0; x < 21; ++x) {
+            mc::modloader::MeshVertex vertex;
+            vertex.px = static_cast<float>(x);
+            vertex.pz = static_cast<float>(y);
+            vertex.zone = 7;
+            vertex.lit = 1;
+            vertex.colour = 0x40302010;
+            mesh.vertices.push_back(vertex);
+            if (x == 20 || y == 20) continue;
+            const uint32_t at = y * 21 + x;
+            mesh.indices.insert(mesh.indices.end(), {at, at + 1, at + 21, at + 1, at + 22, at + 21});
+        }
+    }
+    const bool fits = mc::modloader::SimplifyMeshToFit(mesh, 100, 600);
+    Check(fits && mesh.vertices.size() <= 100 && !mesh.indices.empty(), "simplify: the grid fits");
+    Check(std::all_of(mesh.vertices.begin(), mesh.vertices.end(),
+                      [](const mc::modloader::MeshVertex& v) {
+                          return v.zone == 7 && v.lit == 1 && v.colour == 0x40302010;
+                      }),
+          "simplify: zone and colour are kept");
+}
+
 void PurchaseBits() {
     Check(rules::HasPurchaseBit(149, 150), "bought: the last wheel with a bit");
     Check(!rules::HasPurchaseBit(150, 150) && !rules::HasPurchaseBit(400, 150),
@@ -470,6 +496,7 @@ int main() {
     BadVertices();
     BadIndices();
     VertexColours();
+    SimplifiedMesh();
     GtrTune();
     RepeatedNames();
     CatalogNames();
