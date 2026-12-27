@@ -240,7 +240,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const bool asked = g_open_asked.exchange(false);
         const bool blocked = !enabled || !in_session || OtherOverlayOpen() || io.DisplaySize.x < 1.0f;
         if (blocked) {
-            Close();
+            Close(true);
         } else if (asked && !open_) {
             open_ = focus_ = jump_ = true;
             opened_ms_ = now;
@@ -274,12 +274,13 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         float height = 0;
     };
 
-    void Close() {
+    // Another window took the screen: what was being typed is still there when the box comes back.
+    void Close(bool keep_draft) {
         if (!open_) return;
         open_ = focus_ = scroll_ = jump_ = options_ = false;
         unread_ = 0;
         popup_until_ms_ = 0;
-        std::memset(draft_, 0, sizeof(draft_));
+        if (!keep_draft) std::memset(draft_, 0, sizeof(draft_));
     }
 
     void Escape() {
@@ -291,12 +292,12 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             options_ = false;
             focus_ = true;
         } else {
-            Close();
+            Close(false);
         }
     }
 
     void Forget() {
-        Close();
+        Close(false);
         lines_.clear();
         popup_until_ms_ = 0;
     }
