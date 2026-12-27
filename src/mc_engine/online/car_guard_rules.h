@@ -112,11 +112,10 @@ struct Moment {
   bool in_room = false;      // an online session is up
 };
 
-// A message box has to be answered, so it never opens while a clock runs, and never over the road of an online room.
+// A message box has to be answered, so it never opens while a clock runs, or in an online room.
 constexpr bool OwnBoxMayOpen(const Moment& m) {
-  if (m.box_up || m.racing || m.timed_event) return false;
-  if (m.garage || m.pause_menu) return true;
-  return m.road && !m.in_room;
+  if (m.in_room || m.box_up || m.racing || m.timed_event) return false;
+  return m.garage || m.pause_menu || m.road;
 }
 
 }  // namespace larecomp::car_guard

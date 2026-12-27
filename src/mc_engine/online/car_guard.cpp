@@ -103,8 +103,8 @@
 // listed under the warning ("rim size: 92 -> 28"). A garage car's notice waits
 // until that car is the one being driven: fixing the 15th car of the garage says
 // nothing to a player who drives the car they just bought. The box waits for the
-// garage, the pause menu or (outside a room) the road, and never opens while a
-// race or a timed event runs. Its description entry points at our text while it
+// garage, the pause menu or the road, and never opens in a room, a race or
+// a timed event. Its description entry points at our text while it
 // is up and back at the game's after.
 //
 // Broken vinyl layers and the mod value are fixed the same way but never told as
@@ -712,18 +712,6 @@ void CheckGarageIfOnline(GuestMemory* mem) {
   g_garage = std::move(found);
 }
 
-// Goal Attack or a tournament event is running: two flags of the object *(*(*0x8286F1D8 + 700) + 8).
-bool InTimedEvent(GuestMemory* mem) {
-  uint32_t object = GuestRead32(mem, 0x8286F1D8);
-  for (const uint32_t next : {700u, 8u}) {
-    if (!IsGuestPtr(object)) return false;
-    object = GuestRead32(mem, object + next);
-  }
-  if (!IsGuestPtr(object)) return false;
-  const uint8_t* bytes = mem->TranslateVirtual<const uint8_t*>(object);
-  return bytes[796] || bytes[797];
-}
-
 // The room's chat lines so far (game thread).
 RoomLines& Said() {
   static RoomLines& said = larecomp::Leak<RoomLines>();
@@ -838,7 +826,7 @@ void Tick() {
     }
     return;
   }
-  // In the garage or the pause menu, or on the road outside a room, for a few seconds, so the message box does not
+  // In the garage or the pause menu, or on the road, outside a room, for a few seconds, so the message box does not
   // open into a screen that is going away (car_guard_rules.h).
   Moment moment;
   moment.garage = larecomp::keyboard::GarageScreenUp();
@@ -846,7 +834,7 @@ void Tick() {
   moment.road = !larecomp::keyboard::MenuScreenUp();
   moment.box_up = OpenMessageBoxes(mem) != 0;
   moment.racing = Racing(mem);
-  moment.timed_event = InTimedEvent(mem);
+  moment.timed_event = larecomp::stock_physics::InTimedEvent();
   moment.in_room = in_room;
   if (!OwnBoxMayOpen(moment)) {
     ready = false;

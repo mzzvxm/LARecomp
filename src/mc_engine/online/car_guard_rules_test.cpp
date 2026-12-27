@@ -87,9 +87,14 @@ int main() {
     Check(!OwnBoxMayOpen(m), "not on the road of an online room");
     m.road = false;
     m.garage = true;
-    Check(OwnBoxMayOpen(m), "in the garage, in a room too");
+    Check(!OwnBoxMayOpen(m), "not in the garage in a room");
+    m.in_room = false;
+    Check(OwnBoxMayOpen(m), "in the garage outside a room");
     m.garage = false;
     m.pause_menu = true;
+    m.in_room = true;
+    Check(!OwnBoxMayOpen(m), "not in the pause menu in a room");
+    m.in_room = false;
     Check(OwnBoxMayOpen(m), "in the pause menu");
     m.racing = true;
     Check(!OwnBoxMayOpen(m), "not in the pause menu of a race");
