@@ -16,6 +16,7 @@
 
 #include "online_common.h"
 #include "system_link.h"
+#include "online_speak_live.h"
 #include "session_address.h"
 #include "room_leader.h"
 #include "join_answer.h"

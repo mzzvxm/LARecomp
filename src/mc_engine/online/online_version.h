@@ -9,6 +9,10 @@
 // room (empty gamer pool, racer list past 16, Net_NumRacers) are active in every
 // build from here on; a build with number 1 crashes in a room of 17 or more, so a
 // relay that sets online_version_min = 2 keeps those builds out.
+// 3: votes to kick and stock physics online. Races still have at most 16 players.
+//
+// kGame is what this game can do. What it says to a server is Spoken(): while the server still takes the shared
+// version, this game says 2 and plays by that version's limits, so it shares rooms with the games that have it.
 #include <cstddef>
 #include <cstdint>
 
@@ -17,7 +21,9 @@
 namespace larecomp::online_version {
 
 inline constexpr uint32_t kBaseline = 1;
-inline constexpr uint32_t kGame = 2;
+inline constexpr uint32_t kGame = 3;
+// The version of the released games this one can share a room with.
+inline constexpr uint32_t kShared = 2;
 
 // A server's accepted range. known=false means an old relay did not answer:
 // treat it as compatible (unknown), not as a mismatch.
@@ -37,6 +43,12 @@ inline constexpr const char* kDifferentVersionLabel = "Different version";
 
 inline constexpr uint32_t EffectiveVersion(uint32_t version) {
     return version == 0 ? kBaseline : version;
+}
+
+// The version this game speaks to a server with that range: its own only where the server takes nothing older.
+// A server that does not tell its range is an old one.
+inline constexpr uint32_t Spoken(const Range& range) {
+    return range.known && range.min >= kGame ? kGame : kShared;
 }
 
 inline constexpr Fit Compare(uint32_t version, const Range& range) {

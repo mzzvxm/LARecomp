@@ -355,7 +355,7 @@ ServerView QueryServer(const Target& t, uint32_t known_icon_crc, const Options& 
     }
     if (v.answered) {
         v.online_range = relay_info::QueryRange(t.host, t.port, opts.udp_timeout_ms < 200 ? opts.udp_timeout_ms : 200);
-        v.online_fit = online_version::Compare(online_version::kGame, v.online_range);
+        v.online_fit = online_version::Compare(online_version::Spoken(v.online_range), v.online_range);
     }
     return v;
 }

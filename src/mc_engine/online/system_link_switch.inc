@@ -8,6 +8,8 @@ constexpr const char* kServerCvar = "mcla_online_server";
 // Net updates after the sockets closed before the new relay is judged: they
 // reopen two updates later and the SDK has given up on a silent server by then.
 constexpr uint32_t kRelaySettleUpdates = 30;
+// Net updates between two looks at which version the server in use is spoken to with.
+constexpr uint32_t kVersionLookUpdates = 256;
 
 enum LinkRequest : int {
     kLinkNone,
@@ -256,6 +258,11 @@ void Hook_NetLinkWhileUp(PPCRegister& r3) {
         JudgeRelay();
     }
     int req = g_link_request.load();
+    // A server that did not tell its range at first, one changed from F4, or one that takes nothing older since
+    // it was asked. Nothing changes while the choice stands.
+    if (req == kLinkNone && g_relay_settle.load() == 0 && update % kVersionLookUpdates == 0 && OnlineLive() &&
+        !SystemLinkSessionUp())
+        larecomp::online::ChooseVersion(larecomp::cvar::GetFlagByName(kServerCvar));
     if (req == kLinkRelay) {
         // As for a switch on: the menu's frame first, the wait for the server after.
         if (update - g_request_update.load() < 2) return;
@@ -274,6 +281,8 @@ void Hook_NetLinkWhileUp(PPCRegister& r3) {
             if (g_link_request.compare_exchange_strong(req, kLinkNone)) GiveUpMove();
             return;
         }
+        // Which version the new server is spoken to with, before the client can say anything to it.
+        if (!larecomp::online::ChooseVersion(next)) return;
         if (!g_link_request.compare_exchange_strong(req, kLinkRelayFlip)) return;
         if (!OnlineLive()) SetOnlineCvar(true);
         r3.u64 = 0;
@@ -308,6 +317,7 @@ void Hook_NetLinkWhileUp(PPCRegister& r3) {
             return;
         case larecomp::online::ServerNames::Step::kGo: break;
         }
+        if (!larecomp::online::ChooseVersion(larecomp::cvar::GetFlagByName(kServerCvar))) return;
     }
     // Taken with a compare: a newer request from the overlay's thread stays
     // queued for the next update instead of being dropped.
@@ -362,6 +372,7 @@ void Hook_NetLinkWhileDown(PPCRegister& r3) {
     SetOnlineCvar(false);
     RefreshLocalPlayers(mem);
     g_link_applied.store(0);
+    larecomp::online::ForgetVersion();
     LARECOMP_APP_INFO("[online] switched off; sockets reopen offline");
     if (!g_client_gave_up.load()) return;
     // Not while a change of server from online is judged: that one goes back to the old server.

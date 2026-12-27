@@ -110,6 +110,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "mc_engine/online/chat/chat.h"
 #include "mc_engine/online/friends/friends.h"
 #include "mc_engine/online/vote_kick/vote_kick.h"
+#include "mc_engine/online/online_speak_live.h"
 #include "mc_engine/online/online_version.h"
 #include "mc_engine/online/server_browser/browser_ui.h"
 #include "mc_engine/online/server_browser/join_server_core.h"
@@ -964,7 +965,8 @@ void LarecompApp::StartOverlays() {
     LARECOMP_APP_ERROR("[ui] the overlays were not added, so no F-key menu works: {}", added.error().GetDescription());
   }
   // Every session this game registers carries its online version; the relay reads one without it as version 1.
-  rex::xam::SetOnlineVersion(larecomp::online_version::kGame);
+  // Which one depends on the server, and is chosen again for each.
+  larecomp::online::StartVersion();
   larecomp::online::StartNameResolver();  // the online client never waits long for a name server
   larecomp::StartChat(ui);              // the chat box of an online session (draws nothing outside one)
   larecomp::friends::Start();           // the friend list; idle while offline

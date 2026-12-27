@@ -32,6 +32,7 @@
 #include "mc_engine/online/online_common.h"
 #include "mc_engine/online/online_toast.h"
 #include "mc_engine/online/protocol/vote_protocol.h"
+#include "mc_engine/online/online_speak_live.h"
 #include "mc_engine/online/system_link.h"
 #include "mc_engine/ui/gamepad.h"
 #include "mc_engine/ui/hub.h"
@@ -87,6 +88,8 @@ Votable& CanBeVoted() {
 
 template <class T>
 void Send(const T& ask) {
+    // No votes on a server shared with the released games: they can neither vote nor be told of one.
+    if (!larecomp::online::VotesEnabled()) return;
     rex::xam::SendTitleMessage(vote::kFromGame, &ask, sizeof(ask));
 }
 
@@ -202,6 +205,13 @@ class Votes {
             answer.swap(in.answer);
             vote.swap(in.vote);
             notices.swap(in.notices);
+        }
+        if (!larecomp::online::VotesEnabled()) {
+            roster.clear();
+            vote_at = 0;
+            start_tries_ = 0;
+            choice = 0;
+            return;
         }
         if (list) roster = std::move(*list), roster_at_ = t;
         if (answer && start_tries_ && answer->nonce == start_.nonce) {
@@ -471,6 +481,10 @@ class RoomDialog final : public mcla::ui::PanelDialog {
     void Body(Votes& votes) {
         if (!SystemLinkOnlineConnected() || !SystemLinkSessionUp()) {
             Dim("You are not in a room. Join or host one to see its players here.");
+            return;
+        }
+        if (!larecomp::online::VotesEnabled()) {
+            Dim("Votes to kick are unavailable while this server accepts older games.");
             return;
         }
         if (votes.Open()) Ballot(votes);

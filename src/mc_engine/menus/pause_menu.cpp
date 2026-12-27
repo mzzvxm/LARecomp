@@ -46,6 +46,7 @@
 #include "mc_engine/modloader/modloader.h"
 #include "mc_engine/online/online_toast.h"
 #include "mc_engine/online/online_preflight.h"
+#include "mc_engine/online/online_speak_live.h"
 #include "mc_engine/online/name_resolver_game.h"
 #include "mc_engine/online/online_switch_check.h"
 #include "mc_engine/online/cosmetic_repair.h"

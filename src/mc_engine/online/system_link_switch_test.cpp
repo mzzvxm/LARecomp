@@ -1,5 +1,6 @@
 // The online switch and the change of server (system_link_switch.inc) against a made-up game, online client and
 // name server. No network.
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -14,6 +15,7 @@
 #include <vector>
 
 #include "name_resolver_game.h"
+#include "online_speak_live.h"
 #include "server_alias.h"
 #include "server_auto_game.h"
 #include "system_link.h"
@@ -114,8 +116,20 @@ struct Client {
 int g_resets = 0, g_chosen = 0, g_choice_failed = 0;
 std::vector<std::string> g_saved, g_notices;
 bool g_session = false;
+// The choice of online version (online_speak_live.h): the servers it was asked about, and whether it answers.
+std::vector<std::string> g_version_asked;
+bool g_version_ready = true;
+int g_version_forgotten = 0;
 
 }  // namespace
+
+namespace larecomp::online {
+bool ChooseVersion(const std::string& server) {
+    g_version_asked.push_back(server);
+    return g_version_ready;
+}
+void ForgetVersion() { ++g_version_forgotten; }
+}  // namespace larecomp::online
 
 namespace larecomp {
 namespace cvar {
@@ -506,6 +520,40 @@ void AMoveFromOfflineSwitchedOffAgain() {
           "offline, a move the client never got: switched off as the player's own, with a goodbye");
 }
 
+// The version of the server about to be spoken to is chosen before anything is reset.
+void TheVersionIsChosenFirst() {
+    const auto asked = [](const std::string& server) {
+        return std::find(g_version_asked.begin(), g_version_asked.end(), server) != g_version_asked.end();
+    };
+    Start(true);
+    g_version_asked.clear();
+    g_version_ready = false;
+    Answers("next.example", 0, "192.0.2.8");
+    SystemLinkRelayRequest("next.example:31000");
+    Run(300);
+    Check(asked("next.example:31000") && g_resets == 0 && g_client.address == "192.0.2.1" &&
+              g_settings["mcla_online_server"] == kOld,
+          "version: a change of server waits for the new one's range");
+    g_version_ready = true;
+    Settle();
+    Check(g_client.address == "192.0.2.8", "version: and goes on once it is known");
+
+    Start(false);
+    g_version_asked.clear();
+    g_version_ready = false;
+    SystemLinkOnlineRequest(true);
+    Run(300);
+    Check(asked(kOld) && g_resets == 0, "version: a switch on waits too");
+    g_version_ready = true;
+    Settle();
+    Check(g_resets == 1 && Online(), "version: and then happens");
+
+    const int forgotten = g_version_forgotten;
+    SystemLinkOnlineRequest(false);
+    Settle();
+    Check(g_version_forgotten > forgotten, "version: a switch off forgets the choice");
+}
+
 }  // namespace
 
 int main() {
@@ -522,6 +570,7 @@ int main() {
     AFailedMoveAndTheSavedChoice();
     ASwitchOffTheClientGivesUpIn();
     AMoveFromOfflineSwitchedOffAgain();
+    TheVersionIsChosenFirst();
     std::this_thread::sleep_for(milliseconds(1000));  // the last lookups
     std::printf("server switch: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

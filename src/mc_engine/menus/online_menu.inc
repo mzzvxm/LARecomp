@@ -20,9 +20,12 @@ void InitOnlineSettings() {
         const char* message = nullptr;
         if (!larecomp::online::AwaitServerAddress(host, &number)) {
             message = "The server did not answer: online could not be switched on";
-        } else if (const larecomp::online_version::PreflightResult refusal = larecomp::online_version::Preflight(
-                       [&] { return larecomp::relay_info::CachedQueryRange(number, port, 400); })) {
-            message = refusal.message;
+        } else {
+            const larecomp::online_version::Range range = larecomp::relay_info::CachedQueryRange(number, port, 400);
+            // The version is said from the client's first word to this server.
+            larecomp::online::ChooseVersion(host, port, range);
+            if (const larecomp::online_version::PreflightResult refusal = larecomp::online_version::PreflightForRange(range))
+                message = refusal.message;
         }
         if (message) {
             MC_WARN("[online] boot online refused for {}:{}: {}", host, port, message);

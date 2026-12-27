@@ -463,6 +463,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/server_auto_control.cpp
     src/mc_engine/online/name_resolver_game.cpp
     src/mc_engine/online/server_auto_game.cpp
+    src/mc_engine/online/online_speak_live.cpp
     src/mc_engine/online/online_toast.cpp
     src/mc_engine/online/chat/chat.cpp
     src/mc_engine/online/vote_kick/vote_kick.cpp

@@ -8,6 +8,7 @@
 #include "relay_server.cpp"
 #undef main
 #include "../test_log_capture.h"
+#include "../online_version.h"
 
 #include <functional>
 #include <memory>
@@ -377,6 +378,28 @@ struct OldInfoMsg {
 static_assert(sizeof(OldInfoMsg) == 73, "old info readers expect 73 bytes");
 
 // The host list: how many rooms, which, in what order, and that each gets a turn.
+
+// The relay as the official servers are set and as they will be: what the game's rule says from the relay's own
+// range answer is taken, and the other version is not.
+static void SpokenVersionChecks(uint16_t port, const fs::path& data_dir, const std::string& base_cfg) {
+  namespace ov = larecomp::online_version;
+  for (const uint32_t at : {2u, 3u}) {
+    const std::string number = std::to_string(at);
+    WriteFile(data_dir / "server.toml",
+              base_cfg + "online_version_min = " + number + "\nonline_version_max = " + number + "\n");
+    Check(WaitRange(port, at, at, 6000), "relay reloads the one-version range");
+    const RangeAnswer answer = AskRange(port, 0x7000u + at);
+    const uint32_t spoken = ov::Spoken(ov::Range{answer.min, answer.max, answer.answered});
+    Check(spoken == at, "the rule speaks the version of a one-version relay");
+    Raw fits(port);
+    SessionInfo ack{};
+    Check(RegisterNew(fits, 0x7100 + at, 1, true, spoken, false, &ack), "and the relay takes it");
+    Raw other(port);
+    SessionInfo os = BaseSession(0x7200 + at, true);
+    SetProps(os, 1, true, at == 2 ? 3u : 2u, false);
+    Check(SendRegister(other, os) && ExpectSilence(other), "the other version gets no answer");
+  }
+}
 
 // PickRooms alone: the order, and no room left out for good, whatever the number
 // of rooms and however many lists the player asks between two looks.
@@ -822,6 +845,7 @@ int main() {
   WriteFile(data_dir / "server.toml", base_cfg + "online_version_min = 2\nonline_version_max = 3\n");
   Check(WaitRange(port, 2, 3, 6000), "range restored for the host list checks");
   RoomListChecks(port);
+  SpokenVersionChecks(port, data_dir, base_cfg);
 
   std::raise(SIGTERM);
   for (int i = 0; i < 1000 && relay_rc.load() == -1; ++i)
@@ -838,7 +862,8 @@ int main() {
     if (log.compare(pos, 20, "online version range") != 0) ++refusals;
     pos += 15;
   }
-  Check(refusals >= 1 && refusals <= 2, "refusal log is bounded under a burst: red");
+  // Two of them may be from the one-version ranges at the end.
+  Check(refusals >= 1 && refusals <= 4, "refusal log is bounded under a burst: red");
   Check(relay_rc.load() == 0, "relay exits 0 on SIGTERM");
   fs::remove_all(root);
   std::printf("relay version: %d failure(s)\n", g_failures);
