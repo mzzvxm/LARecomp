@@ -76,8 +76,9 @@ public:
     void Note(const std::string& line) override { LARECOMP_APP_INFO("[identity] {}", line); }
 };
 
-// One pass: challenge, ticket, proof (identity_net.cpp). Returns how long until the next pass.
-std::chrono::seconds Cycle(Status& s) {
+// One pass: challenge, ticket, proof (identity_net.cpp), and a question to the nick server when `look` says it is time.
+// Returns how long until the next pass.
+std::chrono::seconds Cycle(Status& s, LookTimer& look) {
     std::string host;
     uint16_t port = 0;
     relay_info::ConfiguredServer(host, port);
@@ -90,12 +91,27 @@ std::chrono::seconds Cycle(Status& s) {
     in.claim = KeyStored() ? net::ClaimMode::kAlways : net::ClaimMode::kNever;
     GameTicketHooks hooks;
     net::CycleOutput out;
-    const std::chrono::seconds next = net::Cycle(s, in, hooks, &out);
+    std::chrono::seconds next = net::Cycle(s, in, hooks, &out);
     if (out.master_known) {
         std::lock_guard<std::mutex> lk(g_mtx);
         g_master_host = out.master_host;
         g_master_port = out.master_port;
         std::memcpy(g_master_key, out.master_key, 32);
+    }
+    if (s.check != Check::kVerified) return next;
+    if (!s.master_status.empty()) {
+        look.Asked(Clock::now(), true);  // the pass itself needed a new ticket
+    } else if (KeyStored() && look.Due(Clock::now())) {
+        // Verified already: a nick server that is slow or down must not keep the player waiting.
+        Publish(s);
+        const net::Look seen = net::LookAgain(s, in, out, hooks);
+        look.Asked(Clock::now(), seen != net::Look::kNoAnswer);
+        if (seen == net::Look::kLost) {
+            const std::string relay = s.relay;
+            s = Status{};
+            s.relay = relay;
+            next = net::Cycle(s, in, hooks, nullptr);
+        }
     }
     return next;
 }
@@ -155,6 +171,7 @@ void Worker() {
     std::string last_server;
     bool last_online = false;
     Schedule schedule;
+    LookTimer look;
     std::minstd_rand random(std::random_device{}());
     // Whether the last pass was online with the identity loaded. A recover or
     // cancel request only wakes the loop then: offline it stays queued until
@@ -196,6 +213,7 @@ void Worker() {
             // made the wait return at once and the loop spin a core for as long
             // as the game stayed offline.
             schedule.Reset();
+            look.Reset();
             schedule.Passed(Clock::now(), std::chrono::seconds(2), false);
             continue;
         }
@@ -208,6 +226,7 @@ void Worker() {
             kick = true;
         }
         if (online != last_online || server != last_server) schedule.Reset();
+        if (kick || server != last_server) look.Reset();
         if (confirmed) schedule.Confirmed();
         if (lost) schedule.Lost(Clock::now(), std::uniform_real_distribution<double>(0.0, 1.0)(random));
         if (!kick && online == last_online && server == last_server && !schedule.Due(Clock::now())) continue;
@@ -221,7 +240,7 @@ void Worker() {
         Publish(fresh);
         if (schedule.Starting(Clock::now()))
             LARECOMP_APP_INFO("[identity] the server no longer knows this name: checking again");
-        const std::chrono::seconds wait = Cycle(fresh);
+        const std::chrono::seconds wait = Cycle(fresh, look);
         schedule.Passed(Clock::now(), wait, fresh.check == Check::kVerified);
         const bool changed = fresh.check != s.check || fresh.detail != s.detail;
         s = fresh;
