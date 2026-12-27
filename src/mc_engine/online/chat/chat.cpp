@@ -23,11 +23,12 @@
 
 #include <imgui.h>
 
-#include <rex/platform/file.h>
+#include <rex/path_settings.h>
 #include <rex/ui/ui_system.h>
 #include <rex/xam/title_channel.h>
 
 #include "chat_layout.h"
+#include "larecomp_log.h"
 #include "profile/larecomp_profile_store.h"
 #include "settings/larecomp_settings.h"
 #include "mc_engine/online/protocol/chat_protocol.h"
@@ -87,10 +88,17 @@ struct Say {
     bool typed = true;  // by the player, who is told when it does not arrive
 };
 
-// Sets a setting now and in larecomp.toml, which is what the next start reads.
+// Writes to the config file this run loaded, which is what the next start reads.
+void Write(const std::vector<profiles::ConfigEdit>& edits) {
+    if (!profiles::EditConfig(rex::GetPathSettings().config_file.Get(), edits)) {
+        LARECOMP_APP_WARN("[chat] could not save the chat box's settings");
+    }
+}
+
+// Sets a setting now and in the config file.
 void Keep(const char* name, const std::string& value) {
     cvar::SetFlagByName(name, value);
-    profiles::EditConfig(rex::platform::GetExecutableFolder() / "larecomp.toml", {{name, value}});
+    Write({{name, value}});
 }
 
 chat::Layout SavedLayout() {
@@ -109,7 +117,7 @@ void KeepLayout(const chat::Layout& layout) {
         cvar::SetFlagByName(name, text);
         edits.push_back({name, text});
     }
-    profiles::EditConfig(rex::platform::GetExecutableFolder() / "larecomp.toml", edits);
+    Write(edits);
 }
 
 // What the receive thread and the game leave for the UI thread.
