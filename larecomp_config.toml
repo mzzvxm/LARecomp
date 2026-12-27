@@ -29324,6 +29324,27 @@ address = 0x8252C2A0
 name = "Hook_RankedArbitrationRegister"
 registers = ["r28"]
 
+# The race snapshot (src/mc_engine/hooks/race_snapshot.h): the calls that fill and read a car's record.
+[[midasm_hook]]
+address = 0x822616CC
+name = "Hook_RaceSnapshotStart"
+registers = ["r3", "r23"]
+
+[[midasm_hook]]
+address = 0x822619E4
+name = "Hook_RaceSnapshotFinish"
+registers = ["r3", "r23"]
+
+[[midasm_hook]]
+address = 0x82261838
+name = "Hook_RaceSnapshotRestoreStart"
+registers = ["r3", "r24"]
+
+[[midasm_hook]]
+address = 0x82261B50
+name = "Hook_RaceSnapshotRestoreFinish"
+registers = ["r3", "r24"]
+
 # A car in the ocean (src/mc_engine/hooks/water_grid.cpp): in sub_82562788 (rage::vehFluid buoyancy),
 # after its in-the-water check and before the loop over the 64 sample points.
 [[midasm_hook]]
