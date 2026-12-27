@@ -1229,6 +1229,12 @@ struct VehiclePlan {
     // only. Opt-in, because exporters write a white COLOR_0 nobody painted.
     std::set<std::string> lights;
 
+    // `zone.<slot>.<material> = 12`: the interior zone of one material of a
+    // slot, where `band.` states one for all of it. The zone picks which of the
+    // garage's interior colours the material takes and how it shines, so a
+    // roof lining and a dash can share a donor that gave them one colour.
+    std::map<std::string, std::map<std::string, int8_t>> zones;
+
     // `dial.<clip> = tx ty tz rx ry rz, frame degrees, frame degrees, ...`: a
     // gauge the game turns with one of the body's clips (`tach`, `speedo`) moved
     // to this car's dial, its needle swept to this car's face. See
@@ -1478,6 +1484,19 @@ VehiclePlan ReadVehiclePlan(const std::vector<PartMapping>& mappings) {
                 plan.lights.insert(key.substr(6));
             } else {
                 LARECOMP_APP_ERROR("[mods] parts.txt: {} wants 'vertex'", key);
+            }
+            continue;
+        }
+        if (lower.rfind("zone.", 0) == 0) {
+            const std::string rest = key.substr(5);
+            const size_t dot = rest.find('.');
+            char* end = nullptr;
+            const long zone = std::strtol(mapping.groups.front().c_str(), &end, 10);
+            if (dot == std::string::npos || dot == 0 || dot + 1 >= rest.size() ||
+                end == mapping.groups.front().c_str() || zone < 0 || zone > 24) {
+                LARECOMP_APP_ERROR("[mods] parts.txt: {} wants 'zone.<slot>.<material> = 0..24'", key);
+            } else {
+                plan.zones[rest.substr(0, dot)][rest.substr(dot + 1)] = static_cast<int8_t>(zone);
             }
             continue;
         }
@@ -3483,6 +3502,16 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
                                     slot_min[1] < 0.0f && slot_max[1] > 0.0f &&
                                     slot_min[2] < 0.0f && slot_max[2] > 0.0f);
             Mesh placed = source;
+            if (const auto zones = plan.zones.find(mapping.slot); zones != plan.zones.end()) {
+                for (const MeshPart& piece : placed.parts) {
+                    const auto zone = zones->second.find(piece.material);
+                    if (zone == zones->second.end()) continue;
+                    const size_t end = std::min<size_t>(placed.vertices.size(),
+                                                        size_t(piece.first_vertex) + piece.vertex_count);
+                    for (size_t i = piece.first_vertex; i < end; ++i)
+                        placed.vertices[i].zone = zone->second;
+                }
+            }
             if (plan.lights.count(mapping.slot)) {
                 size_t lit = 0;
                 for (MeshVertex& vertex : placed.vertices) {

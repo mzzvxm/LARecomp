@@ -16,7 +16,7 @@ struct MeshVertex {
     float px = 0.0f, py = 0.0f, pz = 0.0f;
     float nx = 0.0f, ny = 1.0f, nz = 0.0f;
     float u = 0.0f, v = 0.0f;
-    // A wheel's material zone, written over texcoord1.x when not negative.
+    // The material zone, written over texcoord1.x when not negative.
     int8_t zone = -1;
     // The file's own vertex colour, in the game's order (0xAARRGGBB), and
     // whether it replaces the template's: -1 the file has none, 0 it has one
