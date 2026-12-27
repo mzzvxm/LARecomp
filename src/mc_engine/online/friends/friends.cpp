@@ -246,7 +246,13 @@ class Worker {
                 LARECOMP_APP_WARN("[friends] the website did not answer: {}", reply.why);
             std::vector<std::string> said;
             const std::vector<SiteWish> wishes = site_.Take(list_, reply.status, reply.body, UnixNow(), NowMs(), said);
-            SiteShare::Apply(list_, wishes, UnixNow(), said);
+            if (!wishes.empty()) {
+                // Without the copy nothing is changed; the website asks again.
+                if (KeepCopy())
+                    SiteShare::Apply(list_, wishes, UnixNow(), said);
+                else
+                    LARECOMP_APP_WARN("[friends] no copy of the list could be kept: the website's changes wait");
+            }
             identity::SiteAddress site;
             const std::string name = identity::ConfiguredSite(site) ? site.authority : std::string("the website");
             for (const std::string& line : said) {
@@ -273,6 +279,21 @@ class Worker {
         } catch (const std::exception&) {
             site_job_->done.store(true, std::memory_order_release);  // no answer: later
         }
+    }
+
+    // The list as it was before the website's first change of the day, next to it.
+    bool KeepCopy() {
+        std::filesystem::path copy = list_file_;
+        copy += ".before-site";
+        std::error_code ec;
+        const auto when = std::filesystem::last_write_time(copy, ec);
+        if (!ec && std::filesystem::file_time_type::clock::now() - when < std::chrono::hours(24)) return true;
+        std::filesystem::path fresh = copy;
+        fresh += ".new";
+        List now = list_;
+        if (!now.Save(fresh)) return false;
+        std::filesystem::rename(fresh, copy, ec);
+        return !ec;
     }
 
     void Receive() {
