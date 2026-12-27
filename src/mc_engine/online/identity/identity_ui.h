@@ -21,6 +21,9 @@ void StartIdentity(rex::ui::IUISystem& ui);
 // The key (ui.bind.identity): LarecompApp::StartOverlays binds it to this through a hotkey overlay.
 void IdentityKeyPressed();
 
+// Guest thread, once per UI update: whether the game's pause screen is up, where the invitation to link the name may show.
+void IdentityPauseScreen(bool open);
+
 // True while the window is open.
 bool IdentityCapturesInput();
 

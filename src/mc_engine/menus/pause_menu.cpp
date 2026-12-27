@@ -51,6 +51,7 @@
 #include "mc_engine/online/relay_info.h"
 #include "mc_engine/online/server_browser/browser_ui.h"
 #include "mc_engine/online/friends/friends_ui.h"
+#include "mc_engine/online/identity/identity_ui.h"
 #include "ui_forms.h"
 #include "ui_palette.h"
 #include "mc_engine/core/save_protect.h"
@@ -5614,6 +5615,7 @@ void UpscalerInterestTick() {
 }
 
 void PauseMenuFormsTick() {
+    larecomp::IdentityPauseScreen(PauseMenuOpen());
     UpscalerInterestTick();
     KeyboardPageTick();
     HdrTestPatternTick();

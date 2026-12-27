@@ -54,6 +54,7 @@ namespace {
 namespace id = larecomp::identity;
 
 std::atomic<bool> g_open{false};
+std::atomic<bool> g_pause_screen{false};
 
 // Empty when the server sent a time that cannot be shown.
 std::string When(int64_t unix_time) { return larecomp::online::LocalDate(unix_time, "%Y-%m-%d %H:%M"); }
@@ -159,6 +160,8 @@ protected:
     void OnDraw(ImGuiIO& io) override {
         status_ = id::GetStatus();
         code_ = id::PendingRecoveryCode();
+        // Also while the window is up: the last page of the setup needs the answer.
+        if (status_.check == id::Check::kVerified) id::AskSiteLinked(kAskLinkedGap);
         AutoOpen();
         if (!g_open.load()) return;
 
@@ -210,7 +213,7 @@ protected:
 private:
     // The setup is kName > kCode > kDone, with kTaken in place of kName when
     // the nick belongs to someone else. kManage is what the My profile tab shows.
-    enum class Page { kName, kTaken, kCode, kDone, kManage, kRecover, kChange, kBackup, kKeptCode, kSite, kSiteRecover };
+    enum class Page { kName, kTaken, kCode, kDone, kManage, kRecover, kChange, kBackup, kKeptCode, kSite, kSiteRecover, kInvite };
     enum class RestartPage { kNone, kImportedBackup, kChangedNick };
 
     void DrawRestartButton(const char* label, RestartPage page) {
@@ -226,7 +229,8 @@ private:
 
     // Opens once for each thing that needs the player: a code to write down,
     // someone claiming the nick, the nick being taken. Never over a join under
-    // way; it waits for it to end.
+    // way; it waits for it to end. The invitation to link the name is not urgent:
+    // it waits for the pause menu.
     void AutoOpen() {
         if (hub::OpenTab() >= 0) return;
         const browser::JoinPhase join = browser::GetJoinStatus().phase;
@@ -244,6 +248,10 @@ private:
             shown_taken_ = true;
             reason = "taken";
             page = Page::kTaken;
+        } else if (status_.check == id::Check::kVerified && g_pause_screen.load(std::memory_order_relaxed) && InviteDue()) {
+            PutInviteOff();
+            reason = "link";
+            page = Page::kInvite;
         }
         if (status_.check != id::Check::kTaken) shown_taken_ = false;
         if (!reason.empty()) {
@@ -260,7 +268,21 @@ private:
         return after == 0 || int64_t(std::time(nullptr)) >= after;
     }
 
-    static bool IsRoot(Page p) { return p == Page::kName || p == Page::kTaken || p == Page::kDone || p == Page::kManage; }
+    // The website says the name is not linked, and the last invitation is old enough.
+    static bool InviteDue() {
+        if (id::GetSiteLinked() != id::SiteLinked::kNo || !id::KeyStored() || id::SiteName().empty()) return false;
+        const int64_t after = id::SiteLinkRemindAfter();
+        return after != id::kNeverRemind && int64_t(std::time(nullptr)) >= after;
+    }
+
+    static void PutInviteOff() {
+        if (id::SiteLinkRemindAfter() != id::kNeverRemind)
+            id::SetSiteLinkRemindAfter(int64_t(std::time(nullptr)) + 30 * 24 * 60 * 60);
+    }
+
+    static bool IsRoot(Page p) {
+        return p == Page::kName || p == Page::kTaken || p == Page::kDone || p == Page::kManage || p == Page::kInvite;
+    }
 
     void Go(Page p) {
         if (IsRoot(p)) root_ = p;
@@ -301,6 +323,7 @@ private:
             case Page::kKeptCode: DrawKeptCode(); break;
             case Page::kSite: DrawSite(); break;
             case Page::kSiteRecover: DrawSiteRecover(); break;
+            case Page::kInvite: DrawInvite(); break;
         }
     }
 
@@ -458,6 +481,16 @@ private:
         Steps(3);
         Heading("You are ready");
         Note("You can change any of this later in My profile in LARecomp Online.");
+        if (id::GetSiteLinked() == id::SiteLinked::kNo && id::KeyStored() && !id::SiteName().empty()) {
+            if (InviteDue()) PutInviteOff();  // this is the invitation
+            ImGui::TextWrapped("One more thing: link your name to your Discord account, and it can bring the name back "
+                               "if you lose this PC.");
+            ImGui::Spacing();
+            if (Primary("Link to Discord")) Go(Page::kSite);
+            ImGui::SameLine();
+            if (ImGui::Button("Play")) Close_();
+            return;
+        }
         if (Primary("Play")) Close_();
     }
 
@@ -520,6 +553,22 @@ private:
             if (!status_.relay.empty()) ImGui::TextColored(kDim, "Server %s", status_.relay.c_str());
             if (!status_.master.empty()) ImGui::TextColored(kDim, "Names by %s", status_.master.c_str());
             Note("The key stays on this PC, outside your save folder: sharing a save does not share it.");
+        }
+    }
+
+    // Shown to a verified player whose name is not linked, every 30 days at most.
+    void DrawInvite() {
+        Heading("Protect your name");
+        DrawBigNick();
+        Note("Link it to your Discord account. If you lose this PC and your recovery code, Discord can bring the name "
+             "back.");
+        if (Primary("Link to Discord")) Go(Page::kSite);
+        ImGui::Spacing();
+        if (ImGui::Button("Remind me in 30 days")) Close_();
+        ImGui::SameLine();
+        if (ImGui::Button("Don't remind me")) {
+            id::SetSiteLinkRemindAfter(id::kNeverRemind);
+            Close_();
         }
     }
 
@@ -816,6 +865,8 @@ private:
     bool shown_taken_ = false;
     bool first_frame_ = false;
     double site_checked_ = 0.0;
+    // Asked once each time the game runs, and again after hours of play.
+    static constexpr std::chrono::seconds kAskLinkedGap{6 * 60 * 60};
     static constexpr float kTextSize = 18.0f;
     bool focus_primary_ = false;
     Page page_ = Page::kManage;
@@ -849,6 +900,8 @@ void StartIdentity(rex::ui::IUISystem& ui) {
 void IdentityKeyPressed() {
     if (g_dialog) g_dialog->Toggle();
 }
+
+void IdentityPauseScreen(bool open) { g_pause_screen.store(open, std::memory_order_relaxed); }
 
 bool IdentityCapturesInput() { return g_open.load(std::memory_order_relaxed); }
 
