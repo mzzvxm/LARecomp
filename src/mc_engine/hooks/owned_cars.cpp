@@ -358,8 +358,8 @@ std::string LocalDate() {
     return text;
 }
 
-// The save and its side files, copied under `folder` in the profile.
-larecomp::save_keep::Result CopySave(const fs::path& profile_dir, const char* folder) {
+// Where the side files of the profile's save are.
+std::vector<fs::path> SideDirs(const fs::path& profile_dir) {
     std::vector<fs::path> side_dirs;
     const fs::path old_side = SidecarPath();
     if (!old_side.empty()) {
@@ -369,8 +369,46 @@ larecomp::save_keep::Result CopySave(const fs::path& profile_dir, const char* fo
     } else {
         side_dirs.push_back(profile_dir);
     }
-    return larecomp::save_keep::KeepSaveBeforeDrop(profile_dir, SaveFilePath(profile_dir), side_dirs,
+    return side_dirs;
+}
+
+// The save and its side files, copied under `folder` in the profile.
+larecomp::save_keep::Result CopySave(const fs::path& profile_dir, const char* folder) {
+    return larecomp::save_keep::KeepSaveBeforeDrop(profile_dir, SaveFilePath(profile_dir), SideDirs(profile_dir),
                                                    LocalDate(), folder);
+}
+
+constexpr char kReplacedSaves[] = "Replaced saves";
+larecomp::save_keep::UnloadedCareer g_unloaded;  // game thread
+
+// Called from the hooks that run before the game can write a career.
+void LookAtCareer() {
+    const fs::path profile_dir = ProfileDirPath();
+    g_unloaded.Look(profile_dir, [&] {
+        std::string error;
+        auto files = larecomp::save_keep::ReadCareer(SaveFilePath(profile_dir), SideDirs(profile_dir), error);
+        if (!error.empty())
+            LARECOMP_APP_WARN("[owned-cars] the career save could not be read at the start: {}", error);
+        return files;
+    });
+}
+
+// A career is being serialized to be written: by the game's own save, a new
+// career's first one, or SAVE GAME.
+void KeepUnloadedCareer() {
+    const fs::path profile_dir = ProfileDirPath();
+    const auto kept = g_unloaded.Replacing(profile_dir, [&](const auto& files) {
+        return larecomp::save_keep::KeepHeld(profile_dir, files, LocalDate(), kReplacedSaves);
+    });
+    if (!kept) return;
+    if (kept->outcome == larecomp::save_keep::Outcome::kCopied ||
+        kept->outcome == larecomp::save_keep::Outcome::kSameState) {
+        LARECOMP_APP_INFO("[owned-cars] the career that was never loaded is being replaced; it is kept at {}",
+                          PathText(kept->folder));
+    } else {
+        LARECOMP_APP_WARN("[owned-cars] the career that was never loaded is being replaced and could not be "
+                          "kept at {} ({} copies there): {}", PathText(kept->folder), kept->copies, kept->error);
+    }
 }
 
 void KeepSaveBeforeDroppedCars(uint8_t* b) {
@@ -1113,7 +1151,7 @@ bool HasCareerSave() {
 bool KeepCareerSave() {
     const fs::path profile_dir = ProfileDirPath();
     if (profile_dir.empty()) return false;
-    const larecomp::save_keep::Result kept = CopySave(profile_dir, "Replaced saves");
+    const larecomp::save_keep::Result kept = CopySave(profile_dir, kReplacedSaves);
     const bool safe = kept.outcome == larecomp::save_keep::Outcome::kCopied ||
                       kept.outcome == larecomp::save_keep::Outcome::kSameState;
     if (safe) {
@@ -1138,6 +1176,7 @@ uint32_t CarAddress(uint32_t slot) {
 }
 
 void AfterReset(uint8_t* base, uint32_t parts_room) {
+    LookAtCareer();
     if (Cap() <= kGameCap || !base) return;
     TakeBlank(base, "reset");
     EnsureBlock(base, "reset", parts_room);
@@ -1147,6 +1186,7 @@ void AfterReset(uint8_t* base, uint32_t parts_room) {
 // The new game is a line of saves of its own: the files of the old one are set
 // aside by its first save.
 void AfterNewGame(uint8_t* base) {
+    LookAtCareer();
     if (!g_cars.load()) return;
     FillSpare(base, kGameCap);
     StartNewLine("new game");
@@ -1168,6 +1208,7 @@ void BeforeProfileCopy(uint8_t* base) {
 // The buffer (r4 of sub_822D20D8, room r5) is the profile byte for byte, no
 // header (sub_8238D240 copies 254032 bytes from the profile to it).
 void AfterSerialize(uint8_t* base, uint32_t buffer, uint32_t room) {
+    KeepUnloadedCareer();  // first: the files beside the save are rewritten below
     if (!g_cars.load()) return;
     if (!g_profile_copied)
         LARECOMP_APP_ERROR("[owned-cars] the profile was serialized without the pre-save pass: "
@@ -1193,6 +1234,7 @@ void AfterSerialize(uint8_t* base, uint32_t buffer, uint32_t room) {
 }
 
 void BeforeLoad(uint8_t* base) {
+    LookAtCareer();
     g_keep_checked = false;
     if (g_cars.load()) CheckMirror(base, "load");
 }
@@ -1228,6 +1270,7 @@ void AfterLoad(uint8_t* base, uint32_t parts_room) {
     }
     MarkLoadedCars(base);
     KeepSaveBeforeDroppedCars(base);
+    g_unloaded.Loaded(ProfileDirPath());
 }
 
 }  // namespace owned_cars
