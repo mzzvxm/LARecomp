@@ -3012,7 +3012,10 @@ bool RewriteDrawableGeometry(Rsc5Resource& resource, Mesh mesh, uint32_t bone,
         // See MeshOffset::share_blocks. How the vertices fall across the slots is
         // only known once they are dealt, so every slot gets the same room.
         constexpr uint32_t kMaxDrawIndices = 65535;  // explained below
-        const size_t mesh_vertex_bytes = mesh.vertices.size() * target.layout.stride;
+        const size_t slot_vertices = offset.slot_vertices != 0
+                                         ? std::min<size_t>(offset.slot_vertices, mesh.vertices.size())
+                                         : mesh.vertices.size();
+        const size_t mesh_vertex_bytes = slot_vertices * target.layout.stride;
         const size_t mesh_index_bytes = std::min<size_t>(mesh.indices.size(), kMaxDrawIndices) * 2;
         const bool shared =
             offset.share_blocks && offset.block_align != 0 &&
@@ -3053,10 +3056,10 @@ bool RewriteDrawableGeometry(Rsc5Resource& resource, Mesh mesh, uint32_t bone,
         // block can hold: the buffer ran into the next allocation and the wheel
         // came out as polygons across the screen.
         uint32_t want_vertices = static_cast<uint32_t>(std::min<size_t>(
-            growing == 0 ? mesh.vertices.size()
+            growing == 0 ? slot_vertices
                          : std::max<size_t>(target.vertex_count,
                                             std::min<size_t>(target.vertex_count + indices_short,
-                                                             mesh.vertices.size())),
+                                                             slot_vertices)),
             0xFFFFu));
         // Indices have a ceiling of their own, and it is not the buffer's.
         //

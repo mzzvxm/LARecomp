@@ -379,6 +379,9 @@ struct MeshOffset {
     // across them. Needs block_align and grow_buffers, and blocks big enough for
     // a full index buffer (131,070 bytes) to leave most of one to the vertices.
     bool share_blocks = false;
+    // The most vertices any one submesh is given room for, when the caller has ordered the triangles so that
+    // neighbours in the list are neighbours on the mesh. 0: the first one gets room for all of them.
+    uint32_t slot_vertices = 0;
     // Carry the template's MATERIAL BANDS across instead of flooding one.
     //
     // The band is texcoord1.x, and xRimMain's VS_Common indexes materialHookups
