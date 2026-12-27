@@ -1205,7 +1205,7 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
                    : view_.room.size() == 1 ? "1 other player in the room"
                                             : std::to_string(view_.room.size()) + " other players in the room";
         else
-            text = "Saved as you change them";
+            text = "Also in the pause menu: Extras, Decals";
         ImGui::PushFont(nullptr, kNote);
         const ImVec2 low = ImGui::GetWindowPos();
         ImGui::GetWindowDrawList()->AddText(

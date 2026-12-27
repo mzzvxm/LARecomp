@@ -508,6 +508,38 @@ help = "Open the languages settings."
 [rows.PM_RxSubCut]
 help = "Open the cutscenes settings."
 
+[rows.PM_RxSubDecals]
+help = "Open the decals settings."
+
+[rows.PM_RxDecalsShow]
+label = "OTHER PLAYERS' DECALS"
+help = "Whose own decals you see on their cars online: everyone's, only your friends', or nobody's. Your own are always shown to you."
+
+[rows.PM_RxDecalsKeep]
+help = "Keeps downloaded decals on this PC, so a car you meet again shows them at once. Off deletes them when you leave the room. Either way they are never added to your garage."
+
+[rows.PM_RxDecalsCache]
+help = "The most space downloaded decals may take. The ones not seen for longest are deleted first."
+
+[rows.PM_RxDecalsAllow]
+help = "Lets other players add the decals of your car to their garage. Off: their game does not offer it."
+
+[rows.PM_RxDecalsClear]
+label = "CLEAR DOWNLOADED DECALS"
+help = "Deletes the downloaded decals. The ones on cars around you stay."
+
+[rows.PM_RxDecalsPlayer]
+label = "PLAYER"
+help = "Chooses the player of the room whose decals the next two buttons are about."
+
+[rows.PM_RxDecalsSave]
+label = "SAVE THIS PLAYER'S DECALS"
+help = "Adds the decals of the chosen player's car to your garage."
+
+[rows.PM_RxDecalsReport]
+label = "REPORT THIS PLAYER'S DECALS"
+help = "Tells the server that these decals should not be there. Asks once more before it sends."
+
 [rows.PM_RxDetailedLogs]
 help = "Writes more detail to the log file for bug reports. Leave off unless someone asks for it."
 

@@ -1,5 +1,6 @@
 #include "mc_engine/wheel/wheel_setup_view.h"
 #include "mc_engine/online/server_alias.h"
+#include "mc_engine/decals/decals.h"
 #include "mc_engine/online/server_alias_game.h"
 #include "mc_engine/online/server_auto_game.h"
 
@@ -2343,8 +2344,24 @@ bool VinylLayerRelayout(bool apply) {
     return g_vinyl_layer_rows.Relayout(kVinylLayerRows, count, false, apply);
 }
 
+// Other players' decals. The pair of the widest label and value is 35 ("LET OTHERS SAVE MINE: OFF" 25,
+// "OTHERS' DECALS: FRIENDS ONLY" 28); the buttons hold no value, the longest is 30.
+constexpr const char* kDecalsShowVals[]  = {"everyone", "friends", "nobody"};
+constexpr const char* kDecalsShowNames[] = {"EVERYONE", "FRIENDS ONLY", "HIDE"};
+constexpr double kDecalsCacheVals[] = {100, 250, 500, 1000};
+const ItemDef kDecalsItems[] = {
+    Str ("PM_RxDecalsShow",  "decals_show", "OTHERS' DECALS: ", kDecalsShowVals, kDecalsShowNames, 3),
+    Bool("PM_RxDecalsKeep",  "decals_keep", "KEEP DOWNLOADED: "),
+    Dbl ("PM_RxDecalsCache", "decals_cache_mb", "DISK SPACE: ", kDecalsCacheVals, 4, "%.0f MB"),
+    Bool("PM_RxDecalsAllow", "decals_allow_saving", "LET OTHERS SAVE MINE: "),
+    Action("PM_RxDecalsClear",  mcla_menu::kActionDecalsClear),
+    Action("PM_RxDecalsPlayer", mcla_menu::kActionDecalsPlayer),
+    Action("PM_RxDecalsSave",   mcla_menu::kActionDecalsSave),
+    Action("PM_RxDecalsReport", mcla_menu::kActionDecalsReport),
+};
 const ItemDef kExtrasHubItems[] = {
     Submenu("PM_RxSubCut", "CUTSCENES", "RxCutMenu"),
+    Submenu("PM_RxSubDecals", "DECALS", "RxDecalsMenu"),
     Bool("PM_RxDetailedLogs", "detailed_logs", "DETAILED LOGS: "),
 #if defined(LARECOMP_HAS_GPU)
     // Texture mods on the Plume renderer (it had a page of its own on GRAPHICS). The two modder actions (DUMP SCENE TEXTURES, RELOAD
@@ -2943,6 +2960,9 @@ const MenuDef kMenus[] = {
      "RxCamLookMenu",
      nullptr, 0,
      CameraLookMenuItems},
+    {"PM_RxTabDecals", "DECALS", "Decals made by the players you meet.",
+     "RxDecalsMenu",
+     kDecalsItems, int(sizeof(kDecalsItems) / sizeof(kDecalsItems[0]))},
     {"PM_RxTabDiff", "DIFFICULTY", "AI difficulty and rubberband.",
      "RxDiffMenu",
      kDiffItems, int(sizeof(kDiffItems) / sizeof(kDiffItems[0]))},
@@ -3309,6 +3329,10 @@ std::string ItemRowLabel(const ItemDef& it) {
         case mcla_menu::kActionWheelSetup: return "STEERING WHEEL SETUP";
         case mcla_menu::kActionResetChaseCamera:
         case mcla_menu::kActionResetCockpitCamera: return "RESET";
+        case mcla_menu::kActionDecalsClear:  return larecomp::decals::ButtonLabel(larecomp::decals::Button::kClear);
+        case mcla_menu::kActionDecalsPlayer: return larecomp::decals::ButtonLabel(larecomp::decals::Button::kPlayer);
+        case mcla_menu::kActionDecalsSave:   return larecomp::decals::ButtonLabel(larecomp::decals::Button::kSave);
+        case mcla_menu::kActionDecalsReport: return larecomp::decals::ButtonLabel(larecomp::decals::Button::kReport);
         }
         return "";
     }
@@ -3437,6 +3461,18 @@ void ApplyItem(const ItemDef& it, int dir) {
             break;
         case mcla_menu::kActionResetCockpitCamera:
             ResetPageSettings(kCamCockpitItems, int(std::size(kCamCockpitItems)));
+            break;
+        case mcla_menu::kActionDecalsClear:
+            larecomp::decals::ButtonPressed(larecomp::decals::Button::kClear);
+            break;
+        case mcla_menu::kActionDecalsPlayer:
+            larecomp::decals::ButtonPressed(larecomp::decals::Button::kPlayer);
+            break;
+        case mcla_menu::kActionDecalsSave:
+            larecomp::decals::ButtonPressed(larecomp::decals::Button::kSave);
+            break;
+        case mcla_menu::kActionDecalsReport:
+            larecomp::decals::ButtonPressed(larecomp::decals::Button::kReport);
             break;
         }
         break;

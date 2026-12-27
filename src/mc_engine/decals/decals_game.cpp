@@ -334,6 +334,14 @@ struct RoomPlayer {
     std::vector<uint32_t> decals;  // online indices on the car
 };
 std::vector<RoomPlayer>& g_room = larecomp::Leak<std::vector<RoomPlayer>>();
+uint64_t g_picked = 0;             // the player the DECALS page is on
+std::string& g_done = larecomp::Leak<std::string>();  // what its last button did
+// REPORT asks once more before anything is sent.
+struct ReportRow {
+    uint64_t player = 0;
+    bool sent = false;
+};
+ReportRow g_report;
 
 // The game's own list of who is in the session: session + 12, 31 gamers; a gamer's
 // number is at +80 (sub_822734B0 opens the gamer card with it), the name at +92.
@@ -408,6 +416,17 @@ void PublishWindow(const uint8_t* base) {
     Window& w = TheWindow();
     std::lock_guard<std::mutex> lock(w.mutex);
     w.view = std::move(view);
+}
+
+// Players with something to save, in the order of the room.
+const RoomPlayer* Picked() {
+    const RoomPlayer* first = nullptr;
+    for (const RoomPlayer& p : g_room) {
+        if (p.decals.empty()) continue;
+        if (p.number == g_picked) return &p;
+        if (!first) first = &p;
+    }
+    return first;
 }
 
 // ------------------------------------------------------------ the car going out
@@ -783,6 +802,64 @@ void ReportWorn(uint32_t index) { TheOnline().Report(index); }
 uint64_t DownloadedSize() { return TheOnline().CacheSize(); }
 void ClearDownloaded() { TheOnline().ClearCache(); }
 
+// ------------------------------------------------------------ the DECALS page
+
+std::string ButtonLabel(Button button) {
+    const RoomPlayer* p = Picked();
+    switch (button) {
+        case Button::kClear:
+            return "CLEAR DOWNLOADED (" + std::to_string((TheOnline().CacheSize() + (1 << 20) - 1) >> 20) + " MB)";
+        case Button::kPlayer:
+            return p ? "PLAYER: " + p->name : "PLAYER: NOBODY HERE HAS DECALS";
+        case Button::kSave:
+            return g_done.empty() ? "SAVE THIS PLAYER'S DECALS" : g_done;
+        case Button::kReport:
+            if (p && g_report.player == p->number) return g_report.sent ? "REPORTED" : "PRESS AGAIN TO REPORT";
+            return "REPORT THIS PLAYER'S DECALS";
+    }
+    return "";
+}
+
+void ButtonPressed(Button button) {
+    const RoomPlayer* p = Picked();
+    if (button == Button::kClear) {
+        TheOnline().ClearCache();
+        return;
+    }
+    if (!p) return;
+    if (button == Button::kPlayer) {
+        g_done.clear();
+        g_report = {};
+        std::vector<uint64_t> numbers;
+        for (const RoomPlayer& r : g_room)
+            if (!r.decals.empty()) numbers.push_back(r.number);
+        const auto at = std::find(numbers.begin(), numbers.end(), p->number);
+        g_picked = numbers[size_t(at - numbers.begin() + 1) % numbers.size()];
+        return;
+    }
+    if (button == Button::kReport) {
+        const bool asked = g_report.player == p->number && !g_report.sent;
+        g_report = {p->number, asked};
+        if (asked)
+            for (const uint32_t decal : p->decals) TheOnline().Report(decal);
+        return;
+    }
+    g_report = {};
+    size_t saved = 0, closed = 0;
+    for (const uint32_t decal : p->decals) {
+        if (!TheOnline().SavingAllowed(decal)) {
+            ++closed;
+            continue;
+        }
+        saved += SaveWorn(decal, p->name);
+    }
+    LARECOMP_APP_INFO("[decals] {} of {} decals saved, {} not allowed by their player", saved,
+                      p->decals.size(), closed);
+    g_done = saved    ? "SAVED " + std::to_string(saved) + " TO YOUR GARAGE"
+             : closed ? "THIS PLAYER DOES NOT ALLOW IT"
+                      : "NOT DOWNLOADED YET";
+}
+
 // ------------------------------------------------------------ vinyl files
 
 namespace {
@@ -990,5 +1067,7 @@ void ImportDone(uint8_t*, uint32_t) {}
 void ModelSeen(uint8_t*, uint32_t) {}
 void FileSection(const std::vector<uint16_t>&, std::vector<uint8_t>&) {}
 std::map<uint16_t, uint16_t> ReadFileSection(const uint8_t*, size_t, const std::string&) { return {}; }
+std::string ButtonLabel(Button) { return ""; }
+void ButtonPressed(Button) {}
 }  // namespace larecomp::decals
 #endif  // REXGLUE_HAS_XEO3_TARGET

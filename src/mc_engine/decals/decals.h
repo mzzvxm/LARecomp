@@ -34,4 +34,9 @@ void FileSection(const std::vector<uint16_t>& shapes, std::vector<uint8_t>& out)
 std::map<uint16_t, uint16_t> ReadFileSection(const uint8_t* data, size_t size,
                                              const std::string& name);
 
+// The buttons of the DECALS page (menus/pause_menu.cpp). Game thread.
+enum class Button { kClear, kPlayer, kSave, kReport };
+std::string ButtonLabel(Button button);
+void ButtonPressed(Button button);
+
 }  // namespace larecomp::decals
