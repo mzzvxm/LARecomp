@@ -169,6 +169,12 @@ uint32_t PhysicalBlockSize(const Rsc5Resource& resource);
 bool RoundPhysicalToBlock(Rsc5Resource& resource, std::string& error);
 bool SetPhysicalPageShift(Rsc5Resource& resource, uint32_t shift, std::string& error);
 
+// Widens the bounding sphere of every submesh of the high LOD that no longer holds its vertices, and of the model
+// with it. The game tests a submesh's sphere against the view on its own when the model has more than one, so a
+// mesh dealt into a donor's hub cap vanished at the edge of the screen with the hub cap's sphere. Returns how many
+// were widened.
+size_t WidenSubmeshSpheres(Rsc5Resource& resource);
+
 struct RewriteStats {
     uint32_t vertices = 0;   // what ended up in the resource
     uint32_t triangles = 0;

@@ -5195,6 +5195,7 @@ void BuildWheel(const ModEntry& mod, const Rpf3Reader& archive, const std::files
             offset.share_blocks = offset.block_align == (4096u << kRimMaxPageShift);
             stats = RewriteStats{};
             rewritten = RewriteDrawableGeometry(resource, mesh, 0, offset, error, &stats);
+            if (rewritten) WidenSubmeshSpheres(resource);
         }
         if (!rewritten) {
             out.Error("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, error);

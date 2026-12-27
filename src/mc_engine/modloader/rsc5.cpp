@@ -4443,6 +4443,60 @@ bool SetPhysicalPageShift(Rsc5Resource& resource, uint32_t shift, std::string& e
     return true;
 }
 
+size_t WidenSubmeshSpheres(Rsc5Resource& resource) {
+    Rsc5View view(resource.data, resource.virtual_size);
+    DrawableLayout drawable;
+    uint32_t lod = 0, model_array = 0;
+    uint16_t model_count = 0;
+    if (!ResolveDrawable(view, resource.type, drawable) ||
+        !view.U32(drawable.drawable + drawable.lod_field, lod) || lod == 0 ||
+        !view.U32(lod, model_array) || !view.U16(lod + 4, model_count)) {
+        return 0;
+    }
+
+    size_t widened = 0;
+    const auto widen = [&](uint32_t sphere, size_t at, uint32_t stride, uint32_t count) {
+        float centre[3], radius = 0.0f, reach = 0.0f;
+        for (uint32_t i = 0; i < 3; ++i) {
+            if (!view.Float(sphere + i * 4, centre[i])) return;
+        }
+        if (!view.Float(sphere + 12, radius)) return;
+        for (uint32_t v = 0; v < count; ++v) {
+            const uint8_t* p = resource.data.data() + at + size_t(v) * stride;
+            const float x = LoadBEFloat(p) - centre[0], y = LoadBEFloat(p + 4) - centre[1],
+                        z = LoadBEFloat(p + 8) - centre[2];
+            reach = std::max(reach, x * x + y * y + z * z);
+        }
+        reach = std::sqrt(reach);
+        if (reach <= radius * 1.001f) return;
+        view.SetU32(sphere + 12, std::bit_cast<uint32_t>(reach));
+        ++widened;
+    };
+
+    for (uint16_t m = 0; m < model_count; ++m) {
+        uint32_t model = 0, geometries = 0, spheres = 0;
+        uint16_t geometry_count = 0;
+        if (!view.U32(model_array + m * 4u, model) || model == 0 || !view.U32(model + 4, geometries) ||
+            !view.U16(model + 8, geometry_count) || !view.U32(model + 12, spheres) || spheres == 0) {
+            continue;
+        }
+        for (uint16_t g = 0; g < geometry_count; ++g) {
+            uint32_t geometry = 0, vertex_buffer = 0, data = 0, stride = 0;
+            uint16_t vertices = 0;
+            size_t at = 0;
+            if (!view.U32(geometries + g * 4u, geometry) || geometry == 0 || !view.U16(geometry + 52, vertices) ||
+                vertices == 0 || !view.U32(geometry + 12, vertex_buffer) || !view.U32(vertex_buffer + 12, stride) ||
+                stride < 12 || !view.U32(vertex_buffer + 24, data) ||
+                !view.Offset(data, size_t(vertices) * stride, at)) {
+                continue;
+            }
+            widen(spheres, at, stride, vertices);
+            if (geometry_count > 1) widen(spheres + (g + 1u) * 16u, at, stride, vertices);
+        }
+    }
+    return widened;
+}
+
 bool SetVirtualPageShift(Rsc5Resource& resource, uint32_t shift, std::string& error) {
     if (shift > 15) {
         error = "page shift " + std::to_string(shift) + " is past the four bits the flag has";
