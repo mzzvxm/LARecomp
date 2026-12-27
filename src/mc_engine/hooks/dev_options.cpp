@@ -13,8 +13,8 @@
 #include <iterator>
 #include <string>
 #include <vector>
-#if defined(__APPLE__)
-#include "os/dev_scratch_macos.h"
+#if defined(__APPLE__) || defined(__linux__)
+#include "os/dev_scratch.h"
 #endif
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -107,7 +107,7 @@ static bool EnsureDebugScratchWritable() {
             a = uint32_t(end);
         }
         return true;
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__linux__)
         return larecomp::os::ScratchRangeWritable(base + lo, hi - lo);
 #else
         return false;
@@ -139,7 +139,7 @@ static bool EnsureDebugScratchWritable() {
     }
 #endif
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__linux__)
     // The XEX arena is not always tracked by the guest heap. The guest code
     // is recompiled, so these host pages do not need execute permission.
     if (larecomp::os::MakeScratchWritable(base + lo, hi - lo)) {

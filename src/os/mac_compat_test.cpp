@@ -4,7 +4,7 @@
 #include "mc_engine/core/restart_macos.h"
 #include "os/process_vm_readv_macos.h"
 #include "os/capture_host_macos.h"
-#include "os/dev_scratch_macos.h"
+#include "os/dev_scratch.h"
 
 #include <chrono>
 #include <cstdio>
