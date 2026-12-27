@@ -696,11 +696,18 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             return;
         }
         focus_ = true;
+        const bool blank = std::string_view(draft_).find_first_not_of(' ') == std::string_view::npos;
         // A full queue keeps the draft for another try.
-        if (chat::ValidText(draft_) && outbox_.Push({draft_})) {
+        const bool sent = !blank && chat::ValidText(draft_) && outbox_.Push({draft_});
+        if (sent) {
             sent_.Add(draft_);
             std::memset(draft_, 0, sizeof(draft_));
             jump_ = true;
+        }
+        // Enter with nothing to say leaves the chat.
+        if (blank) {
+            Close(false);
+            held_key_ = ImGui::IsKeyDown(ImGuiKey_KeypadEnter) ? ImGuiKey_KeypadEnter : ImGuiKey_Enter;
         }
     }
 
