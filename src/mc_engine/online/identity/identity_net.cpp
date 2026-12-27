@@ -166,6 +166,32 @@ bool OfficialNameServer(const std::string& host) {
 
 }  // namespace
 
+namespace {
+
+int64_t Number(const Fields& f, const char* name) { return f.count(name) ? std::atoll(f.at(name).c_str()) : 0; }
+
+// Keeps what came with status=ok. False when its ticket is no good.
+bool TakeTicket(Status& s, const Fields& f, const uint8_t (&master_key)[32], TicketHooks& hooks, Ticket& ticket) {
+    // A ticket handed to a PC whose clock is off is judged by the time its request was signed with.
+    const int64_t now = f.count("master_time") ? Number(f, "master_time") : NowUnix();
+    if (!f.count("ticket") || !FromHex(f.at("ticket"), reinterpret_cast<uint8_t*>(&ticket), sizeof(ticket)) ||
+        !CheckTicket(master_key, ticket, now))
+        return false;
+    hooks.Put(master_key, ticket);
+    // What is not a plausible code (a megabyte, control characters) is not kept: it would go into the key file and onto the screen.
+    if (f.count("recovery") && PlausibleRecoveryCode(f.at("recovery"))) hooks.SetRecoveryCode(f.at("recovery"));
+    s.incoming_until = Number(f, "transfer_pending_until");
+    if (f.count("transferred")) hooks.Note("\"" + TicketNick(ticket) + "\" is ours now (recovered)");
+    return true;
+}
+
+std::string VerifiedText(const Status& s) {
+    return std::string("nick verified on this server") +
+           (s.incoming_until ? " - but someone asked to move it to another PC" : "");
+}
+
+}  // namespace
+
 Fields MasterCall(const std::string& host, uint16_t port, const std::string& op, const std::string& nick,
                   const KeyPair& keys, const std::string& code, const Options& opt) {
     const int64_t pc = NowUnix() + opt.clock_offset_sec;
@@ -275,8 +301,6 @@ std::chrono::seconds Cycle(Status& s, const CycleInput& in, TicketHooks& hooks, 
             return std::chrono::seconds(600);
         }
         const Fields f = MasterCall(mhost, mport, "claim", nick, keys, "", opt);
-        // A ticket handed to a PC whose clock is off is judged by the time its request was signed with.
-        const int64_t now = f.count("master_time") ? std::atoll(f.at("master_time").c_str()) : NowUnix();
         if (f.count("clock_off_sec"))
             hooks.Note("this PC's clock is " + std::to_string(std::atoll(f.at("clock_off_sec").c_str()) / 60) +
                        " min off the nick server's (+ is ahead): signed with the server's time");
@@ -295,7 +319,7 @@ std::chrono::seconds Cycle(Status& s, const CycleInput& in, TicketHooks& hooks, 
         }
         if (status == "pending") {
             s.check = Check::kClaimPending;
-            s.claim_until = std::atoll(f.count("until") ? f.at("until").c_str() : "0");
+            s.claim_until = Number(f, "until");
             s.detail = "the nick is moving to you";
             return std::chrono::seconds(600);
         }
@@ -309,18 +333,11 @@ std::chrono::seconds Cycle(Status& s, const CycleInput& in, TicketHooks& hooks, 
             s.detail = "The nick server could not save right now. Try again later.";
             return std::chrono::seconds(120);
         }
-        if (status != "ok" || !f.count("ticket") ||
-            !FromHex(f.at("ticket"), reinterpret_cast<uint8_t*>(&ticket), sizeof(ticket)) ||
-            !CheckTicket(ch.master_pubkey, ticket, now)) {
+        if (status != "ok" || !TakeTicket(s, f, ch.master_pubkey, hooks, ticket)) {
             s.check = Check::kFailed;
             s.detail = "nick server answered \"" + status + "\"";
             return std::chrono::seconds(120);
         }
-        hooks.Put(ch.master_pubkey, ticket);
-        // What is not a plausible code (a megabyte, control characters) is not kept: it would go into the key file and onto the screen.
-        if (f.count("recovery") && PlausibleRecoveryCode(f.at("recovery"))) hooks.SetRecoveryCode(f.at("recovery"));
-        s.incoming_until = std::atoll(f.count("transfer_pending_until") ? f.at("transfer_pending_until").c_str() : "0");
-        if (f.count("transferred")) hooks.Note("\"" + nick + "\" is ours now (recovered)");
     }
 
     ProofMsg proof{};
@@ -341,8 +358,7 @@ std::chrono::seconds Cycle(Status& s, const CycleInput& in, TicketHooks& hooks, 
     switch (ack.status) {
         case kProofOk:
             s.check = Check::kVerified;
-            s.detail = "nick verified on this server";
-            if (s.incoming_until) s.detail += " - but someone asked to move it to another PC";
+            s.detail = VerifiedText(s);
             return std::chrono::seconds(ack.admit_sec > 60 ? ack.admit_sec / 2 : 30);
         case kProofWrongRelay:
             s.check = Check::kFailed;
@@ -360,6 +376,20 @@ std::chrono::seconds Cycle(Status& s, const CycleInput& in, TicketHooks& hooks, 
             s.detail = "proof refused (status " + std::to_string(ack.status) + ")";
             return std::chrono::seconds(30);
     }
+}
+
+Look LookAgain(Status& s, const CycleInput& in, const CycleOutput& at, TicketHooks& hooks) {
+    const Fields f = MasterCall(at.master_host, at.master_port, "claim", in.nick, *in.keys, "", in.options);
+    const std::string status = f.count("status") ? f.at("status") : "";
+    // "pending" too: it is only said to a key that does not have the nick.
+    if (status == "taken" || status == "pending") {
+        hooks.Put(at.master_key, Ticket{});
+        return Look::kLost;
+    }
+    Ticket ticket{};
+    if (status != "ok" || !TakeTicket(s, f, at.master_key, hooks, ticket)) return Look::kNoAnswer;
+    s.detail = VerifiedText(s);
+    return Look::kSeen;
 }
 
 }  // namespace larecomp::identity::net

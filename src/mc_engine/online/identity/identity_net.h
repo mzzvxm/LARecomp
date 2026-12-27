@@ -107,6 +107,15 @@ std::string MasterHostFromField(const char* field, size_t size, const std::strin
 // next pass. `out` may be null.
 std::chrono::seconds Cycle(Status& s, const CycleInput& in, TicketHooks& hooks, CycleOutput* out);
 
+// Asks the master about a nick `s` says is verified, though its ticket is still good: that is how the game notices in
+// time that a move to another PC was started (s.incoming_until), and gets a fresh ticket. `at` is what Cycle filled in.
+enum class Look {
+    kSeen,      // s.incoming_until is the master's word
+    kNoAnswer,  // or not one to go by: nothing changes, the ticket in hand stays good
+    kLost,      // the nick belongs to another key now. The ticket is dropped, and the next Cycle says so.
+};
+Look LookAgain(Status& s, const CycleInput& in, const CycleOutput& at, TicketHooks& hooks);
+
 // One signed request to the master (op "claim", "recover" or "cancel"; `code` for recover). The reply's fields, or
 // status=down with error=<reason> when the master could not be reached.
 // The time signed is this PC's. A master that refuses it as bad_clock sends its own, and the request is signed once
