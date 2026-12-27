@@ -3,8 +3,10 @@
 //
 // Text chat of an online session, carried by the relay
 // (protocol/chat_protocol.h) over the SDK's title channel. The chat key
-// (ui.bind.chat) opens the box, Enter sends, Esc closes; a click on a name
-// mutes that player until the game is closed. Nothing is written to disk.
+// (ui.bind.chat) opens the box, Enter sends, Esc closes. The box is moved by
+// dragging it and sized by its edges; its OPTIONS hold the look (the
+// online_chat_* settings). A click on a name mentions or mutes that player, until
+// the game is closed. What is said is never written to disk.
 
 #include <string>
 
