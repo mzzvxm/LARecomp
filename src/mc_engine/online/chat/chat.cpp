@@ -110,6 +110,7 @@ struct Line {
     std::string name;  // empty = a note from the chat itself
     std::string text;
     std::string stamp{};  // local time, "21:07"
+    bool mention = false;
     uint32_t serial = 0;  // stays the line's own while older ones leave the history
 };
 
@@ -299,6 +300,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     void Add(Line line, int64_t now) {
         if (lines_.size() >= kHistory) lines_.pop_front();
         line.stamp = online::LocalDate(static_cast<int64_t>(std::time(nullptr)), "%H:%M");
+        line.mention = !line.name.empty() && line.name != nick_ && chat::Mentions(line.text, nick_);
         line.serial = ++last_serial_;
         lines_.push_back(std::move(line));
         const int seconds = std::clamp<int>(Settings().online_chat_popup_seconds.Get(), 0, 60);
@@ -433,6 +435,13 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const char* end = begin + line.text.size();
         const bool muted = muted_.count(line.name) != 0;
         ImGui::PushID(static_cast<int>(line.serial));
+        if (line.mention && !muted) {
+            ImVec4 tint = mcla::ui::kColorYellow;
+            tint.w = 0.16f;
+            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(at.x - 4.0f, at.y - 1.0f),
+                                                      ImVec2(at.x + width + 4.0f, at.y + flow.height + 2.0f),
+                                                      ImGui::GetColorU32(tint), 3.0f);
+        }
         if (flow.stamp_w > 0.0f) Shadowed(at, mcla::ui::kColorTextDim, line.stamp.c_str());
         const ImVec2 name_at(at.x + flow.stamp_w, at.y);
         if (!line.name.empty()) {
