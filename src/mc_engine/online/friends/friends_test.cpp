@@ -12,6 +12,7 @@
 #include "picture_cache.h"
 #include "picture.h"
 #include "invite_join.h"
+#include "site_friends_core.h"
 
 using namespace larecomp::friends;
 
@@ -166,25 +167,234 @@ void CodeOnly() {
     bob.list.Run("add " + eve.list.my_code, w.now);
     w.Round();  // the code turns into her
     w.Round();
+    bob.list.share_site = true;
+    bob.list.site_done = 1234567890123456;
     bob.list.Run("add_policy met", w.now);
     CHECK(bob.list.Save(file));
     List again;
     again.Load(file);
     CHECK(again.contacts.at(eve.id).via == eve.list.my_code && !again.contacts.at(eve.id).via.empty());
-    CHECK(!again.by_name);
+    CHECK(again.share_site && !again.site_start && again.site_done == 1234567890123456 && !again.by_name);
     CHECK(ana.list.Save(file));
     List hers;
     hers.Load(file);
-    CHECK(hers.code_only && hers.code_epoch == ana.list.code_epoch);
-    // A list from before this: requests as they were.
+    CHECK(hers.code_only && hers.code_epoch == ana.list.code_epoch && !hers.share_site);
+    // A list from before this: nothing is shared, requests as they were.
     {
         std::ofstream out(file, std::ios::trunc);
         out << "friends 1\nset 0 0 1 1 0 7 1\n";
     }
     List old;
     old.Load(file);
-    CHECK(!old.code_only && old.code_epoch == 7 && std::string(old.AddPolicy()) == "name");
+    CHECK(!old.share_site && !old.code_only && old.code_epoch == 7 && std::string(old.AddPolicy()) == "name");
     std::filesystem::remove(file);
+}
+
+// The website's side of things, by hand.
+void Website() {
+    namespace id = larecomp::identity;
+    id::KeyPair keys;
+    uint8_t seed[32] = {5};
+    crypto_eddsa_key_pair(keys.secret, keys.pub, seed);
+    id::SiteAddress site;
+    CHECK(id::ParseSite("https://larecomp.com", site));
+    const int64_t start = 1798000000;
+    List list;
+    std::memcpy(list.self.data(), keys.pub, kIdSize);
+    Id bo, cy, di, ed;
+    bo.fill(1), cy.fill(2), di.fill(3), ed.fill(4);
+    list.contacts[bo] = {Kind::kFriend, "Bo", true, 1, 1797000000};
+    list.contacts[cy] = {Kind::kBlocked, "Cy", false, 1, 0};
+    list.live[bo] = {"Bo", uint16_t(kMutual | kOnline | kRoomOpen), Activity::kRace, "Audi R8"};
+    list.live[di] = {"Di", kIncoming, Activity::kUnknown, ""};
+    list.live[ed] = {"Ed", kInMyRoom, Activity::kUnknown, ""};
+    SiteShare share;
+    int64_t now = start, ms = 1000;
+    std::vector<std::string> said;
+    const auto tick = [&] { return share.Tick(list, site, keys, "Ana", true, now, ms); };
+    const auto pass = [&](int64_t s) { now += s, ms += s * 1000; };
+    const auto answer = [&](const std::string& body, long http = 200) {
+        SiteShare::Apply(list, share.Take(list, http, body, now, ms, said), now, said);
+    };
+    const auto ok = [](int64_t t) { return "status=ok\nserver_time=" + std::to_string(t) + "\n"; };
+
+    // Nothing leaves until the player says so.
+    for (int i = 0; i < 100; ++i, pass(60)) CHECK(!tick());
+    CHECK(share.state() == SiteShare::State::kOff);
+
+    list.Run("share on", now);
+    auto body = tick();
+    CHECK(body && !tick());
+    CHECK(body->find("\nstart=1\n") != std::string::npos && body->find("\nadd=name\nsee=friends\njoin=friends\ndoing=1\nseen=0\n") != std::string::npos);
+    CHECK(body->find("f\t" + List::Hex(bo) + "\t7\t2\t1797000000\tAudi R8\tBo\n") != std::string::npos);
+    CHECK(body->find("b\t" + List::Hex(cy)) != std::string::npos && body->find("i\t" + List::Hex(di)) != std::string::npos);
+    CHECK(body->find(List::Hex(ed)) == std::string::npos);  // players met are not told
+    {
+        uint8_t sig[64];
+        for (size_t i = 0; i < 64; ++i) sig[i] = uint8_t(std::stoi(body->substr(4 + i * 2, 2), nullptr, 16));
+        const std::string payload = body->substr(4 + 128 + 1);
+        CHECK(id::CheckSignature(sig, keys.pub, "LRID-site-friends-v1|larecomp.com|" + payload));
+        CHECK(!id::CheckSignature(sig, keys.pub, "LRID-site-friends-v1|other.com|" + payload));
+    }
+    answer(ok(now));
+    CHECK(share.state() == SiteShare::State::kShared && !list.site_start);
+    CHECK(!tick());
+    pass(16);
+    body = tick();  // start=1 is over, and says so
+    CHECK(body && body->find("\nstart=0\n") != std::string::npos);
+    answer(ok(now));
+    pass(30);
+    CHECK(!tick());
+    pass(30);
+    CHECK(tick());
+    answer(ok(now));
+    pass(5);
+    list.Run("block Bo", now);
+    CHECK(!tick());
+    pass(10);
+    CHECK(tick());  // a change does not wait for the minute
+
+    // Changes from the website: each once, in order, and only where they fit.
+    const auto wish = [&](int64_t n, const std::string& verb, const std::string& target, const std::string& value = "") {
+        return "w\t" + std::to_string(start * 1000000 + n) + "\t" + verb + "\t" + target + "\t" + value + "\n";
+    };
+    answer(ok(now) + wish(1, "unblock", List::Hex(cy)) + wish(2, "accept", List::Hex(di)));
+    CHECK(!list.contacts.count(cy) && list.contacts.at(di).kind == Kind::kFriend);
+    CHECK(said.size() == 2 && said[0] == "Cy unblocked." && said[1] == "Di is now a friend.");
+    CHECK(list.site_done == start * 1000000 + 2 && list.dirty && list.sync_now);
+    said.clear();
+    list.Act("remove", di, now);
+    pass(16);
+    CHECK(tick());
+    answer(ok(now) + wish(1, "unblock", List::Hex(cy)) + wish(2, "accept", List::Hex(di)));
+    CHECK(!list.contacts.count(di) && said.empty());  // sent again: done already
+
+    int n = 10;
+    const auto one = [&](const std::string& verb, const std::string& target, const std::string& value = "") {
+        pass(61);
+        CHECK(tick());
+        said.clear();
+        answer(ok(now) + wish(++n, verb, target, value));
+        CHECK(list.site_done == start * 1000000 + n);
+        return said.size();
+    };
+    // Blocked by the player: the website cannot ask, accept or befriend.
+    CHECK(list.contacts.at(bo).kind == Kind::kBlocked);
+    for (const char* verb : {"add", "accept", "decline", "remove", "fav", "block"}) CHECK(!one(verb, List::Hex(bo), "Bo"));
+    CHECK(list.contacts.at(bo).kind == Kind::kBlocked);
+    // Verbs there are none of, other people's ids, junk.
+    list.live.clear();
+    list.contacts[di] = {Kind::kFriend, "Di", false, 1, 0};
+    list.live[di] = {"Di", uint16_t(kMutual | kOnline | kRoomOpen), Activity::kUnknown, ""};
+    for (const char* verb : {"join", "invite", "share", "visibility", "favorite", "list", "", "friend"}) CHECK(!one(verb, List::Hex(di)));
+    CHECK(!one("add", List::Hex(list.self), "Me") && !one("add", "zz") && !one("add", List::Hex(ed).substr(1)));
+    CHECK(!one("set", "share", "off") && !one("set", "add", "everyone") && !one("set", "see", "1") && !one("addcode", "short"));
+    CHECK(list.share_site && list.contacts.size() == 2);
+    // A player the list never met is asked, never made a friend; the name is only text.
+    CHECK(one("add", List::Hex(ed), "Ed") == 1 && list.contacts.at(ed).kind == Kind::kPendingOut && list.contacts.at(ed).nick == "Ed");
+    CHECK(one("remove", List::Hex(ed)) == 1 && !list.contacts.count(ed));
+    CHECK(one("accept", List::Hex(ed), "Ed") == 1 && list.contacts.at(ed).kind == Kind::kPendingOut);
+    CHECK(one("fav", List::Hex(di)) == 1 && list.contacts.at(di).favorite && !one("fav", List::Hex(di)));
+    CHECK(one("unfav", List::Hex(di)) == 1 && !list.contacts.at(di).favorite);
+    CHECK(one("addcode", "ABCDEFGH23") == 1 && list.codes.count("ABCDEFGH23"));
+    const uint32_t epoch = list.code_epoch;
+    CHECK(one("set", "add", "code") == 1 && list.code_only && list.code_epoch != epoch && !one("set", "add", "code"));
+    CHECK(one("set", "add", "nobody") == 1 && !list.inbox_open);
+    CHECK(one("set", "see", "nobody") == 1 && list.visibility == Visibility::kOffline);
+    CHECK(one("set", "join", "invite") == 1 && list.policy == JoinPolicy::kInviteOnly);
+    CHECK(one("set", "doing", "0") == 1 && !list.show_presence && one("set", "seen", "1") == 1 && list.show_last_seen);
+    CHECK(one("newcode", "newcode") == 1);
+    // Many at once are one line on screen.
+    pass(61);
+    tick();
+    said.clear();
+    std::string many = ok(now);
+    for (int i = 0; i < 50; ++i) {
+        Id x;
+        x.fill(uint8_t(100 + i));
+        many += wish(++n, "decline", List::Hex(x), "X");
+    }
+    answer(many);
+    CHECK(said.size() == 1 && said[0] == "50 changes to your friends." && list.Count(Kind::kDeclined) == 50);
+    pass(61);
+    tick();
+    for (const std::string& bad : {many + wish(++n, "fav", "x"), ok(now) + "w\t5\tfav\n", ok(now) + wish(n + 9, "remove", List::Hex(di)) + wish(n + 9, "remove", List::Hex(di)),
+                                   ok(now) + wish(n + 9, "remove", List::Hex(di), "a\x01"), ok(now) + "w\t-5\tremove\t" + List::Hex(di) + "\t\n",
+                                   std::string("<html>\tstatus=ok")}) {
+        const int64_t done = list.site_done;
+        answer(bad);
+        CHECK(list.site_done == done && list.contacts.count(di));
+        pass(1000);
+        CHECK(tick());
+    }
+    // A number from the future would end all later changes.
+    {
+        const int64_t done = list.site_done;
+        answer(ok(now) + "w\t9000000000000000\tremove\t" + List::Hex(di) + "\t\n");
+        CHECK(list.site_done == done && list.contacts.count(di));
+    }
+
+    // The clock of this PC is wrong: the website's counts, and time still only grows.
+    pass(61);
+    tick();
+    answer("status=bad_clock\nserver_time=" + std::to_string(now - 90000) + "\n", 400);
+    pass(1);
+    body = tick();
+    CHECK(body.has_value());
+    const auto time_of = [](const std::string& b) { return std::atoll(b.c_str() + b.find("\ntime=") + 6); };
+    const int64_t sent = time_of(*body);
+    answer(ok(now - 90000));
+    CHECK(share.state() == SiteShare::State::kShared);
+    pass(61);
+    body = tick();
+    CHECK(body && time_of(*body) > sent);
+
+    // No answer, or trouble: less and less often.
+    int asked = 0;
+    answer("", 0);
+    CHECK(share.state() == SiteShare::State::kNoAnswer);
+    for (int i = 0; i < 7200; ++i, pass(1))
+        if (tick()) ++asked, answer("busy", 429);
+    CHECK(asked >= 8 && asked <= 14);
+
+    // Turned off while an answer is on its way: its changes are left alone, and the website is told until it hears.
+    pass(1000);
+    CHECK(tick());
+    list.Run("share off", now);
+    CHECK(!tick());
+    answer(ok(now) + wish(n + 20, "remove", List::Hex(di)));
+    CHECK(list.contacts.count(di) && list.site_stop && !list.share_site);
+    body = tick();
+    CHECK(body && body->find("op=stop\n") != std::string::npos && body->find("Di") == std::string::npos);
+    answer("", 0);
+    CHECK(list.site_stop && !tick());
+    pass(61);
+    CHECK(tick());
+    answer(ok(now));
+    CHECK(!list.site_stop && share.state() == SiteShare::State::kOff);
+    pass(10000);
+    CHECK(!tick());
+
+    // Stopped on the website: off here too, and said.
+    list.Run("share on", now);
+    body = tick();
+    CHECK(body && body->find("\nstart=1\n") != std::string::npos);
+    answer(ok(now));
+    pass(61);
+    tick();
+    said.clear();
+    answer("status=stopped\nserver_time=" + std::to_string(now) + "\n");
+    CHECK(!list.share_site && !list.site_stop && said.size() == 1 && share.state() == SiteShare::State::kStopped);
+    pass(10000);
+    CHECK(!tick());
+    list.Run("share on", now);
+    CHECK(tick());
+    answer("status=not_registered\n");
+    CHECK(share.state() == SiteShare::State::kNotRegistered && list.share_site);
+    pass(61);
+    CHECK(tick());
+    answer("", 404);
+    CHECK(share.state() == SiteShare::State::kNotThere);
 }
 
 }  // namespace
@@ -850,6 +1060,7 @@ int main() {
     }
 
     CodeOnly();
+    Website();
 
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
