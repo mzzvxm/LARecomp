@@ -568,7 +568,7 @@ private:
         const std::string when = When(status_.incoming_until);
         const std::string moves = when.empty() ? std::string() : " It moves on " + when + ".";
         ImGui::TextWrapped(
-            "Your recovery code was used to move \"%s\" to another PC.%s If that was "
+            "Your recovery code or your Discord account was used to move \"%s\" to another PC.%s If that was "
             "not you, cancel now: you will get a new code.",
             id::Nick().c_str(), moves.c_str());
         if (ImGui::Button("Cancel the transfer")) id::RequestCancelTransfer();

@@ -296,7 +296,7 @@ std::chrono::seconds Cycle(Status& s, const CycleInput& in, TicketHooks& hooks, 
         if (status == "pending") {
             s.check = Check::kClaimPending;
             s.claim_until = std::atoll(f.count("until") ? f.at("until").c_str() : "0");
-            s.detail = "your recovery code is moving the nick to you";
+            s.detail = "the nick is moving to you";
             return std::chrono::seconds(600);
         }
         if (status == "bad_clock") {
@@ -320,7 +320,7 @@ std::chrono::seconds Cycle(Status& s, const CycleInput& in, TicketHooks& hooks, 
         // What is not a plausible code (a megabyte, control characters) is not kept: it would go into the key file and onto the screen.
         if (f.count("recovery") && PlausibleRecoveryCode(f.at("recovery"))) hooks.SetRecoveryCode(f.at("recovery"));
         s.incoming_until = std::atoll(f.count("transfer_pending_until") ? f.at("transfer_pending_until").c_str() : "0");
-        if (f.count("transferred")) hooks.Note("\"" + nick + "\" is ours now (recovery code)");
+        if (f.count("transferred")) hooks.Note("\"" + nick + "\" is ours now (recovered)");
     }
 
     ProofMsg proof{};
@@ -342,7 +342,7 @@ std::chrono::seconds Cycle(Status& s, const CycleInput& in, TicketHooks& hooks, 
         case kProofOk:
             s.check = Check::kVerified;
             s.detail = "nick verified on this server";
-            if (s.incoming_until) s.detail += " - but someone asked for it with your recovery code";
+            if (s.incoming_until) s.detail += " - but someone asked to move it to another PC";
             return std::chrono::seconds(ack.admit_sec > 60 ? ack.admit_sec / 2 : 30);
         case kProofWrongRelay:
             s.check = Check::kFailed;
