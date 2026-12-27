@@ -101,11 +101,10 @@ int main() {
     };
 
     {
-        id::RegistryConfig c = config();
-        Check(c.site_hold_sec == 7 * 86400 && c.transfer_hold_sec == 7 * 86400, "7 days either way");
-        c.site_hold_sec = 24 * 3600;
+        const id::RegistryConfig c = config();
         id::Registry reg;
         Check(reg.Open(c, &error), "open: " + error);
+        Check(c.site_hold_sec == 7 * 86400 && c.transfer_hold_sec == 7 * 86400, "7 days either way");
         std::string code = Player(reg, old_pc, "claim", "Elizabeth")["recovery"];
         Check(!code.empty(), "the old PC registers the nick");
 
@@ -155,12 +154,12 @@ int main() {
         const std::string first = Body(site, a);
         Fields r = Send(reg, first);
         const int64_t until = std::atoll(r["until"].c_str());
-        Check(r["status"] == "pending" && std::llabs(until - (id::NowUnix() + 24 * 3600)) <= 2, "a recovery waits 24 hours");
+        Check(r["status"] == "pending" && std::llabs(until - (id::NowUnix() + 7 * 86400)) <= 2, "a recovery waits 7 days");
         Check(Player(reg, new_pc, "claim", "Elizabeth")["status"] == "pending", "the new PC has to wait");
         Check(Player(reg, old_pc, "claim", "Elizabeth")["transfer_pending_until"] == r["until"], "the old PC is told");
         Check(Send(reg, Body(site, ask_for(reg, "site-status")))["until"] == r["until"], "the website sees it waiting");
         Check(Send(reg, Body(site, ask_for(reg, "site-recover")))["until"] == r["until"], "asked again, the same date");
-        // The code of the same player afterwards does not turn 24 hours into 7 days.
+        // Nor does the code of the same player afterwards.
         Check(Player(reg, new_pc, "recover", "Elizabeth", code)["until"] == r["until"], "the code does not move the date back");
 
         // The old PC cancels; a copy of the request does not start it again.
@@ -173,6 +172,32 @@ int main() {
         Check(Send(reg, Body(site, ask_for(reg, "site-status")))["status"] == "nothing_pending", "the website sees it cancelled");
         Check(Player(reg, new_pc, "claim", "Elizabeth")["status"] == "taken", "the new PC gets nothing");
 
+        // The owner said no: the website may not try again for 7 days, a new start of the server included.
+        r = Send(reg, Body(site, ask_for(reg, "site-recover")));
+        Check(r["status"] == "blocked" && std::llabs(std::atoll(r["until"].c_str()) - (id::NowUnix() + 7 * 86400)) <= 2,
+              "blocked after a cancel: " + r["status"]);
+        Check(!Player(reg, old_pc, "claim", "Elizabeth").count("transfer_pending_until"), "nothing pending while blocked");
+        Check(reg.Open(c, &error), "open again: " + error);
+        id::RegistryLimitsProbe::OpenedAt(reg, 0);
+        refused(Body(site, ask_for(reg, "site-recover")), "blocked", "still blocked after a restart");
+        // The recovery code does not go through the website.
+        Check(Player(reg, new_pc, "recover", "Elizabeth", code)["status"] == "pending", "the code still works");
+    }
+    {
+        id::RegistryConfig c = config();
+        c.site_block_sec = 0;
+        c.site_hold_sec = 24 * 3600;
+        id::Registry reg;
+        Check(reg.Open(c, &error), "open: " + error);
+        std::string code = Player(reg, old_pc, "claim", "Elizabeth")["recovery"];
+        const auto refused = [&](const std::string& body, const std::string& status, const std::string& what) {
+            Check(Send(reg, body)["status"] == status, what);
+            Check(!Player(reg, old_pc, "claim", "Elizabeth").count("transfer_pending_until"), "nothing pending after: " + what);
+        };
+        Check(Send(reg, Body(site, ask_for(reg, "site-recover")))["status"] == "pending", "a first start");
+        code = Player(reg, old_pc, "cancel", "Elizabeth")["recovery"];
+        Fields r;
+
         // The website cancels its own move only, and the recovery code stays good.
         Check(Send(reg, Body(site, ask_for(reg, "site-recover")))["status"] == "pending", "started again");
         Check(Send(reg, Body(site, ask_for(reg, "site-cancel")))["status"] == "ok", "the website cancels");
@@ -183,7 +208,7 @@ int main() {
         Check(Player(reg, thief, "claim", "Elizabeth")["status"] == "pending", "so it is still waiting");
         Check(Send(reg, Body(site, ask_for(reg, "site-status")))["status"] == "replaced", "and the website is told so");
 
-        // 24 hours replace a longer wait of the same key.
+        // A shorter wait for the website replaces a longer one of the same key.
         Player(reg, new_pc, "recover", "Elizabeth", code);
         r = Send(reg, Body(site, ask_for(reg, "site-recover")));
         Check(r["status"] == "pending" && std::atoll(r["until"].c_str()) <= id::NowUnix() + 24 * 3600, "7 days become 24 hours");

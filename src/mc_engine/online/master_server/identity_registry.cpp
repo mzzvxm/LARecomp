@@ -110,7 +110,7 @@ void CountRate(RateTable& table, const std::string& key, int64_t window_sec, int
 
 struct Registry::Store {
     online::SqliteDb db;  // first, so it closes after its statements
-    online::SqliteStatement find, put;
+    online::SqliteStatement find, put, blocked, block;
 
     bool Prepare(std::string* why) {
         return db.Prepare(find, "SELECT " NICK_COLUMNS " FROM nicks WHERE norm = ?;", why) &&
@@ -118,7 +118,16 @@ struct Registry::Store {
                                " ON CONFLICT(norm) DO UPDATE SET display = excluded.display, pub = excluded.pub,"
                                " created = excluded.created, last_seen = excluded.last_seen,"
                                " recovery_hash = excluded.recovery_hash, pending_pub = excluded.pending_pub,"
-                               " pending_until = excluded.pending_until;", why);
+                               " pending_until = excluded.pending_until;", why) &&
+               db.Prepare(blocked, "SELECT until FROM site_blocks WHERE norm = ?;", why) &&
+               db.Prepare(block, "INSERT OR REPLACE INTO site_blocks(norm, until) VALUES (?, ?);", why);
+    }
+
+    bool Block(const std::string& norm, int64_t until, std::string* why) {
+        block.Reset();
+        const bool ok = block.BindText(1, norm) && block.BindInt(2, until) && block.StepDone(why);
+        block.Reset();
+        return ok;
     }
 
     bool Write(const std::string& norm, const Record& r, std::string* why) {
@@ -166,6 +175,11 @@ constexpr const char* kSchema =
     " pending_pub BLOB NOT NULL, pending_until INTEGER NOT NULL) WITHOUT ROWID;"
     "CREATE INDEX nicks_created ON nicks(created);"
     "CREATE INDEX nicks_pending ON nicks(pending_until) WHERE pending_until > 0;";
+
+// Nicks whose owner cancelled a move: until when the website may not start another. A table of its own, made when it is
+// missing, so the version stays 1 and an older server still opens the database.
+constexpr const char* kSiteBlocks =
+    "CREATE TABLE IF NOT EXISTS site_blocks (norm TEXT PRIMARY KEY NOT NULL, until INTEGER NOT NULL) WITHOUT ROWID;";
 
 // False = the database could not be read. A key it does not have gives "".
 bool GetMeta(online::SqliteDb& db, const char* key, std::string* out, std::string* why) {
@@ -489,7 +503,7 @@ bool Registry::CreateStoreFile(const std::filesystem::path& path, const std::map
     std::string detail;
     const bool ok = [&] {
         Store s;
-        if (!s.db.Open(temp, false, &detail) || !s.db.Exec(kSchema, &detail) || !s.Prepare(&detail) ||
+        if (!s.db.Open(temp, false, &detail) || !s.db.Exec(kSchema, &detail) || !s.db.Exec(kSiteBlocks, &detail) || !s.Prepare(&detail) ||
             !s.db.Begin(&detail))
             return false;
         for (const auto& [key, value] : meta) {
@@ -562,7 +576,7 @@ bool Registry::OpenStore(std::string* error) {
         return false;
     }
     int64_t count = 0;
-    if (!store_->Prepare(&why) || !store_->Count("SELECT COUNT(*) FROM nicks;", nullptr, &count, &why)) {
+    if (!store_->db.Exec(kSiteBlocks, &why) || !store_->Prepare(&why) || !store_->Count("SELECT COUNT(*) FROM nicks;", nullptr, &count, &why)) {
         *error = "cannot read " + path.string() + ": " + why + "; refusing to start";
         return false;
     }
@@ -591,10 +605,25 @@ Registry::Found Registry::Find(const std::string& norm, Record* out) const {
     return row ? Found::kYes : Found::kNo;
 }
 
-bool Registry::Put(const std::string& norm, const Record& r, bool is_new) {
+bool Registry::SiteBlockedUntil(const std::string& norm, int64_t now, int64_t* until) const {
+    *until = 0;
+    if (!store_) return false;
+    online::SqliteStatement& s = store_->blocked;
+    std::string why;
+    bool row = false;
+    s.Reset();
+    const bool ok = s.BindText(1, norm) && s.Step(&row, &why);
+    if (ok && row && s.ColumnInt(0) > now) *until = s.ColumnInt(0);
+    s.Reset();
+    if (!ok) online::WriteLogf("identity: cannot read %s: %s\n", kDbFile, why.c_str());
+    return ok;
+}
+
+bool Registry::Put(const std::string& norm, const Record& r, bool is_new, int64_t site_blocked_until) {
     std::string why = "it is not open";
     if (store_ && store_->db.Begin(&why)) {
-        if (!store_->Write(norm, r, &why)) {
+        if (!store_->Write(norm, r, &why) ||
+            (site_blocked_until && !store_->Block(norm, site_blocked_until, &why))) {
             store_->db.Rollback();
         } else if (store_->db.Commit(&why)) {
             if (is_new) ++nick_count_;
@@ -851,7 +880,7 @@ std::string Registry::Cancel(const std::map<std::string, std::string>& f, int64_
     r.last_seen = now;
     const std::string code = NewRecoveryCode();
     r.recovery_hash = RecoveryHash(norm, code);
-    if (!Put(norm, r, false)) return Reply({{"status", "storage_error"}});
+    if (!Put(norm, r, false, now + config_.site_block_sec)) return Reply({{"status", "storage_error"}});
     online::WriteLogf("identity: owner of \"%s\" cancelled a transfer\n", r.display.c_str());
     return Reply({{"status", "ok"}, {"recovery", code}});
 }
@@ -912,6 +941,10 @@ std::string Registry::FromSite(const std::map<std::string, std::string>& f, cons
     // Asked again: the wait goes on, it does not start over.
     if (waiting && r.pending_until <= until)
         return Reply({{"status", "pending"}, {"until", std::to_string(r.pending_until)}});
+    // The owner said no not long ago.
+    int64_t blocked = 0;
+    if (!SiteBlockedUntil(norm, now, &blocked)) return Reply({{"status", "storage_error"}});
+    if (blocked) return Reply({{"status", "blocked"}, {"until", std::to_string(blocked)}});
     if (RateLimitReached(site_nick_rate_, norm, 86400, config_.site_recover_per_nick_per_day, now) ||
         RateLimitReached(site_day_rate_, "all", 86400, config_.site_recover_per_day, now)) {
         online::WriteLogf("identity: the website started too many transfers; \"%s\" refused\n", r.display.c_str());

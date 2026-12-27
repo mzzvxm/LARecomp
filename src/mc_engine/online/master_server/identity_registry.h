@@ -48,6 +48,7 @@ struct RegistryConfig {
     std::string dir;                              // with a trailing slash; empty = cwd
     int64_t transfer_hold_sec = 7 * 24 * 3600;    // recovery code -> new key, cancelable
     int64_t site_hold_sec = 7 * 24 * 3600;        // the same for a move the website started
+    int64_t site_block_sec = 7 * 24 * 3600;       // after the owner cancels, the website may not start another
     int64_t expire_sec = 90 * 24 * 3600;          // unused this long = free again
     bool log_full_addresses = false;
     // Abuse limits; larger defaults for players behind one carrier address.
@@ -167,7 +168,10 @@ public:
                                 const std::map<std::string, std::string>& meta, std::string* error);
     Found Find(const std::string& norm, Record* out) const;
     // Writes one nick and returns when it is on disk. False = nothing changed.
-    bool Put(const std::string& norm, const Record& r, bool is_new);
+    // site_blocked_until other than 0 is kept with it (SiteBlockedUntil).
+    bool Put(const std::string& norm, const Record& r, bool is_new, int64_t site_blocked_until = 0);
+    // Until when the website may not start a move of this nick; 0 = it may. False = the database could not be read.
+    bool SiteBlockedUntil(const std::string& norm, int64_t now, int64_t* until) const;
 
     mutable std::mutex mtx_;
     RegistryConfig config_;
