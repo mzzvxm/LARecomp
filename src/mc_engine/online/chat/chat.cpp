@@ -63,6 +63,7 @@ class ChatSettings final : public rex::SettingOwner {
     REX_SETTING(rex::i32, online_chat_text_size, 100, "Chat text size, in percent.", rex::Range{60, 160});
     REX_SETTING(bool, online_chat_timestamps, false, "Show the time of each chat line.");
     REX_SETTING(bool, online_chat_name_colors, true, "A colour of its own for each player's name in the chat.");
+    REX_SETTING(bool, online_chat_close_on_send, false, "Close the chat box after a message is sent.");
     REX_SETTING(double, online_chat_x, -1.0,
                 "Chat box position, 0 = left edge, 1 = right edge. Set by dragging the box. -1 = default.",
                 rex::Range{-1, 1});
@@ -705,7 +706,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             jump_ = true;
         }
         // Enter with nothing to say leaves the chat.
-        if (blank) {
+        if (blank || (sent && Settings().online_chat_close_on_send.Get())) {
             Close(false);
             held_key_ = ImGui::IsKeyDown(ImGuiKey_KeypadEnter) ? ImGuiKey_KeypadEnter : ImGuiKey_Enter;
         }
@@ -751,6 +752,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             Slider("New lines shown", "online_chat_popup_lines", s.online_chat_popup_lines.Get(), 1, 10, "%d");
             Toggle("Time of each message", "online_chat_timestamps", s.online_chat_timestamps.Get());
             Toggle("Name colors", "online_chat_name_colors", s.online_chat_name_colors.Get());
+            Toggle("Close after sending", "online_chat_close_on_send", s.online_chat_close_on_send.Get());
             ImGui::Separator();
             if (ImGui::Button("Reset position and size")) KeepLayout({});
             ImGui::SameLine();
