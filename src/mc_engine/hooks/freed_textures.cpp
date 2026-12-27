@@ -10,6 +10,7 @@
 #include "freed_textures.h"
 #include "freed_textures_hooks.h"
 
+#include <atomic>
 #include <mutex>
 
 #include <rex/kernel/title_runtime.h>
@@ -42,6 +43,7 @@ struct GuestMemory {
 
 mc::freed_textures::Registry g_registry;
 std::mutex g_mutex;
+std::atomic<int> g_stale_reported{0};
 
 }  // namespace
 
@@ -76,13 +78,18 @@ extern "C" REX_FUNC(rex_sub_82189CE0) {
         const std::lock_guard lock(g_mutex);
         g_registry.Bound(mem, slot, texture);
         if (const uint32_t old = mem.Read(slot)) {
-            ctx.r3.u64 = old + 8;
-            __imp__rex_sub_821CE100(ctx, base);
-            if (ctx.r3.u32 == 0) {
-                // The last reference: give it back and release it outside the lock.
+            if (mc::freed_textures::Releasable(mem, old)) {
                 ctx.r3.u64 = old + 8;
-                __imp__rex_sub_821CE0D8(ctx, base);
-                destroy = old;
+                __imp__rex_sub_821CE100(ctx, base);
+                if (ctx.r3.u32 == 0) {
+                    // The last reference: give it back and release it outside the lock.
+                    ctx.r3.u64 = old + 8;
+                    __imp__rex_sub_821CE0D8(ctx, base);
+                    destroy = old;
+                }
+            } else if (g_stale_reported.fetch_add(1) < 8) {
+                LARECOMP_APP_WARN("[textures] slot {:#010x} held {:#010x}, which is not a texture (it starts {:#010x}): not released",
+                                  slot, old, mem.Writable(old) ? mem.Read(old) : 0);
             }
             mem.Write(slot, 0);
         }

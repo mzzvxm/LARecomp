@@ -36,6 +36,16 @@ template <typename Memory> uint32_t Slot(Memory& mem, uint32_t block, uint32_t i
     return index ? mem.Read(block) + (index - 1) * 4 : 0;
 }
 
+// Whether the texture a slot holds can still be released. A release takes one off
+// the word at texture+8, so a slot left pointing at memory since given to
+// something else would change a word of that. A texture, like every object the
+// game releases through a vtable, starts with an address in the game's image.
+template <typename Memory> bool Releasable(Memory& mem, uint32_t texture) {
+    if (!mem.Writable(texture) || !mem.Writable(texture + 8)) return false;
+    const uint32_t vtable = mem.Read(texture);
+    return vtable >= 0x82000000u && vtable < 0x83000000u;
+}
+
 // Not thread safe by itself. It holds what the slots hold now, one entry a slot:
 // a slot bound again gives up its old texture, so a long drive adds only slots
 // it has not seen. Their memory is freed without a word, so each new slot also

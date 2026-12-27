@@ -163,6 +163,25 @@ int main() {
         Check(registry.Slots() < 128, "and drops them");
         Check(registry.Dying(mem, kDying) == 0 && !mem.faults, "nor does destruction");
     }
+    {
+        // A slot left pointing at memory that now holds something else.
+        Memory mem;
+        using mc::freed_textures::Releasable;
+        mem.Write(kDying, 0x8200A45Cu);
+        mem.Write(kDying + 8, 1);
+        Check(Releasable(mem, kDying), "a texture is released");
+        mem.Write(kOther, 0xBCC28100u);  // a pointer where a vtable was
+        mem.Write(kOther + 8, 0);
+        Check(!Releasable(mem, kOther), "memory given to something else is not");
+        mem.Write(kOther, 0xCDCDCDCDu);
+        Check(!Releasable(mem, kOther), "nor a fresh block");
+        Check(!Releasable(mem, 0x3000), "nor an address that is not mapped");
+        mem.Write(0x4000, 0x8200A45Cu);
+        Check(!Releasable(mem, 0x4000), "nor one whose count is not mapped");
+        mem.decommitted.insert(kDying);
+        Check(!Releasable(mem, kDying), "nor a decommitted page");
+        Check(!mem.faults, "and none of this faults");
+    }
     std::printf("freed textures: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }
