@@ -3014,6 +3014,16 @@ else()
     )
     larecomp_enable_sqlite_store(larecomp_identity_registry_limits_test)
     target_compile_definitions(larecomp_identity_registry_limits_test PRIVATE LARECOMP_SQLITE_TEST=1)
+    add_executable(larecomp_identity_site_recovery_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/master_server/identity_site_recovery_test.cpp
+        src/mc_engine/online/master_server/identity_registry.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    larecomp_enable_sqlite_store(larecomp_identity_site_recovery_test)
+    if(WIN32)
+        target_compile_definitions(larecomp_identity_site_recovery_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+        target_link_libraries(larecomp_identity_site_recovery_test PRIVATE ws2_32)
+    endif()
     add_executable(larecomp_identity_registry_startup_test EXCLUDE_FROM_ALL
         src/mc_engine/online/master_server/identity_registry_startup_test.cpp
         src/mc_engine/online/master_server/identity_registry.cpp

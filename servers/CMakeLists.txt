@@ -119,6 +119,11 @@ larecomp_servers_target(larecomp_identity_registry_limits_test
     "${LARECOMP_ONLINE_DIR}/master_server/identity_registry.cpp"
     "${LARECOMP_MONOCYPHER}"
 )
+larecomp_servers_target(larecomp_identity_site_recovery_test
+    "${LARECOMP_ONLINE_DIR}/master_server/identity_site_recovery_test.cpp"
+    "${LARECOMP_ONLINE_DIR}/master_server/identity_registry.cpp"
+    "${LARECOMP_MONOCYPHER}"
+)
 larecomp_servers_target(larecomp_identity_registry_startup_test
     "${LARECOMP_ONLINE_DIR}/master_server/identity_registry_startup_test.cpp"
     "${LARECOMP_ONLINE_DIR}/master_server/identity_registry.cpp"
@@ -271,6 +276,7 @@ foreach(sqlite_target
     larecomp_master_server_test
     larecomp_identity_registry_limits_test
     larecomp_identity_registry_startup_test
+    larecomp_identity_site_recovery_test
     larecomp_online_tool_identity_test
     larecomp_rmr_server
     larecomp_rmr_server_test
@@ -294,6 +300,7 @@ foreach(test_target
     larecomp_http_server_test
     larecomp_identity_registry_limits_test
     larecomp_identity_registry_startup_test
+    larecomp_identity_site_recovery_test
     larecomp_lb_store_limits_test
     larecomp_master_server_test
     larecomp_online_server_compat_test
