@@ -499,6 +499,10 @@ class ChatDialog final : public mcla::ui::PanelDialog {
                 focus_ = true;
             }
         }
+        if (!muted && ImGui::Selectable("Copy message")) {
+            ImGui::SetClipboardText(line.text.c_str());
+            focus_ = true;
+        }
         ImGui::EndPopup();
     }
 
