@@ -606,6 +606,31 @@ static void RoomListChecks(uint16_t port) {
   Check(alone.size() == 35, "a room with one player is still listed now and then");
 }
 
+// The list counts those who stayed: a game whose join the host turns down trades data with it for a moment only.
+static void CountChecks(uint16_t port) {
+  g_test_now_offset_ms.fetch_add(60000);
+  g_test_link_ttl_ms.store(5000);
+  g_test_session_timeout_ms.store(60000);
+  for (int i = 0; i < 1000 && StatusInt("peers") != 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  g_test_link_ttl_ms.store(1000000000);
+  g_test_session_timeout_ms.store(1000000000);
+  g_test_together_ms.store(500);
+  Member host = Join(port, 0x9000, true, 8), guest = Join(port, 0x9001, false, 8), looker = Join(port, 0x9002, false, 8);
+  auto count = [&] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(350));  // rooms are worked out a few times a second
+    g_test_now_offset_ms.fetch_add(1000);                         // and a player gets only a few lists a second
+    SessionInfo listed{};
+    return QueryList(*looker.c, 0x9000, &listed) ? int(listed.cur_players) : -1;
+  };
+  g_test_together_ms.store(1000000);
+  EnterRoom(guest, host);
+  Check(count() == 1, "a player who just arrived is not counted");
+  g_test_together_ms.store(500);
+  EnterRoom(guest, host);  // the test clock has moved past the time needed
+  Check(count() == 2, "a player both sides kept trading with is counted");
+  g_test_together_ms.store(0);
+}
+
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
 #ifdef _WIN32
@@ -822,6 +847,7 @@ int main() {
   WriteFile(data_dir / "server.toml", base_cfg + "online_version_min = 2\nonline_version_max = 3\n");
   Check(WaitRange(port, 2, 3, 6000), "range restored for the host list checks");
   RoomListChecks(port);
+  CountChecks(port);
 
   std::raise(SIGTERM);
   for (int i = 0; i < 1000 && relay_rc.load() == -1; ++i)
