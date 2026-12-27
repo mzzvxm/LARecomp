@@ -625,6 +625,9 @@ private:
             DrawCodeText(link.code);
             ImGui::TextColored(kDim, "Works for %d:%02d", link.seconds_left / 60, link.seconds_left % 60);
             ImGui::TextColored(kWarn, "Type it only at %s. Never send it to anyone.", site.c_str());
+            if (kind == id::SiteCode::kLink)
+                ImGui::TextWrapped("Do not show it on a stream or in a screenshot. Whoever types it first links your name to "
+                                   "their account and can take it later.");
             ImGui::Spacing();
             if (Primary("Copy")) CopyToClipboard(link.code);
 #ifdef _WIN32
