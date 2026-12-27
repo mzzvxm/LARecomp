@@ -46,6 +46,9 @@ class PerformanceSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, frame_pacing_recovery, true, "Keep the previous frame's deadline wait out of frame pacing feedback.", rex::kDebugOnly);
 
+  REX_SETTING(bool, frame_pacing_carry_missed_refresh, false, "With VSync and display statistics, after a frame misses its refresh, "
+    "hold the frames after it back by the same refreshes (the rule before). Off, the default: they keep their own times.", rex::kDebugOnly);
+
   REX_SETTING(bool, xell_owns_pacing, false, "Let XeLL control frame pacing and the FPS limit instead of the game.", rex::kDebugOnly);
 
   REX_SETTING(i32, frame_pacing, 1, "1: every frame stays on screen for exactly the time step the game simulated it with -- the "
@@ -288,6 +291,7 @@ constinit inline auto& frame_limit_spin = g_performance.frame_limit_spin;
 constinit inline auto& frame_cap_minimize_test = g_performance.frame_cap_minimize_test;
 constinit inline auto& frame_pacing = g_performance.frame_pacing;
 constinit inline auto& frame_pacing_recovery = g_performance.frame_pacing_recovery;
+constinit inline auto& frame_pacing_carry_missed_refresh = g_performance.frame_pacing_carry_missed_refresh;
 constinit inline auto& xell_owns_pacing = g_performance.xell_owns_pacing;
 constinit inline auto& global_max_draw_distance = g_performance.global_max_draw_distance;
 constinit inline auto& host_helpers_mask = g_performance.host_helpers_mask;

@@ -112,6 +112,7 @@
 {"frame_limit_spin", "MCLA/Performance"},
 {"frame_pacing", "MCLA/Performance"},
 {"frame_pacing_recovery", "MCLA/Performance"},
+{"frame_pacing_carry_missed_refresh", "MCLA/Performance"},
 {"xell_owns_pacing", "MCLA/Performance"},
 {"fullscreen_exclusive", "UI/Window"},
 {"fullscreen_resolution", "UI/Window"},

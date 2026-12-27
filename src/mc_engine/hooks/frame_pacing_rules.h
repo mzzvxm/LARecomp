@@ -51,6 +51,7 @@ struct Plan {
     int64_t ideal_target = 0;
     bool refresh_phase_known = false;
     bool skipped_refresh = false;
+    bool whole_refreshes = false;  // on the refresh grid, the limit's period is a whole number of refreshes
     int64_t target = 0;
     double latency = 0;   // QPC ticks
     double step = 0;      // exponential average, QPC ticks
@@ -152,6 +153,7 @@ inline int64_t FollowRefresh(int64_t period, int64_t refresh) {
 inline int64_t AdvanceRefresh(Plan& plan, int64_t now, int64_t period, double ticks_per_ms,
                               int64_t refresh, int64_t phase, int64_t mode = 0) {
     plan.skipped_refresh = false;
+    plan.whole_refreshes = false;
     const bool phase_known = phase > 0;
     const int64_t mode_key = mode ? mode : refresh;
     if (plan.refresh_mode != mode_key || (refresh > 0 && phase_known != plan.refresh_phase_known)) {
@@ -162,6 +164,7 @@ inline int64_t AdvanceRefresh(Plan& plan, int64_t now, int64_t period, double ti
     plan.refresh_phase_known = phase_known;
     period = FollowRefresh(period, refresh);
     if (refresh <= 0 || !phase_known) return Advance(plan, now, std::max(period, refresh), ticks_per_ms);
+    plan.whole_refreshes = period <= refresh || period % refresh == 0;
     const int64_t earliest = now + static_cast<int64_t>(plan.latency);
     const auto boundary = [phase, refresh](int64_t t) {
         const int64_t delta = t - phase;
@@ -195,6 +198,16 @@ inline int64_t AdvanceRefresh(Plan& plan, int64_t now, int64_t period, double ti
     plan.planned[plan.planned_next] = {plan.target, now};
     plan.planned_next = (plan.planned_next + 1) % 64;
     return step;
+}
+
+// Whether this update's frame goes out at its own time, whatever the frames before
+// it were late by. Where every frame has the same whole number of refreshes, the
+// swap chain's queue already gives a late frame and the next one a refresh each.
+// Holding the next one back by the miss as well stalls the game's next hand-over,
+// that frame is late too, and the lateness repeats. A limit between whole numbers
+// keeps the lateness: it is what keeps a long step on screen for long enough.
+inline bool DropsCarry(const Plan& plan, bool carry_missed_refresh) {
+    return plan.skipped_refresh || (plan.whole_refreshes && !carry_missed_refresh);
 }
 
 // Feed the reports for previous frames before choosing this update's target.

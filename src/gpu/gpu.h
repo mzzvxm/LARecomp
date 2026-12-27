@@ -201,7 +201,9 @@ using PresentObserver = void (*)(const PresentObservation& observation);
 void SetPresentObserver(PresentObserver observer);
 
 // --- scheduled presents (present_schedule.h) ---------------------------------
-// Keep the recovery mark and its positive QPC timestamp in one atomic hand-over.
+// Keep the mark and its positive QPC timestamp in one atomic hand-over. SkippedRefresh: the
+// frame is not held back by the lateness of the frames before it (the plan moved past a miss,
+// or every frame has whole refreshes: frame_pacing_rules.h DropsCarry).
 class PresentTarget {
  public:
   constexpr PresentTarget(int64_t qpc = 0, bool skipped_refresh = false)
