@@ -125,6 +125,8 @@ public:
     std::string Recover(const std::map<std::string, std::string>& f, int64_t now,
                         const std::string& peer_ip);
     std::string Cancel(const std::map<std::string, std::string>& f, int64_t now);
+    // False when this signature was seen before.
+    bool FreshSignature(const uint8_t (&sig)[64], int64_t now);
     std::string HandleRequest(const std::string& body, const std::string& peer_ip);
 
     // The text file of a server from before the database.

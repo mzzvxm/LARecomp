@@ -658,16 +658,21 @@ std::string Registry::Authenticate(const std::map<std::string, std::string>& f,
     if (salt.size() != 16) return Reply({{"status", "bad_request"}});
     if (!CheckSignature(sig, pub, RequestMessage(op, nick, pub_hex, time, salt, extra)))
         return Reply({{"status", "bad_signature"}});
+    if (!FreshSignature(sig, now)) return Reply({{"status", "replay"}});
+    return {};
+}
+
+bool Registry::FreshSignature(const uint8_t (&sig)[64], int64_t now) {
     // A captured request can't be sent again (the clock window bounds how
-    // long the guard has to remember it).
+    // long the guard has to remember it). Kept as bytes written back to hex, so the
+    // same signature in capital letters is still the same.
     for (auto it = seen_sigs_.begin(); it != seen_sigs_.end();) {
         if (now - it->second > 2 * kClockSkewSec)
             it = seen_sigs_.erase(it);
         else
             ++it;
     }
-    if (!seen_sigs_.emplace(sig_hex, now).second) return Reply({{"status", "replay"}});
-    return {};
+    return seen_sigs_.emplace(ToHex(sig, sizeof(sig)), now).second;
 }
 
 std::string Registry::Handle(const std::string& body, const std::string& peer_ip) {
