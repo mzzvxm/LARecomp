@@ -47,6 +47,10 @@ struct Game {
   uint32_t vip = 0;
   bool acked = false;
   bool old = false;  // from before the votes
+  bool host = false;
+  std::map<uint32_t, int> listed;  // host vip -> players, from the last room list
+  int64_t list_next = 0;
+  uint32_t said = 0;
   int64_t roster_next = 0;
   std::vector<std::string> chat;
   std::map<uint32_t, int> heard;  // sender vip -> game packets
@@ -79,6 +83,7 @@ struct Game {
     m.session.session_id = sid;
     m.session.virtual_ip = vip;
     m.session.max_players = 16;
+    m.session.is_host = host;
     m.session.prop_count = 1;
     m.session.props[0] = {0x1C415256u, larecomp::online_version::kGame};
     std::snprintf(m.session.gamertag, sizeof(m.session.gamertag), "%s", nick.c_str());
@@ -101,6 +106,23 @@ struct Game {
     roster_next = now + 250;
     const vk::RosterAsk ask;
     Ask(&ask, sizeof(ask));
+  }
+  void Say(const std::string& text) {
+    uint8_t out[sizeof(larecomp::chat::SendBody) + 32] = {};
+    const larecomp::chat::SendBody body{++said, static_cast<uint16_t>(text.size())};
+    std::memcpy(out, &body, sizeof(body));
+    std::memcpy(out + sizeof(body), text.data(), text.size());
+    Ask(out, sizeof(body) + text.size(), larecomp::chat::kChatSend);
+  }
+  // The relay answers only a few list requests a second.
+  void AskList() {
+    const int64_t now = NowMs();
+    if (now < list_next) return;
+    list_next = now + 300;
+    Send(QueryMsg{}, static_cast<uint8_t>(MsgType::kQuery));
+  }
+  bool Got(const std::string& text) const {
+    return std::any_of(chat.begin(), chat.end(), [&](const auto& line) { return line.find(text) != std::string::npos; });
   }
   void Start(uint32_t target, uint32_t nonce) {
     vk::StartAsk a;
@@ -157,6 +179,15 @@ struct Game {
         RegisterMsg r;
         std::memcpy(&r, buf, sizeof(r));
         vip = r.session.virtual_ip, acked = true;
+      } else if (h.type == static_cast<uint8_t>(MsgType::kList) && n >= static_cast<int>(sizeof(ListMsg))) {
+        ListMsg list;
+        std::memcpy(&list, buf, sizeof(list));
+        listed.clear();
+        for (int i = 0; i < list.count && sizeof(ListMsg) + (i + 1) * sizeof(SessionInfo) <= static_cast<size_t>(n); ++i) {
+          SessionInfo info;
+          std::memcpy(&info, buf + sizeof(ListMsg) + i * sizeof(SessionInfo), sizeof(info));
+          listed[info.virtual_ip] = info.cur_players;
+        }
       } else if (h.type == static_cast<uint8_t>(MsgType::kRelayDeliver)) {
         RelayMsg r;
         std::memcpy(&r, buf, sizeof(r));
@@ -261,6 +292,45 @@ static std::string Hex(uint64_t v) {
 static std::string File(const fs::path& path) {
   std::ifstream in(path, std::ios::binary);
   return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+// The room list's count and the room's chat are for those who stayed: a game whose join the host turns down
+// trades game data with it for a moment only.
+static void Together(uint16_t port) {
+  g_test_together_ms.store(1500);
+  Game h(port, 0x3A1, "Hal", 71, 71), m(port, 0x3B1, "Mia", 72, 72), j(port, 0x3C1, "Jon", 73, 73);
+  h.host = true;
+  const Games all{&h, &m, &j}, room{&h, &m};
+  bool joined = true;
+  for (Game* g : all) joined &= Join(*g);
+  Check(joined, "a host and two players join the server");
+  if (!joined) return;
+  Check(Until(all, room, [&] { j.AskList(); return j.listed[h.vip] == 2; }, 6000), "a player who stays is counted");
+  // Turned down: data both ways for a moment, then only the joiner goes on sending for a while.
+  for (int i = 0; i < 4; ++i) {
+    j.Play(h.vip), h.Play(j.vip);
+    Until(all, room, [&] { return false; }, 60);
+  }
+  const int64_t until = NowMs() + 2200;
+  int64_t next = 0;
+  Until(all, room, [&] {
+    if (NowMs() >= next) next = NowMs() + 100, j.Play(h.vip);
+    return NowMs() >= until;
+  }, 4000);
+  for (Game* g : all) g->chat.clear();
+  j.listed.clear();
+  h.Say("only the room");
+  Until(all, room, [&] { j.Play(h.vip); j.AskList(); return m.Got("only the room") && !j.listed.empty(); });
+  Until(all, room, [&] { j.Play(h.vip); return false; }, 300);
+  Check(h.Got("only the room") && m.Got("only the room"), "the room hears its own lines");
+  Check(!j.Got("only the room"), "one who was turned down does not");
+  Check(j.listed[h.vip] == 2, "and is not counted");
+  // The same game gets in: both sides go on trading.
+  const Games three{&h, &m, &j};
+  Check(Until(all, three, [&] { j.AskList(); return j.listed[h.vip] == 3; }, 8000), "once it stays it is counted");
+  h.Say("welcome");
+  Check(Until(all, three, [&] { return j.Got("welcome"); }), "and hears the room");
+  g_test_together_ms.store(0);
 }
 
 static void Votes(uint16_t port) {
@@ -495,10 +565,14 @@ int main() {
   g_test_session_timeout_ms.store(int64_t(1) << 40);
   g_test_link_ttl_ms.store(1500);
   g_test_settled_ms.store(1000);
+  g_test_together_ms.store(0);
+#if defined(__APPLE__)
+  // Only macOS is known to have one loopback address; elsewhere a failed bind fails the checks.
   g_own_addresses = SecondLoopback();
   if (!g_own_addresses)
     std::puts("SKIP: the checks that tell players apart by address: needs a second loopback address "
               "(127.0.0.2 cannot be bound on this system)");
+#endif
   TestLogCapture capture(root / "relay.log");
   uint16_t port = 0;
   for (int i = 0; i < 100 && !port; ++i) {
@@ -523,6 +597,7 @@ int main() {
   for (int i = 0; i < 200 && !g_http_bound; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
   Check(g_http_bound, "the relay starts");
   Votes(port);
+  Together(port);
   OldGames(port);
   Owner(port, root / "data");
   g_stop_requested = true;
