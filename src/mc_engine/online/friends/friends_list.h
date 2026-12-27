@@ -85,6 +85,11 @@ class List {
     bool show_pictures = true;         // friends' pictures, on this PC
     bool code_only = false;  // requests only from who gave my code (the relay refuses the others)
     bool by_name = true;     // the website may take requests by name, while the list is shared with it
+    // The copy on the website (site_friends_core.h).
+    bool share_site = false;
+    bool site_start = false;  // turned on by the player: also after it was stopped on the website
+    bool site_stop = false;   // turned off, and the website has not heard of it
+    int64_t site_done = 0;    // the last change from the website that was carried out
     std::map<Id, Contact> contacts;
     std::set<std::string> codes;  // friend codes waiting to be found online
     std::map<Id, Recent> recents;
@@ -195,6 +200,15 @@ class List {
                 code = CleanCode(code);
                 const auto c = FromHexId(hex, id) ? contacts.find(id) : contacts.end();
                 if (!code.empty() && c != contacts.end() && c->second.kind == Kind::kPendingOut) c->second.via = code;
+            } else if (tag == "site") {
+                int share = 0, start = 0, stop = 0;
+                int64_t done = 0;
+                if (s >> share >> start >> stop >> done && done >= 0) {
+                    share_site = share != 0;
+                    site_start = start != 0;
+                    site_stop = stop != 0;
+                    site_done = done;
+                }
             } else if (tag == "nopics") {
                 show_pictures = false;
             } else if (tag == "code") {
@@ -228,6 +242,7 @@ class List {
             out << "friends 1\nset " << int(visibility) << ' ' << int(policy) << ' ' << inbox_open << ' '
                 << code_enabled << ' ' << show_last_seen << ' ' << code_epoch << ' ' << show_presence << ' ' << code_only
                 << ' ' << by_name << '\n';
+            out << "site " << share_site << ' ' << site_start << ' ' << site_stop << ' ' << site_done << '\n';
             if (!about.empty()) out << "about " << about << '\n';
             if (!favorite_car.empty()) out << "fav " << favorite_car << '\n';
             if (!show_pictures) out << "nopics\n";
@@ -413,6 +428,11 @@ class List {
             NewCode();
             out.reply = "A new friend code comes with the next answer; the old one is dead.";
         } else if (verb == "add_policy" && SetAddPolicy(who)) {
+            Set(out, verb, who);
+        } else if (verb == "share" && (who == "on" || who == "off")) {
+            share_site = site_start = who == "on";
+            site_stop = !share_site;
+            dirty = true;
             Set(out, verb, who);
         } else if (verb == "visibility" && (who == "online" || who == "offline" || who == "session")) {
             sync_now = true;
@@ -626,7 +646,7 @@ class List {
             out.reply =
                 "Commands: list, add <code|name>, accept, decline, remove, block, unblock, favorite, invite, join, "
                 "dismiss <name>, newcode, visibility online|offline|session, join_policy friends|invite|nobody, "
-                "add_policy name|met|code|nobody, requests|codes|lastseen on|off";
+                "add_policy name|met|code|nobody, requests|codes|lastseen|share on|off";
             return;
         }
         const auto id = Find(who, out);
