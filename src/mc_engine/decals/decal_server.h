@@ -54,6 +54,7 @@ class Store {
     Reply Get(const Request& q, std::string* line);
     Reply Report(const Request& q, uint64_t owner, std::string* line);
 
+    void Remember(uint64_t owner, const std::string& name);
     bool Any(const char* sql, const void* blob, size_t size);
     int64_t Number(const char* sql);
     void Used(const char* sql, const void* blob, size_t size, int64_t used);

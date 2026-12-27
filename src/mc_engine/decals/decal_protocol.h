@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "decal_format.h"
@@ -25,11 +26,12 @@ enum class Status : uint8_t {
     kOk = 0,
     kMissing = 1,   // publish: send the pictures named, then publish again
     kNotFound = 2,
-    kRefused = 3,   // blocked picture, banned player: asking again changes nothing
+    kRefused = 3,   // blocked picture, player who may not upload: asking again changes nothing
     kBusy = 4,      // too many requests, or the day's share is used: later
     kBad = 5,
 };
 inline constexpr uint8_t kSheetNoSaving = 1;  // the author asks not to have it copied
+inline constexpr size_t kMaxName = 15;
 
 using Token = std::array<uint8_t, 16>;
 
@@ -41,6 +43,7 @@ struct Request {
     Sheet sheet;
     Hash hash{};
     std::vector<uint8_t> packed;
+    std::string name;          // publish, put: the player's, for whoever looks at a report
 };
 
 struct Reply {
@@ -51,7 +54,7 @@ struct Reply {
     std::vector<uint8_t> packed; // get
 };
 
-inline constexpr size_t kMaxBodyBytes = 64 + MaxPackedBytes(kPictureBytes);
+inline constexpr size_t kMaxBodyBytes = 128 + MaxPackedBytes(kPictureBytes);
 
 namespace detail {
 inline constexpr uint8_t kMagic[4] = {'L', 'D', 'C', '1'};
@@ -90,6 +93,18 @@ template <class T>
 void Put(std::vector<uint8_t>& out, const T& bytes) {
     out.insert(out.end(), bytes.begin(), bytes.end());
 }
+inline void PutName(std::vector<uint8_t>& out, const std::string& name) {
+    const size_t n = name.size() < kMaxName ? name.size() : kMaxName;
+    out.push_back(uint8_t(n));
+    out.insert(out.end(), name.begin(), name.begin() + n);
+}
+inline bool GetName(Reader& r, std::string& name) {
+    const uint8_t n = r.U8();
+    if (!r.ok || n > kMaxName) return false;
+    name.resize(n);
+    r.Raw(name.data(), n);
+    return r.ok;
+}
 inline void PutSheet(std::vector<uint8_t>& out, uint8_t flags, const Sheet& sheet) {
     out.push_back(flags);
     out.push_back(uint8_t(sheet.size()));
@@ -119,11 +134,13 @@ inline std::vector<uint8_t> Encode(const Request& q) {
     detail::Put(out, q.token);
     switch (q.op) {
         case Op::kPublish:
+            detail::PutName(out, q.name);
             detail::Put(out, q.car);
             detail::PutSheet(out, q.flags, q.sheet);
             break;
         case Op::kSheet: detail::Put(out, q.car); break;
         case Op::kPut:
+            detail::PutName(out, q.name);
             detail::Put(out, q.hash);
             detail::Put(out, q.packed);
             break;
@@ -140,11 +157,13 @@ inline bool Decode(const std::vector<uint8_t>& in, Request& q) {
     r.Raw(q.token.data(), q.token.size());
     switch (q.op) {
         case Op::kPublish:
+            if (!detail::GetName(r, q.name)) return false;
             r.Raw(q.car.data(), q.car.size());
             if (!detail::GetSheet(r, q.flags, q.sheet)) return false;
             break;
         case Op::kSheet: r.Raw(q.car.data(), q.car.size()); break;
         case Op::kPut:
+            if (!detail::GetName(r, q.name)) return false;
             r.Raw(q.hash.data(), q.hash.size());
             if (r.ok) q.packed = r.Rest();
             break;

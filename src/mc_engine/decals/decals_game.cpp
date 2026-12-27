@@ -47,6 +47,7 @@
 #include "mc_engine/menus/menu_items.h"
 #include "mc_engine/online/friends/friends.h"
 #include "mc_engine/online/online_enabled.h"
+#include "mc_engine/online/identity/identity_store.h"
 #include "mc_engine/online/rate_my_ride/rmr_client.h"
 #include "mc_engine/online/rate_my_ride/rmr_net.h"
 #include "settings/immortal.h"
@@ -165,6 +166,7 @@ std::optional<net::Reply> Send(const net::Request& in) {
     if (key == without && NowMs() < said_ms + 10 * 60 * 1000) return std::nullopt;
     net::Request q = in;
     q.token = rmr::client::PlayerToken();
+    q.name = larecomp::identity::Nick();
     const rmr::net::PostResult r =
         rmr::net::Post(to.host, to.port, net::kHttpPath, net::Encode(q),
                        rmr::net::kConnectTimeoutMs, rmr::net::kIoTimeoutMs);

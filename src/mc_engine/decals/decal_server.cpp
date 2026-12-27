@@ -21,6 +21,13 @@ std::vector<uint8_t> PackSheet(const Sheet& sheet) {
     detail::PutSheet(out, 0, sheet);
     return out;
 }
+// For a line of JSON and of the log.
+std::string PlainName(const std::string& name) {
+    std::string out;
+    for (const char c : name)
+        if (c >= 0x20 && c < 0x7F && c != '"' && c != '\\') out.push_back(c);
+    return out;
+}
 }  // namespace
 
 int64_t Store::Now() const { return clock_ ? clock_() : int64_t(std::time(nullptr)); }
@@ -40,7 +47,8 @@ bool Store::Open(std::string* error) {
                   "CREATE INDEX IF NOT EXISTS sheets_used ON sheets(used);"
                   "CREATE TABLE IF NOT EXISTS blocked(hash BLOB PRIMARY KEY, created INTEGER NOT NULL);"
                   "CREATE TABLE IF NOT EXISTS reports(hash BLOB NOT NULL, owner INTEGER NOT NULL,"
-                  " created INTEGER NOT NULL, PRIMARY KEY(hash, owner));",
+                  " created INTEGER NOT NULL, PRIMARY KEY(hash, owner));"
+                  "CREATE TABLE IF NOT EXISTS players(owner BLOB PRIMARY KEY, name TEXT NOT NULL);",
                   error))
         return false;
     bytes_ = uint64_t(Number("SELECT COALESCE(SUM(size), 0) FROM pictures;"));
@@ -107,6 +115,16 @@ Reply Store::Handle(const Request& q, uint64_t owner, const std::string& address
     return {};
 }
 
+void Store::Remember(uint64_t owner, const std::string& name) {
+    const std::string plain = PlainName(name);
+    if (plain.empty()) return;
+    SqliteStatement s;
+    if (s.Prepare(db_, "INSERT INTO players(owner, name) VALUES(?1, ?2)"
+                       " ON CONFLICT(owner) DO UPDATE SET name = ?2 WHERE name <> ?2;") &&
+        s.BindU64(1, owner) && s.BindText(2, plain))
+        s.StepDone();
+}
+
 Reply Store::Publish(const Request& q, uint64_t owner, std::string* line) {
     Reply a;
     *line = "publish " + Short(q.car) + ", " + std::to_string(q.sheet.size()) + " pictures: ";
@@ -152,6 +170,7 @@ Reply Store::Publish(const Request& q, uint64_t owner, std::string* line) {
     }
     if (const int64_t n = Number("SELECT COUNT(*) FROM sheets;"); uint64_t(n) > limits_.max_sheets)
         db_.Exec("DELETE FROM sheets WHERE car IN (SELECT car FROM sheets ORDER BY used LIMIT 100);");
+    Remember(owner, q.name);
     a.status = Status::kOk;
     *line += "ok";
     return a;
@@ -209,6 +228,7 @@ Reply Store::Put(const Request& q, uint64_t owner, const std::string& address, s
     }
     bytes_ += packed.size();
     ++from;
+    Remember(owner, q.name);
     a.status = Status::kOk;
     *line += "ok";
     return a;
@@ -321,7 +341,9 @@ std::string Store::AdminReports(size_t limit) {
     std::string json = "[";
     SqliteStatement s;
     bool ok = true;
-    if (s.Prepare(db_, "SELECT r.hash, COUNT(*), p.owner, MAX(r.created) FROM reports r JOIN pictures p ON p.hash = r.hash"
+    if (s.Prepare(db_, "SELECT r.hash, COUNT(*), p.owner, MAX(r.created), COALESCE(n.name, '')"
+                       " FROM reports r JOIN pictures p ON p.hash = r.hash"
+                       " LEFT JOIN players n ON n.owner = p.owner"
                        " GROUP BY r.hash ORDER BY MAX(r.created) DESC, r.hash LIMIT ?;") &&
         s.BindInt(1, int64_t(limit))) {
         while (s.Step(&ok) && ok) {
@@ -333,7 +355,8 @@ std::string Store::AdminReports(size_t limit) {
             std::snprintf(owner, sizeof(owner), "%016llx", (unsigned long long)(s.ColumnU64(2)));
             if (json.size() > 1) json += ",";
             json += "{\"decal\":\"" + ToHex(hash) + "\",\"reports\":" + std::to_string(s.ColumnInt(1)) +
-                    ",\"owner\":\"" + owner + "\",\"last\":" + std::to_string(s.ColumnInt(3)) + "}";
+                    ",\"owner\":\"" + owner + "\",\"last\":" + std::to_string(s.ColumnInt(3)) + ",\"name\":\"" +
+                    PlainName(s.ColumnText(4)) + "\"}";
         }
     }
     return json + "]";
