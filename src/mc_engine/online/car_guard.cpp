@@ -261,7 +261,7 @@ std::mutex g_mutex;
 std::vector<Pending>& g_garage = larecomp::Leak<std::vector<Pending>>();      // under g_mutex
 
 // Game thread: what the car being imported had wrong, for the call that asked for it.
-Report* g_importing = nullptr;
+thread_local Report* g_importing = nullptr;  // a Rate My Ride import may run beside the net update
 using GuestMemory = rex::kernel::GuestAddressSpace;
 
 GuestMemory* Mem() {
@@ -462,6 +462,11 @@ std::string CarName(GuestMemory* mem, uint32_t cfg) {
   std::string name = Printable(mem, cfg + kCarDisplayName, 34);
   if (name.empty() || name.rfind("!!", 0) == 0) name = Printable(mem, cfg + kCarVehicleName, 32);
   return name;
+}
+
+std::string CarNameOr(GuestMemory* mem, uint32_t cfg) {
+  const std::string name = CarName(mem, cfg);
+  return name.empty() ? std::string("car") : name;
 }
 
 // ------------------------------------------------------------ the dialog ---
@@ -823,7 +828,7 @@ extern "C" REX_FUNC(rex_sub_8229B4F0) {
   g_importing = outer;
   auto* mem = larecomp::car_guard::Mem();
   if (report && mem)
-    TellAboutTheirs(larecomp::online::PlayerOfCar(description), CarNameOr(mem, cfg), report);
+    TellAboutTheirs(CleanName(larecomp::online::PlayerOfCar(description)), CarNameOr(mem, cfg), report);
 }
 
 #else  // REXGLUE_HAS_XEO3_TARGET

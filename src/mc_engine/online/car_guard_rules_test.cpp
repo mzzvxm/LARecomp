@@ -60,6 +60,12 @@ int main() {
     Check(!value.TellOwner(), "the mod value alone stays silent for the owner too");
   }
   {
+    Check(CleanName("Mz_99") == "Mz_99", "a plain name is kept");
+    Check(CleanName("a\nb\x01" "c\x7f") == "abc", "no newlines or control characters");
+    Check(CleanName(std::string(200, 'x')).size() <= larecomp::chat::kNameMax, "cut to a chat name's length");
+    Check(CleanName("\n").empty(), "nothing printable is no name");
+  }
+  {
     RoomLines said;
     said.Session(true, 1000);
     Check(said.Take("A", "GT-R"), "first time is said");
