@@ -480,6 +480,16 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         ImGui::TextColored(NameColor(line.name), "%s", line.name.c_str());
         ImGui::Separator();
         if (line.name != nick_) {
+            if (!chat::ReadsAsServer(line.name) && ImGui::Selectable("Mention")) {
+                const std::string text = line.name + " ";
+                const size_t used = std::strlen(draft_);
+                const bool space = used && draft_[used - 1] != ' ';
+                if (used + space + text.size() <= chat::kTextMax) {
+                    std::memcpy(draft_ + used, " ", space);
+                    std::memcpy(draft_ + used + space, text.c_str(), text.size() + 1);
+                }
+                focus_ = true;
+            }
             if (ImGui::Selectable(muted ? "Unmute" : "Mute")) {
                 if (muted) {
                     muted_.erase(line.name);
