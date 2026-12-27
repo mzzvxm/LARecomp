@@ -145,7 +145,8 @@ inline bool RowWrite(uint8_t* base, uint32_t r3, uint32_t r4, uint32_t r5, uint3
     const uint32_t slot = r5 - 1;
     if (slot >= (1u << 24)) return false;
     if (r7 == 0 || (r7 & 3) != 0 || r7 > (1u << 24)) return false;  // the original's word loop would not end, or runs absurdly
-    if (!PlainRange(r3 + 8u, 4) || r3 > 0x7FFFFFF0u || !PlainRange(r4, 4)) return false;
+    // The object is often above 2 GB (physical memory's cached view); only its word at +8 has to be plain memory.
+    if (!PlainRange(r3 + 8u, 4) || !PlainRange(r4, 4)) return false;
     const uint32_t formats = Ld32(base, r3 + 8u);
     const uint32_t fmt_addr = formats + (slot << 5);
     const uint32_t rows_ptr = Ld32(base, r4);

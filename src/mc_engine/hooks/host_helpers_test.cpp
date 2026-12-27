@@ -82,6 +82,7 @@ constexpr uint32_t kWorkLo = 0x8000, kWorkHi = 0x60000;  // committed work area
 constexpr uint32_t kDeadLo = 0x5E000;
 constexpr uint32_t kTablePage = 0x827D5000, kTableLen = 0x2000;
 constexpr uint32_t kStepPage = 0x827F3000, kStepLen = 0x1000;
+constexpr uint32_t kHighObject = 0xBD000100;  // an object above 2 GB, on its own committed page
 
 struct Arena {
     uint8_t* base = nullptr;
@@ -92,6 +93,7 @@ struct Arena {
             Commit(kWorkLo, kWorkHi - kWorkLo);
             Commit(kTablePage, kTableLen);
             Commit(kStepPage, kStepLen);
+            Commit(kHighObject & ~0xFFFu, 0x1000);
         }
 #else
         base = static_cast<uint8_t*>(mmap(nullptr, 0x100000000ull + 0x10000, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
@@ -100,6 +102,7 @@ struct Arena {
             Commit(kWorkLo, kWorkHi - kWorkLo);
             Commit(kTablePage, kTableLen);
             Commit(kStepPage, kStepLen);
+            Commit(kHighObject & ~0xFFFu, 0x1000);
         }
 #endif
         if (!base) {
@@ -395,8 +398,10 @@ void DiffRowWrite(Arena& a, Arena& b, Arena& c, Rng& rng) {
         a.Randomise(rng);
         // small pitches so the rows fit the work area; some large
         for (uint32_t i = 0; i < 256; ++i) a.base[kRowPitchTable + i] = static_cast<uint8_t>(rng.U(8) == 0 ? rng.R(30, 250) : rng.R(0, 24));
-        const uint32_t obj = 0x9000, fmts = 0x9100, ptrcell = 0x9040, rowtab = 0x9200, rowarea = 0x11000, srcarea = 0x40000;
+        const uint32_t obj = it % 2 ? kHighObject : 0x9000, fmts = 0x9100, ptrcell = 0x9040, rowtab = 0x9200, rowarea = 0x11000, srcarea = 0x40000;
         St32(a.base, obj + 8, fmts);
+        St32(b.base, obj + 8, fmts);  // the high page is outside what Case() copies
+        St32(c.base, obj + 8, fmts);
         const uint32_t slot1 = rng.R(1, 12);
         for (uint32_t s = 0; s < 14; ++s) a.base[fmts + s * 32] = static_cast<uint8_t>(rng.U(256));
         St32(a.base, ptrcell, rowtab);
@@ -911,6 +916,18 @@ void TestRowWriteModel(Arena& a, Rng& rng) {
         EXPECT(ok, "row write declined");
         EXPECT(ok && std::memcmp(expect.data(), a.base + kWorkLo, kWorkHi - kWorkLo) == 0, "row write result (bytes %u rows %u stride %u)", bytes, rows, stride);
     }
+    // An object above 2 GB is handled like any other.
+    a.Randomise(rng);
+    a.base[kRowPitchTable] = 1;
+    a.base[0x9100] = 0;
+    St32(a.base, kHighObject + 8, 0x9100);
+    St32(a.base, 0x9040, 0x9200);
+    St32(a.base, 0x9200, 0x11000);
+    std::vector<uint8_t> high(a.base + kWorkLo, a.base + kWorkHi);
+    std::memcpy(high.data() + 0x11000 - kWorkLo, a.base + 0x40000, 32);
+    EXPECT(RowWrite(a.base, kHighObject, 0x9040, 1, 0x40000, 16, 2), "an object above 2 GB is handled");
+    EXPECT(std::memcmp(high.data(), a.base + kWorkLo, high.size()) == 0, "row write result for an object above 2 GB");
+    EXPECT(!RowWrite(a.base, 0xE0000000u, 0x9040, 1, 0x40000, 16, 2), "an object in the physical window declines");
     // refusals and no-ops
     a.Randomise(rng);
     std::vector<uint8_t> snap(a.base + kWorkLo, a.base + kWorkHi);
