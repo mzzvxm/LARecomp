@@ -244,6 +244,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/audio_mixer.cpp
     src/mc_engine/hooks/lowcpu_probe.cpp
     src/mc_engine/hooks/water_grid.cpp
+    src/mc_engine/hooks/race_snapshot.cpp
     src/mc_engine/hooks/job_workers.cpp
     src/mc_engine/hooks/script_aes.cpp
     src/mc_engine/hooks/diagnostics.cpp
@@ -962,6 +963,12 @@ target_include_directories(larecomp_neon_pulse_test PRIVATE src/mc_engine/hooks)
 add_executable(larecomp_water_grid_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/water_grid_test.cpp)
 target_include_directories(larecomp_water_grid_test PRIVATE src/mc_engine/hooks)
+# The race snapshot with more than 8 cars (src/mc_engine/hooks/race_snapshot.h): no game, no SDK.
+#   cmake --build <build dir> --target larecomp_race_snapshot_test, then run <build dir>/larecomp_race_snapshot_test (exit 0 = passed).
+add_executable(larecomp_race_snapshot_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/race_snapshot_test.cpp)
+target_include_directories(larecomp_race_snapshot_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_race_snapshot_test PRIVATE cxx_std_20)
 # The title screen's road reflection plane (src/mc_engine/hooks/title_road_plane.h: the probe rays, the ground hits, the plane they give, its follow time and its cut) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_title_road_plane_test, then run <build dir>/larecomp_title_road_plane_test (exit 0 = passed).
 add_executable(larecomp_title_road_plane_test EXCLUDE_FROM_ALL
