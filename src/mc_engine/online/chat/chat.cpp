@@ -62,7 +62,7 @@ constexpr int64_t kNickReadMs = 1000;
 // Bytes left in the draft from which the box counts them down.
 constexpr size_t kCountFrom = 60;
 
-// The players' names. The yellow is left to the server and the chat's own notes, the teal to this player.
+// The players' names. The yellow is left to the chat's own notes, the teal to this player.
 constexpr ImVec4 kNameColors[] = {
     {0.98f, 0.62f, 0.32f, 1.0f}, {0.56f, 0.86f, 0.42f, 1.0f}, {0.52f, 0.72f, 1.00f, 1.0f}, {0.98f, 0.56f, 0.74f, 1.0f},
     {0.78f, 0.62f, 1.00f, 1.0f}, {0.98f, 0.50f, 0.46f, 1.0f}, {0.72f, 0.84f, 0.92f, 1.0f}, {0.86f, 0.74f, 0.54f, 1.0f},
@@ -277,6 +277,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
 
     void Forget() {
         Close(false);
+        std::memset(draft_, 0, sizeof(draft_));  // the box may already be closed, with a draft kept
         lines_.clear();
         popup_until_ms_ = 0;
     }
@@ -417,7 +418,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     }
 
     ImVec4 NameColor(const std::string& name) const {
-        if (chat::ReadsAsServer(name) || !larecomp::settings::online_chat_name_colors.Get()) return mcla::ui::kColorYellow;
+        if (!larecomp::settings::online_chat_name_colors.Get()) return mcla::ui::kColorYellow;
         if (name == nick_) return mcla::ui::kColorCyan;
         return kNameColors[chat::NameColorIndex(name, std::size(kNameColors))];
     }
@@ -473,25 +474,24 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         if (!ImGui::BeginPopup("##player")) return;
         ImGui::TextColored(NameColor(line.name), "%s", line.name.c_str());
         ImGui::Separator();
-        if (line.name != nick_) {
-            if (!chat::ReadsAsServer(line.name) && ImGui::Selectable("Mention")) {
-                const std::string text = line.name + " ";
-                const size_t used = std::strlen(draft_);
-                const bool space = used && draft_[used - 1] != ' ';
-                if (used + space + text.size() <= chat::kTextMax) {
-                    std::memcpy(draft_ + used, " ", space);
-                    std::memcpy(draft_ + used + space, text.c_str(), text.size() + 1);
-                }
-                focus_ = true;
+        if (line.name != nick_ && ImGui::Selectable("Mention")) {
+            const std::string text = line.name + " ";
+            const size_t used = std::strlen(draft_);
+            const bool space = used && draft_[used - 1] != ' ';
+            if (used + space + text.size() <= chat::kTextMax) {
+                std::memcpy(draft_ + used, " ", space);
+                std::memcpy(draft_ + used + space, text.c_str(), text.size() + 1);
             }
-            if (ImGui::Selectable(muted ? "Unmute" : "Mute")) {
-                if (muted) {
-                    muted_.erase(line.name);
-                } else {
-                    muted_.insert(line.name);
-                }
-                focus_ = true;
+            focus_ = true;
+        }
+        // Also under your own name: another player may carry it.
+        if (ImGui::Selectable(muted ? "Unmute" : "Mute")) {
+            if (muted) {
+                muted_.erase(line.name);
+            } else {
+                muted_.insert(line.name);
             }
+            focus_ = true;
         }
         if (!muted && ImGui::Selectable("Copy message")) {
             ImGui::SetClipboardText(line.text.c_str());
