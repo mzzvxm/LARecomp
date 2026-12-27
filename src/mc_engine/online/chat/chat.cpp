@@ -34,6 +34,7 @@
 #include "mc_engine/online/friends/friends.h"
 #include "mc_engine/online/local_date.h"
 #include "mc_engine/online/system_link.h"
+#include "mc_engine/online/identity/identity_store.h"
 #include "mc_engine/online/identity/identity_ui.h"
 #include "mc_engine/online/friends/friends_ui.h"
 #include "mc_engine/modloader/modsbrowser/mod_browser_ui.h"
@@ -61,6 +62,7 @@ class ChatSettings final : public rex::SettingOwner {
                 rex::Range{0, 100});
     REX_SETTING(rex::i32, online_chat_text_size, 100, "Chat text size, in percent.", rex::Range{60, 160});
     REX_SETTING(bool, online_chat_timestamps, false, "Show the time of each chat line.");
+    REX_SETTING(bool, online_chat_name_colors, true, "A colour of its own for each player's name in the chat.");
     REX_SETTING(double, online_chat_x, -1.0,
                 "Chat box position, 0 = left edge, 1 = right edge. Set by dragging the box. -1 = default.",
                 rex::Range{-1, 1});
@@ -90,6 +92,13 @@ constexpr int64_t kOpenKeyMs = 120;
 // A note waits this long for the session it is about.
 constexpr int64_t kNoteWaitMs = 30 * 1000;
 constexpr int64_t kFadeMs = 600;
+constexpr int64_t kNickReadMs = 1000;
+
+// The players' names. The yellow is left to the server and the chat's own notes, the teal to this player.
+constexpr ImVec4 kNameColors[] = {
+    {0.98f, 0.62f, 0.32f, 1.0f}, {0.56f, 0.86f, 0.42f, 1.0f}, {0.52f, 0.72f, 1.00f, 1.0f}, {0.98f, 0.56f, 0.74f, 1.0f},
+    {0.78f, 0.62f, 1.00f, 1.0f}, {0.98f, 0.50f, 0.46f, 1.0f}, {0.72f, 0.84f, 0.92f, 1.0f}, {0.86f, 0.74f, 0.54f, 1.0f},
+};
 
 int64_t NowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
@@ -221,6 +230,11 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         if (!enabled || session_gone) Forget();
         Receive(now, enabled && in_session);
         Send(now);
+
+        if (in_session && now - nick_read_ms_ >= kNickReadMs) {
+            nick_read_ms_ = now;
+            nick_ = identity::Nick();
+        }
 
         const bool asked = g_open_asked.exchange(false);
         const bool blocked = !enabled || !in_session || OtherOverlayOpen() || io.DisplaySize.x < 1.0f;
@@ -405,6 +419,12 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         return flow;
     }
 
+    ImVec4 NameColor(const std::string& name) const {
+        if (chat::ReadsAsServer(name) || !Settings().online_chat_name_colors.Get()) return mcla::ui::kColorYellow;
+        if (name == nick_) return mcla::ui::kColorCyan;
+        return kNameColors[chat::NameColorIndex(name, std::size(kNameColors))];
+    }
+
     void DrawLine(const Line& line, float width) {
         const Flow flow = Measure(line, width);
         const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -416,7 +436,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         if (flow.stamp_w > 0.0f) Shadowed(at, mcla::ui::kColorTextDim, line.stamp.c_str());
         const ImVec2 name_at(at.x + flow.stamp_w, at.y);
         if (!line.name.empty()) {
-            const ImVec4 color = muted ? mcla::ui::kColorTextDim : mcla::ui::kColorYellow;
+            const ImVec4 color = muted ? mcla::ui::kColorTextDim : NameColor(line.name);
             Shadowed(name_at, color, line.name.c_str());
             if (open_) {
                 const ImVec2 name_size = ImGui::CalcTextSize(line.name.c_str());
@@ -662,6 +682,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
                    s.online_chat_popup_seconds.Get() ? "%d s" : "Never shown");
             Slider("New lines shown", "online_chat_popup_lines", s.online_chat_popup_lines.Get(), 1, 10, "%d");
             Toggle("Time of each message", "online_chat_timestamps", s.online_chat_timestamps.Get());
+            Toggle("Name colors", "online_chat_name_colors", s.online_chat_name_colors.Get());
             ImGui::Separator();
             if (ImGui::Button("Reset position and size")) KeepLayout({});
             ImGui::TextDisabled("Drag the box to move it, its edges to resize it.");
@@ -691,6 +712,8 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     ImVec2 options_size_{};
     uint32_t last_serial_ = 0;
     ImGuiKey held_key_ = ImGuiKey_None;
+    std::string nick_;
+    int64_t nick_read_ms_ = -kNickReadMs;
     int64_t opened_ms_ = 0;
     int64_t popup_until_ms_ = 0;
     int64_t session_seen_ms_ = -kSessionGoneMs;
