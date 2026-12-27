@@ -864,6 +864,12 @@ bool LoadGltf(const std::filesystem::path& path, Mesh& out, std::string& error) 
         // interior0 and 3-4 m edges into the glass, paint and chrome.
         if (!indices.empty()) {
             for (size_t i = 0; i + 2 < indices.size(); i += 3) {
+                // A damaged file can name a vertex the primitive does not have. Everything after this trusts
+                // the indices, so such a triangle is left out here.
+                if (indices[i] >= vertex_count || indices[i + 1] >= vertex_count || indices[i + 2] >= vertex_count) {
+                    ++out.bad_triangles;
+                    continue;
+                }
                 out.indices.push_back(base + indices[i]);
                 out.indices.push_back(base + indices[i + 1]);
                 out.indices.push_back(base + indices[i + 2]);

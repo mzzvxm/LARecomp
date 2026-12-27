@@ -670,7 +670,13 @@ bool LoadMeshFile(const std::filesystem::path& path, Mesh& mesh, std::string& er
     std::string suffix = path.extension().string();
     std::transform(suffix.begin(), suffix.end(), suffix.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return suffix == ".obj" ? LoadObj(path, mesh, error) : LoadGltf(path, mesh, error);
+    const bool loaded = suffix == ".obj" ? LoadObj(path, mesh, error) : LoadGltf(path, mesh, error);
+    if (mesh.bad_triangles != 0) {
+        const std::u8string name = (path.parent_path().filename() / path.filename()).generic_u8string();
+        LARECOMP_APP_WARN("[mods] {}: {} triangle(s) left out, they name a vertex the model does not have",
+                          std::string(name.begin(), name.end()), mesh.bad_triangles);
+    }
+    return loaded;
 }
 
 // Image files a mod may drop beside its model, most wanted first. .dds is on

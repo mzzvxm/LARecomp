@@ -1,4 +1,5 @@
 // Check of mod_rules.h and the other modloader pieces that need no game.
+#include "gltf.h"
 #include "mod_rules.h"
 #include "objmesh.h"
 #include "ordered_parallel.h"
@@ -205,6 +206,63 @@ void LogoSize() {
     Check(!rules::LogoFits(1, 1000000) && !rules::LogoFits(4097, 1), "logo: longer is refused");
 }
 
+// A .glb of two primitives, each with three vertices and two triangles of 16-bit indices.
+mc::modloader::Mesh LoadTwoPrimitives(const std::vector<uint16_t>& first, const std::vector<uint16_t>& last, bool& loaded) {
+    std::string binary;
+    const auto put = [&](const void* data, size_t size) { binary.append(static_cast<const char*>(data), size); };
+    const float corners[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    put(corners, sizeof(corners));
+    put(first.data(), 12);
+    put(last.data(), 12);
+    std::string json =
+        R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":60}],"bufferViews":[)"
+        R"({"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":12},)"
+        R"({"buffer":0,"byteOffset":48,"byteLength":12}],"accessors":[)"
+        R"({"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},)"
+        R"({"bufferView":1,"componentType":5123,"count":6,"type":"SCALAR"},)"
+        R"({"bufferView":2,"componentType":5123,"count":6,"type":"SCALAR"}],"meshes":[{"primitives":[)"
+        R"({"attributes":{"POSITION":0},"indices":1},{"attributes":{"POSITION":0},"indices":2}]}],)"
+        R"("nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0})";
+    while (json.size() % 4) json += ' ';
+    std::string file;
+    const auto word = [&](uint32_t value) { file.append(reinterpret_cast<const char*>(&value), 4); };
+    file += "glTF";
+    word(2);
+    word(static_cast<uint32_t>(12 + 8 + json.size() + 8 + binary.size()));
+    word(static_cast<uint32_t>(json.size()));
+    word(0x4E4F534A);
+    file += json;
+    word(static_cast<uint32_t>(binary.size()));
+    word(0x004E4942);
+    file += binary;
+
+    const auto path = std::filesystem::temp_directory_path() / "larecomp_mod_rules_test.glb";
+    std::ofstream(path, std::ios::binary).write(file.data(), static_cast<std::streamsize>(file.size()));
+    mc::modloader::Mesh mesh;
+    std::string error;
+    loaded = mc::modloader::LoadGltf(path, mesh, error);
+    std::filesystem::remove(path);
+    return mesh;
+}
+
+void BadIndices() {
+    using Indices = std::vector<uint32_t>;
+    const std::vector<uint16_t> good = {0, 1, 2, 2, 1, 0};
+    bool loaded = false;
+
+    auto mesh = LoadTwoPrimitives(good, good, loaded);
+    Check(loaded && mesh.bad_triangles == 0 && mesh.indices == Indices{0, 1, 2, 2, 1, 0, 3, 4, 5, 5, 4, 3},
+          "glTF: a good file is as before");
+
+    // 3 is the first number past a primitive's own three vertices, though the mesh as a whole has six.
+    mesh = LoadTwoPrimitives({3, 1, 2, 2, 1, 0}, {0, 1, 2, 2, 1, 65535}, loaded);
+    Check(loaded && mesh.bad_triangles == 2 && mesh.indices == Indices{2, 1, 0, 3, 4, 5},
+          "glTF: a triangle past its primitive's vertices is left out");
+
+    mesh = LoadTwoPrimitives({9, 9, 9, 9, 9, 9}, {9, 9, 9, 9, 9, 9}, loaded);
+    Check(!loaded && mesh.bad_triangles == 4 && mesh.indices.empty(), "glTF: nothing but bad triangles is no model");
+}
+
 void BadVertices() {
     using mc::modloader::Mesh;
     using mc::modloader::MeshVertex;
@@ -359,6 +417,7 @@ int main() {
     RimShop();
     LogoSize();
     BadVertices();
+    BadIndices();
     GtrTune();
     RepeatedNames();
     CatalogNames();

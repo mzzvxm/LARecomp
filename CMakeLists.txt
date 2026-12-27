@@ -823,6 +823,7 @@ target_compile_features(larecomp_audio_dat_test PRIVATE cxx_std_20)
 #   cmake --build <build dir> --target larecomp_mod_rules_test, then run <build dir>/larecomp_mod_rules_test (exit 0 = passed).
 add_executable(larecomp_mod_rules_test EXCLUDE_FROM_ALL
     src/mc_engine/modloader/mod_rules_test.cpp
+    src/mc_engine/modloader/gltf.cpp
     src/mc_engine/modloader/objmesh.cpp
     src/mc_engine/modloader/rim_shop.cpp)
 target_include_directories(larecomp_mod_rules_test PRIVATE src/mc_engine/modloader)

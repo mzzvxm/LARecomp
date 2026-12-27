@@ -54,6 +54,8 @@ struct MeshPart {
 struct Mesh {
     std::vector<MeshVertex> vertices;
     std::vector<uint32_t> indices;
+    // Triangles the loader left out for naming a vertex the file does not have.
+    size_t bad_triangles = 0;
 
     // Encoded (PNG/JPEG) bytes exactly as the source file carried them, and the
     // primitives that reference them. Both empty for a .obj.
