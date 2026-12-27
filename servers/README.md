@@ -14,13 +14,14 @@ The master keeps player names in `identity.sqlite3` in its data directory. Older
 
 ## Reported decals
 
-`larecomp_rmr_server` also stores the decals players make. When someone reports one, `decal_reports/larecomp_decal_reports.py` posts it to a Discord channel, with the picture hidden as a spoiler and a button that blocks it. It needs Python and nothing else. The top of the script lists its settings, and `larecomp-decal-reports.service` runs it on Linux.
+`larecomp_rmr_server` also stores the decals players make. When someone reports one, `decal_reports/larecomp_decal_reports.py` posts it to a Discord channel, with the uploader's name, the picture hidden as a spoiler, and buttons that block the decal or stop that player from uploading for 1, 7 or 30 days or forever. It needs Python and nothing else. The top of the script lists its settings, and `larecomp-decal-reports.service` runs it on Linux.
 
 Without the script, use the server's admin address on the same computer, `/admin/v1`, with the key in `<data-dir>/rmr_admin.key` as the `X-Admin-Key` header:
 
 - `action=decal-reports` lists the reports.
 - `action=decal-picture&decal=<hex>` returns the picture, 512x512 in BC3.
-- `action=block-decal&decal=<hex>` deletes the decal and refuses it from then on. `unblock-decal` allows it again.
+- `action=block-decal&decal=<hex>` deletes the decal and refuses it from then on. It leaves the cars of everyone online within 30 seconds. `unblock-decal` allows it again.
+- `action=decal-uploads&owner=<hex>&until=<unix time or forever>` refuses decals from a player until then. `until=0` allows them again. The decals they already uploaded stay.
 
 ## Building
 
