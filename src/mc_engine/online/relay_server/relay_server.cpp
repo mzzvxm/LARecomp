@@ -2590,6 +2590,8 @@ std::string BuildStatusJson() {
   j += ",\"link\":\"" + std::string(kLinkText[g_status_link.load()]) + "\"";
   j += ",\"draining\":";
   j += g_drain_active.load() ? "true" : "false";
+  // For the installer: this relay can be drained without its players losing their proofs.
+  j += ",\"drain_keeps_proofs\":true";
   j += ",\"search_routing\":\"";
   j += SearchRoutingName(static_cast<SearchRouting>(g_search_routing_mode.load()));
   j += "\"";
