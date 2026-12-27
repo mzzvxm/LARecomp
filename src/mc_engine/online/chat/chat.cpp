@@ -47,42 +47,6 @@
 namespace larecomp {
 namespace {
 
-class ChatSettings final : public rex::SettingOwner {
- public:
-    ChatSettings() : SettingOwner("larecomp") { larecomp::settings::RegisterExtraOwner(*this); }
-    REX_SETTING(bool, online_chat, true, "Text chat with the players of the online session.");
-    REX_SETTING(rex::i32, online_chat_popup_seconds, 8,
-                "How long a new chat line stays on screen with the box closed. 0 = never shown that way.");
-    REX_SETTING(rex::i32, online_chat_popup_lines, 4, "How many chat lines are shown with the box closed.",
-                rex::Range{1, 10});
-    REX_SETTING(rex::i32, online_chat_opacity, 85, "Chat box background, in percent. 0 = text only.",
-                rex::Range{0, 100});
-    REX_SETTING(rex::i32, online_chat_popup_opacity, 50,
-                "Background of the chat lines shown with the box closed, in percent. 0 = text only.",
-                rex::Range{0, 100});
-    REX_SETTING(rex::i32, online_chat_text_size, 100, "Chat text size, in percent.", rex::Range{60, 160});
-    REX_SETTING(bool, online_chat_timestamps, false, "Show the time of each chat line.");
-    REX_SETTING(bool, online_chat_name_colors, true, "A colour of its own for each player's name in the chat.");
-    REX_SETTING(bool, online_chat_close_on_send, false, "Close the chat box after a message is sent.");
-    REX_SETTING(double, online_chat_x, -1.0,
-                "Chat box position, 0 = left edge, 1 = right edge. Set by dragging the box. -1 = default.",
-                rex::Range{-1, 1});
-    REX_SETTING(double, online_chat_y, -1.0,
-                "Chat box position, 0 = top edge, 1 = bottom edge. Set by dragging the box. -1 = default.",
-                rex::Range{-1, 1});
-    REX_SETTING(double, online_chat_width, -1.0,
-                "Chat box width as a share of the screen. Set by dragging the box's edges. -1 = default.",
-                rex::Range{-1, 1});
-    REX_SETTING(double, online_chat_height, -1.0,
-                "Chat box height as a share of the screen. Set by dragging the box's edges. -1 = default.",
-                rex::Range{-1, 1});
-};
-ChatSettings& Settings() {
-    static ChatSettings* settings = new ChatSettings();  // lives as long as the registry may ask
-    return *settings;
-}
-[[maybe_unused]] const ChatSettings& g_settings_registered = Settings();
-
 constexpr size_t kHistory = 128;
 constexpr int64_t kLineLifeMs = 10 * 60 * 1000;
 // The session flag can drop for a moment between screens; the history goes only
@@ -130,8 +94,8 @@ void Keep(const char* name, const std::string& value) {
 }
 
 chat::Layout SavedLayout() {
-    const ChatSettings& s = Settings();
-    return {s.online_chat_x.Get(), s.online_chat_y.Get(), s.online_chat_width.Get(), s.online_chat_height.Get()};
+    namespace ls = larecomp::settings;
+    return {ls::online_chat_x.Get(), ls::online_chat_y.Get(), ls::online_chat_width.Get(), ls::online_chat_height.Get()};
 }
 
 void KeepLayout(const chat::Layout& layout) {
@@ -223,7 +187,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
  protected:
     void OnDraw(ImGuiIO& io) override {
         const int64_t now = NowMs();
-        const bool enabled = Settings().online_chat.Get();
+        const bool enabled = larecomp::settings::online_chat.Get();
         const bool in_session = SystemLinkOnlineConnected() && SystemLinkSessionUp();
         if (in_session) session_seen_ms_ = now;
         const bool session_gone = now - session_seen_ms_ > kSessionGoneMs;
@@ -312,7 +276,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         line.serial = ++last_serial_;
         lines_.push_back(std::move(line));
         if (open_ && !at_end_) ++unread_;
-        const int seconds = std::clamp<int>(Settings().online_chat_popup_seconds.Get(), 0, 60);
+        const int seconds = std::clamp<int>(larecomp::settings::online_chat_popup_seconds.Get(), 0, 60);
         if (seconds) popup_until_ms_ = now + seconds * 1000;
         scroll_ = true;
     }
@@ -398,7 +362,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     }
 
     static float TextScale() {
-        return static_cast<float>(std::clamp<int>(Settings().online_chat_text_size.Get(), 60, 160)) / 100.0f;
+        return static_cast<float>(std::clamp<int>(larecomp::settings::online_chat_text_size.Get(), 60, 160)) / 100.0f;
     }
 
     static float Percent(int value) { return static_cast<float>(std::clamp(value, 0, 100)) / 100.0f; }
@@ -422,7 +386,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const char* begin = line.text.c_str();
         const char* end = begin + line.text.size();
         const float space = size * 0.35f;
-        if (Settings().online_chat_timestamps.Get() && !line.stamp.empty()) {
+        if (larecomp::settings::online_chat_timestamps.Get() && !line.stamp.empty()) {
             flow.stamp_w = ImGui::CalcTextSize(line.stamp.c_str()).x + space;
         }
         if (!line.name.empty()) flow.name_w = ImGui::CalcTextSize(line.name.c_str()).x + space;
@@ -440,7 +404,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     }
 
     ImVec4 NameColor(const std::string& name) const {
-        if (chat::ReadsAsServer(name) || !Settings().online_chat_name_colors.Get()) return mcla::ui::kColorYellow;
+        if (chat::ReadsAsServer(name) || !larecomp::settings::online_chat_name_colors.Get()) return mcla::ui::kColorYellow;
         if (name == nick_) return mcla::ui::kColorCyan;
         return kNameColors[chat::NameColorIndex(name, std::size(kNameColors))];
     }
@@ -526,7 +490,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const float base = ImGui::GetFontSize();
         const chat::Box box = chat::Place(SavedLayout(), io.DisplaySize.x, io.DisplaySize.y, base);
         const float fade = std::min(1.0f, static_cast<float>(popup_until_ms_ - now) / static_cast<float>(kFadeMs));
-        const float opacity = Percent(Settings().online_chat_popup_opacity.Get());
+        const float opacity = Percent(larecomp::settings::online_chat_popup_opacity.Get());
         const ImVec2 padding(14.0f, 10.0f);
         const float width = box.w - 2 * padding.x;
         const float gap = 4.0f;
@@ -535,7 +499,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const float hint = ImGui::GetFontSize();
         float height = 2 * padding.y + hint;
         size_t first = lines_.size();
-        const size_t most = static_cast<size_t>(std::clamp<int>(Settings().online_chat_popup_lines.Get(), 1, 10));
+        const size_t most = static_cast<size_t>(std::clamp<int>(larecomp::settings::online_chat_popup_lines.Get(), 1, 10));
         while (first > 0 && lines_.size() - first < most) {
             const float line = Measure(lines_[first - 1], width).height + gap;
             if (first < lines_.size() && height + line > box.h) break;
@@ -582,9 +546,8 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         }
         const chat::SizeLimits limits = chat::Limits(screen.x, screen.y, base);
         ImGui::SetNextWindowSizeConstraints(ImVec2(limits.min_w, limits.min_h), ImVec2(limits.max_w, limits.max_h));
-        const ChatSettings& settings = Settings();
-        const float opacity =
-            Percent(preview_popup_ ? settings.online_chat_popup_opacity.Get() : settings.online_chat_opacity.Get());
+        const float opacity = Percent(preview_popup_ ? larecomp::settings::online_chat_popup_opacity.Get()
+                                                     : larecomp::settings::online_chat_opacity.Get());
         ImGui::SetNextWindowBgAlpha(opacity);
         // A clear box keeps a faint edge, to be grabbed by.
         ImVec4 border = ImGui::GetStyleColorVec4(ImGuiCol_Border);
@@ -709,7 +672,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             jump_ = true;
         }
         // Enter with nothing to say leaves the chat.
-        if (blank || (sent && Settings().online_chat_close_on_send.Get())) {
+        if (blank || (sent && larecomp::settings::online_chat_close_on_send.Get())) {
             Close(false);
             held_key_ = ImGui::IsKeyDown(ImGuiKey_KeypadEnter) ? ImGuiKey_KeypadEnter : ImGuiKey_Enter;
         }
@@ -743,19 +706,19 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         if (ImGui::Begin("##larecomp_chat_options", nullptr,
                          ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
                              ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_AlwaysAutoResize)) {
-            const ChatSettings& s = Settings();
+            namespace ls = larecomp::settings;
             ImGui::TextColored(mcla::ui::kColorYellow, "CHAT OPTIONS");
             ImGui::Separator();
-            Slider("Background", "online_chat_opacity", s.online_chat_opacity.Get(), 0, 100, "%d%%");
+            Slider("Background", "online_chat_opacity", ls::online_chat_opacity.Get(), 0, 100, "%d%%");
             preview_popup_ = Slider("Background when closed", "online_chat_popup_opacity",
-                                    s.online_chat_popup_opacity.Get(), 0, 100, "%d%%");
-            Slider("Text size", "online_chat_text_size", s.online_chat_text_size.Get(), 60, 160, "%d%%");
-            Slider("New lines stay for", "online_chat_popup_seconds", s.online_chat_popup_seconds.Get(), 0, 60,
-                   s.online_chat_popup_seconds.Get() ? "%d s" : "Never shown");
-            Slider("New lines shown", "online_chat_popup_lines", s.online_chat_popup_lines.Get(), 1, 10, "%d");
-            Toggle("Time of each message", "online_chat_timestamps", s.online_chat_timestamps.Get());
-            Toggle("Name colors", "online_chat_name_colors", s.online_chat_name_colors.Get());
-            Toggle("Close after sending", "online_chat_close_on_send", s.online_chat_close_on_send.Get());
+                                    ls::online_chat_popup_opacity.Get(), 0, 100, "%d%%");
+            Slider("Text size", "online_chat_text_size", ls::online_chat_text_size.Get(), 60, 160, "%d%%");
+            Slider("New lines stay for", "online_chat_popup_seconds", ls::online_chat_popup_seconds.Get(), 0, 60,
+                   ls::online_chat_popup_seconds.Get() ? "%d s" : "Never shown");
+            Slider("New lines shown", "online_chat_popup_lines", ls::online_chat_popup_lines.Get(), 1, 10, "%d");
+            Toggle("Time of each message", "online_chat_timestamps", ls::online_chat_timestamps.Get());
+            Toggle("Name colors", "online_chat_name_colors", ls::online_chat_name_colors.Get());
+            Toggle("Close after sending", "online_chat_close_on_send", ls::online_chat_close_on_send.Get());
             if (!muted_.empty()) {
                 ImGui::Separator();
                 ImGui::TextDisabled("Muted players");
