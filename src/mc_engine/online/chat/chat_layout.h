@@ -59,6 +59,12 @@ inline Box Place(const Layout& layout, float screen_w, float screen_h, float fon
     return box;
 }
 
+// The box on whole pixels, as it is drawn. A kept place was saved as a rounded share of the screen and can come
+// back a fraction short of its pixel, which would draw the box one pixel off.
+inline Box Whole(const Box& box) {
+    return {std::round(box.x), std::round(box.y), std::round(box.w), std::round(box.h)};
+}
+
 // The layout after the player dragged the box from `from` to `to`. A size that
 // did not change keeps what the settings had, the default included.
 inline Layout Dragged(Layout layout, const Box& from, const Box& to, float screen_w, float screen_h) {

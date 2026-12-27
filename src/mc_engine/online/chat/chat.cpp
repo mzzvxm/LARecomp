@@ -503,7 +503,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     // The new lines while the box is closed. Takes no input.
     void DrawPopup(ImGuiIO& io, int64_t now) {
         const float base = ImGui::GetFontSize();
-        const chat::Box box = chat::Place(SavedLayout(), io.DisplaySize.x, io.DisplaySize.y, base);
+        const chat::Box box = chat::Whole(chat::Place(SavedLayout(), io.DisplaySize.x, io.DisplaySize.y, base));
         const float fade = std::min(1.0f, static_cast<float>(popup_until_ms_ - now) / static_cast<float>(kFadeMs));
         const float opacity = Percent(larecomp::settings::online_chat_popup_opacity.Get());
         const ImVec2 padding(14.0f, 10.0f);
@@ -548,11 +548,11 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const ImVec2 screen = io.DisplaySize;
         // ImGui moves and sizes the window while the button is down; the settings take the result when it is let go.
         const bool held = box_drawn_ && ImGui::IsMouseDown(ImGuiMouseButton_Left);
-        chat::Box box = chat::Place(SavedLayout(), screen.x, screen.y, base);
+        chat::Box box = chat::Whole(chat::Place(SavedLayout(), screen.x, screen.y, base));
         if (dragged_ && !held) {
             dragged_ = false;
             KeepLayout(chat::Dragged(SavedLayout(), box, live_, screen.x, screen.y));
-            box = chat::Place(SavedLayout(), screen.x, screen.y, base);
+            box = chat::Whole(chat::Place(SavedLayout(), screen.x, screen.y, base));
             focus_ = !options_;
         }
         if (!held) {

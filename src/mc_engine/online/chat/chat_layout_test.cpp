@@ -56,6 +56,12 @@ int main() {
     const Layout after_size = Dragged(after_move, moved, sized, 1920, 1080);
     CHECK(Same(Place(after_size, 1920, 1080, kFont), sized));
 
+    // A box sized from its right edge stays where it was, with its place saved to four decimals.
+    Layout saved = Dragged({}, start, {493, 315, 814, 367}, 1920, 1080);
+    for (double* share : {&saved.x, &saved.y, &saved.w, &saved.h}) *share = std::round(*share * 10000) / 10000;
+    const Box resized = Whole(Place(saved, 1920, 1080, kFont));
+    CHECK(resized.x == 493 && resized.y == 315 && resized.w == 814);
+
     // Off the screen goes back in, and a corner is a corner on any resolution.
     const Layout corner = Dragged({}, start, {5000, 5000, start.w, start.h}, 1920, 1080);
     for (const auto& s : screens) {
