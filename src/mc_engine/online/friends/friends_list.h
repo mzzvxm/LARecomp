@@ -83,6 +83,8 @@ class List {
     std::string car;
     std::string about, favorite_car;  // this player's card (CleanText)
     bool show_pictures = true;         // friends' pictures, on this PC
+    bool code_only = false;  // requests only from who gave my code (the relay refuses the others)
+    bool by_name = true;     // the website may take requests by name, while the list is shared with it
     std::map<Id, Contact> contacts;
     std::set<std::string> codes;  // friend codes waiting to be found online
     std::map<Id, Recent> recents;
@@ -166,6 +168,8 @@ class List {
                     code_epoch = epoch;
                     int presence = 1;
                     if (s >> presence) show_presence = presence != 0;
+                    int only = 0, name = 1;
+                    if (s >> only >> name) code_only = only != 0, by_name = name != 0;
                 }
             } else if (tag == "c") {
                 int kind = 0, fav = 0;
@@ -222,7 +226,8 @@ class List {
             std::ofstream out(temp, std::ios::trunc);
             if (!out) return false;
             out << "friends 1\nset " << int(visibility) << ' ' << int(policy) << ' ' << inbox_open << ' '
-                << code_enabled << ' ' << show_last_seen << ' ' << code_epoch << ' ' << show_presence << '\n';
+                << code_enabled << ' ' << show_last_seen << ' ' << code_epoch << ' ' << show_presence << ' ' << code_only
+                << ' ' << by_name << '\n';
             if (!about.empty()) out << "about " << about << '\n';
             if (!favorite_car.empty()) out << "fav " << favorite_car << '\n';
             if (!show_pictures) out << "nopics\n";
@@ -293,6 +298,7 @@ class List {
                                               (code_enabled ? kSyncCodeEnabled : 0) |
                                               (show_last_seen ? kSyncShowLastSeen : 0) |
                                               (show_presence ? 0 : kSyncHidePresence) |
+                                              (code_only ? kSyncCodeOnly : 0) |
                                               (can_move ? kSyncAcross : 0));
             if (show_presence) {
                 head.activity = static_cast<uint8_t>(activity);
@@ -406,6 +412,8 @@ class List {
         } else if (verb == "newcode") {
             NewCode();
             out.reply = "A new friend code comes with the next answer; the old one is dead.";
+        } else if (verb == "add_policy" && SetAddPolicy(who)) {
+            Set(out, verb, who);
         } else if (verb == "visibility" && (who == "online" || who == "offline" || who == "session")) {
             sync_now = true;
             visibility = who == "online"    ? Visibility::kOnline
@@ -428,6 +436,30 @@ class List {
             WithPlayer(verb, who, now, out);
         }
         return out;
+    }
+
+    // Who may ask to be a friend, from open to closed: "name" (also by name on the website), "met" (players
+    // of the same session, or by code), "code", "nobody".
+    const char* AddPolicy() const {
+        return !inbox_open ? "nobody" : code_only ? "code" : by_name ? "name" : "met";
+    }
+    bool SetAddPolicy(const std::string& to) {
+        if (to != "name" && to != "met" && to != "code" && to != "nobody") return false;
+        inbox_open = to != "nobody";
+        if (inbox_open) {
+            const bool only = to == "code";
+            // The code others may already hold, or have worked out, stops here.
+            if (only && !code_only) NewCode();
+            if (only) code_enabled = true;
+            code_only = only;
+            by_name = to == "name";
+        }
+        sync_now = dirty = true;
+        return true;
+    }
+
+    const char* AddPolicyText() const {
+        return !inbox_open ? "Nobody" : code_only ? "Only my friend code" : by_name ? "Anyone" : "Players I meet, or my code";
     }
 
     static const char* ActivityText(Activity a) {
@@ -594,7 +626,7 @@ class List {
             out.reply =
                 "Commands: list, add <code|name>, accept, decline, remove, block, unblock, favorite, invite, join, "
                 "dismiss <name>, newcode, visibility online|offline|session, join_policy friends|invite|nobody, "
-                "requests|codes|lastseen on|off";
+                "add_policy name|met|code|nobody, requests|codes|lastseen on|off";
             return;
         }
         const auto id = Find(who, out);
