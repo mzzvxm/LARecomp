@@ -56,6 +56,7 @@ void KeyRecord::Wipe() {
     pending_code.clear();
     has_rmr = false;
     code_remind = 0;
+    site_remind = 0;
 }
 
 KeyPair KeyRecord::Keys() const { return KeyPairFromSeed(seed); }
@@ -78,6 +79,7 @@ std::string Serialize(const KeyRecord& r) {
     if (r.has_rmr) t += "rmr=" + ToHex(r.rmr.data(), r.rmr.size()) + "\n";
     if (!r.pending_code.empty()) t += "code=" + r.pending_code + "\n";
     if (!r.pending_code.empty() && r.code_remind) t += "code_remind=" + std::to_string(r.code_remind) + "\n";
+    if (r.site_remind) t += "site_remind=" + std::to_string(r.site_remind) + "\n";
     return t;
 }
 
@@ -89,6 +91,7 @@ bool Parse(const std::string& text, KeyRecord& out) {
     out.has_rmr = FromHex(f["rmr"], out.rmr.data(), out.rmr.size());
     out.pending_code = f["code"];
     out.code_remind = std::strtoll(f["code_remind"].c_str(), nullptr, 10);
+    out.site_remind = std::strtoll(f["site_remind"].c_str(), nullptr, 10);
     return true;
 }
 
@@ -447,6 +450,7 @@ BackupResult OpenBackup(const std::string& file, const std::string& password, Ke
     out = restored;
     out.pending_code.clear();
     out.code_remind = 0;
+    out.site_remind = 0;
     return BackupResult::kOk;
 }
 

@@ -329,6 +329,18 @@ void SetRecoveryCodeRemindAfter(int64_t when) {
     SaveLocked();
 }
 
+int64_t SiteLinkRemindAfter() {
+    std::lock_guard<std::mutex> lk(g_mtx);
+    return g.rec.site_remind;
+}
+
+void SetSiteLinkRemindAfter(int64_t when) {
+    std::lock_guard<std::mutex> lk(g_mtx);
+    if (!g.loaded || g.rec.site_remind == when) return;
+    g.rec.site_remind = when;
+    SaveLocked();
+}
+
 bool CachedTicket(const uint8_t (&master_key)[32], Ticket& out) {
     std::lock_guard<std::mutex> lk(g_mtx);
     if (!g.loaded) return false;

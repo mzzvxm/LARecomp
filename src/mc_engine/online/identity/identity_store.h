@@ -62,6 +62,10 @@ constexpr int64_t kNeverRemind = -1;
 int64_t RecoveryCodeRemindAfter();
 void SetRecoveryCodeRemindAfter(int64_t when);
 
+// The same for the invitation to link the name to the website (site_link.h).
+int64_t SiteLinkRemindAfter();
+void SetSiteLinkRemindAfter(int64_t when);
+
 // Last ticket from the master with this key, per master.
 bool CachedTicket(const uint8_t (&master_key)[32], Ticket& out);
 void StoreTicket(const uint8_t (&master_key)[32], const Ticket& ticket);
