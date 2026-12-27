@@ -555,6 +555,9 @@ add_executable(larecomp_temporal_menu_test EXCLUDE_FROM_ALL temporal_menu_test.c
 # When the motion vector pass takes a vehicle's own vector (hlsl/temporal_mv_rules.hlsli):
 #   cmake --build <dir> --target larecomp_temporal_mv_rules_test, then run src/gpu/larecomp_temporal_mv_rules_test.
 add_executable(larecomp_temporal_mv_rules_test EXCLUDE_FROM_ALL temporal_mv_rules_test.cpp)
+# The vehicles' motion rules (vehicle_motion_rules.h: what counts as a rigid slot, the player's car keeping its motion for a missing frame):
+#   cmake --build <dir> --target larecomp_vehicle_motion_test, then run src/gpu/larecomp_vehicle_motion_test.
+add_executable(larecomp_vehicle_motion_test EXCLUDE_FROM_ALL vehicle_motion_test.cpp)
 # Per-frame view context, hand-over pairing and its diagnostic fallback:
 #   cmake --build <dir> --target larecomp_view_context_test, then run src/gpu/larecomp_view_context_test.
 add_executable(larecomp_view_context_test EXCLUDE_FROM_ALL view_context_test.cpp)

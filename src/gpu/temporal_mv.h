@@ -244,6 +244,7 @@ class TemporalMotion {
     uint64_t not_sane = 0;
     uint64_t not_rigid = 0;
     uint64_t not_finite = 0;
+    uint64_t held = 0;  // frames the player's car kept the frame before's motion
     uint64_t no_world = 0;   // frames whose c69 was not usable
     uint64_t tables = 0;     // frames with a table drawn
     uint32_t max_ids = 0;
