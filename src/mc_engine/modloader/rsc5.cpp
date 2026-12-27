@@ -4861,6 +4861,43 @@ void EulerQuaternion(const float rotation[3], float q[4]) {
     }
 }
 
+// Turns the bone whose record starts at `rec` in the body's default animation
+// frame. That frame is what the game poses the skeleton from every time it
+// animates the car; the record and its ready matrices only hold until then. A
+// needle whose bone was laid flat in those alone turned about the Impala's axis,
+// 33 degrees off, and sank into this car's dash.
+//
+// An entry is 32 bytes: a type word, track << 16 | bone tag (track 0x0101 is the
+// rotation), eight zero bytes, the value at +16. The file holds one for each
+// clip's own frame too, all identity (Impala body_lod_0: 13 entries a bone, one
+// of them the bone's rotation), so only the entry that repeats the record's old
+// rotation is written. A bone that had no rotation is left alone: nothing tells
+// its entry from the others. Call it before the record is rewritten.
+void RewriteBoneFrame(std::vector<uint8_t>& data, size_t end, size_t rec,
+                      const float rotation[3]) {
+    const float old[3] = {LoadBEFloat(&data[rec + 48]), LoadBEFloat(&data[rec + 52]),
+                          LoadBEFloat(&data[rec + 56])};
+    float was[4], now[4];
+    EulerQuaternion(old, was);
+    EulerQuaternion(rotation, now);
+    if (std::fabs(was[3]) > 0.99999f) return;
+    const uint32_t track = 0x01010000u | (LoadBE32(&data[rec + 20]) & 0xFFFFu);
+    for (size_t at = 0; at + 32 <= end; at += 16) {
+        if (LoadBE32(&data[at + 4]) != track || LoadBE32(&data[at + 8]) != 0 ||
+            LoadBE32(&data[at + 12]) != 0) {
+            continue;
+        }
+        float dot = 0.0f, length = 0.0f;
+        for (int i = 0; i < 4; ++i) {
+            const float v = LoadBEFloat(&data[at + 16 + i * 4]);
+            dot += v * was[i];
+            length += v * v;
+        }
+        if (!(std::fabs(length - 1.0f) < 1e-3f && std::fabs(dot) > 0.99999f)) continue;
+        for (int i = 0; i < 4; ++i) StoreBEFloat(&data[at + 16 + i * 4], now[i]);
+    }
+}
+
 // Degrees clockwise at clip frame `frame`: piecewise linear through the knots
 // (sorted by frame), held before the first and past the last.
 float SweepAt(const std::vector<std::pair<float, float>>& knots, float frame) {
@@ -4933,6 +4970,7 @@ bool SetBonePoseByName(Rsc5Resource& resource, const std::string& name,
         };
         const bool at_origin = zero_pose(rec);
         if (!at_origin) {
+            RewriteBoneFrame(resource.data, end, rec, rotation);
             RewriteBoneRecord(resource.data, end, rec, translation, rotation);
             return true;
         }
