@@ -53,6 +53,18 @@ inline Box Place(const Layout& layout, float screen_w, float screen_h, float fon
     return box;
 }
 
+// The layout after the player dragged the box from `from` to `to`. A size that
+// did not change keeps what the settings had, the default included.
+inline Layout Dragged(Layout layout, const Box& from, const Box& to, float screen_w, float screen_h) {
+    if (std::abs(to.w - from.w) >= 1.0f) layout.w = std::clamp(to.w / std::max(1.0f, screen_w), 0.0f, 1.0f);
+    if (std::abs(to.h - from.h) >= 1.0f) layout.h = std::clamp(to.h / std::max(1.0f, screen_h), 0.0f, 1.0f);
+    const float room_x = screen_w - 2 * kScreenMargin - to.w;
+    const float room_y = screen_h - 2 * kScreenMargin - to.h;
+    layout.x = room_x >= 1.0f ? std::clamp((to.x - kScreenMargin) / room_x, 0.0f, 1.0f) : 0.0f;
+    layout.y = room_y >= 1.0f ? std::clamp((to.y - kScreenMargin) / room_y, 0.0f, 1.0f) : 0.0f;
+    return layout;
+}
+
 // The closed chat's new lines: as tall as they need, on the side of the open box
 // that is nearest to the screen's edge.
 inline Box PopupBox(const Box& box, float height, float screen_h) {

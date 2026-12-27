@@ -11,19 +11,23 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <format>
 #include <memory>
 #include <mutex>
 #include <set>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <imgui.h>
 
+#include <rex/platform/file.h>
 #include <rex/ui/ui_system.h>
 #include <rex/xam/title_channel.h>
 
 #include "chat_layout.h"
+#include "profile/larecomp_profile_store.h"
 #include "settings/larecomp_settings.h"
 #include "mc_engine/online/protocol/chat_protocol.h"
 #include "mc_engine/online/friends/friends.h"
@@ -46,6 +50,18 @@ class ChatSettings final : public rex::SettingOwner {
     REX_SETTING(bool, online_chat, true, "Text chat with the players of the online session.");
     REX_SETTING(rex::i32, online_chat_popup_seconds, 8,
                 "How long a new chat line stays on screen with the box closed. 0 = never shown that way.");
+    REX_SETTING(double, online_chat_x, -1.0,
+                "Chat box position, 0 = left edge, 1 = right edge. Set by dragging the box. -1 = default.",
+                rex::Range{-1, 1});
+    REX_SETTING(double, online_chat_y, -1.0,
+                "Chat box position, 0 = top edge, 1 = bottom edge. Set by dragging the box. -1 = default.",
+                rex::Range{-1, 1});
+    REX_SETTING(double, online_chat_width, -1.0,
+                "Chat box width as a share of the screen. Set by dragging the box's edges. -1 = default.",
+                rex::Range{-1, 1});
+    REX_SETTING(double, online_chat_height, -1.0,
+                "Chat box height as a share of the screen. Set by dragging the box's edges. -1 = default.",
+                rex::Range{-1, 1});
 };
 ChatSettings& Settings() {
     static ChatSettings* settings = new ChatSettings();  // lives as long as the registry may ask
@@ -83,6 +99,25 @@ struct Say {
     std::string text;
     bool typed = true;  // by the player, who is told when it does not arrive
 };
+
+chat::Layout SavedLayout() {
+    const ChatSettings& s = Settings();
+    return {s.online_chat_x.Get(), s.online_chat_y.Get(), s.online_chat_width.Get(), s.online_chat_height.Get()};
+}
+
+void KeepLayout(const chat::Layout& layout) {
+    const std::pair<const char*, double> values[] = {{"online_chat_x", layout.x},
+                                                     {"online_chat_y", layout.y},
+                                                     {"online_chat_width", layout.w},
+                                                     {"online_chat_height", layout.h}};
+    std::vector<profiles::ConfigEdit> edits;
+    for (const auto& [name, value] : values) {
+        const std::string text = std::format("{:.4f}", value);
+        cvar::SetFlagByName(name, text);
+        edits.push_back({name, text});
+    }
+    profiles::EditConfig(rex::platform::GetExecutableFolder() / "larecomp.toml", edits);
+}
 
 // What the receive thread and the game leave for the UI thread.
 struct Incoming {
@@ -193,6 +228,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
                 DrawPopup(io, now);
             }
         }
+        if (!open_) box_drawn_ = false;
         const bool capture = open_ || held_key_ != ImGuiKey_None;
         g_captures.store(capture);
         if (capture) {
@@ -381,7 +417,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     // The new lines while the box is closed. Takes no input.
     void DrawPopup(ImGuiIO& io, int64_t now) {
         const float base = ImGui::GetFontSize();
-        const chat::Box box = chat::Place({}, io.DisplaySize.x, io.DisplaySize.y, base);
+        const chat::Box box = chat::Place(SavedLayout(), io.DisplaySize.x, io.DisplaySize.y, base);
         const float fade = std::min(1.0f, static_cast<float>(popup_until_ms_ - now) / static_cast<float>(kFadeMs));
         const ImVec2 padding(14.0f, 10.0f);
         const float width = box.w - 2 * padding.x;
@@ -420,20 +456,42 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     void DrawBox(ImGuiIO& io) {
         const float base = ImGui::GetFontSize();
         const ImVec2 screen = io.DisplaySize;
-        const chat::Box box = chat::Place({}, screen.x, screen.y, base);
-        ImGui::SetNextWindowPos(ImVec2(box.x, box.y));
-        ImGui::SetNextWindowSize(ImVec2(box.w, box.h));
+        // ImGui moves and sizes the window while the button is down; the settings take the result when it is let go.
+        const bool held = box_drawn_ && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+        chat::Box box = chat::Place(SavedLayout(), screen.x, screen.y, base);
+        if (dragged_ && !held) {
+            dragged_ = false;
+            KeepLayout(chat::Dragged(SavedLayout(), box, live_, screen.x, screen.y));
+            box = chat::Place(SavedLayout(), screen.x, screen.y, base);
+            focus_ = true;
+        }
+        if (!held) {
+            ImGui::SetNextWindowPos(ImVec2(box.x, box.y));
+            ImGui::SetNextWindowSize(ImVec2(box.w, box.h));
+        }
+        const chat::SizeLimits limits = chat::Limits(screen.x, screen.y, base);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(limits.min_w, limits.min_h), ImVec2(limits.max_w, limits.max_h));
         ImGui::SetNextWindowBgAlpha(kOpacity);
         if (ImGui::Begin("##larecomp_chat", nullptr,
-                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
-                             ImGuiWindowFlags_NoNav)) {
+                         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar |
+                             ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse |
+                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav)) {
+            const ImVec2 pos = ImGui::GetWindowPos();
+            const ImVec2 size = ImGui::GetWindowSize();
+            if (held) {
+                live_ = {pos.x, pos.y, size.x, size.y};
+                dragged_ = std::abs(pos.x - box.x) >= 1.0f || std::abs(pos.y - box.y) >= 1.0f ||
+                           std::abs(size.x - box.w) >= 1.0f || std::abs(size.y - box.h) >= 1.0f;
+            }
             DrawHeader();
             DrawLines();
             DrawInput();
         }
         ImGui::End();
+        box_drawn_ = open_;
     }
 
+    // The title, by which the box is moved.
     void DrawHeader() {
         const ImVec2 at = ImGui::GetCursorScreenPos();
         const float width = ImGui::GetContentRegionAvail().x;
@@ -452,6 +510,9 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         }
         ImGui::PopFont();
 
+        if (ImGui::IsMouseHoveringRect(at, ImVec2(at.x + width, at.y + row)) && ImGui::IsWindowHovered()) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+        }
         ImGui::Dummy(ImVec2(width, row));
         ImGui::Separator();
     }
@@ -510,6 +571,9 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     bool scroll_ = false;  // a new line came
     bool jump_ = false;    // to the last line, wherever the list is
     bool at_end_ = true;
+    bool box_drawn_ = false;
+    bool dragged_ = false;
+    chat::Box live_;  // where the drag has the box
     uint32_t last_serial_ = 0;
     ImGuiKey held_key_ = ImGuiKey_None;
     int64_t opened_ms_ = 0;
