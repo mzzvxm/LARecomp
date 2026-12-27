@@ -201,7 +201,9 @@ using PresentObserver = void (*)(const PresentObservation& observation);
 void SetPresentObserver(PresentObserver observer);
 
 // --- scheduled presents (present_schedule.h) ---------------------------------
-// Keep the recovery mark and its positive QPC timestamp in one atomic hand-over.
+// Keep the mark and its positive QPC timestamp in one atomic hand-over. SkippedRefresh: the
+// frame is not held back by the lateness of the frames before it (the plan moved past a miss,
+// or every frame has whole refreshes: frame_pacing_rules.h DropsCarry).
 class PresentTarget {
  public:
   constexpr PresentTarget(int64_t qpc = 0, bool skipped_refresh = false)
@@ -239,6 +241,11 @@ struct PresentReport {
   int64_t target = 0;
   int64_t late = 0;
   bool on_screen = false;
+  // On screen only: the target the frame was planned for, and how much later than
+  // that it got there. `target` above is when it was to be shown after any wait
+  // the schedule or the GPU had added.
+  int64_t planned = 0;
+  int64_t behind = 0;
 };
 uint32_t TakePresentReports(PresentReport* out, uint32_t capacity);
 

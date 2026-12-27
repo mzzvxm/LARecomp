@@ -863,6 +863,10 @@ struct GameLoad {
   // only waits for the queued GPU work, and returns this long before its end.
   double wake_early_ms = 0;
   double start_ms = 0;       // a long first update (the camera leaving for the map)
+  bool carry_missed_refresh = false;  // the setting of that name
+  int held_flip_frame = -1;  // this frame's flip waits this much longer for the screen
+  double held_flip_ms = 0;
+  bool present_blocks = false;  // DXGI's queue: Present waits while two frames wait for a refresh
 };
 
 struct GameResult {
@@ -875,6 +879,8 @@ struct GameResult {
   int untimed = 0;           // swaps that found no clock read since the swap before
   int untimed_ever = 0;      // the same, from the first frame on
   int uneven = 0;            // presents more than 1 ms from the mean step
+  int screen_changes = 0;    // frames on screen for another time than the frame before
+  double settled = 0;        // median latency from two seconds after the held flip, ms
   std::vector<int64_t> intervals;  // between presents, ticks
 };
 
@@ -907,7 +913,7 @@ GameResult GameRun(const GameLoad& load, bool clock_gate) {
   std::deque<Report> reports;
   std::vector<Frame> frames(kFrames + 2);
   std::vector<std::pair<int64_t, int64_t>> submitted;  // submit time, GPU completion
-  std::vector<double> latencies, from_input;
+  std::vector<double> latencies, from_input, settled;
   int64_t last_present = 0, last_screen = 0;
   GameResult result;
   std::vector<int64_t>& intervals = result.intervals;
@@ -921,13 +927,17 @@ GameResult GameRun(const GameLoad& load, bool clock_gate) {
       while (!reports.empty() && reports.front().at <= now) {
         const auto r = reports.front().report;
         reports.pop_front();
-        if (r.on_screen) rules::NoteScreen(plan, static_cast<double>(r.late) / kTicksPerMs);
-        else if (const auto start = rules::StartOf(plan, r.target))
+        if (r.on_screen) {
+          rules::NoteShown(plan, r.planned, static_cast<double>(r.late) / kTicksPerMs,
+                           static_cast<double>(r.behind) / kTicksPerMs, kTicksPerMs, !load.carry_missed_refresh);
+        } else if (const auto start = rules::StartOf(plan, r.target)) {
+          if (r.late > 0) rules::NoteNotReady(plan);
           rules::NoteReady(plan, static_cast<double>(r.target + r.late - start) / kTicksPerMs);
+        }
       }
     }, [period] { return period; }, refresh, phase, load.refresh_hz);
     f.target = plan.target;
-    f.skipped = plan.skipped_refresh;
+    f.skipped = rules::DropsCarry(plan, load.carry_missed_refresh);
     // The driver waits until the GPU has finished what it was given.
     int64_t wake = now;
     if (load.low_latency)
@@ -936,9 +946,14 @@ GameResult GameRun(const GameLoad& load, bool clock_gate) {
     f.clock = wake + ticks(0.05);
     f.done = f.clock + ticks(index == kWarmup / 2 && load.start_ms ? load.start_ms : load.update_ms);
   };
-  const auto present = [&](const Image& image, int64_t at) {
+  std::deque<int64_t> queued;
+  int64_t last_shown = 0;
+  const auto present = [&](const Image& image, int64_t at) -> int64_t {
+    // DXGI: with two frames waiting for their refresh, Present blocks until one is out.
+    if (load.present_blocks && queued.size() >= 2) at = std::max(at, queued[queued.size() - 2]);
     int64_t screen = std::max(at, image.gpu_done);
     if (refresh) {
+      if (image.frame == load.held_flip_frame) screen += ticks(load.held_flip_ms);
       screen = phase + (std::max<int64_t>(0, screen - phase) + refresh - 1) / refresh * refresh;
       screen = std::max(screen, last_screen + refresh);
     }
@@ -947,17 +962,26 @@ GameResult GameRun(const GameLoad& load, bool clock_gate) {
       PresentReport report{};
       while (TakePresentReports(&report, 1) == 1) reports.push_back({at, report});
       const int64_t planned = image.due ? image.due + refresh / 2 : image.ready;
-      reports.push_back({screen, {image.target, screen - planned, true}});
+      reports.push_back({screen, {image.target, screen - planned, true, image.target, screen - image.target}});
     }
     if (image.frame >= kWarmup) {
       const int64_t interval = at - last_present;
       intervals.push_back(interval);
       intervals_total += interval;
       latencies.push_back(static_cast<double>(screen - frames[image.frame].start) / kTicksPerMs);
+      if (load.cap && image.frame >= load.held_flip_frame + 2 * load.cap)
+        settled.push_back(latencies.back());
       from_input.push_back(static_cast<double>(screen - frames[image.frame].clock) / kTicksPerMs);
     }
     last_present = at;
+    if (image.frame >= kWarmup) {
+      result.screen_changes += last_shown && std::abs(screen - last_screen - last_shown) > 3 * kTicksPerMs;
+      last_shown = screen - last_screen;
+    }
     last_screen = screen;
+    queued.push_back(screen);
+    if (queued.size() > 4) queued.pop_front();
+    return at;
   };
   update(0, kFrequency);
   int64_t released = 0, host_free = 0, gpu_done = 0, swap = 0;
@@ -979,11 +1003,11 @@ GameResult GameRun(const GameLoad& load, bool clock_gate) {
     int64_t waited = 0;
     if (held.held) {
       waited = DeadlineWaitTicks(at, std::max(at, held.due), held.due);
-      present(held, held.due);
-      at = std::max(at, held.due);
+      const int64_t returned = present(held, held.due);
+      at = std::max({at, held.due, returned});
       held.held = false;
     }
-    const int64_t submit = at + kSubmitTail;
+    int64_t submit = at + kSubmitTail;
     const int64_t finished = std::max(submit, gpu_done) + ticks(load.gpu_ms);
     host_free = std::max(submit, gpu_done);  // the frame ring: two slots
     gpu_done = finished;
@@ -995,8 +1019,15 @@ GameResult GameRun(const GameLoad& load, bool clock_gate) {
                                                     load.refresh_hz, target.SkippedRefresh())
                                      : 0;
     const Image image{due != 0, k, due, submit, waited, target.Qpc(), finished};
-    if (due) held = image;
-    else present(image, submit);
+    if (due) {
+      held = image;
+    } else {
+      const int64_t returned = present(image, submit);
+      if (load.present_blocks) {
+        host_free = std::max(host_free, returned);
+        released = std::max(released, returned);
+      }
+    }
   }
   SetPacingRefresh(0);
   const int64_t mean = intervals_total / static_cast<int64_t>(intervals.size());
@@ -1010,6 +1041,8 @@ GameResult GameRun(const GameLoad& load, bool clock_gate) {
   result.frames = static_cast<int>(intervals.size());
   std::sort(latencies.begin(), latencies.end());
   result.latency = latencies[latencies.size() / 2];
+  std::sort(settled.begin(), settled.end());
+  if (!settled.empty()) result.settled = settled[settled.size() / 2];
   std::sort(from_input.begin(), from_input.end());
   result.input = from_input[from_input.size() / 2];
   return result;
@@ -1045,6 +1078,98 @@ bool TestSwapBeforeClockRead() {
       pass &= off.bunched == 0 && off.untimed_ever == 0 && now.input <= off_now.input + 0.01;
     }
   return pass;
+}
+
+// The display holds one flip for five refreshes while the game runs at the screen's
+// rate. The frames after it must not wait for the miss: held back two refreshes, they
+// stall the game's hand-over, miss again and go on alternating for seconds.
+bool TestHeldFlipCostsItself() {
+  GameLoad load;
+  load.refresh_hz = 60;
+  load.low_latency = false;
+  load.gpu_ms = 12.5;
+  load.update_ms = 9;
+  load.render_ms = 4;
+  load.held_flip_frame = 1000;
+  load.held_flip_ms = 88;
+  load.present_blocks = true;
+  const int now = GameRun(load, false).screen_changes;
+  load.carry_missed_refresh = true;
+  const int before = GameRun(load, false).screen_changes;
+  std::printf("one held flip: %d changes of time on screen, %d with the lateness carried\n", now, before);
+  return now <= 4 && before >= 8;
+}
+
+// The same flip with a frame in line for the screen afterwards: two seconds later the
+// latency is back to what it is without the flip, at the cost of no more changes of
+// time on screen than one extra step.
+bool TestHeldFlipQueueDrains() {
+  bool pass = true;
+  for (const int hz : {60, 120}) {
+    GameLoad load;
+    load.cap = load.refresh_hz = hz;
+    load.gpu_ms = hz == 60 ? 12.5 : 7;
+    load.update_ms = hz == 60 ? 9 : 4;
+    load.render_ms = hz == 60 ? 4 : 2;
+    load.held_flip_frame = 1000;  // never reached below
+    load.present_blocks = true;
+    const GameResult without = GameRun(load, false);
+    load.held_flip_ms = 88;
+    const GameResult held = GameRun(load, false);
+    std::printf("%d/%d, one held flip: latency %.1f ms two seconds on, %.1f without it, %d changes\n",
+                hz, hz, held.settled, without.settled, held.screen_changes);
+    pass &= std::abs(held.settled - without.settled) < 1 && held.screen_changes <= 4;
+  }
+  return pass;
+}
+
+// A screen that is a refresh later than planned for good (a composed window) costs one
+// refresh, once. A frame now and then, or frames that are not ready, cost nothing. A line
+// that comes back soon has to stand twice as long before it costs another.
+bool TestQueueDrainGivesUpOnce() {
+  const int64_t refresh = kFrequency / 60;
+  const double refresh_ms = static_cast<double>(refresh) / kTicksPerMs;
+  // behind: refreshes each frame arrives behind its target; every: which frames do, or
+  // with `burst`, that many in a row and then ten on time.
+  // -1: a step other than the limit's own, or the one refresh longer, was taken.
+  const auto given = [&](int behind, int every, bool not_ready, bool drain, int cap = 60, int burst = 0) {
+    const int64_t period = refresh * (60 / cap);
+    rules::Plan plan;
+    plan.latency = 20 * kTicksPerMs;
+    int count = 0;
+    int64_t last = 0;
+    for (int i = 0; i < 1000; ++i) {
+      const int64_t now = kFrequency + i * period;
+      if (i) {
+        if (not_ready && i % 10 == 0) rules::NoteNotReady(plan);
+        const bool late = burst ? i % (burst + 10) < burst : i % every == 0;
+        rules::NoteShown(plan, plan.target, 0, late ? behind * refresh_ms : 0, kTicksPerMs, drain);
+      }
+      const int64_t step = rules::AdvanceRefresh(plan, now, period, kTicksPerMs, refresh, kFrequency);
+      const bool gave = plan.queue_target != last;
+      if (i && step != period + (gave ? refresh : 0)) return -1;
+      if (gave) ++count;
+      last = plan.queue_target;
+    }
+    return count;
+  };
+  return given(1, 1, false, true) == 1 && given(1, 1, false, true, 30) == 1 && given(2, 1, false, true) == 1 && given(1, 20, false, true) == 0 &&
+         given(1, 1, true, true) == 0 && given(1, 1, false, false) == 0 && given(5, 1, false, true) == 0 &&
+         given(1, 1, false, true, 60, 40) == 1 && given(1, 1, false, true, 60, 70) == 2;
+}
+
+// Only a limit of whole refreshes drops the lateness.
+bool TestWhichLimitsDropTheCarry() {
+  const int64_t refresh = kFrequency / 60;
+  for (const auto& [cap, whole] : {std::pair{60, true}, {30, true}, {50, false}, {45, false}, {1000, true}}) {
+    rules::Plan plan;
+    plan.latency = 20 * kTicksPerMs;
+    rules::AdvanceRefresh(plan, kFrequency, kFrequency / cap, kTicksPerMs, refresh, kFrequency);
+    if (rules::DropsCarry(plan, false) != whole || rules::DropsCarry(plan, true)) return false;
+    rules::AdvanceRefresh(plan, kFrequency + refresh, kFrequency / cap, kTicksPerMs, refresh, 0);
+    if (rules::DropsCarry(plan, false)) return false;
+  }
+  return true;
 }
 
 bool TestSteadyPacingUnchanged() {
@@ -1179,6 +1304,10 @@ int main(int argc, char** argv) {
   pass &= check("100 on 144 retains fractional spacing after a miss", TestFractionalMiss(144, 100));
   pass &= check("120 on 144 retains fractional spacing after a miss", TestFractionalMiss(144, 120));
   pass &= check("refresh carry recovers after a stall", TestRefreshCarryRecovery());
+  pass &= check("one held flip costs one miss", TestHeldFlipCostsItself());
+  pass &= check("only whole refreshes drop the carried lateness", TestWhichLimitsDropTheCarry());
+  pass &= check("the line at the screen drains after one held flip", TestHeldFlipQueueDrains());
+  pass &= check("the drain gives up one refresh, once", TestQueueDrainGivesUpOnce());
   pass &= check("measured fractional refresh stays aligned", TestRefreshMeasuredPhase());
   pass &= check("stale display statistics cannot anchor the phase", TestStaleDisplayStatistics());
   pass &= check("late frame and live cap recover", TestRefreshLateAndLiveCap());

@@ -236,6 +236,7 @@ void PresentSchedule::NotePresented(uint32_t present_count, int64_t target, int6
                                     int64_t ready, int64_t prior_deadline_wait) {
   Entry& e = entries_[present_count % kEntries];
   e.present_count = present_count;
+  e.target = target;
   e.due = due != 0 ? due + refresh_period_ / 2 : ready;
   e.ready = ready;
   // Every frame reports how its readiness compared with its plan -- negative
@@ -298,7 +299,8 @@ void PresentSchedule::NoteOnScreen(uint32_t on_screen_present, int64_t on_screen
     ++stats_.on_screen_late;
     stats_.on_screen_worst = std::max(stats_.on_screen_worst, late);
   }
-  PushPresentReport(e.due, late, /*on_screen=*/true);
+  PushPresentReport(e.due, late, /*on_screen=*/true, e.target,
+                    e.target ? on_screen_qpc - e.target - flip_delay_ : 0);
 }
 
 std::string PresentSchedule::TakeSummary() {
@@ -320,12 +322,12 @@ std::string PresentSchedule::TakeSummary() {
   return line;
 }
 
-void PushPresentReport(int64_t target, int64_t late, bool on_screen) {
+void PushPresentReport(int64_t target, int64_t late, bool on_screen, int64_t planned, int64_t behind) {
   const uint32_t head = g_report_head.load(std::memory_order_relaxed);
   if (head - g_report_tail.load(std::memory_order_acquire) >= kReports) {
     return;  // the reader stopped reading (pacing off): nothing is waiting for these
   }
-  g_reports[head % kReports] = PresentReport{target, late, on_screen};
+  g_reports[head % kReports] = PresentReport{target, late, on_screen, planned, behind};
   g_report_head.store(head + 1, std::memory_order_release);
 }
 
