@@ -583,6 +583,12 @@ set(LARECOMP_SOURCES
     src/discord_rpc/discord_rpc.cpp
     src/discord_rpc/discord_hooks.cpp
 
+# What the car check says, to whom and when (no game memory).
+#   cmake --build <build dir> --target larecomp_car_guard_rules_test, then run <build dir>/larecomp_car_guard_rules_test (exit 0 = passed).
+add_executable(larecomp_car_guard_rules_test EXCLUDE_FROM_ALL src/mc_engine/online/car_guard_rules_test.cpp)
+target_include_directories(larecomp_car_guard_rules_test PRIVATE src/mc_engine/online)
+target_compile_features(larecomp_car_guard_rules_test PRIVATE cxx_std_20)
+
     src/isoinstaller/larecomp_iso_installer.cpp
     src/isoinstaller/install_wizard_dialog.cpp
     src/saveporter/larecomp_save_porter.cpp

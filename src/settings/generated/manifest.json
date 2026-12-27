@@ -13666,7 +13666,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/Multiplayer",
-  "help": "\"Say when a rigged car was fixed (broken vinyl layers, or tuning values \"\n    \"the game cannot produce): a message box for your own garage car once \"\n    \"you drive it, a line in the chat for another player's. The car is fixed \"\n    \"either way.\"",
+  "help": "\"Say when a car had tuning values the game cannot produce and was fixed: \"\n    \"a message box for the car you drive, when \"\n    \"you are not racing, one line in the chat for another player's. The car is fixed \"\n    \"either way.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0

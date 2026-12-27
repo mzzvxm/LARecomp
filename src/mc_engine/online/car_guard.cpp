@@ -89,27 +89,31 @@
 // check only spares the player their own crashes and tells them why; offline the
 // save is the player's own business and is left exactly as it is.
 //
-// Another player's car is told about in the chat box, with the player's name: a
-// message box has to be answered, and they are racing.
+// Another player's car is told about in the chat box, with the player's name, once
+// in a room session: a message box has to be answered, and they are racing.
 //
 // The owner is told through one of the game's own message boxes,
 // "UnsupportedGamerChars" (tune/ui/net/dialog.sc.xml: title msg_ol_warning,
 // description msg_ol_unsupportedgamerchars, OK closes it), with what was changed
 // listed under the warning ("rim size: 92 -> 28"). A garage car's notice waits
 // until that car is the one being driven: fixing the 15th car of the garage says
-// nothing to a player who drives the car they just bought. Its description entry
-// points at our text while it is up and back at the game's after.
+// nothing to a player who drives the car they just bought. The box waits for the
+// garage, the pause menu or (outside a room) the road, and never opens while a
+// race or a timed event runs. Its description entry points at our text while it
+// is up and back at the game's after.
 //
 // Registered as midasm hooks in larecomp_config.toml.
 //
 
 #include "car_guard.h"
+#include "car_guard_rules.h"
 #include "settings/immortal.h"
 #include "online_common.h"
 #include "remote_players.h"
+#include "system_link.h"
 #include "mc_engine/online/chat/chat.h"
 #include "mc_engine/hooks/owned_cars.h"
-#include "mc_engine/keyboard_native.h"  // MenuScreenUp
+#include "mc_engine/keyboard_native.h"  // which screen is up
 
 #include <atomic>
 #include <chrono>
@@ -117,7 +121,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <map>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -710,28 +713,29 @@ bool InTimedEvent(GuestMemory* mem) {
   return bytes[796] || bytes[797];
 }
 
-// Another player's car had to be fixed. Said once per car, and not more often than every half minute per player.
+// The room's chat lines so far (game thread).
+RoomLines& Said() {
+  static RoomLines& said = larecomp::Leak<RoomLines>();
+  return said;
+}
+
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+}
+
+// Another player's car had to be fixed. Never a box, and one chat line for that player's car in a room session.
 void TellAboutTheirs(const std::string& player, const std::string& car, const Report& report) {
-  struct Told {
-    std::string text;
-    Clock::time_point at;
-  };
-  static std::map<std::string, Told>& told = larecomp::Leak<std::map<std::string, Told>>();  // game thread only
+  if (!Said().Take(player, car)) return;
   const std::string text = (player.empty() ? std::string("Someone") : player) + ": rigged " + car +
                            ", fixed before it got to you (" + report.Short() + ")";
   LARECOMP_APP_INFO("[car-guard] {}", text);
-  if (!larecomp::settings::online_car_guard_notice.Get()) return;
-  const auto now = Clock::now();
-  const auto last = told.find(player);
-  if (last != told.end()) {
-    const auto passed = now - last->second.at;
-    if (passed < std::chrono::seconds(30) ||
-        (last->second.text == text && passed < std::chrono::minutes(10)))
-      return;
-  }
-  if (told.size() > 256) told.clear();
-  told[player] = {text, now};
-  larecomp::ChatNote(text);
+  if (larecomp::settings::online_car_guard_notice.Get()) larecomp::ChatNote(text);
+}
+
+// A race is running, paused or not: the race *0x8286EBF8, +3764.
+bool Racing(GuestMemory* mem) {
+  const uint32_t race = GuestRead32(mem, 0x8286EBF8);
+  return IsGuestPtr(race) && *mem->TranslateVirtual<const uint8_t*>(race + 3764) != 0;
 }
 
 }  // namespace
@@ -750,13 +754,15 @@ void AfterSaveLoad(uint8_t* /*base*/) {
 
 void Tick() {
   static int frames = 0;
-  static Clock::time_point road_since{};
-  static bool on_road = false;
+  static Clock::time_point ready_since{};
+  static bool ready = false;
   if (++frames < 15) return;
   frames = 0;
   auto* mem = Mem();
   if (!mem) return;
   CheckGarageIfOnline(mem);  // online switched on after the save was read
+  const bool in_room = SystemLinkSessionUp();
+  Said().Session(in_room, NowMs());
   if (g_show.active) {
     const bool up = OpenMessageBoxes(mem) != 0;
     if (up && !g_show.seen) {
@@ -766,30 +772,34 @@ void Tick() {
     // Closed (or never opened, after a few seconds): the game's text goes back.
     if (g_show.seen && !up) {
       RestoreText(mem);
-      on_road = false;  // the next notice, if any, after another few seconds
+      ready = false;  // the next notice, if any, after another few seconds
     } else if (!g_show.seen && Clock::now() - g_show.since > std::chrono::seconds(5)) {
       LARECOMP_APP_WARN("[car-guard] the notice did not open");
       RestoreText(mem);
-      on_road = false;
+      ready = false;
     }
     return;
   }
-  // Only on the road (no menu, no loading, the game entered) for a few seconds,
-  // so the message box opens over the game and not into a screen that is going
-  // away.
-  const bool road = !larecomp::keyboard::MenuScreenUp() && OpenMessageBoxes(mem) == 0;
-  if (!road) {
-    on_road = false;
+  // In the garage or the pause menu, or on the road outside a room, for a few seconds, so the message box does not
+  // open into a screen that is going away (car_guard_rules.h).
+  Moment moment;
+  moment.garage = larecomp::keyboard::GarageScreenUp();
+  moment.pause_menu = larecomp::keyboard::CurrentMenuState() == mcla::gpu::gbuffer::MenuState::kPause;
+  moment.road = !larecomp::keyboard::MenuScreenUp();
+  moment.box_up = OpenMessageBoxes(mem) != 0;
+  moment.racing = Racing(mem);
+  moment.timed_event = InTimedEvent(mem);
+  moment.in_room = in_room;
+  if (!OwnBoxMayOpen(moment)) {
+    ready = false;
     return;
   }
-  if (!on_road) {
-    on_road = true;
-    road_since = Clock::now();
+  if (!ready) {
+    ready = true;
+    ready_since = Clock::now();
   }
-  if (Clock::now() - road_since < std::chrono::seconds(3)) return;
+  if (Clock::now() - ready_since < std::chrono::seconds(3)) return;
   if (!larecomp::settings::online_car_guard_notice.Get()) return;
-
-  if (InTimedEvent(mem)) return;  // the clock runs: after it
 
   Pending p;
   if (TakeCurrentCarReport(mem, p)) {

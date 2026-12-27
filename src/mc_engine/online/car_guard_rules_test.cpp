@@ -1,0 +1,59 @@
+#include "car_guard_rules.h"
+
+#include <cstdio>
+
+using namespace larecomp::car_guard;
+
+namespace {
+
+int g_checks = 0, g_failed = 0;
+
+void Check(bool ok, const char* what) {
+  ++g_checks;
+  if (!ok) {
+    ++g_failed;
+    std::printf("FAILED: %s\n", what);
+  }
+}
+
+}  // namespace
+
+int main() {
+  {
+    RoomLines said;
+    said.Session(true, 1000);
+    Check(said.Take("A", "GT-R"), "first time is said");
+    Check(!said.Take("A", "GT-R"), "not again for the same player and car");
+    Check(said.Take("A", "M3") && said.Take("B", "GT-R"), "another car or another player is");
+    said.Session(true, 3600000);
+    Check(!said.Take("A", "GT-R"), "not again an hour later in the same session");
+    said.Session(false, 3605000);
+    Check(!said.Take("A", "GT-R"), "a flag that dropped for a moment keeps the list");
+    said.Session(false, 3611000);
+    Check(said.Take("A", "GT-R"), "a new room session says it again");
+  }
+  {
+    Moment m;
+    Check(!OwnBoxMayOpen(m), "not on a loading screen or another menu");
+    m.road = true;
+    Check(OwnBoxMayOpen(m), "on the road offline");
+    m.in_room = true;
+    Check(!OwnBoxMayOpen(m), "not on the road of an online room");
+    m.road = false;
+    m.garage = true;
+    Check(OwnBoxMayOpen(m), "in the garage, in a room too");
+    m.garage = false;
+    m.pause_menu = true;
+    Check(OwnBoxMayOpen(m), "in the pause menu");
+    m.racing = true;
+    Check(!OwnBoxMayOpen(m), "not in the pause menu of a race");
+    m.racing = false;
+    m.timed_event = true;
+    Check(!OwnBoxMayOpen(m), "not in a timed event");
+    m.timed_event = false;
+    m.box_up = true;
+    Check(!OwnBoxMayOpen(m), "not over another message box");
+  }
+  std::printf("car_guard_rules_test: %d checks, %d failed\n", g_checks, g_failed);
+  return g_failed ? 1 : 0;
+}
