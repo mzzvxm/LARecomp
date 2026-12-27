@@ -8,6 +8,7 @@
 //   sheet    fingerprint -> what the car wears
 //   get      hash -> packed picture
 //   report   a player says a picture should not be there
+//   blocked  of these pictures, the ones that were blocked: they go from the cars at once
 
 #include <array>
 #include <cstdint>
@@ -21,7 +22,7 @@ namespace larecomp::decals::net {
 
 inline constexpr const char* kHttpPath = "/decals/v1";
 
-enum class Op : uint8_t { kPublish = 1, kPut = 2, kSheet = 3, kGet = 4, kReport = 5 };
+enum class Op : uint8_t { kPublish = 1, kPut = 2, kSheet = 3, kGet = 4, kReport = 5, kBlocked = 6 };
 enum class Status : uint8_t {
     kOk = 0,
     kMissing = 1,   // publish: send the pictures named, then publish again
@@ -32,6 +33,7 @@ enum class Status : uint8_t {
 };
 inline constexpr uint8_t kSheetNoSaving = 1;  // the author asks not to have it copied
 inline constexpr size_t kMaxName = 15;
+inline constexpr size_t kMaxAsked = kOnlineCount;
 
 using Token = std::array<uint8_t, 16>;
 
@@ -44,6 +46,7 @@ struct Request {
     Hash hash{};
     std::vector<uint8_t> packed;
     std::string name;          // publish, put: the player's, for whoever looks at a report
+    std::vector<Hash> hashes;  // blocked
 };
 
 struct Reply {
@@ -52,6 +55,7 @@ struct Reply {
     Sheet sheet;                 // sheet
     std::vector<Hash> missing;   // publish
     std::vector<uint8_t> packed; // get
+    std::vector<Hash> blocked;   // blocked
 };
 
 inline constexpr size_t kMaxBodyBytes = 128 + MaxPackedBytes(kPictureBytes);
@@ -105,6 +109,19 @@ inline bool GetName(Reader& r, std::string& name) {
     r.Raw(name.data(), n);
     return r.ok;
 }
+inline void PutHashes(std::vector<uint8_t>& out, const std::vector<Hash>& hashes) {
+    out.push_back(uint8_t(hashes.size()));
+    out.push_back(uint8_t(hashes.size() >> 8));
+    for (const Hash& h : hashes) Put(out, h);
+}
+inline bool GetHashes(Reader& r, std::vector<Hash>& hashes) {
+    const uint8_t lo = r.U8(), hi = r.U8();
+    const size_t n = size_t(lo | (hi << 8));
+    if (!r.ok || n > kMaxAsked) return false;
+    hashes.resize(n);
+    for (Hash& h : hashes) r.Raw(h.data(), h.size());
+    return r.ok;
+}
 inline void PutSheet(std::vector<uint8_t>& out, uint8_t flags, const Sheet& sheet) {
     out.push_back(flags);
     out.push_back(uint8_t(sheet.size()));
@@ -146,6 +163,7 @@ inline std::vector<uint8_t> Encode(const Request& q) {
             break;
         case Op::kGet:
         case Op::kReport: detail::Put(out, q.hash); break;
+        case Op::kBlocked: detail::PutHashes(out, q.hashes); break;
     }
     return out;
 }
@@ -169,6 +187,9 @@ inline bool Decode(const std::vector<uint8_t>& in, Request& q) {
             break;
         case Op::kGet:
         case Op::kReport: r.Raw(q.hash.data(), q.hash.size()); break;
+        case Op::kBlocked:
+            if (!detail::GetHashes(r, q.hashes)) return false;
+            break;
         default: return false;
     }
     return r.Done();
@@ -183,6 +204,7 @@ inline std::vector<uint8_t> Encode(Op op, const Reply& a) {
     }
     if (op == Op::kSheet && a.status == Status::kOk) detail::PutSheet(out, a.flags, a.sheet);
     if (op == Op::kGet && a.status == Status::kOk) detail::Put(out, a.packed);
+    if (op == Op::kBlocked && a.status == Status::kOk) detail::PutHashes(out, a.blocked);
     return out;
 }
 
@@ -200,6 +222,7 @@ inline bool Decode(Op op, const std::vector<uint8_t>& in, Reply& a) {
     }
     if (op == Op::kSheet && a.status == Status::kOk && !detail::GetSheet(r, a.flags, a.sheet)) return false;
     if (op == Op::kGet && a.status == Status::kOk) a.packed = r.Rest();
+    if (op == Op::kBlocked && a.status == Status::kOk && !detail::GetHashes(r, a.blocked)) return false;
     return r.Done();
 }
 

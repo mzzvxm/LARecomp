@@ -714,6 +714,7 @@ void HandleRmrHttp(const rmr::net::HttpRequest& req, rmr::net::HttpResponse& res
         case dn::Op::kSheet: cls = ab::BucketClass::kRead; break;
         case dn::Op::kGet: cls = ab::BucketClass::kDownload; break;
         case dn::Op::kReport: break;
+        case dn::Op::kBlocked: cls = ab::BucketClass::kRead; break;
       }
     }
     const bool banned = banned_address() ||

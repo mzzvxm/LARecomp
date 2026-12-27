@@ -1066,10 +1066,11 @@ class DecalsDialog final : public mcla::ui::PanelDialog, public rex::ui::IUIEven
             } else {
                 ImGui::PushFont(nullptr, kNote);
                 DrawCentered(draw, (at.x + end.x) * 0.5f, at.y + kPicture * 0.5f - 9.0f, kGray,
-                             reported   ? "Reported"
-                             : !s.shown ? "Hidden in Options"
-                             : s.gone   ? "Not on the server"
-                                        : "Downloading...");
+                             reported    ? "Reported"
+                             : s.blocked ? "Blocked by the server"
+                             : !s.shown  ? "Hidden in Options"
+                             : s.gone    ? "Not on the server"
+                                         : "Downloading...");
                 ImGui::PopFont();
             }
             ImGui::PushID(int(w.index));

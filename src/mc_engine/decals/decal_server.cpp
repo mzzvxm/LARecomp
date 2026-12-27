@@ -112,6 +112,7 @@ Reply Store::Handle(const Request& q, uint64_t owner, const std::string& address
         case Op::kSheet: return ReadSheet(q, line);
         case Op::kGet: return Get(q, line);
         case Op::kReport: return Report(q, owner, line);
+        case Op::kBlocked: return Blocked(q, line);
     }
     return {};
 }
@@ -313,6 +314,15 @@ Reply Store::Get(const Request& q, std::string* line) {
     Used("UPDATE pictures SET used = ?2 WHERE hash = ?1;", q.hash.data(), q.hash.size(), used);
     a.status = Status::kOk;
     *line += "ok";
+    return a;
+}
+
+Reply Store::Blocked(const Request& q, std::string* line) {
+    Reply a;
+    a.status = Status::kOk;
+    for (const Hash& hash : q.hashes)
+        if (IsBlocked(hash)) a.blocked.push_back(hash);
+    *line = "blocked: " + std::to_string(a.blocked.size()) + " of " + std::to_string(q.hashes.size());
     return a;
 }
 

@@ -40,6 +40,7 @@ class Online {
         bool keep = true;          // false: what was downloaded goes when the room is left
         uint64_t max_bytes = 250ull << 20;
         bool allow_saving = true;  // said along with the player's own car
+        int blocked_every_ms = 30000;  // how often the pictures in sight are asked about
         bool operator==(const Options&) const = default;
     };
     // Sends one request; empty when there was no answer.
@@ -69,6 +70,7 @@ class Online {
         bool gone = false;   // the server will not give it
         bool shown = false;  // the options let it be seen, and it was not reported
         bool reported = false;
+        bool blocked = false;  // taken out by whoever runs the server
         bool saving = true;
         Hash hash{};         // zero until its car's sheet was read
     };
@@ -111,6 +113,7 @@ class Online {
     bool StepPublish(std::unique_lock<std::mutex>& lock);
     bool StepSheet(std::unique_lock<std::mutex>& lock);
     bool StepPicture(std::unique_lock<std::mutex>& lock);
+    bool StepBlocked(std::unique_lock<std::mutex>& lock);
     bool StepReport(std::unique_lock<std::mutex>& lock);
     void Later(Wait& wait) const;
     void Tidy(std::unique_lock<std::mutex>& lock);
@@ -132,6 +135,8 @@ class Online {
     std::map<Fingerprint, Car> out_;
     std::vector<Hash> reports_;  // to send
     std::set<Hash> reported_;
+    std::set<Hash> blocked_;
+    int64_t blocked_at_ = 0;  // when to ask again
     std::thread worker_;
 };
 

@@ -61,6 +61,7 @@ void Online::SetOptions(const Options& options) {
             }
         }
         options_ = options;
+        blocked_at_ = 0;
         for (uint32_t i = 0; i < kOnlineCount; ++i)
             if (before[i] != Shown(slots_[i])) changed.push_back(kOnlineFirst + i);
         tidy_ = true;
@@ -70,7 +71,7 @@ void Online::SetOptions(const Options& options) {
 }
 
 bool Online::Shown(const Slot& s) const {
-    if (s.known && reported_.contains(s.hash)) return false;
+    if (s.known && (reported_.contains(s.hash) || blocked_.contains(s.hash))) return false;
     return s.used && (options_.show == Show::kEveryone || (options_.show == Show::kFriends && s.friendly));
 }
 
@@ -161,7 +162,7 @@ SharedBytes Online::Packed(uint32_t index) const {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!IsOnlineIndex(index)) return nullptr;
         const Slot& s = slots_[index - kOnlineFirst];
-        if (!s.used || !s.ready) return nullptr;
+        if (!s.used || !s.ready || blocked_.contains(s.hash)) return nullptr;
         hash = s.hash;
     }
     const PictureStore* store = StoreOf(hash);
@@ -185,6 +186,7 @@ Online::State Online::StateOf(uint32_t index) const {
     out.saving = s.saving;
     if (s.known) out.hash = s.hash;
     out.reported = s.known && reported_.contains(s.hash);
+    out.blocked = s.known && blocked_.contains(s.hash);
     return out;
 }
 
@@ -266,7 +268,7 @@ void Online::Run() {
             Tidy(lock);
         }
         const bool busy = !options_.server.empty() && (StepPublish(lock) || StepSheet(lock) ||
-                                                 StepPicture(lock) || StepReport(lock));
+                                                 StepPicture(lock) || StepReport(lock) || StepBlocked(lock));
         if (!busy && !stop_) wake_.wait_for(lock, std::chrono::seconds(1));
     }
 }
@@ -451,6 +453,46 @@ bool Online::StepPicture(std::unique_lock<std::mutex>& lock) {
     }
     lock.unlock();
     for (const uint32_t index : ready) changed_(index);
+    lock.lock();
+    return true;
+}
+
+bool Online::StepBlocked(std::unique_lock<std::mutex>& lock) {
+    const int64_t now = SteadyMs();
+    if (now < blocked_at_) return false;
+    std::set<Hash> asked;
+    for (const Slot& s : slots_)
+        if (s.used && s.known && s.seen_ms + kGoneMs >= now) asked.insert(s.hash);
+    if (asked.empty()) return false;
+    blocked_at_ = now + options_.blocked_every_ms;
+    net::Request q;
+    q.op = net::Op::kBlocked;
+    q.hashes.assign(asked.begin(), asked.end());
+    lock.unlock();
+    const std::optional<net::Reply> a = send_(q);
+    lock.lock();
+    if (!a || a->status != net::Status::kOk) return true;
+    std::vector<bool> before;
+    for (const Slot& s : slots_) before.push_back(Shown(s));
+    std::vector<Hash> gone;
+    for (const Hash& hash : asked) {
+        const bool blocked = std::find(a->blocked.begin(), a->blocked.end(), hash) != a->blocked.end();
+        if (blocked ? !blocked_.insert(hash).second : !blocked_.erase(hash)) continue;
+        if (blocked) gone.push_back(hash);
+        for (Slot& s : slots_) {
+            if (!s.used || !s.known || s.hash != hash) continue;
+            s.dead = false;
+            s.ready = !blocked && StoreOf(hash);
+            if (!s.ready) pictures_.try_emplace(hash);  // for the day it is allowed again
+        }
+    }
+    std::vector<uint32_t> changed;
+    for (uint32_t i = 0; i < kOnlineCount; ++i)
+        if (before[i] != Shown(slots_[i])) changed.push_back(kOnlineFirst + i);
+    lock.unlock();
+    // Also from the disk, or it would be back with the next start.
+    for (const Hash& hash : gone) cache_.Remove(hash);
+    for (const uint32_t index : changed) changed_(index);
     lock.lock();
     return true;
 }

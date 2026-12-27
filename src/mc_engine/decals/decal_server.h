@@ -55,6 +55,7 @@ class Store {
     Reply Put(const Request& q, uint64_t owner, const std::string& address, std::string* line);
     Reply ReadSheet(const Request& q, std::string* line);
     Reply Get(const Request& q, std::string* line);
+    Reply Blocked(const Request& q, std::string* line);
     Reply Report(const Request& q, uint64_t owner, std::string* line);
 
     bool IsBlocked(const Hash& hash);
