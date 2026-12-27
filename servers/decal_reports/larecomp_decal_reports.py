@@ -166,12 +166,20 @@ class Discord:
 
 # ------------------------------------------------------------ the message
 
-SPOILER = "SPOILER_decal.png"  # the prefix is what hides it until it is clicked
-
-
 def plain(name):
     """A player's name as text, whatever Discord would make of it."""
     return re.sub(r"([^A-Za-z0-9 ])", r"\\\1", name or "") or "a player with no name"
+
+
+SPOILER = "SPOILER_decal.png"  # the prefix is what hides it until it is clicked
+
+
+DAYS = (("1", "1 day"), ("7", "7 days"), ("30", "30 days"), ("forever", "Forever"))
+FOREVER = -1
+
+
+def button(label, custom_id, style=2):
+    return {"type": 2, "style": style, "label": label, "custom_id": custom_id}
 
 
 def message(decal, entry):
@@ -183,10 +191,22 @@ def message(decal, entry):
         lines.append(f"**Blocked** by <@{blocked}>. The server no longer hands it out.")
     elif entry.get("unblocked_by"):
         lines.append(f"Unblocked by <@{entry['unblocked_by']}>.")
-    button = {"type": 2, "style": 2 if blocked else 4, "label": "Unblock" if blocked else "Block",
-              "custom_id": f"decal:{'unblock' if blocked else 'block'}:{decal}"}
+    until, owner = entry.get("no_uploads", 0), entry["owner"]
+    if until and (until == FOREVER or until > time.time()):
+        lines.append("This player may " + ("never upload decals." if until == FOREVER else
+                                           f"not upload decals until <t:{until}:f>."))
+        if entry.get("no_uploads_by"):
+            lines[-1] = lines[-1][:-1] + f", decided by <@{entry['no_uploads_by']}>."
+        uploads = [button("Allow uploads", f"uploads:0:{owner}:{decal}")]
+    else:
+        uploads = [button(f"No uploads: {name}", f"uploads:{days}:{owner}:{decal}",
+                          4 if days == "forever" else 2) for days, name in DAYS]
+    rows = [[button("Unblock decal", f"decal:unblock:{decal}") if blocked else
+             button("Block decal", f"decal:block:{decal}", 4)]]
+    if re.fullmatch("[0-9a-f]{16}", owner):
+        rows.append(uploads)
     return {"content": "\n".join(lines), "allowed_mentions": {"parse": []},
-            "components": [{"type": 1, "components": [button]}]}
+            "components": [{"type": 1, "components": row} for row in rows]}
 
 
 class Reports:
@@ -212,9 +232,11 @@ class Reports:
             with self.lock:
                 old = self.posted.get(decal)
                 entry = {"reports": report["reports"], "last": report["last"], "owner": report["owner"],
-                         "name": report["name"]}
+                         "name": report["name"], "no_uploads": report["no_uploads"]}
                 if old and not old.get("closed"):
-                    if old["reports"] == entry["reports"]:
+                    if old.get("no_uploads", 0) == entry["no_uploads"] and "no_uploads_by" in old:
+                        entry["no_uploads_by"] = old["no_uploads_by"]
+                    if all(old.get(k) == entry[k] for k in ("reports", "name", "no_uploads")):
                         continue
                     try:
                         self.discord.call("PATCH", f"/channels/{self.channel}/messages/{old['message']}",
@@ -260,30 +282,42 @@ class Reports:
 
     def answer(self, event):
         parts = str(event.get("data", {}).get("custom_id", "")).split(":")
-        if event.get("type") != 3 or len(parts) != 3 or parts[0] != "decal" or parts[1] not in ("block", "unblock"):
+        if event.get("type") != 3:
+            return None
+        if parts[0] == "decal" and len(parts) == 3 and parts[1] in ("block", "unblock"):
+            _, action, decal = parts
+        elif parts[0] == "uploads" and len(parts) == 4 and parts[1] in ("0", *(days for days, _ in DAYS)):
+            action, days, owner, decal = parts
+        else:
             return None
         member = event.get("member") or {}
         if event.get("channel_id") != self.channel or not int(member.get("permissions", 0)) & MAY_MODERATE:
             return self.whisper("Only moderators can do that.")
-        _, action, decal = parts
         user = member["user"]["id"]
         with self.lock:
-            try:
-                self.rmr.ask(f"{action}-decal", decal=decal)
-            except urllib.error.HTTPError as e:
-                if action != "unblock" or e.code != 404:  # 404: it is not blocked any more
-                    raise
+            if action == "uploads":
+                until = FOREVER if days == "forever" else int(days) and int(time.time()) + int(days) * 86400
+                self.rmr.ask("decal-uploads", owner=owner, until=days if until == FOREVER else until)
+            else:
+                try:
+                    self.rmr.ask(f"{action}-decal", decal=decal)
+                except urllib.error.HTTPError as e:
+                    if action != "unblock" or e.code != 404:  # 404: it is not blocked any more
+                        raise
             entry = dict(self.posted.get(decal) or
-                         {"reports": 1, "last": int(time.time()), "owner": "unknown",
+                         {"reports": 1, "last": int(time.time()), "owner": owner if action == "uploads" else "unknown",
                           "message": event["message"]["id"]})
-            entry.pop("blocked_by", None)
-            entry.pop("unblocked_by", None)
-            entry[f"{action}ed_by"] = user
-            # The server forgets a blocked picture's reports: the next one is a new case.
-            entry["closed"] = True
+            if action == "uploads":
+                entry["no_uploads"], entry["no_uploads_by"] = until, user
+            else:
+                entry.pop("blocked_by", None)
+                entry.pop("unblocked_by", None)
+                entry[f"{action}ed_by"] = user
+                # The server forgets a blocked picture's reports: the next one is a new case.
+                entry["closed"] = True
             self.posted[decal] = entry
             self.save()
-        say(f"{action} {decal[:12]} by {user}")
+        say(f"uploads of {owner}: {days} by {user}" if action == "uploads" else f"{action} {decal[:12]} by {user}")
         return {"type": 7, "data": message(decal, entry)}
 
 
