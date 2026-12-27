@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <limits>
+#include <string>
 
 using namespace larecomp::chat;
 
@@ -71,6 +72,22 @@ int main() {
     const Box high = PopupBox({16, 16, 600, 400}, 120, 1080);
     CHECK(high.y == 16 && high.h == 120);
     CHECK(PopupBox({16, 16, 600, 400}, 900, 1080).h == 400);
+
+    CHECK(Mentions("gg renan!", "Renan"));
+    CHECK(Mentions("RENAN", "renan"));
+    CHECK(Mentions("renan2 and renan", "renan"));
+    CHECK(Mentions("yo Speed Demon, race?", "speed demon"));
+    CHECK(!Mentions("renanzinho", "renan"));
+    CHECK(!Mentions("xrenan", "renan"));
+    CHECK(!Mentions("renan\xC3\xA3", "renan"));
+    CHECK(!Mentions("hi", "renan"));
+    CHECK(!Mentions("hi", ""));
+
+    CHECK(NameColorIndex("Renan", 8) == NameColorIndex("renan", 8));
+    CHECK(NameColorIndex("anything", 0) == 0);
+    bool used[8] = {};
+    for (int i = 0; i < 200; ++i) used[NameColorIndex("player" + std::to_string(i), 8)] = true;
+    CHECK(std::all_of(std::begin(used), std::end(used), [](bool u) { return u; }));
 
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
