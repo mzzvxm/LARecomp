@@ -5,7 +5,8 @@
 //
 //   POST <site>/api/game/v1/code, text/plain, one key=value per line
 //     op      link     a code that registers this player's name there
-//     nick  pubkey  time  salt  ticket (the master's, in hex)
+//             recover  a code that brings a name registered there to this PC
+//     nick  pubkey  time  salt  ticket (the master's, in hex; empty for recover)
 //     sig = the player's signature over
 //           LRID-site-v1|<site host>|<op>|<nick>|<pubkey>|<time>|<salt>|<ticket>
 //   status=ok, code=XXXX-XXXX, expires_in=<seconds>; or another status.
@@ -70,6 +71,7 @@ struct SiteQuestion {
 inline SiteQuestion AskWithTicket(const char* op, const Ticket& ticket) {
     return {op, TicketNick(ticket), ToHex(reinterpret_cast<const uint8_t*>(&ticket), sizeof(ticket))};
 }
+inline SiteQuestion AskToRecover(const std::string& nick) { return {"recover", nick, ""}; }
 
 inline std::string SiteLinkBody(const SiteAddress& site, const KeyPair& keys, const SiteQuestion& question, int64_t time,
                                 const std::string& salt) {
@@ -134,6 +136,11 @@ inline SiteLinkAnswer ReadSiteLinkAnswer(long http, const std::string& body) {
         out.problem = "The clock of this PC is wrong. Set the date and time, then try again.";
     } else if (status == "not_owner") {
         out.problem = "The website could not confirm that this name is yours. Join an official server and try again.";
+    } else if (status == "not_linked") {
+        out.problem = "This name is not linked to a Discord account, so only its recovery code or a backup file can bring "
+                      "it back.";
+    } else if (status == "not_available") {
+        out.problem = "The website does not recover names yet.";
     } else if (http == 200 && status == "ok" && PlausibleSiteCode(f["code"])) {
         const int seconds = std::atoi(f["expires_in"].c_str());
         if (seconds > 0 && seconds <= 3600) {

@@ -2,6 +2,7 @@
 //   larecomp_site_link_test              the checks that need no website (exit 0 = passed)
 //   larecomp_site_link_test pubkey       the made-up master's public key, for SITE_MASTER_PUBKEY of a test website
 //   larecomp_site_link_test <address>    asks that website for a code, as the game does (exit 0 = got one)
+//   larecomp_site_link_test <address> recover   the same for a recovery
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -86,6 +87,12 @@ void TestBody() {
     const std::string tail = "|link|Test Racer|" + f["pubkey"] + "|1234567890|0123456789abcdef|" + f["ticket"];
     Check(id::CheckSignature(sig, Player().pub, "LRID-site-v1|larecomp.com" + tail), "the signature is over the documented text");
     Check(!id::CheckSignature(sig, Player().pub, "LRID-site-v1|other.com" + tail), "and is worth nothing on another site");
+    f.clear();
+    id::ParseFields(id::SiteLinkBody(site, Player(), id::AskToRecover("Lost Racer"), 1234567890, "0123456789abcdef"), f);
+    Check(f["op"] == "recover" && f["nick"] == "Lost Racer" && f.count("ticket") && f["ticket"].empty(), "a recovery has no ticket");
+    id::FromHex(f["sig"], sig, 64);
+    Check(id::CheckSignature(sig, Player().pub, "LRID-site-v1|larecomp.com|recover|Lost Racer|" + f["pubkey"] +
+                                                    "|1234567890|0123456789abcdef|"), "and signs its own name");
 }
 
 void TestAnswer() {
@@ -171,6 +178,7 @@ void TestRequests() {
 // The player's identity, as site_link.cpp asks for it.
 namespace larecomp::identity {
 bool KeyStored() { return true; }
+std::string Nick() { return "Test Racer"; }
 bool RestartNeeded() { return false; }
 KeyPair Keys() { return Player(); }
 bool VerifiedTicket(Ticket& out) {
@@ -184,9 +192,9 @@ int main(int argc, char** argv) {
         std::printf("%s\n", id::ToHex(Master().pub, 32).c_str());
         return 0;
     }
-    if (argc == 2) {
+    if (argc == 2 || (argc == 3 && std::strcmp(argv[2], "recover") == 0)) {
         larecomp::cvar::SetFlagByName("online_site", argv[1]);
-        id::RequestSiteCode();
+        id::RequestSiteCode(argc == 3 ? id::SiteCode::kRecover : id::SiteCode::kLink);
         const id::SiteLink link = Wait();
         std::printf("code=%s seconds=%d problem=%s\n", link.code.c_str(), link.seconds_left, link.problem.c_str());
         return link.code.empty() ? 1 : 0;

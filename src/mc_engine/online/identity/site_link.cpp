@@ -33,6 +33,7 @@ constexpr auto kTimeLimit = std::chrono::seconds(20);
 
 struct State {
     std::mutex mtx;
+    SiteCode kind = SiteCode::kLink;
     bool working = false;
     std::string code;
     Clock::time_point until;
@@ -119,19 +120,29 @@ Reply Post(const SiteAddress& site, const std::string& body) {
 
 bool Site(SiteAddress& out) { return ParseSite(larecomp::cvar::GetFlagByName("online_site"), out); }
 
-SiteLinkAnswer Ask() {
+SiteLinkAnswer Ask(SiteCode kind) {
     SiteLinkAnswer out;
     SiteAddress site;
     if (!Site(site)) {
         out.problem = "The website address (online_site) is not valid.";
         return out;
     }
-    Ticket ticket;
-    if (!KeyStored() || RestartNeeded() || !VerifiedTicket(ticket)) {
-        out.problem = "Your name is not verified yet. Go online, wait for Verified, then try again.";
-        return out;
+    SiteQuestion question;
+    if (kind == SiteCode::kRecover) {
+        if (!KeyStored() || RestartNeeded()) {
+            out.problem = "Restart the game, then try again.";
+            return out;
+        }
+        question = AskToRecover(Nick());
+    } else {
+        Ticket ticket;
+        if (!KeyStored() || RestartNeeded() || !VerifiedTicket(ticket)) {
+            out.problem = "Your name is not verified yet. Go online, wait for Verified, then try again.";
+            return out;
+        }
+        question = AskWithTicket("link", ticket);
     }
-    const Reply reply = PostSiteRequest(site, Keys(), AskWithTicket("link", ticket), NowUnix(),
+    const Reply reply = PostSiteRequest(site, Keys(), question, NowUnix(),
                                         [&site](const std::string& body) { return Post(site, body); });
     out = ReadSiteLinkAnswer(reply.status, reply.body);
     // The code itself stays out of the log: players send their logs to each other.
@@ -142,10 +153,10 @@ SiteLinkAnswer Ask() {
     return out;
 }
 
-void Work() {
+void Work(SiteCode kind) {
     SiteLinkAnswer answer;
     try {
-        answer = Ask();
+        answer = Ask(kind);
     } catch (const std::exception&) {
         answer = SiteLinkAnswer{};
         answer.problem = "The code could not be asked for. Try again.";
@@ -162,6 +173,7 @@ void Work() {
 SiteLink GetSiteLink() {
     std::lock_guard<std::mutex> lk(g_state.mtx);
     SiteLink out;
+    out.kind = g_state.kind;
     out.working = g_state.working;
     out.problem = g_state.problem;
     if (!g_state.code.empty()) {
@@ -177,13 +189,14 @@ SiteLink GetSiteLink() {
     return out;
 }
 
-void RequestSiteCode() {
+void RequestSiteCode(SiteCode kind) {
     std::lock_guard<std::mutex> lk(g_state.mtx);
     if (g_state.working) return;
+    g_state.kind = kind;
     g_state.code.clear();
     g_state.problem.clear();
     try {
-        std::thread(Work).detach();
+        std::thread(Work, kind).detach();
         g_state.working = true;
     } catch (const std::exception&) {
         g_state.problem = "The code could not be asked for. Try again.";
