@@ -20,6 +20,7 @@ import base64
 import json
 import os
 import pathlib
+import re
 import socket
 import ssl
 import struct
@@ -168,10 +169,15 @@ class Discord:
 SPOILER = "SPOILER_decal.png"  # the prefix is what hides it until it is clicked
 
 
+def plain(name):
+    """A player's name as text, whatever Discord would make of it."""
+    return re.sub(r"([^A-Za-z0-9 ])", r"\\\1", name or "") or "a player with no name"
+
+
 def message(decal, entry):
     n = entry["reports"]
     lines = [f"**Decal reported** by {n} player{'' if n == 1 else 's'}, last <t:{entry['last']}:R>",
-             f"Decal `{decal}`", f"Uploaded by `{entry['owner']}`"]
+             f"Decal `{decal}`", f"Uploaded by **{plain(entry.get('name'))}** (`{entry['owner']}`)"]
     blocked = entry.get("blocked_by")
     if blocked:
         lines.append(f"**Blocked** by <@{blocked}>. The server no longer hands it out.")
@@ -205,7 +211,8 @@ class Reports:
             decal = report["decal"]
             with self.lock:
                 old = self.posted.get(decal)
-                entry = {"reports": report["reports"], "last": report["last"], "owner": report["owner"]}
+                entry = {"reports": report["reports"], "last": report["last"], "owner": report["owner"],
+                         "name": report["name"]}
                 if old and not old.get("closed"):
                     if old["reports"] == entry["reports"]:
                         continue
