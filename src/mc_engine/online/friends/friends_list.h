@@ -478,6 +478,79 @@ class List {
         return true;
     }
 
+    // ---- what the website asks for ----
+
+    // One change the player made on the website; `did` is what to tell him, empty when nothing changed. Only
+    // these verbs, and each only on a contact it fits: the website is not trusted with more (site_friends_core.h).
+    void TakeWish(const std::string& verb, const std::string& target, const std::string& value, int64_t now,
+                  std::string& did) {
+        did.clear();
+        if (verb == "set") {
+            const std::string before = AddPolicy();
+            Command c;
+            if (target == "add" && value != before && SetAddPolicy(value))
+                did = std::string("who can add you is now ") + AddPolicyText();
+            else if (target == "see" && (value == "friends" || value == "session" || value == "nobody"))
+                c = Run("visibility " + std::string(value == "friends" ? "online" : value == "nobody" ? "offline" : value), now);
+            else if (target == "join" && (value == "friends" || value == "invite" || value == "nobody"))
+                c = Run("join_policy " + value, now);
+            else if ((target == "doing" || target == "seen") && (value == "0" || value == "1"))
+                c = Run((target == "doing" ? "presence " : "lastseen ") + std::string(value == "1" ? "on" : "off"), now);
+            if (!c.reply.empty()) did = "your friend settings changed", dirty = sync_now = true;
+            return;
+        }
+        if (verb == "newcode") {
+            NewCode();
+            did = "you have a new friend code";
+            return;
+        }
+        if (verb == "addcode") {
+            const std::string code = CleanCode(target);
+            if (code.empty() || code == my_code || codes.count(code) || codes.size() >= kMaxPendingCodes) return;
+            codes.insert(code);
+            sync_now = dirty = true;
+            did = "friend request with a code";
+            return;
+        }
+        Id id;
+        if (!FromHexId(target, id) || id == self) return;
+        const auto c = contacts.find(id);
+        const std::optional<Kind> kind = c == contacts.end() ? std::nullopt : std::optional<Kind>(c->second.kind);
+        const std::string known = NickOf(id);
+        const std::string nick = known == kNoName ? Clean(value.data(), value.size()) : known;
+        if ((verb == "add" || verb == "accept") && (!kind || *kind == Kind::kDeclined)) {
+            Command out;
+            AddPlayer(id, now, out);
+            const auto made = contacts.find(id);
+            if (made == contacts.end() || made->second.kind == Kind::kDeclined) return;
+            if (made->second.nick == kNoName) made->second.nick = nick;
+            did = made->second.kind == Kind::kFriend ? nick + " is now a friend" : "friend request to " + nick;
+        } else if (verb == "decline" && !kind) {
+            if (Count(Kind::kDeclined) >= kMaxDeclined) return;
+            Put(id, Kind::kDeclined, now);
+            did = "request of " + nick + " declined";
+        } else if (verb == "remove" && (kind == Kind::kFriend || kind == Kind::kPendingOut)) {
+            Command out;
+            WithId(verb, id, nick, now, out);
+            did = kind == Kind::kFriend ? nick + " removed" : "request to " + nick + " cancelled";
+        } else if (verb == "block" && kind != Kind::kBlocked && Count(Kind::kBlocked) < kMaxBlocked) {
+            Command out;
+            WithId(verb, id, nick, now, out);
+            if (contacts[id].nick == kNoName) contacts[id].nick = nick;
+            did = nick + " blocked";
+        } else if (verb == "unblock" && kind == Kind::kBlocked) {
+            contacts.erase(id);
+            did = nick + " unblocked";
+        } else if ((verb == "fav" || verb == "unfav") && kind == Kind::kFriend &&
+                   c->second.favorite != (verb == "fav")) {
+            c->second.favorite = verb == "fav";
+            did = nick + (c->second.favorite ? " is a favorite" : " is not a favorite any more");
+        }
+        if (!did.empty()) sync_now = dirty = true;
+    }
+    static constexpr size_t kMaxDeclined = 200;  // by the website: the file holds 2000 lines
+    Id self{};                                   // this player's own id
+
     const char* AddPolicyText() const {
         return !inbox_open ? "Nobody" : code_only ? "Only my friend code" : by_name ? "Anyone" : "Players I meet, or my code";
     }
