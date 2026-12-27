@@ -1040,6 +1040,7 @@
 {"mcla_online_test_pair", "MCLA/Multiplayer"},
 {"online_car_guard_notice", "MCLA/Multiplayer"},
 {"online_diag", "MCLA/Multiplayer"},
+{"online_hardtop_repair", "MCLA/Multiplayer"},
 {"online_ignore_content_check", "MCLA/Multiplayer"},
 {"online_master_server", "MCLA/Multiplayer"},
 {"online_race_prop_guard", "MCLA/Multiplayer"},

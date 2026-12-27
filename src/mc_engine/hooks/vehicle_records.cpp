@@ -61,6 +61,7 @@
 #include "owned_cars.h"
 #include "run_ready.h"
 #include "../online/car_guard.h"
+#include "../gameplay/own_hardtop.h"
 #include "larecomp_guest.h"
 
 REX_EXTERN(__imp__rex_sub_8238C9B0);  // LocalOptions reset
@@ -450,6 +451,7 @@ extern "C" REX_FUNC(rex_sub_822D2258) {
     __imp__rex_sub_822D2258(ctx, base);
     if (Enabled()) RestoreAfterLoad(base);
     owned_cars::AfterLoad(base, PartsRoom());
+    larecomp::own_hardtop::AfterSaveLoad(base);
     larecomp::car_guard::AfterSaveLoad(base);
     if (base) mc::run_ready::Note(mc::run_ready::Event::Save);
 }

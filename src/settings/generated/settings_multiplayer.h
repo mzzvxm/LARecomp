@@ -83,6 +83,10 @@ class MultiplayerSettings final : public rex::SettingOwner {
     "Ride ride or your own garage car once you drive it. The car is fixed "
     "either way.");
 
+  REX_SETTING(bool, online_hardtop_repair, true, "Take the roof off your own Cobra or Murcielago Roadster. The game puts "
+    "it on other players' cars in big sessions, and a car of yours that got it kept it. Off leaves the save as it is.",
+    rex::kDebugOnly);
+
 };
 
 inline larecomp::StaticImmortal<MultiplayerSettings> g_multiplayer_storage;
@@ -104,5 +108,6 @@ constinit inline auto& server_browser_pending = g_multiplayer.server_browser_pen
 constinit inline auto& server_browser_servers = g_multiplayer.server_browser_servers;
 constinit inline auto& server_browser_show_icons = g_multiplayer.server_browser_show_icons;
 constinit inline auto& online_car_guard_notice = g_multiplayer.online_car_guard_notice;
+constinit inline auto& online_hardtop_repair = g_multiplayer.online_hardtop_repair;
 
 }  // namespace larecomp::settings
