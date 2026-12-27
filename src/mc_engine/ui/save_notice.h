@@ -10,6 +10,10 @@ namespace mcla::ui {
 // close after it and does not. Any thread.
 void ShowSaveNotice(bool refused, bool stays_open);
 
+// Nothing was saved: the older save would have been replaced, and asking once
+// more does it. `quit`: the row asked was QUIT GAME. Any thread.
+void ShowSaveReplaceNotice(bool quit);
+
 // Adds the dialog that draws it. UI thread; the UI system owns it.
 void StartSaveNotice(rex::ui::IUISystem& ui);
 

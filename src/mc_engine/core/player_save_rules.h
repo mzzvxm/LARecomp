@@ -45,6 +45,7 @@ struct SaveState {
     bool off = false;       // Autosave is off, or the player went on without saving
     bool busy = false;      // a save, or what follows it, is under way
     uint32_t written = 0;   // saves written since the game started
+    bool older = false;     // a career file is there, and none was loaded or saved in this run
 };
 
 enum class Step {
@@ -55,6 +56,7 @@ enum class Step {
     kClose,      // written, and the game was to close
     kRefused,    // the game is not saving now
     kFailed,     // the save was not written
+    kAsk,        // an older save would be replaced: asked for again, it is
 };
 
 inline constexpr float kStartSeconds = 5.0f;    // a save that never begins
@@ -69,6 +71,18 @@ public:
     // saved could not be prepared. Ask TakeThrough right after.
     Step Request(bool close, bool ready, const SaveState& s) {
         Forget(s);
+        // A save over one that was never loaded takes a second press; the row's
+        // own autosave event must then save nothing.
+        if (s.older && !s.disabled && s.manager && !pending_ && (!asked_ || !ready)) {
+            swallow_ = true;
+            swallowed_for_ = 0.0f;
+            if (!asked_) {
+                asked_ = true;
+                manager_ = s.manager;
+                close_ = close;
+                return Step::kAsk;
+            }
+        }
         if (!ready || s.disabled || !s.manager) {
             pending_ = false;
             close_ = close;
@@ -107,6 +121,16 @@ public:
     // choice stands, and nothing is owed back.
     void Chosen() { held_ = false; }
 
+    // True once: the autosave event that follows a press that was asked back.
+    bool Swallow() {
+        const bool was = swallow_;
+        swallow_ = false;
+        return was;
+    }
+    // The menu the question was asked in has been left.
+    void Left() { asked_ = false; }
+    bool asked() const { return asked_; }
+
     bool pending() const { return pending_; }
     bool closing() const { return close_; }
     bool holding() const { return held_; }
@@ -119,6 +143,9 @@ public:
 
     Step Tick(const SaveState& s, float dt) {
         Forget(s);
+        // It comes at once or not at all.
+        swallowed_for_ += dt;
+        if (swallowed_for_ > 1.0f) swallow_ = false;
         if (!pending_) return Step::kNone;
         if (refused_) return End(Step::kRefused);
         waited_ += dt;
@@ -148,7 +175,7 @@ private:
     void Forget(const SaveState& s) {
         if (manager_ && s.manager != manager_) {
             manager_ = 0;
-            pending_ = held_ = false;
+            pending_ = held_ = asked_ = swallow_ = false;
         }
     }
     void Watch(const SaveState& s) {
@@ -165,6 +192,9 @@ private:
     bool pending_ = false;
     bool close_ = false;
     bool held_ = false;
+    bool asked_ = false;
+    bool swallow_ = false;
+    float swallowed_for_ = 0.0f;
     bool in_the_way_ = false;
     bool refused_ = false;
     bool began_ = false;

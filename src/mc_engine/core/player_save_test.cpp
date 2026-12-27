@@ -60,6 +60,8 @@ struct Game {
     PlayerSave save;
     Step last = Step::kNone;
     Step ended = Step::kNone;  // the last step that ended a request
+    bool refuses = false;      // the career's handler saves nothing (online)
+    bool older = false;        // a save is there that was never loaded
 
     void Note(Step step) {
         if (step == Step::kNone) return;
@@ -75,10 +77,18 @@ struct Game {
     // A row pressed: the request, then the game's event.
     void Press(bool close, bool ready = true, bool allowed = true) {
         ended = Step::kNone;
-        Note(save.Request(close, ready, m.State()));
-        Through();
+        SaveState state = m.State();
+        state.older = older;
+        const Step step = save.Request(close, ready, state);
+        Note(step);
+        if (step != Step::kAsk) Through();
+        Event(allowed);
+    }
+    // CAREER_AUTOSAVE, as the hook on the career's handler sees it.
+    void Event(bool allowed = true) {
+        if (save.Swallow()) return;
         const uint32_t before = m.written;
-        if (allowed) m.Start();
+        if (allowed && !refuses && m.Start()) older = false;
         const SaveState s = m.State();
         save.Handled(allowed, s.busy || s.written != before);
     }
@@ -89,10 +99,7 @@ struct Game {
             Note(step);
             if (step == Step::kSaveAgain) {
                 Through();
-                const uint32_t before = m.written;
-                m.Start();
-                const SaveState s = m.State();
-                save.Handled(true, s.busy || s.written != before);
+                Event();
             }
             Flag();
         }
@@ -274,6 +281,47 @@ int main() {
         std::string mod = "<state id=\"PM_Save\"></state>" + row.substr(row.find("<transition"));
         const std::string before = mod;
         Check(!mc::player_save::AmendPauseMenu(mod) && mod == before, "a row without the save is left alone");
+    }
+
+    {
+        Game g;
+        g.older = true;
+        g.Press(false);
+        Check(g.ended == Step::kAsk && g.m.saves == 0 && !g.save.pending(), "an older save: the first press saves nothing");
+        g.Frames(30);
+        g.Press(false);
+        g.Frames(30);
+        Check(g.ended == Step::kSaved && g.m.saves == 1, "the second press saves");
+    }
+    {
+        Game g;
+        g.older = true;
+        g.m.off = true;
+        g.Press(true);
+        g.Frames(5);
+        Check(g.ended == Step::kAsk && g.m.saves == 0 && g.m.off, "quit asks too, and leaves Autosave off");
+        g.save.Left();
+        g.Press(true);
+        Check(g.ended == Step::kAsk && g.m.saves == 0, "asked again after the menu was left");
+        g.Press(true, false);
+        Check(g.ended == Step::kFailed && g.m.saves == 0, "no copy of the old save: not replaced");
+    }
+    {
+        Game g;
+        g.older = true;
+        g.save.Request(false, true, [&] { SaveState s = g.m.State(); s.older = true; return s; }());
+        g.Frames(20);  // the row's event never came
+        g.older = false;
+        g.Event();
+        Check(g.m.saves == 1, "a later autosave of the game's is not swallowed");
+    }
+    {
+        Game g;
+        g.m.writing = 4;  // a save under way at the press, then the session refuses
+        g.Press(false);
+        g.refuses = true;
+        g.Frames(60);
+        Check(g.ended == Step::kRefused && g.m.saves == 0, "the waited-for save is refused as a press would be");
     }
 
     std::printf("%d checks, %d failed\n", g_checks, g_failures);

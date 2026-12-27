@@ -358,6 +358,21 @@ std::string LocalDate() {
     return text;
 }
 
+// The save and its side files, copied under `folder` in the profile.
+larecomp::save_keep::Result CopySave(const fs::path& profile_dir, const char* folder) {
+    std::vector<fs::path> side_dirs;
+    const fs::path old_side = SidecarPath();
+    if (!old_side.empty()) {
+        const fs::path old_dir = old_side.parent_path();
+        if (!old_dir.empty()) side_dirs.push_back(old_dir);
+        if (old_dir != profile_dir) side_dirs.push_back(profile_dir);
+    } else {
+        side_dirs.push_back(profile_dir);
+    }
+    return larecomp::save_keep::KeepSaveBeforeDrop(profile_dir, SaveFilePath(profile_dir), side_dirs,
+                                                   LocalDate(), folder);
+}
+
 void KeepSaveBeforeDroppedCars(uint8_t* b) {
     if (g_keep_checked) return;
     g_keep_checked = true;
@@ -371,18 +386,7 @@ void KeepSaveBeforeDroppedCars(uint8_t* b) {
                               "game; no profile folder, so no save copy was kept", missing);
             return;
         }
-        const fs::path save_file = SaveFilePath(profile_dir);
-        std::vector<fs::path> side_dirs;
-        const fs::path old_side = SidecarPath();
-        if (!old_side.empty()) {
-            const fs::path old_dir = old_side.parent_path();
-            if (!old_dir.empty()) side_dirs.push_back(old_dir);
-            if (old_dir != profile_dir) side_dirs.push_back(profile_dir);
-        } else {
-            side_dirs.push_back(profile_dir);
-        }
-        const larecomp::save_keep::Result kept =
-            larecomp::save_keep::KeepSaveBeforeDrop(profile_dir, save_file, side_dirs, LocalDate());
+        const larecomp::save_keep::Result kept = CopySave(profile_dir, larecomp::save_keep::kFolderName);
         switch (kept.outcome) {
             case larecomp::save_keep::Outcome::kCopied:
                 LARECOMP_APP_WARN("[owned-cars] {} car(s) left out because their model is not in "
@@ -1100,6 +1104,27 @@ bool Room(int32_t count) {
 
 namespace owned_cars {
 
+bool HasCareerSave() {
+    const fs::path profile_dir = ProfileDirPath();
+    std::error_code ec;
+    return !profile_dir.empty() && fs::is_regular_file(SaveFilePath(profile_dir), ec);
+}
+
+bool KeepCareerSave() {
+    const fs::path profile_dir = ProfileDirPath();
+    if (profile_dir.empty()) return false;
+    const larecomp::save_keep::Result kept = CopySave(profile_dir, "Replaced saves");
+    const bool safe = kept.outcome == larecomp::save_keep::Outcome::kCopied ||
+                      kept.outcome == larecomp::save_keep::Outcome::kSameState;
+    if (safe) {
+        LARECOMP_APP_INFO("[owned-cars] the older save is kept at {}", PathText(kept.folder));
+    } else {
+        LARECOMP_APP_WARN("[owned-cars] could not keep the older save at {} ({} copies there): {}",
+                          PathText(kept.folder), kept.copies, kept.error);
+    }
+    return safe;
+}
+
 uint32_t Cap() {
     static const uint32_t cap = ComputeCap();
     return cap;
@@ -1242,6 +1267,8 @@ bool OwnedCars_Gate_826B00DC(PPCRegister& r11) { return Room(r11.s32); }  // Rat
 #include "owned_cars.h"
 
 namespace owned_cars {
+bool HasCareerSave() { return false; }
+bool KeepCareerSave() { return false; }
 uint32_t Cap() { return kGameCap; }
 bool Enabled() { return false; }
 uint32_t CarAddress(uint32_t slot) { return 0x8288E920 + 1360 + slot * 8176; }
