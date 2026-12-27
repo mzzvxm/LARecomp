@@ -14,6 +14,7 @@
 #include <fstream>
 #include <map>
 #include <optional>
+#include <random>
 #include <set>
 #include <sstream>
 #include <string>
@@ -387,8 +388,7 @@ class List {
         } else if (verb == "add") {
             Add(who, now, out);
         } else if (verb == "newcode") {
-            ++code_epoch;
-            dirty = true;
+            NewCode();
             out.reply = "A new friend code comes with the next answer; the old one is dead.";
         } else if (verb == "visibility" && (who == "online" || who == "offline" || who == "session")) {
             sync_now = true;
@@ -466,6 +466,13 @@ class List {
     }
 
  private:
+    // A random epoch: the next number could be worked out by who knows the id.
+    void NewCode() {
+        const uint32_t old = code_epoch;
+        std::random_device random;
+        while (code_epoch == old) code_epoch = random();
+        sync_now = dirty = true;
+    }
     static bool SameNick(const std::string& a, const std::string& b) {
         return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
                    auto low = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; };

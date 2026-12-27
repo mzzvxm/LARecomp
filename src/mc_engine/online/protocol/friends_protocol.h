@@ -227,7 +227,9 @@ inline std::string CleanText(std::string_view in, size_t max_bytes) {
 }
 
 // The friend code: 10 characters of the hash of (id, epoch), no 0/O/1/I. The
-// relay matches it against the connected players, so it needs no table.
+// relay matches it against the connected players, so it needs no table. Players of
+// one session know each other's ids, so the code is a secret only as far as the
+// epoch is: a new one is a random number (List::NewCode), never the next.
 inline std::string CodeFor(const uint8_t* id, uint32_t epoch) {
     static const char kAlphabet[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     uint8_t in[kIdSize + 4];
