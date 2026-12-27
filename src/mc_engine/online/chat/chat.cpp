@@ -32,6 +32,7 @@
 #include "profile/larecomp_profile_store.h"
 #include "settings/larecomp_settings.h"
 #include "mc_engine/online/protocol/chat_protocol.h"
+#include "mc_engine/online/car_guard_rules.h"
 #include "mc_engine/online/friends/friends.h"
 #include "mc_engine/online/local_date.h"
 #include "mc_engine/online/system_link.h"
@@ -197,6 +198,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const int64_t now = NowMs();
         const bool enabled = larecomp::settings::online_chat.Get();
         const bool in_session = SystemLinkOnlineConnected() && SystemLinkSessionUp();
+        car_notes_.Session(in_session, now);
         if (in_session) session_seen_ms_ = now;
         const bool session_gone = now - session_seen_ms_ > kSessionGoneMs;
         if (session_gone) {
@@ -329,7 +331,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
                     Add(std::move(line), now);
                 } else if (const auto own = own_notices_.find(line.text); own != own_notices_.end()) {
                     own_notices_.erase(own);  // the player has a message box for it, and this would cover it
-                } else {
+                } else if (car_notes_.Take(line.name, note)) {
                     AddNote({line.at, {}, std::move(note)}, now);
                 }
             }
@@ -806,6 +808,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     bool sending_typed_ = true;  // the line in flight
     std::deque<Line> lines_;
     std::set<std::string> muted_;
+    car_guard::RoomLines car_notes_;
     std::multiset<std::string> own_notices_;  // sent, and not back from the relay yet
     char draft_[chat::kTextMax + 1] = {};
     bool open_ = false;
