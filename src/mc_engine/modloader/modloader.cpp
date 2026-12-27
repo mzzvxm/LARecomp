@@ -4849,6 +4849,8 @@ size_t BuildVehicleMods(const std::vector<VehicleMod>& vehicles, const Rpf3Reade
 }
 
 constexpr uint32_t kRimMaxPageShift = 8;  // 1 MB blocks, as a car body's
+constexpr size_t kDrawIndices = 65535;    // one submesh; the rest goes to the next
+constexpr size_t kRimMaxSubmeshes = 4;    // the wheel's own, beside the donor's badge
 
 // Makes a wheel's physical blocks big enough for the mesh's largest buffer,
 // which has to sit inside one (see MeshOffset::block_align), with every buffer
@@ -4856,7 +4858,6 @@ constexpr uint32_t kRimMaxPageShift = 8;  // 1 MB blocks, as a car body's
 // biggest block holds is shared among the submeshes (MeshOffset::share_blocks).
 bool GrowRimBlocks(Rsc5Resource& resource, const Mesh& mesh, std::string& error) {
     constexpr size_t kRimStride = 28;
-    constexpr size_t kDrawIndices = 65535;  // one submesh; the rest goes to the next
     const size_t biggest = std::max(mesh.vertices.size() * kRimStride,
                                     std::min(mesh.indices.size(), kDrawIndices) * 2);
     uint32_t shift = (resource.flag >> 26) & 0xFu;
@@ -5169,6 +5170,7 @@ void BuildWheel(const ModEntry& mod, const Rpf3Reader& archive, const std::files
 
     RewriteStats stats;
     bool grown = false;
+    uint32_t added_submeshes = 0;
     // Bone 0 explicitly: a wheel's skeleton is one bone, so there is nothing
     // to retarget onto, and asking for the automatic path would put a skinned
     // model through a landmark search that cannot describe it.
@@ -5181,20 +5183,28 @@ void BuildWheel(const ModEntry& mod, const Rpf3Reader& archive, const std::files
         bool rewritten = RewriteDrawableGeometry(resource, mesh, 0, offset, error, &stats);
         grown = may_grow && (!rewritten || stats.decimated);
         if (grown) {
-            resource = shipped;
-            std::string grow_error;
-            if (!GrowRimBlocks(resource, mesh, grow_error)) {
-                out.Error("[mods] {}/{}/{}: cannot grow: {}", mod.mod_name,
-                                   kind.folder, mod.asset, grow_error);
-                return;
-            }
             offset.grow_buffers = true;
             offset.grow_probe = 0;
             offset.grow_slack = 4096;  // the tail's own slack comes from PadResourceTail
-            offset.block_align = PhysicalBlockSize(resource);
-            offset.share_blocks = offset.block_align == (4096u << kRimMaxPageShift);
-            stats = RewriteStats{};
-            rewritten = RewriteDrawableGeometry(resource, mesh, 0, offset, error, &stats);
+            rewritten = false;
+            // A donor with fewer submeshes than the triangles need is given more
+            // of them. The dealing can still leave triangles whose vertices found
+            // no room, so one more is tried after that. A donor that already has
+            // more than kRimMaxSubmeshes keeps them all.
+            size_t submeshes = std::clamp<size_t>((mesh.indices.size() + kDrawIndices - 1) / kDrawIndices, 1,
+                                                  kRimMaxSubmeshes);
+            for (; !rewritten && submeshes <= kRimMaxSubmeshes; ++submeshes) {
+                resource = shipped;
+                if (!AddDrawableSubmeshes(resource, offset.reserve_shader, static_cast<uint32_t>(submeshes),
+                                          added_submeshes, error)) {
+                    break;
+                }
+                if (!GrowRimBlocks(resource, mesh, error)) break;
+                offset.block_align = PhysicalBlockSize(resource);
+                offset.share_blocks = offset.block_align == (4096u << kRimMaxPageShift);
+                stats = RewriteStats{};
+                rewritten = RewriteDrawableGeometry(resource, mesh, 0, offset, error, &stats);
+            }
             if (rewritten) WidenSubmeshSpheres(resource);
         }
         if (!rewritten) {
@@ -5309,6 +5319,7 @@ void BuildWheel(const ModEntry& mod, const Rpf3Reader& archive, const std::files
     } else if (offset.uniform_shade) {
         shade = ", shade flat";
     }
+    if (added_submeshes != 0) shade += std::format(", {} submesh(es) more than the donor has", added_submeshes);
     if (stats.bands) shade += std::format(", {} material band(s)", stats.bands);
     const std::string summary =
         std::format("{} tris in {} submesh(es){}{}{}", stats.triangles, stats.submeshes,
