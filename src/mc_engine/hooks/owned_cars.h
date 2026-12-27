@@ -35,6 +35,12 @@ bool Enabled();
 // are, 0 for a slot past Cap() then.
 uint32_t CarAddress(uint32_t slot);
 
+// The player's career save file is there.
+bool HasCareerSave();
+// Copies it (and its side files) to "Replaced saves" in the profile before a
+// save goes over it. False: no copy could be kept. Five are kept at most.
+bool KeepCareerSave();
+
 void AfterReset(uint8_t* base, uint32_t parts_room);
 void AfterNewGame(uint8_t* base);
 void BeforeProfileCopy(uint8_t* base);
