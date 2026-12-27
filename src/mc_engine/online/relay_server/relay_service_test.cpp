@@ -857,6 +857,8 @@ int main(int argc, char** argv) {
           "/status reports zero budget drops on a plain start");
   }
   check(status.find("\"draining\":false") != std::string::npos, "/status reports draining false");
+  check(status.find("\"drain_keeps_proofs\":true") != std::string::npos,
+        "/status says a drain keeps the proofs");
   {
     std::string denied;
     check(HttpRequest(http_port,
