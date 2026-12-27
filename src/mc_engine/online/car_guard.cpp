@@ -103,8 +103,8 @@
 // race or a timed event runs. Its description entry points at our text while it
 // is up and back at the game's after.
 //
-// Broken vinyl layers and the mod value are fixed the same way but told to
-// nobody: an honest car can carry them. A layer is broken here when this game
+// Broken vinyl layers and the mod value are fixed the same way but never told as
+// rigging: an honest car can carry them. Only the owner hears, of lost layers. A layer is broken here when this game
 // does not have its shape, which a car built with a vinyl mod's shapes does.
 //
 // Registered as midasm hooks in larecomp_config.toml.
@@ -343,9 +343,9 @@ void ScrubVinyl(GuestMemory* mem, uint32_t cfg, Report& r) {
     const uint32_t first = GuestRead32(mem, kSurfaceFirst + 4 * s);
     if (first < kLayerSlots && cap <= kLayerSlots - first) PackSurface(mem, layers, first, cap);
   }
-  // Quiet: an honest car has these when this game lacks a shape the owner's has (a vinyl mod).
-  r.AddQuiet("vinyls: " + std::to_string(cleared) + " broken layer" + (cleared == 1 ? "" : "s") + " removed",
-             cleared);
+  // An honest car has these when this game lacks a shape the owner's has (a vinyl mod). The redraw of the car's
+  // vinyls crashes on such a layer (hooks/vinyl.cpp LayerShapeValid), so the stored car cannot keep it either.
+  r.AddVinyls(cleared);
 }
 
 // --------------------------------------------------------------- tuning ---
@@ -667,7 +667,7 @@ void CheckGarageIfOnline(GuestMemory* mem) {
     if (!r) continue;
     LARECOMP_APP_WARN("[car-guard] garage car {} ({}): {}", i,
                       GuestCStr(mem, car + kCarVehicleName, 32), r.Joined());
-    if (!r.Spoken()) continue;  // made safe; nothing to tell
+    if (!r.TellOwner()) continue;  // made safe; nothing to tell
     Pending p;
     p.slot = i;
     p.vehicle = GuestCStr(mem, car + kCarVehicleName, 32);
@@ -783,9 +783,18 @@ void Tick() {
 
   Pending p;
   if (TakeCurrentCarReport(mem, p)) {
-    const std::string head = "Sus ride, huh? Your " + CarNameOr(mem, owned_cars::CarAddress(p.slot)) +
-                             " had values the game can't make. Back to street legal:";
-    Show(mem, head, p.report);
+    const std::string car = CarNameOr(mem, owned_cars::CarAddress(p.slot));
+    if (!p.report.Spoken()) {
+      Show(mem, VinylNotice(car), Report{});
+    } else {
+      const std::string head = "Sus ride, huh? Your " + car + " had values the game can't make. Back to street legal:";
+      Show(mem, head, p.report);
+      if (p.report.layers) {  // the layers get their own box after this one
+        p.report.lines.clear();
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_garage.push_back(std::move(p));
+      }
+    }
   }
 }
 

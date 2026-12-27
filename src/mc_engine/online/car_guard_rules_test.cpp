@@ -36,6 +36,30 @@ int main() {
     Check(r.Short() == "grip: -112% -> 100%, rim size: 1 -> 12 and 1 more", "a chat line names two");
   }
   {
+    // The player's own car with layers of a vinyl mod that is gone: they are told, in words that accuse nobody.
+    Report own;
+    own.AddVinyls(3);
+    Check(own.TellOwner() && !own.Spoken() && own.layers == 3, "own car, missing mod: the owner is told");
+    Check(own.Joined() == "vinyls: 3 broken layers removed", "and the log has the count");
+    const std::string text = VinylNotice(std::string(33, 'W'));
+    size_t longest = 0, line = 0;
+    for (char c : text) {
+      line = c == '\r' ? 0 : line + 1;
+      if (line > longest) longest = line;
+    }
+    Check(longest <= 36 && text.size() <= 127, "fits the dialog with the longest car name");
+    Check(text.find("rigged") == std::string::npos && text.find("modif") == std::string::npos, "accuses nobody");
+
+    // The same layers on another player's car: nothing for the chat.
+    Report theirs;
+    theirs.AddVinyls(3);
+    Check(bool(theirs) && !theirs.Spoken(), "other player's car, missing mod: repaired, told to nobody");
+
+    Report value;
+    value.AddQuiet("mod value: -16 -> -1", 1);
+    Check(!value.TellOwner(), "the mod value alone stays silent for the owner too");
+  }
+  {
     RoomLines said;
     said.Session(true, 1000);
     Check(said.Take("A", "GT-R"), "first time is said");
