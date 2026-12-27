@@ -28,6 +28,7 @@
 //
 //   --transfer-hold-hours N  how long a recovery code waits before the nick
 //                            moves, while the owner can cancel (default 168)
+//   --site-transfer-hold-hours N  the same for a move the website started (default 24)
 //   --expire-days N          a nick unused this long is free again (default 90)
 //   --registrations-per-ip-per-day N  new nicks per caller IP per day (default 50)
 //   --registrations-per-day N         global new-nick cap per day (default 0 = no cap)
@@ -632,6 +633,8 @@ int main(int argc, char** argv) {
       data_dir_given = true;
     } else if (arg == "--transfer-hold-hours" && i + 1 < argc) {
       id_config.transfer_hold_sec = int64_t(std::atof(argv[++i]) * 3600);
+    } else if (arg == "--site-transfer-hold-hours" && i + 1 < argc) {
+      id_config.site_hold_sec = int64_t(std::atof(argv[++i]) * 3600);
     } else if (arg == "--expire-days" && i + 1 < argc) {
       id_config.expire_sec = int64_t(std::atof(argv[++i]) * 86400);
     } else if (arg == "--requests-per-ip-per-minute" || arg.rfind("--requests-per-ip-per-minute=", 0) == 0) {
@@ -671,6 +674,8 @@ int main(int argc, char** argv) {
       }
     } else if (arg == "--transfer-hold-sec" && i + 1 < argc) {  // tests
       id_config.transfer_hold_sec = std::atoll(argv[++i]);
+    } else if (arg == "--site-transfer-hold-sec" && i + 1 < argc) {  // tests
+      id_config.site_hold_sec = std::atoll(argv[++i]);
     } else if (arg == "--expire-sec" && i + 1 < argc) {  // tests
       id_config.expire_sec = std::atoll(argv[++i]);
     } else if (arg == "--admin-port" && i + 1 < argc) {
@@ -701,6 +706,7 @@ int main(int argc, char** argv) {
       }
     } else {
       std::printf("usage: larecomp_master_server [--port %u] [--bind <ip>] [--data-dir <dir>] [--transfer-hold-hours 168] "
+                  "[--site-transfer-hold-hours 24] "
                   "[--expire-days 90] [--http-per-ip 4] [--registrations-per-ip-per-day 50] "
                   "[--http-body-budget 67108864] "
                   "[--registrations-per-day 0] [--requests-per-ip-per-minute 120] "
