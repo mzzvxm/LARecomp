@@ -282,18 +282,21 @@ inline constexpr float kGarageMinRadius = 3.0f;
 // How far the game's camera may leave its view line, or turn from it, before it counts as a new framing. A zoom does neither.
 inline constexpr float kGarageReframeOffset = 0.1f;
 inline constexpr float kGarageReframeAngle = 0.02f;
-// The dead zone the game's own cameras give the right stick (the garage's, sub_82251FD0, and photo mode's). A stick that rests a little off
-// centre must not turn the view.
-constexpr float kGarageStickDeadZone = 0.3f;
-inline float GarageAxis(uint8_t byte) {
+// The dead zone of the garage's own camera (sub_826B4070) on the right stick. Ours must be the same: the game's camera goes on turning under
+// ours, and a push that only the game reads looks like a new framing, so the view jumps to the game's camera and back.
+constexpr float kGarageStickDeadZone = 0.25f;
+inline float StickPast(uint8_t byte, float zone) {
   const float v = std::clamp((float(byte) - 127.5f) / 127.0f, -1.0f, 1.0f);
-  const float past = std::fabs(v) - kGarageStickDeadZone;
-  return past > 0.0f ? std::copysign(past / (1.0f - kGarageStickDeadZone), v) : 0.0f;
+  const float past = std::fabs(v) - zone;
+  return past > 0.0f ? std::copysign(past / (1.0f - zone), v) : 0.0f;
 }
-// Any of the four pad records (64 bytes each; the right stick's two bytes at +18 and +19) has its right stick past the dead zone.
+inline float GarageAxis(uint8_t byte) { return StickPast(byte, kGarageStickDeadZone); }
+// On the road a right stick counts as used from here on.
+constexpr float kLookStickDeadZone = 0.3f;
+// Any of the four pad records (64 bytes each; the right stick's two bytes at +18 and +19) has its right stick past that dead zone.
 inline bool AnyPadRightStick(const uint8_t* records) {
     for (int pad = 0; pad < 4; ++pad)
-        if (GarageAxis(records[64 * pad + 18]) != 0.0f || GarageAxis(records[64 * pad + 19]) != 0.0f) return true;
+        if (StickPast(records[64 * pad + 18], kLookStickDeadZone) != 0.0f || StickPast(records[64 * pad + 19], kLookStickDeadZone) != 0.0f) return true;
     return false;
 }
 inline void GarageSyncRaw(GarageOrbit& g, const GarageRaw& raw) {
