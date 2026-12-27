@@ -50,6 +50,8 @@ class ChatSettings final : public rex::SettingOwner {
     REX_SETTING(bool, online_chat, true, "Text chat with the players of the online session.");
     REX_SETTING(rex::i32, online_chat_popup_seconds, 8,
                 "How long a new chat line stays on screen with the box closed. 0 = never shown that way.");
+    REX_SETTING(rex::i32, online_chat_opacity, 85, "Chat box background, in percent. 0 = text only.",
+                rex::Range{0, 100});
     REX_SETTING(double, online_chat_x, -1.0,
                 "Chat box position, 0 = left edge, 1 = right edge. Set by dragging the box. -1 = default.",
                 rex::Range{-1, 1});
@@ -78,7 +80,6 @@ constexpr int64_t kSessionGoneMs = 10000;
 constexpr int64_t kOpenKeyMs = 120;
 // A note waits this long for the session it is about.
 constexpr int64_t kNoteWaitMs = 30 * 1000;
-constexpr float kOpacity = 0.85f;
 constexpr size_t kPopupLines = 4;
 constexpr int64_t kFadeMs = 600;
 
@@ -352,6 +353,8 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         return 0;
     }
 
+    static float Percent(int value) { return static_cast<float>(std::clamp(value, 0, 100)) / 100.0f; }
+
     // Text with a dark edge, readable over the road with no background at all.
     static void Shadowed(ImVec2 at, const ImVec4& color, const char* begin, const char* end = nullptr,
                          float wrap = 0.0f) {
@@ -432,6 +435,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const float base = ImGui::GetFontSize();
         const chat::Box box = chat::Place(SavedLayout(), io.DisplaySize.x, io.DisplaySize.y, base);
         const float fade = std::min(1.0f, static_cast<float>(popup_until_ms_ - now) / static_cast<float>(kFadeMs));
+        const float opacity = Percent(Settings().online_chat_opacity.Get());
         const ImVec2 padding(14.0f, 10.0f);
         const float width = box.w - 2 * padding.x;
         const float gap = 4.0f;
@@ -449,7 +453,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const chat::Box at = chat::PopupBox(box, height, io.DisplaySize.y);
         ImGui::SetNextWindowPos(ImVec2(at.x, at.y));
         ImGui::SetNextWindowSize(ImVec2(at.w, at.h));
-        ImGui::SetNextWindowBgAlpha(kOpacity * fade);
+        ImGui::SetNextWindowBgAlpha(opacity * fade);
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * fade);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
@@ -484,7 +488,12 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         }
         const chat::SizeLimits limits = chat::Limits(screen.x, screen.y, base);
         ImGui::SetNextWindowSizeConstraints(ImVec2(limits.min_w, limits.min_h), ImVec2(limits.max_w, limits.max_h));
-        ImGui::SetNextWindowBgAlpha(kOpacity);
+        const float opacity = Percent(Settings().online_chat_opacity.Get());
+        ImGui::SetNextWindowBgAlpha(opacity);
+        // A clear box keeps a faint edge, to be grabbed by.
+        ImVec4 border = ImGui::GetStyleColorVec4(ImGuiCol_Border);
+        border.w *= 0.3f + 0.7f * opacity;
+        ImGui::PushStyleColor(ImGuiCol_Border, border);
         if (ImGui::Begin("##larecomp_chat", nullptr,
                          ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar |
                              ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse |
@@ -502,6 +511,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             box = {pos.x, pos.y, size.x, size.y};
         }
         ImGui::End();
+        ImGui::PopStyleColor();
         box_drawn_ = open_;
         if (options_) {
             DrawOptions(box, screen);
@@ -610,6 +620,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             const ChatSettings& s = Settings();
             ImGui::TextColored(mcla::ui::kColorYellow, "CHAT OPTIONS");
             ImGui::Separator();
+            Slider("Background", "online_chat_opacity", s.online_chat_opacity.Get(), 0, 100, "%d%%");
             Slider("New lines stay for", "online_chat_popup_seconds", s.online_chat_popup_seconds.Get(), 0, 60,
                    s.online_chat_popup_seconds.Get() ? "%d s" : "Never shown");
             ImGui::Separator();
