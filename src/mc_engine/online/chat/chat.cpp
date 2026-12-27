@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 #include <deque>
 #include <format>
 #include <memory>
@@ -31,6 +32,7 @@
 #include "settings/larecomp_settings.h"
 #include "mc_engine/online/protocol/chat_protocol.h"
 #include "mc_engine/online/friends/friends.h"
+#include "mc_engine/online/local_date.h"
 #include "mc_engine/online/system_link.h"
 #include "mc_engine/online/identity/identity_ui.h"
 #include "mc_engine/online/friends/friends_ui.h"
@@ -58,6 +60,7 @@ class ChatSettings final : public rex::SettingOwner {
                 "Background of the chat lines shown with the box closed, in percent. 0 = text only.",
                 rex::Range{0, 100});
     REX_SETTING(rex::i32, online_chat_text_size, 100, "Chat text size, in percent.", rex::Range{60, 160});
+    REX_SETTING(bool, online_chat_timestamps, false, "Show the time of each chat line.");
     REX_SETTING(double, online_chat_x, -1.0,
                 "Chat box position, 0 = left edge, 1 = right edge. Set by dragging the box. -1 = default.",
                 rex::Range{-1, 1});
@@ -97,6 +100,7 @@ struct Line {
     int64_t at = 0;
     std::string name;  // empty = a note from the chat itself
     std::string text;
+    std::string stamp{};  // local time, "21:07"
     uint32_t serial = 0;  // stays the line's own while older ones leave the history
 };
 
@@ -249,7 +253,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
  private:
     // One line's text around its name: the text goes on under the name.
     struct Flow {
-        float name_w = 0;
+        float stamp_w = 0, name_w = 0;
         const char* first_end = nullptr;  // of the part next to the name
         const char* rest = nullptr;
         float height = 0;
@@ -280,6 +284,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
 
     void Add(Line line, int64_t now) {
         if (lines_.size() >= kHistory) lines_.pop_front();
+        line.stamp = online::LocalDate(static_cast<int64_t>(std::time(nullptr)), "%H:%M");
         line.serial = ++last_serial_;
         lines_.push_back(std::move(line));
         const int seconds = std::clamp<int>(Settings().online_chat_popup_seconds.Get(), 0, 60);
@@ -383,8 +388,11 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const char* begin = line.text.c_str();
         const char* end = begin + line.text.size();
         const float space = size * 0.35f;
+        if (Settings().online_chat_timestamps.Get() && !line.stamp.empty()) {
+            flow.stamp_w = ImGui::CalcTextSize(line.stamp.c_str()).x + space;
+        }
         if (!line.name.empty()) flow.name_w = ImGui::CalcTextSize(line.name.c_str()).x + space;
-        const float room = width - flow.name_w;
+        const float room = width - flow.stamp_w - flow.name_w;
         flow.first_end = room > size * 2.0f ? font->CalcWordWrapPosition(size, begin, end, room) : begin;
         if (flow.first_end != end && std::find(begin, flow.first_end, ' ') == flow.first_end && *flow.first_end != ' ') {
             // The first word was cut: it goes whole to the next row when it fits there.
@@ -405,12 +413,14 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const char* end = begin + line.text.size();
         const bool muted = muted_.count(line.name) != 0;
         ImGui::PushID(static_cast<int>(line.serial));
+        if (flow.stamp_w > 0.0f) Shadowed(at, mcla::ui::kColorTextDim, line.stamp.c_str());
+        const ImVec2 name_at(at.x + flow.stamp_w, at.y);
         if (!line.name.empty()) {
             const ImVec4 color = muted ? mcla::ui::kColorTextDim : mcla::ui::kColorYellow;
-            Shadowed(at, color, line.name.c_str());
+            Shadowed(name_at, color, line.name.c_str());
             if (open_) {
                 const ImVec2 name_size = ImGui::CalcTextSize(line.name.c_str());
-                ImGui::SetCursorScreenPos(at);
+                ImGui::SetCursorScreenPos(name_at);
                 if (ImGui::InvisibleButton("##name", name_size)) {
                     if (muted) {
                         muted_.erase(line.name);
@@ -420,13 +430,13 @@ class ChatDialog final : public mcla::ui::PanelDialog {
                 }
                 if (ImGui::IsItemHovered()) {
                     ImGui::SetTooltip(muted ? "Unmute" : "Mute");
-                    ImGui::GetWindowDrawList()->AddLine(ImVec2(at.x, at.y + size),
-                                                        ImVec2(at.x + name_size.x, at.y + size),
+                    ImGui::GetWindowDrawList()->AddLine(ImVec2(name_at.x, name_at.y + size),
+                                                        ImVec2(name_at.x + name_size.x, name_at.y + size),
                                                         ImGui::GetColorU32(color));
                 }
             }
         }
-        const ImVec2 text_at(at.x + flow.name_w, at.y);
+        const ImVec2 text_at(name_at.x + flow.name_w, at.y);
         if (muted) {
             Shadowed(text_at, mcla::ui::kColorTextDim, "(muted)");
         } else {
@@ -624,6 +634,10 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         return active;
     }
 
+    static void Toggle(const char* label, const char* name, bool value) {
+        if (ImGui::Checkbox(label, &value)) Keep(name, value ? "true" : "false");
+    }
+
     void DrawOptions(const chat::Box& box, ImVec2 screen) {
         // Next to the box, on the side with room.
         const float gap = 8.0f;
@@ -647,6 +661,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             Slider("New lines stay for", "online_chat_popup_seconds", s.online_chat_popup_seconds.Get(), 0, 60,
                    s.online_chat_popup_seconds.Get() ? "%d s" : "Never shown");
             Slider("New lines shown", "online_chat_popup_lines", s.online_chat_popup_lines.Get(), 1, 10, "%d");
+            Toggle("Time of each message", "online_chat_timestamps", s.online_chat_timestamps.Get());
             ImGui::Separator();
             if (ImGui::Button("Reset position and size")) KeepLayout({});
             ImGui::TextDisabled("Drag the box to move it, its edges to resize it.");
