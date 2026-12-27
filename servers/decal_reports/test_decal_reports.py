@@ -165,7 +165,7 @@ def picture_of(color, alpha=255):
 
 class Player:
     def __init__(self, url, number):
-        self.url, self.token = url, bytes([number]) * 16
+        self.url, self.token, self.name = url, bytes([number]) * 16, b"Player_%d" % number
 
     def ask(self, op, tail):
         request = urllib.request.Request(self.url + "/decals/v1", data=b"LDC1" + bytes([op]) + self.token + tail)
@@ -175,7 +175,7 @@ class Player:
     def put(self, picture):
         packed = b"".join(b"\x7f" + picture[i:i + 128 * 16] for i in range(0, len(picture), 128 * 16))
         digest = hashlib.sha256(picture).digest()
-        return digest, self.ask(2, digest + packed)
+        return digest, self.ask(2, bytes([len(self.name)]) + self.name + digest + packed)
 
     def report(self, digest):
         return self.ask(5, digest)
@@ -190,7 +190,8 @@ def main():
             port = s.getsockname()[1]
         url = f"http://127.0.0.1:{port}"
         with open(folder / "log", "wb") as log:
-            server = subprocess.Popen([program, "--port", str(port), "--bind", "127.0.0.1", "--data-dir", str(folder / "rmr")],
+            server = subprocess.Popen([program, "--port", str(port), "--bind", "127.0.0.1", "--data-dir", str(folder / "rmr"),
+                                       "--rate-upload-per-sec", "0"],
                                       stdout=log, stderr=log)
         try:
             run(folder, url, server, out)
@@ -235,6 +236,7 @@ def run(folder, url, server, out):
     text = post["payload"]["content"]
     check(post["path"] == f"/channels/{CHANNEL}/messages", "in the channel")
     check("by 1 player," in text and red.hex() in text, "says who and what")
+    check("**Player\\_1** (`" in text, "and names the player who uploaded it")
     check(post["name"].startswith("SPOILER_") and post["payload"]["attachments"][0]["filename"].startswith("SPOILER_"),
           "the picture is a spoiler")
     check("embeds" not in post["payload"], "and is nowhere else in the message")
@@ -242,7 +244,10 @@ def run(folder, url, server, out):
           struct.unpack(">II", post["picture"][16:24]) == (192 + 33 - 1, 112 + 33 - 1), "cut to what it shows")
     check(post["payload"]["allowed_mentions"] == {"parse": []}, "pings nobody")
     button = post["payload"]["components"][0]["components"][0]
-    check(button["label"] == "Block" and len(button["custom_id"]) <= 100, "with a Block button")
+    check(button["label"] == "Block decal" and len(button["custom_id"]) <= 100, "with a Block button")
+    stops = post["payload"]["components"][1]["components"]
+    check([b["custom_id"].split(":")[1] for b in stops] == ["1", "7", "30", "forever"] and
+          max(len(b["custom_id"]) for b in stops) <= 100, "and four to stop the uploads of that player")
 
     b.report(red)
     reports.look()
@@ -275,10 +280,29 @@ def run(folder, url, server, out):
     check(answer and answer["type"] == 4, "so is a button of another channel")
     check(rmr.picture(red.hex()) == picture_of(0xF800), "the picture is still there")
 
+    answer = discord.press(stops[1]["custom_id"], number, permissions=0, user=PLAYER)
+    check(answer and answer["type"] == 4 and a.put(picture_of(0x001F))[1] == 0, "nor can they stop anyone's uploads")
+    answer = discord.press(stops[1]["custom_id"], number)
+    allow = answer["data"]["components"][1]["components"]
+    check(answer["type"] == 7 and f"not upload decals until <t:" in answer["data"]["content"] and
+          f"decided by <@{STAFF}>" in answer["data"]["content"], "7 days: the message says so")
+    check([b["label"] for b in allow] == ["Allow uploads"], "and offers to allow them again")
+    check(a.put(picture_of(0x07E0))[1] == 3 and b.put(picture_of(0x07E0))[1] == 0,
+          "that player's uploads are refused, the others' are not")
+    edits = post["edits"]
+    other = next(m for m in discord.messages.values() if m is not post)
+    reports.look()
+    check(post["edits"] == edits and "until <t:" in other["payload"]["content"],
+          "the same player's other message follows")
+    answer = discord.press(stops[3]["custom_id"], number)
+    check(answer and "never upload decals" in answer["data"]["content"] and a.put(picture_of(0x07FF))[1] == 3, "forever")
+    answer = discord.press(allow[0]["custom_id"], number)
+    check(answer and "upload decals" not in answer["data"]["content"] and a.put(picture_of(0x07FF))[1] == 0, "allowed again")
+
     answer = discord.press(button["custom_id"], number)
     check(answer and answer["type"] == 7 and f"Blocked** by <@{STAFF}>" in answer["data"]["content"], "Block: the message says so")
     undo = answer["data"]["components"][0]["components"][0] if answer else {}
-    check(undo.get("label") == "Unblock", "and offers Unblock")
+    check(undo.get("label") == "Unblock decal", "and offers Unblock")
     check(a.put(picture_of(0xF800))[1] == 3, "the server refuses the picture")
     reports.look()
     check(len(discord.messages) == 2, "nothing more about it")
