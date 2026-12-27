@@ -1,5 +1,6 @@
 #include "identity_ui.h"
 
+#include "../friends/friends.h"
 #include "../friends/friends_ui.h"
 #include "mc_engine/ui/hub.h"
 
@@ -209,7 +210,7 @@ protected:
 private:
     // The setup is kName > kCode > kDone, with kTaken in place of kName when
     // the nick belongs to someone else. kManage is what the My profile tab shows.
-    enum class Page { kName, kTaken, kCode, kDone, kManage, kRecover, kChange, kBackup, kKeptCode, kSite };
+    enum class Page { kName, kTaken, kCode, kDone, kManage, kRecover, kChange, kBackup, kKeptCode, kSite, kShare };
     enum class RestartPage { kNone, kImportedBackup, kChangedNick };
 
     void DrawRestartButton(const char* label, RestartPage page) {
@@ -299,6 +300,7 @@ private:
             case Page::kBackup: DrawBackup(); break;
             case Page::kKeptCode: DrawKeptCode(); break;
             case Page::kSite: DrawSite(); break;
+            case Page::kShare: DrawShare(); break;
         }
     }
 
@@ -506,6 +508,9 @@ private:
         if (Row("Backup file")) Go(Page::kBackup);
         const std::string site = id::SiteName();
         if (id::KeyStored() && !site.empty() && Row(("Link to " + site).c_str())) Go(Page::kSite);
+        if (id::KeyStored() && !site.empty() &&
+            Row(("Share friends with " + site + (friends::GetView().share_site ? ": On" : ": Off")).c_str()))
+            Go(Page::kShare);
         if (status_.check != id::Check::kOff && Row("Check again")) id::CheckNow();
         ImGui::Spacing();
         if (ImGui::CollapsingHeader("Details")) {
@@ -555,6 +560,43 @@ private:
             ImGui::TextWrapped("%s", link.problem.c_str());
         else if (!ready && !id::RestartNeeded())
             ImGui::TextWrapped("The name has to be verified first. Go online on an official server.");
+    }
+
+    // The copy of the friend list on the website (friends/site_friends_core.h). Off until turned on here.
+    void DrawShare() {
+        using S = friends::SiteShare::State;
+        const std::string site = id::SiteName();
+        const friends::View view = friends::GetView();
+        Heading(("Share friends with " + site).c_str());
+        Note(("See your friends at " + site + " and add, accept, remove or block players there. Your name has to be "
+              "registered to your account first (Link to " + site + ").").c_str());
+        Note("The website gets your friends and whether they are online, your requests, the players you blocked, your "
+             "friend code and your friend settings. Only you see them there. The list itself stays on this PC, and the "
+             "game says so when the website changes something.");
+        if (view.add_policy == "name")
+            Note(("While this is on, players can also ask to be your friend by your name at " + site +
+                  ". Friends, Privacy, Who can add me changes that.").c_str());
+        ImGui::Spacing();
+        if (Primary(view.share_site ? "Turn off" : "Turn on")) friends::Do(view.share_site ? "share off" : "share on");
+        ImGui::Spacing();
+        switch (view.site) {
+            case S::kOff:
+                if (view.site_stopping)
+                    ImGui::TextColored(kDim, "Off. Telling the website to delete its copy...");
+                else
+                    ImGui::TextColored(kDim, "Off. The website has no copy.");
+                break;
+            case S::kStopped: ImGui::TextWrapped("Off. You stopped it on the website, which deleted its copy."); break;
+            case S::kAsking: ImGui::TextColored(kDim, "Asking the website..."); break;
+            case S::kShared: ImGui::TextColored(kGood, "On. The website is up to date."); break;
+            case S::kNotRegistered:
+                ImGui::TextWrapped("Your name is not registered to an account at %s yet. Use Link to %s.", site.c_str(),
+                                   site.c_str());
+                break;
+            case S::kNotThere: ImGui::TextWrapped("The website does not take friends yet. The game will ask again."); break;
+            case S::kClock: ImGui::TextWrapped("The clocks of this PC and the website differ. Trying again..."); break;
+            case S::kNoAnswer: ImGui::TextWrapped("The website did not answer. Trying again..."); break;
+        }
     }
 
     void DrawChange() {
