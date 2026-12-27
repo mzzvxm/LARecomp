@@ -9,7 +9,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace larecomp::chat {
 
@@ -104,5 +106,35 @@ inline size_t NameColorIndex(std::string_view name, size_t count) {
     for (const char c : name) hash = (hash ^ static_cast<uint8_t>(LowerAscii(c))) * 16777619u;
     return count ? (hash ^ (hash >> 16)) % count : 0;
 }
+
+// The lines this player sent, for the up and down arrows.
+class SentHistory {
+public:
+    void Add(const std::string& line) {
+        if (lines_.empty() || lines_.back() != line) lines_.push_back(line);
+        if (lines_.size() > kMax) lines_.erase(lines_.begin());
+        at_ = lines_.size();
+        unsent_.clear();
+    }
+    // The line before / after the one shown; `shown` is what the field has now.
+    // Null when there is none that way.
+    const std::string* Older(std::string_view shown) {
+        if (at_ == 0 || lines_.empty()) return nullptr;
+        if (at_ >= lines_.size()) unsent_ = shown;
+        at_ = std::min(at_, lines_.size()) - 1;
+        return &lines_[at_];
+    }
+    const std::string* Newer() {
+        if (at_ >= lines_.size()) return nullptr;
+        ++at_;
+        return at_ == lines_.size() ? &unsent_ : &lines_[at_];
+    }
+
+private:
+    static constexpr size_t kMax = 20;
+    std::vector<std::string> lines_;
+    std::string unsent_;  // what was being typed when the arrows took over
+    size_t at_ = 0;
+};
 
 }  // namespace larecomp::chat
