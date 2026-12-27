@@ -423,6 +423,107 @@ void TestAccentedPath() {
     fs::remove_all(root, ec);
 }
 
+void TestUnloadedCareer() {
+    using larecomp::save_keep::HeldFile;
+    using larecomp::save_keep::KeepHeld;
+    using larecomp::save_keep::ReadCareer;
+    using larecomp::save_keep::UnloadedCareer;
+    const fs::path root = MakeRoot("unloaded");
+    const auto save_of = [](const fs::path& p) { return p / "00000001" / "mc4.sav" / "mc4.sav"; };
+    const auto look = [&](UnloadedCareer& c, const fs::path& p) {
+        c.Look(p, [&] {
+            std::string error;
+            return ReadCareer(save_of(p), {p}, error);
+        });
+    };
+    const auto replacing = [](UnloadedCareer& c, const fs::path& p) {
+        return c.Replacing(p, [&](const std::vector<HeldFile>& files) {
+            return KeepHeld(p, files, "2026-01-02", "Replaced saves");
+        });
+    };
+
+    {  // an empty profile: the new career's saves make no copy
+        const fs::path p = root / "empty";
+        fs::create_directories(p);
+        UnloadedCareer c;
+        look(c, p);
+        Check(!replacing(c, p), "unloaded: nothing was there, nothing is kept");
+        Write(save_of(p), "new career");
+        look(c, p);
+        Check(!replacing(c, p) && !fs::exists(p / "Replaced saves"),
+              "unloaded: the new career's own save is never copied");
+    }
+    {  // a loaded career
+        const fs::path p = root / "loaded";
+        Write(save_of(p), "mine");
+        UnloadedCareer c;
+        look(c, p);
+        c.Loaded(p);
+        Check(!replacing(c, p) && !fs::exists(p / "Replaced saves"), "unloaded: a loaded career makes no copy");
+    }
+    {  // never loaded, and already gone from its place when the new one is serialized
+        const fs::path p = root / "damaged";
+        Write(save_of(p), "damaged but precious");
+        Write(p / "mc4_owned_cars.bin", "cars");
+        UnloadedCareer c;
+        look(c, p);
+        Write(save_of(p), "changed since");
+        look(c, p);
+        fs::remove(save_of(p));
+        fs::remove(p / "mc4_owned_cars.bin");
+        const auto kept = replacing(c, p);
+        Check(kept && kept->outcome == Outcome::kCopied, "unloaded: kept when first replaced");
+        Check(kept && Read(kept->folder / "mc4.sav") == "damaged but precious" &&
+                  Read(kept->folder / "mc4_owned_cars.bin") == "cars",
+              "unloaded: the files as they were at the first look");
+        Check(!replacing(c, p) && CountFolders(p / "Replaced saves") == 1,
+              "unloaded: once only, and no work folder left");
+        UnloadedCareer next_run;
+        Write(save_of(p), "damaged but precious");
+        look(next_run, p);
+        const auto again = replacing(next_run, p);
+        Check(again && again->outcome == Outcome::kSameState && CountFolders(p / "Replaced saves") == 1,
+              "unloaded: the same save is not kept twice");
+    }
+    {  // another profile
+        const fs::path a = root / "a", b = root / "b";
+        Write(save_of(a), "a's");
+        Write(save_of(b), "written this run");
+        UnloadedCareer c;
+        look(c, a);
+        Check(!replacing(c, b), "unloaded: a profile first seen at a write is left alone");
+        look(c, b);
+        Check(!replacing(c, b) && !fs::exists(b / "Replaced saves"), "unloaded: and stays so");
+        const auto kept = replacing(c, a);
+        Check(kept && Read(kept->folder / "mc4.sav") == "a's", "unloaded: each profile keeps its own");
+    }
+    {  // five copies there already: said once, tried again
+        const fs::path p = root / "full";
+        for (int i = 0; i < 5; ++i) Write(p / "Replaced saves" / std::to_string(i) / "mc4.sav", "old" + std::to_string(i));
+        Write(save_of(p), "sixth");
+        UnloadedCareer c;
+        look(c, p);
+        const auto first = replacing(c, p);
+        Check(first && first->outcome == Outcome::kLimit, "unloaded: the limit of five holds");
+        Check(!replacing(c, p) && CountFolders(p / "Replaced saves") == 5, "unloaded: said once");
+        fs::remove_all(p / "Replaced saves" / "0");
+        const auto later = replacing(c, p);
+        Check(later && later->outcome == Outcome::kCopied, "unloaded: kept at a later save once there is room");
+    }
+    {  // the folder cannot be made
+        const fs::path p = root / "blocked";
+        Write(save_of(p), "mine");
+        Write(p / "Replaced saves", "a file in the way");
+        UnloadedCareer c;
+        look(c, p);
+        const auto failed = replacing(c, p);
+        Check(failed && failed->outcome == Outcome::kFailed, "unloaded: a failed copy is reported, not thrown");
+        Check(!replacing(c, p), "unloaded: and reported once");
+    }
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
 }  // namespace
 
 int main() {
@@ -437,6 +538,7 @@ int main() {
     TestInaccessibleSideFile();
     TestLinks();
     TestAccentedPath();
+    TestUnloadedCareer();
     std::printf("save_keep_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

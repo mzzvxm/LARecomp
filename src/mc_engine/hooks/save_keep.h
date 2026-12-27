@@ -9,6 +9,8 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -297,5 +299,145 @@ inline Result KeepSaveBeforeDrop(const fs::path& copy_parent, const fs::path& sa
         return result;
     }
 }
+
+// A career that was there before this run wrote anything, and was never loaded, is
+// about to be written over: a save that does not load makes the game start a new
+// career, whose own save replaces it, and the one backup goes with the save after.
+// The content store has moved the old files aside by the time the game serializes
+// the new career, so they are read earlier and held.
+struct HeldFile {
+    std::string name;
+    std::string bytes;
+};
+
+namespace detail {
+inline bool ReadWhole(const fs::path& path, std::string& out) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    char block[8192];
+    out.clear();
+    while (in.read(block, sizeof(block)) || in.gcount()) out.append(block, size_t(in.gcount()));
+    return !in.bad();
+}
+}  // namespace detail
+
+// The save, first, and its side files (earlier folders win). Empty: there is no
+// save, or `error` says why it could not be read. A side file that cannot be read
+// is left out: the save is what matters.
+inline std::vector<HeldFile> ReadCareer(const fs::path& save_file, const std::vector<fs::path>& side_dirs,
+                                        std::string& error) {
+    std::vector<HeldFile> files;
+    try {
+        std::error_code ec;
+        if (!fs::is_regular_file(save_file, ec)) return files;
+        HeldFile save{save_file.filename().string(), {}};
+        if (!detail::ReadWhole(save_file, save.bytes)) {
+            error = "the save file cannot be read";
+            return files;
+        }
+        files.push_back(std::move(save));
+        for (const fs::path& dir : side_dirs) {
+            ec.clear();
+            for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+                const std::string name = it->path().filename().string();
+                std::error_code file_ec;
+                HeldFile side{name, {}};
+                if (!detail::SidecarName(name) || !it->is_regular_file(file_ec) ||
+                    std::any_of(files.begin(), files.end(), [&](const HeldFile& f) { return f.name == name; }) ||
+                    !detail::ReadWhole(it->path(), side.bytes))
+                    continue;
+                files.push_back(std::move(side));
+            }
+        }
+    } catch (const std::exception& e) {
+        error = e.what();
+    }
+    return files;
+}
+
+// KeepSaveBeforeDrop of held bytes: the same folder rules, limit and check for a
+// copy of the same save.
+inline Result KeepHeld(const fs::path& copy_parent, const std::vector<HeldFile>& files, const std::string& date,
+                       const char* folder_name) {
+    Result result;
+    try {
+        if (copy_parent.empty() || files.empty()) {
+            result.error = "nothing to copy";
+            return result;
+        }
+        const fs::path base = copy_parent / folder_name;
+        result.folder = base;
+        std::error_code ec;
+        const bool had_base = fs::exists(base, ec);
+        if (had_base && detail::IsLink(base)) {
+            result.error = "the copy folder is a link";
+            return result;
+        }
+        const fs::path stage = base / ".held";  // hidden: never counted as a copy
+        fs::remove_all(stage, ec);
+        ec.clear();
+        fs::create_directories(stage, ec);
+        bool written = !ec;
+        for (const HeldFile& file : files) {
+            if (!written) break;
+            std::ofstream out(stage / file.name, std::ios::binary | std::ios::trunc);
+            out.write(file.bytes.data(), std::streamsize(file.bytes.size()));
+            out.close();
+            written = !out.fail();
+        }
+        if (written)
+            result = KeepSaveBeforeDrop(copy_parent, stage / files.front().name, {stage}, date, folder_name);
+        else
+            result.error = "cannot write the copy";
+        fs::remove_all(stage, ec);
+        if (!had_base && result.outcome != Outcome::kCopied) fs::remove(base, ec);
+    } catch (const std::exception& e) {
+        result.outcome = Outcome::kFailed;
+        result.error = std::string("cannot copy the save: ") + e.what();
+    }
+    return result;
+}
+
+// Which profile's career is still unloaded, and what it was. Game thread.
+class UnloadedCareer {
+public:
+    // Call before anything can write; `read` runs the first time for a profile only.
+    template <class Read>
+    void Look(const fs::path& profile, Read&& read) {
+        if (profile.empty() || profiles_.count(profile)) return;
+        State state;
+        state.files = read();
+        profiles_.emplace(profile, std::move(state));
+    }
+    // A career was loaded from this profile: replacing it is the player's own play.
+    void Loaded(const fs::path& profile) {
+        if (!profile.empty()) profiles_[profile] = State{};
+    }
+    // A save of the career is about to be written. `keep` takes the held files.
+    // The result is worth a line in the log; nothing when there is nothing to say.
+    // A copy that failed is tried again at the next save, without repeating it.
+    template <class Keep>
+    std::optional<Result> Replacing(const fs::path& profile, Keep&& keep) {
+        if (profile.empty()) return std::nullopt;
+        // A profile first seen here may hold what this run wrote: it is left alone.
+        State& state = profiles_[profile];
+        if (state.files.empty()) return std::nullopt;
+        Result result = keep(state.files);
+        if (result.outcome == Outcome::kCopied || result.outcome == Outcome::kSameState) {
+            state = State{};
+            return result;
+        }
+        if (state.told) return std::nullopt;
+        state.told = true;
+        return result;
+    }
+
+private:
+    struct State {
+        std::vector<HeldFile> files;
+        bool told = false;
+    };
+    std::map<fs::path, State> profiles_;
+};
 
 }  // namespace larecomp::save_keep
