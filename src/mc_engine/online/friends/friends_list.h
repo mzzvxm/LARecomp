@@ -35,6 +35,7 @@ struct Contact {
     bool favorite = false;
     int64_t since = 0;      // unix seconds
     int64_t last_seen = 0;  // 0 = never, or the friend does not share it
+    std::string via;        // kPendingOut: the friend code it was asked with
 };
 
 struct Recent {
@@ -184,6 +185,12 @@ class List {
                     about = CleanText(nick, kAboutSize - 1);
                 else
                     favorite_car = CleanText(nick, kCarSize - 1);
+            } else if (tag == "via") {
+                std::string code;
+                s >> code >> hex;
+                code = CleanCode(code);
+                const auto c = FromHexId(hex, id) ? contacts.find(id) : contacts.end();
+                if (!code.empty() && c != contacts.end() && c->second.kind == Kind::kPendingOut) c->second.via = code;
             } else if (tag == "nopics") {
                 show_pictures = false;
             } else if (tag == "code") {
@@ -222,6 +229,8 @@ class List {
             for (const auto& [id, c] : contacts)
                 out << "c " << int(c.kind) << ' ' << Hex(id) << ' ' << c.favorite << ' ' << c.since << ' '
                     << c.last_seen << ' ' << c.nick << '\n';
+            for (const auto& [id, c] : contacts)
+                if (!c.via.empty()) out << "via " << c.via << ' ' << Hex(id) << '\n';
             for (const auto& code : codes) out << "code " << code << '\n';
             for (const auto& [id, r] : recents) out << (r.guest ? "g " : "r ") << Hex(id) << ' ' << r.when << ' ' << r.nick << '\n';
             out.flush();
@@ -263,6 +272,11 @@ class List {
             if (c.kind == Kind::kBlocked) add(EntryKind::kBlocked, id.data(), kIdSize);
         }
         for (const auto& code : codes) add(EntryKind::kCode, code.data(), code.size());
+        // Given again while the answer is out: the relay forgets who gave a code when it restarts.
+        size_t sent_codes = codes.size();
+        for (const auto& [id, c] : contacts)
+            if (c.kind == Kind::kPendingOut && !c.via.empty() && sent_codes++ < kMaxPendingCodes)
+                add(EntryKind::kCode, c.via.data(), c.via.size());
         const size_t parts =
             std::min(kMaxSyncParts, std::max<size_t>(1, (all.size() + kSyncPerPart - 1) / kSyncPerPart));
         std::vector<std::vector<uint8_t>> out;
@@ -328,9 +342,10 @@ class List {
                 }
                 if (e.flags & kFromCode) {
                     // Only for a code this list is waiting on.
-                    if (!codes.erase(CleanCode({e.code, strnlen(e.code, kCodeSize)}))) continue;
+                    const std::string code = CleanCode({e.code, strnlen(e.code, kCodeSize)});
+                    if (!codes.erase(code)) continue;
                     if (!contacts.count(id) && Count(Kind::kPendingOut) < kMaxPendingOut)
-                        contacts[id] = {Kind::kPendingOut, nick, false, now, 0};
+                        contacts[id] = {Kind::kPendingOut, nick, false, now, 0, code};
                     dirty = true;
                     continue;
                 }
@@ -350,6 +365,7 @@ class List {
                     if (c->second.kind == Kind::kPendingOut) {
                         c->second.kind = Kind::kFriend;
                         c->second.since = now;
+                        c->second.via.clear();
                         dirty = true;
                         events.push_back({Event::Type::kAccepted, nick});
                     } else if (c->second.kind == Kind::kFriend && !(before & kOnline)) {
@@ -526,6 +542,7 @@ class List {
         if (c.nick.empty()) c.nick = nick;
         c.kind = kind;
         c.since = now;
+        if (kind != Kind::kPendingOut) c.via.clear();
         dirty = true;
     }
 
