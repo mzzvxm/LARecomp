@@ -81,6 +81,7 @@ enum SyncFlags : uint8_t {
     kSyncShowLastSeen = 0x04,
     kSyncHidePresence = 0x08,  // friends see "online" and nothing else
     kSyncAcross = 0x10,  // this game can move to the other official server to join a friend there
+    kSyncCodeOnly = 0x20,  // requests only from players who gave my friend code
 };
 
 enum class Activity : uint8_t { kUnknown = 0, kFreeRoam = 1, kRace = 2, kGarage = 3, kMenu = 4 };

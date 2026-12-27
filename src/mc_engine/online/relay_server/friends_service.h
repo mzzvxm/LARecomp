@@ -9,7 +9,8 @@
 //   - everything between two players needs both lists: A has B and B has A,
 //     both connected, neither blocking the other;
 //   - a refusal looks like a success (invite) or gives no reason (join);
-//   - limits are per identity key, so reconnecting does not reset them.
+//   - limits are per identity key, so reconnecting does not reset them;
+//   - who takes requests by friend code only hears of nobody who did not give it.
 //
 
 #include <algorithm>
@@ -156,7 +157,8 @@ class Service {
             } else if (p.incoming.count(m.id) && other.outgoing.count(id)) {
                 flags |= kIncoming;
             }
-            if (SharesRoom(m, *me) && other.visibility != Visibility::kOffline && other.inbox_open) {
+            if (SharesRoom(m, *me) && other.visibility != Visibility::kOffline && other.inbox_open &&
+                (!other.code_only || mutual)) {
                 flags |= kInMyRoom;
             }
             if (!flags) continue;
@@ -399,6 +401,7 @@ class Service {
         uint32_t code_epoch = 0;
         bool show_presence = true;
         bool across = false;  // can move to the other relay to join
+        bool code_only = false;
         uint8_t activity = 0;
         char car[kCarSize] = {};
         std::set<Id> friends, blocked;
@@ -427,6 +430,7 @@ class Service {
         std::map<Id, int64_t> asked;        // request targets, when first asked
         std::map<std::string, int64_t> codes;  // codes tried
         uint32_t last_sync = 0, last_action = 0;  // the newest seq taken
+        std::map<Id, uint32_t> gave_code;  // whose code this player gave, and its epoch
     };
     struct Invite {
         int64_t until;
@@ -509,6 +513,7 @@ class Service {
         p.code_epoch = head.code_epoch;
         p.show_presence = !(head.flags & kSyncHidePresence);
         p.across = (head.flags & kSyncAcross) != 0;
+        p.code_only = (head.flags & kSyncCodeOnly) != 0;
         p.activity = head.activity;
         std::memcpy(p.car, head.car, kCarSize);
         Of(id, now).last_sync = head.seq;
@@ -542,6 +547,7 @@ class Service {
         p.friends = std::move(friends);
         p.blocked = std::move(blocked);
         p.codes = std::move(codes);
+        NoteCodes(id, p, now);
 
         // Requests: what I no longer ask for is withdrawn, what I newly ask for
         // costs budget. A target that is away gets it when both are connected.
@@ -561,16 +567,42 @@ class Service {
         for (auto it = p.incoming.begin(); it != p.incoming.end();) {
             auto from = players_.find(*it);
             const bool live = from != players_.end() && from->second.outgoing.count(id) && !p.blocked.count(*it) &&
-                              !p.friends.count(*it) && p.inbox_open;
+                              !p.friends.count(*it) && p.inbox_open && MayAsk(*it, id, p);
             it = live ? std::next(it) : p.incoming.erase(it);
         }
+    }
+
+    // Remembers who gave whose code. The game drops a code once it has turned into a player, so the request
+    // itself comes later, without it. Only codes within the hourly budget get here (MayTryCode).
+    void NoteCodes(const Id& id, const Player& p, int64_t now) {
+        const auto note = [&](const Id& giver, const std::set<std::string>& codes, const Id& owner, const Player& of) {
+            if (giver == owner || codes.empty() || !of.code_enabled) return;
+            if (!codes.count(CodeFor(owner.data(), of.code_epoch))) return;
+            auto& given = Of(giver, now).gave_code;
+            if (given.size() >= 256) given.clear();
+            given[owner] = of.code_epoch;
+        };
+        for (const auto& [other, their] : players_) {
+            note(id, p.codes, other, their);
+            note(other, their.codes, id, p);
+        }
+    }
+    // Whether `from` may ask `to`: a new code ends what the old one allowed.
+    bool MayAsk(const Id& from, const Id& to, const Player& target) const {
+        if (!target.code_only) return true;
+        if (!target.code_enabled) return false;
+        const auto limits = limits_.find(from);
+        if (limits == limits_.end()) return false;
+        const auto given = limits->second.gave_code.find(to);
+        return given != limits->second.gave_code.end() && given->second == target.code_epoch;
     }
 
     void Deliver(const Id& from, const Player& sender, const Id& to) {
         auto it = players_.find(to);
         if (it == players_.end()) return;
         Player& target = it->second;
-        if (!target.inbox_open || target.blocked.count(from) || sender.blocked.count(to) || target.friends.count(from))
+        if (!target.inbox_open || target.blocked.count(from) || sender.blocked.count(to) || target.friends.count(from) ||
+            !MayAsk(from, to, target))
             return;
         if (target.incoming.size() < kMaxIncoming) target.incoming.insert(from);
     }
