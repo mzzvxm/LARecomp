@@ -88,6 +88,105 @@ bool IsFriend(const Player& p, const Player& other) {
     return it != p.list.contacts.end() && it->second.kind == Kind::kFriend;
 }
 
+// Who takes requests by code only: the relay keeps the others away, and tells nobody.
+void CodeOnly() {
+    World w;
+    Player ana, bob, eve;
+    w.Join(ana, "Ana", 1, 10, 0);
+    w.Join(bob, "Bob", 2, 10, 0);
+    w.Join(eve, "Eve", 3, 10, 0);
+    w.Round();
+    CHECK(bob.list.recents.count(ana.id) == 1);
+    const std::string guessed = CodeFor(ana.id.data(), 0);
+    CHECK(ana.list.my_code == guessed);  // what anybody of her session could work out
+
+    // A request made before is not shown any more either.
+    eve.list.Act("add", ana.id, w.now);
+    w.Round();
+    CHECK(Flags(ana, eve) & kIncoming);
+    ana.list.recents.clear();
+    ana.list.Run("add_policy code", w.now);
+    CHECK(ana.list.code_epoch != 0 && ana.list.code_epoch != 1 && ana.list.code_enabled && ana.list.inbox_open);
+    w.Round();
+    CHECK(ana.list.my_code != guessed && ana.list.my_code != CodeFor(ana.id.data(), 1));
+    CHECK(!(Flags(ana, eve) & kIncoming));
+
+    // Met in a session, a changed game that asks anyway, the old code, a wrong one: nothing arrives.
+    bob.list.recents.clear();
+    w.Round();
+    CHECK(!bob.list.recents.count(ana.id));
+    CHECK(ana.list.recents.count(bob.id) == 1);
+    bob.list.Act("add", ana.id, w.now);
+    bob.list.Run("add " + guessed, w.now);
+    bob.list.Run("add ABCDEFGH23", w.now);
+    w.Round();
+    w.Round();
+    CHECK(!ana.list.live.count(bob.id) || !(Flags(ana, bob) & kIncoming));
+    CHECK(ana.events.size() == 1);  // Eve's, from before
+
+    // Her code lets him in, also when the relay starts over meanwhile.
+    bob.list.Act("remove", ana.id, w.now);
+    bob.list.codes.clear();
+    bob.list.Run("add " + ana.list.my_code, w.now);
+    w.Round();  // the code turns into her
+    w.Round();
+    CHECK(Flags(ana, bob) & kIncoming);
+    w.service = Service();
+    w.Round();
+    CHECK(Flags(ana, bob) & kIncoming);
+    // A new code takes it back.
+    const Player before = bob;
+    ana.list.Run("newcode", w.now);
+    w.Round();
+    CHECK(!(Flags(ana, bob) & kIncoming));
+    bob = before;
+    w.players[1] = &bob;
+    bob.seq += 100;
+    bob.list.Act("remove", ana.id, w.now);
+    w.Round();
+    bob.list.Run("add " + ana.list.my_code, w.now);
+    w.Round();  // the code turns into her
+    w.Round();
+    ana.list.Run("accept Bob", w.now);
+    w.Round();
+    w.Round();
+    CHECK(IsFriend(ana, bob) && IsFriend(bob, ana) && (Flags(bob, ana) & kOnline));
+    CHECK(bob.list.contacts.at(ana.id).via.empty());
+
+    // She can still ask others, and both that ask each other are friends.
+    ana.list.Act("add", eve.id, w.now);
+    w.Round();
+    w.Round();
+    CHECK(IsFriend(ana, eve) && IsFriend(eve, ana));
+
+    // Written down and read back.
+    const auto file = std::filesystem::temp_directory_path() / "larecomp_friends_list_test.txt";
+    bob.list.Act("remove", eve.id, w.now);
+    w.Round();
+    bob.list.Run("add " + eve.list.my_code, w.now);
+    w.Round();  // the code turns into her
+    w.Round();
+    bob.list.Run("add_policy met", w.now);
+    CHECK(bob.list.Save(file));
+    List again;
+    again.Load(file);
+    CHECK(again.contacts.at(eve.id).via == eve.list.my_code && !again.contacts.at(eve.id).via.empty());
+    CHECK(!again.by_name);
+    CHECK(ana.list.Save(file));
+    List hers;
+    hers.Load(file);
+    CHECK(hers.code_only && hers.code_epoch == ana.list.code_epoch);
+    // A list from before this: requests as they were.
+    {
+        std::ofstream out(file, std::ios::trunc);
+        out << "friends 1\nset 0 0 1 1 0 7 1\n";
+    }
+    List old;
+    old.Load(file);
+    CHECK(!old.code_only && old.code_epoch == 7 && std::string(old.AddPolicy()) == "name");
+    std::filesystem::remove(file);
+}
+
 }  // namespace
 
 int main() {
@@ -749,6 +848,8 @@ int main() {
             CHECK(off.act == V::Do::kNothing && off.say.empty() && !w2.Busy());
         }
     }
+
+    CodeOnly();
 
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
