@@ -336,7 +336,13 @@ class VotePanel final : public mcla::ui::PanelDialog {
             ImGui::TextDisabled("You joined after the vote began.");
         else
             ImGui::TextDisabled("%d yes needed", int(v.needed));
-        if (votes.CanVote()) ImGui::TextDisabled("Controller: hold D-pad up or down");
+        if (votes.CanVote()) {
+            ImGui::TextDisabled("Controller: hold");
+            ImGui::SameLine();
+            if (!mcla::ui::PadButtonImage(mcla::ui::kPadDpad, ImGui::GetTextLineHeight() * 1.4f)) ImGui::TextDisabled("D-pad");
+            ImGui::SameLine();
+            ImGui::TextDisabled("up or down");
+        }
     }
 
     static void Side(const char* key, const char* word, int count, const ImVec4& color, bool mine) {
@@ -413,7 +419,7 @@ class RoomDialog final : public mcla::ui::PanelDialog {
 
         hub::PlaceWindow(io);
         const mcla::ui::Prompt prompts[] = {
-            {"CLOSE", mcla::ui::CloseKeyLabel("room window"), mcla::ui::kPromptBack}};
+            {"CLOSE", mcla::ui::CloseKeyLabel("room window"), mcla::ui::kPromptBack, mcla::ui::kPadB}};
         ImGui::PushFont(nullptr, 18.0f);
         const bool panel = mcla::ui::BeginPanel(hub::kWindowId, hub::kTitle, mcla::ui::PanelIcon::kInfo,
                                                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
