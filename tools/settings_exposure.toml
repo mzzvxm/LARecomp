@@ -40,8 +40,11 @@ names = [
 ]
 
 [[exception]]
-why = "no row yet; the lobby chat's owner decides"
-names = ["online_chat", "online_chat_popup_seconds"]
+why = "the lobby chat: changed in the chat box itself, under OPTIONS or by dragging it (online_chat, which turns it off, in the F4 panel)"
+names = [
+  "online_chat", "online_chat_popup_seconds", "online_chat_x", "online_chat_y", "online_chat_width",
+  "online_chat_height",
+]
 
 [[exception]]
 why = "keyboard rebinding: the F4 panel is the only place to rebind a key and the launcher has no key picker"
