@@ -283,7 +283,10 @@ class ChatDialog final : public mcla::ui::PanelDialog {
 
     void Escape() {
         held_key_ = ImGuiKey_Escape;
-        if (options_) {
+        if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
+            ImGui::ClosePopupToLevel(0, false);
+            focus_ = true;
+        } else if (options_) {
             options_ = false;
             focus_ = true;
         } else {
@@ -450,19 +453,13 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             if (open_) {
                 const ImVec2 name_size = ImGui::CalcTextSize(line.name.c_str());
                 ImGui::SetCursorScreenPos(name_at);
-                if (ImGui::InvisibleButton("##name", name_size)) {
-                    if (muted) {
-                        muted_.erase(line.name);
-                    } else {
-                        muted_.insert(line.name);
-                    }
-                }
+                if (ImGui::InvisibleButton("##name", name_size)) ImGui::OpenPopup("##player");
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip(muted ? "Unmute" : "Mute");
                     ImGui::GetWindowDrawList()->AddLine(ImVec2(name_at.x, name_at.y + size),
                                                         ImVec2(name_at.x + name_size.x, name_at.y + size),
                                                         ImGui::GetColorU32(color));
                 }
+                DrawPlayerMenu(line, muted);
             }
         }
         const ImVec2 text_at(name_at.x + flow.name_w, at.y);
@@ -476,6 +473,23 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         ImGui::SetCursorScreenPos(at);
         ImGui::Dummy(ImVec2(width, muted ? size : flow.height));
         ImGui::PopID();
+    }
+
+    void DrawPlayerMenu(const Line& line, bool muted) {
+        if (!ImGui::BeginPopup("##player")) return;
+        ImGui::TextColored(NameColor(line.name), "%s", line.name.c_str());
+        ImGui::Separator();
+        if (line.name != nick_) {
+            if (ImGui::Selectable(muted ? "Unmute" : "Mute")) {
+                if (muted) {
+                    muted_.erase(line.name);
+                } else {
+                    muted_.insert(line.name);
+                }
+                focus_ = true;
+            }
+        }
+        ImGui::EndPopup();
     }
 
     // The new lines while the box is closed. Takes no input.
