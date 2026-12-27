@@ -282,8 +282,9 @@ inline constexpr float kGarageMinRadius = 3.0f;
 // How far the game's camera may leave its view line, or turn from it, before it counts as a new framing. A zoom does neither.
 inline constexpr float kGarageReframeOffset = 0.1f;
 inline constexpr float kGarageReframeAngle = 0.02f;
-// The dead zone the garage's camera gives the right stick. A stick that rests a little off centre must not turn the view.
-constexpr float kGarageStickDeadZone = 0.3f;
+// The dead zone of the garage's own camera (sub_826B4070) on the right stick. Ours must be the same: the game's camera goes on turning under
+// ours, and a push that only the game reads looks like a new framing, so the view jumps to the game's camera and back.
+constexpr float kGarageStickDeadZone = 0.25f;
 inline float StickPast(uint8_t byte, float zone) {
   const float v = std::clamp((float(byte) - 127.5f) / 127.0f, -1.0f, 1.0f);
   const float past = std::fabs(v) - zone;
