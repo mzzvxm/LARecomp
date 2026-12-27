@@ -102,6 +102,18 @@ int main() {
         Check(s.Next() == kStart + seconds(100), "and forgets that the old server had verified us");
     }
     {
+        larecomp::identity::LookTimer look;
+        Check(look.Due(kStart), "the nick server is asked when the game goes online");
+        look.Asked(kStart, true);
+        Check(!look.Due(kStart + std::chrono::minutes(179)) && look.Due(kStart + std::chrono::hours(3)),
+              "and again after three hours");
+        look.Asked(kStart, false);
+        Check(!look.Due(kStart + std::chrono::minutes(9)) && look.Due(kStart + std::chrono::minutes(10)),
+              "sooner when it gave no answer");
+        look.Reset();
+        Check(look.Due(kStart), "at once on another server");
+    }
+    {
         using larecomp::identity::Check;
         using larecomp::identity::NameNoticeLines;
         for (const Check quiet : {Check::kOff, Check::kWorking, Check::kNoAnswer, Check::kNotChecked, Check::kVerified})

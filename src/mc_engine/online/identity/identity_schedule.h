@@ -77,4 +77,24 @@ private:
     bool admitted_ = false;
 };
 
+// When the worker asks the nick server about a verified nick though the ticket is still good for hours: once when the
+// game goes online and every few hours after that, so that the player hears of a move to another PC while there is
+// time to cancel it.
+class LookTimer {
+public:
+    using Clock = Schedule::Clock;
+    static constexpr std::chrono::hours kEvery{3};
+    static constexpr std::chrono::minutes kRetry{10};
+
+    bool Due(Clock::time_point now) const { return now >= next_; }
+    void Asked(Clock::time_point now, bool answered) {
+        next_ = now + (answered ? Clock::duration(kEvery) : Clock::duration(kRetry));
+    }
+    // Offline, another server, or the player pressed "Check again".
+    void Reset() { next_ = {}; }
+
+private:
+    Clock::time_point next_{};
+};
+
 }  // namespace larecomp::identity
