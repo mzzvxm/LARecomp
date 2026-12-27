@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <cwchar>
 #include <filesystem>
@@ -530,6 +531,12 @@ private:
               "lose this PC, that account can bring your name back.").c_str());
         DrawBigNick();
         DrawNickState();
+        // The player may be typing the code, or removing the name, on the website right now.
+        id::AskSiteLinked(std::chrono::seconds(30));
+        if (id::GetSiteLinked() == id::SiteLinked::kYes) {
+            ImGui::TextColored(kGood, "Linked");
+            return;
+        }
         ImGui::Spacing();
         const bool ready = !id::RestartNeeded() && status_.check == id::Check::kVerified;
         DrawSiteCode(id::SiteCode::kLink, ready, "The name has to be verified first. Go online on an official server.");
