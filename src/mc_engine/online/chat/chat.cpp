@@ -50,6 +50,8 @@ class ChatSettings final : public rex::SettingOwner {
     REX_SETTING(bool, online_chat, true, "Text chat with the players of the online session.");
     REX_SETTING(rex::i32, online_chat_popup_seconds, 8,
                 "How long a new chat line stays on screen with the box closed. 0 = never shown that way.");
+    REX_SETTING(rex::i32, online_chat_popup_lines, 4, "How many chat lines are shown with the box closed.",
+                rex::Range{1, 10});
     REX_SETTING(rex::i32, online_chat_opacity, 85, "Chat box background, in percent. 0 = text only.",
                 rex::Range{0, 100});
     REX_SETTING(rex::i32, online_chat_popup_opacity, 50,
@@ -84,7 +86,6 @@ constexpr int64_t kSessionGoneMs = 10000;
 constexpr int64_t kOpenKeyMs = 120;
 // A note waits this long for the session it is about.
 constexpr int64_t kNoteWaitMs = 30 * 1000;
-constexpr size_t kPopupLines = 4;
 constexpr int64_t kFadeMs = 600;
 
 int64_t NowMs() {
@@ -452,7 +453,8 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const float hint = ImGui::GetFontSize();
         float height = 2 * padding.y + hint;
         size_t first = lines_.size();
-        while (first > 0 && lines_.size() - first < kPopupLines) {
+        const size_t most = static_cast<size_t>(std::clamp<int>(Settings().online_chat_popup_lines.Get(), 1, 10));
+        while (first > 0 && lines_.size() - first < most) {
             const float line = Measure(lines_[first - 1], width).height + gap;
             if (first < lines_.size() && height + line > box.h) break;
             height += line;
@@ -644,6 +646,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             Slider("Text size", "online_chat_text_size", s.online_chat_text_size.Get(), 60, 160, "%d%%");
             Slider("New lines stay for", "online_chat_popup_seconds", s.online_chat_popup_seconds.Get(), 0, 60,
                    s.online_chat_popup_seconds.Get() ? "%d s" : "Never shown");
+            Slider("New lines shown", "online_chat_popup_lines", s.online_chat_popup_lines.Get(), 1, 10, "%d");
             ImGui::Separator();
             if (ImGui::Button("Reset position and size")) KeepLayout({});
             ImGui::TextDisabled("Drag the box to move it, its edges to resize it.");
