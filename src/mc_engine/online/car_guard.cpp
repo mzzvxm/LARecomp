@@ -90,7 +90,8 @@
 // save is the player's own business and is left exactly as it is.
 //
 // Another player's car is told about in the chat box, with the player's name, once
-// in a room session: a message box has to be answered, and they are racing.
+// in a room session: a message box has to be answered, and they are racing. Only
+// values that take a save editor are told about (car_guard_rules.h).
 //
 // The owner is told through one of the game's own message boxes,
 // "UnsupportedGamerChars" (tune/ui/net/dialog.sc.xml: title msg_ol_warning,
@@ -101,6 +102,10 @@
 // garage, the pause menu or (outside a room) the road, and never opens while a
 // race or a timed event runs. Its description entry points at our text while it
 // is up and back at the game's after.
+//
+// Broken vinyl layers and the mod value are fixed the same way but told to
+// nobody: an honest car can carry them. A layer is broken here when this game
+// does not have its shape, which a car built with a vinyl mod's shapes does.
 //
 // Registered as midasm hooks in larecomp_config.toml.
 //
@@ -240,34 +245,6 @@ constexpr size_t kMaxLines = 6;
 // (photo_album.cpp, keyboard_native.cpp). A UIMessageBox that opened sits there.
 constexpr uint32_t kNavLayerCount = 263992;
 
-// What a scrub changed, one line per kind of value ("rim size: 92 -> 28"). A
-// kind is listed once, with the first value that was out of range.
-struct Report {
-  std::vector<std::string> lines;
-  int count = 0;  // values changed, vinyl layers included
-  void Add(const std::string& label, const std::string& from, const std::string& to) {
-    ++count;
-    const std::string head = label + ": ";
-    for (const std::string& l : lines)
-      if (l.compare(0, head.size(), head) == 0) return;
-    lines.push_back(head + from + " -> " + to);
-  }
-  explicit operator bool() const { return count != 0; }
-  std::string Joined() const {
-    std::string s;
-    for (const std::string& l : lines) s += (s.empty() ? "" : ", ") + l;
-    return s;
-  }
-  // For one line of chat.
-  std::string Short() const {
-    constexpr size_t kMost = 2;
-    std::string s;
-    for (size_t i = 0; i < lines.size() && i < kMost; ++i) s += (i ? ", " : "") + lines[i];
-    if (lines.size() > kMost) s += " and " + std::to_string(lines.size() - kMost) + " more";
-    return s;
-  }
-};
-
 // A garage car fixed when the save was read, told about once it is driven.
 // The slot can move (a car sold before it), so the car is known by its names
 // and plate too.
@@ -366,9 +343,9 @@ void ScrubVinyl(GuestMemory* mem, uint32_t cfg, Report& r) {
     const uint32_t first = GuestRead32(mem, kSurfaceFirst + 4 * s);
     if (first < kLayerSlots && cap <= kLayerSlots - first) PackSurface(mem, layers, first, cap);
   }
-  r.count += cleared;
-  r.lines.push_back("vinyls: " + std::to_string(cleared) + " broken layer" +
-                    (cleared == 1 ? "" : "s") + " removed");
+  // Quiet: an honest car has these when this game lacks a shape the owner's has (a vinyl mod).
+  r.AddQuiet("vinyls: " + std::to_string(cleared) + " broken layer" + (cleared == 1 ? "" : "s") + " removed",
+             cleared);
 }
 
 // --------------------------------------------------------------- tuning ---
@@ -425,7 +402,8 @@ void ScrubTuning(GuestMemory* mem, uint32_t cfg, Report& r) {
     if (v < -1 || v > 100) {
       const int8_t fixed = v < 0 ? -1 : 100;
       *p = static_cast<uint8_t>(fixed);
-      r.Add("mod value", Num(int(v)), Num(int(fixed)));
+      // Quiet: the garage works this value out itself and only shows it; players' own cars have carried -16.
+      r.AddQuiet("mod value: " + Num(int(v)) + " -> " + Num(int(fixed)), 1);
     }
   }
   {
@@ -689,6 +667,7 @@ void CheckGarageIfOnline(GuestMemory* mem) {
     if (!r) continue;
     LARECOMP_APP_WARN("[car-guard] garage car {} ({}): {}", i,
                       GuestCStr(mem, car + kCarVehicleName, 32), r.Joined());
+    if (!r.Spoken()) continue;  // made safe; nothing to tell
     Pending p;
     p.slot = i;
     p.vehicle = GuestCStr(mem, car + kCarVehicleName, 32);
@@ -723,9 +702,10 @@ int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
 }
 
-// Another player's car had to be fixed. Never a box, and one chat line for that player's car in a room session.
+// Another player's car had to be fixed. Never a box. One chat line for that player's car in a room session, and none
+// for what an honest car can carry.
 void TellAboutTheirs(const std::string& player, const std::string& car, const Report& report) {
-  if (!Said().Take(player, car)) return;
+  if (!report.Spoken() || !Said().Take(player, car)) return;
   const std::string text = (player.empty() ? std::string("Someone") : player) + ": rigged " + car +
                            ", fixed before it got to you (" + report.Short() + ")";
   LARECOMP_APP_INFO("[car-guard] {}", text);

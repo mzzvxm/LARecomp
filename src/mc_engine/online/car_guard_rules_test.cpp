@@ -20,6 +20,22 @@ void Check(bool ok, const char* what) {
 
 int main() {
   {
+    Report r;
+    Check(!r && !r.Spoken(), "an untouched car has nothing to say");
+    r.AddQuiet("mod value: -16 -> -1", 1);
+    r.AddQuiet("vinyls: 2 broken layers removed", 2);
+    Check(bool(r) && r.count == 3, "quiet changes still count as fixed");
+    Check(!r.Spoken() && r.Short().empty(), "quiet changes are told to nobody");
+    Check(r.Joined() == "mod value: -16 -> -1, vinyls: 2 broken layers removed", "and are all in the log");
+    r.Add("grip", "-112%", "100%");
+    r.Add("grip", "36%", "100%");
+    Check(r.Spoken() && r.Short() == "grip: -112% -> 100%", "an edited value is told, once per kind, without the quiet ones");
+    Check(r.Joined() == "grip: -112% -> 100%, mod value: -16 -> -1, vinyls: 2 broken layers removed", "log has both");
+    r.Add("rim size", "1", "12");
+    r.Add("camber", "NaN", "-2.5");
+    Check(r.Short() == "grip: -112% -> 100%, rim size: 1 -> 12 and 1 more", "a chat line names two");
+  }
+  {
     RoomLines said;
     said.Session(true, 1000);
     Check(said.Take("A", "GT-R"), "first time is said");
