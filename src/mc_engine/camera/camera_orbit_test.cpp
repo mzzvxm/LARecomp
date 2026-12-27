@@ -512,6 +512,57 @@ void TestGarageZoomWhileTurning() {
   }
 }
 
+// A light push of the stick, at every position it can rest in and at several frame rates. Here the game's camera follows the game's own rule
+// (sub_826B4070), not ours: a dead zone of 0.25 and a step of 0.04 a frame at full. Whatever it turns for must count as the stick being used,
+// or its turn is taken for a new framing and the view jumps to the game's camera and back.
+void TestGarageLightPush() {
+  const auto game_axis = [](uint8_t byte) {
+    const float v = std::clamp((float(byte) - 127.5f) * 0.0078740157f, -1.0f, 1.0f);
+    return std::fabs(v) > 0.25f ? std::copysign((std::fabs(v) - 0.25f) / 0.75f, v) : 0.0f;
+  };
+  int differ = 0;
+  for (int b = 0; b < 256; ++b) differ += (GarageAxis(uint8_t(b)) != 0.0f) != (game_axis(uint8_t(b)) != 0.0f);
+  CHECK(differ == 0);
+  const V3 pivot{0.0f, 0.8f, 0.0f}, origin{0.0f, 0.0f, 0.0f}, up{0.0f, 1.0f, 0.0f}, target{1.2f, 0.3f, 0.8f};
+  int relatches = 0;
+  float worst_step = 0.0f, worst_radius = 0.0f;
+  for (const float fps : {30.0f, 60.0f, 158.0f}) {
+    for (int rx = 0; rx < 256; rx += 1) {
+      for (const int ry : {128, rx, 255 - rx}) {
+        GarageOrbit g;
+        float yaw = 0.40f, elevation = 0.10f;
+        const float dt = 1.0f / fps;
+        LatchGarageOrbit(g, pivot, 0.0f, GameCam(target, 6.4f, yaw, elevation));
+        const float radius = g.radius;
+        V3 last = GaragePose(g).pos;
+        for (int i = 0; i < int(fps * 2.0f); ++i) {
+          yaw += game_axis(uint8_t(rx)) * 0.04f;
+          elevation = std::clamp(elevation - game_axis(uint8_t(ry)) * 0.04f, 0.05f, 0.85f);
+          const GarageRaw raw = GameCam(target, 6.4f, yaw, elevation);
+          const bool idle = !GarageAxis(uint8_t(rx)) && !GarageAxis(uint8_t(ry));
+          if (GarageNeedsRelatch(g, 7, origin, up, 7, origin, up, GarageRawForRelatch(g, idle, raw))) {
+            ++relatches;
+            LatchGarageOrbit(g, pivot, 0.0f, raw);
+          }
+          GarageObserveRaw(g, raw, !idle, dt);
+          GarageTrackRadius(g, raw, !idle);
+          StepGarageOrbit(g, uint8_t(rx), uint8_t(ry), dt);
+          const V3 pos = GaragePose(g).pos;
+          // The furthest both axes at full can carry the camera in one frame.
+          worst_step = std::max(worst_step, Len(Sub(pos, last)) / (g.radius * 3.66f * 1.4143f * dt));
+          worst_radius = std::max(worst_radius, std::fabs(g.radius - radius));
+          last = pos;
+        }
+      }
+    }
+  }
+  std::printf("garage, light push: %d positions read differently, %d re-latches, worst step %.2f of the limit, radius off by %.3f\n", differ,
+              relatches, worst_step, worst_radius);
+  CHECK(relatches == 0);
+  CHECK(worst_step <= 1.001f);
+  CHECK(worst_radius < 0.001f);
+}
+
 void TestGaragePivotBounds() {
   CHECK(GaragePivotLocalValid({0.0f, 0.808f, 0.0f}));
   CHECK(GaragePivotLocalValid({1.49f, 0.21f, -1.49f}));
@@ -770,6 +821,7 @@ int main(int argc, char** argv) {
   TestGarageRelatch();
   TestGarageZoom();
   TestGarageZoomWhileTurning();
+  TestGarageLightPush();
   TestGaragePivotBounds();
   TestGarageFloorClamp();
   TestGarageHeight();
