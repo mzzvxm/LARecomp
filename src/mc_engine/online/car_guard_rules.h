@@ -9,7 +9,19 @@
 #include <string>
 #include <vector>
 
+#include "protocol/chat_protocol.h"
+
 namespace larecomp::car_guard {
+
+// Another player's name as it may go into a chat line and the log: a valid chat name as it is, anything else cut to its
+// printable ASCII. Never longer than a chat name.
+inline std::string CleanName(const std::string& name) {
+  if (chat::ValidName(name)) return name;
+  std::string s;
+  for (char c : name)
+    if (c >= 0x20 && c < 0x7F && s.size() < chat::kNameMax) s += c;
+  return s;
+}
 
 // What a scrub changed, one line per kind of value ("rim size: 92 -> 28"). A kind is listed once, with the first
 // value that was out of range.
