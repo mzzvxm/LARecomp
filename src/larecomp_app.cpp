@@ -120,6 +120,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "mc_engine/ui/achievements.h"
 #include "mc_engine/ui/controller_toast.h"
 #include "mc_engine/ui/mod_file_toast.h"
+#include "mc_engine/ui/save_notice.h"
 #include "mc_engine/hooks/damaged_file.h"
 #include "mc_engine/ui/debug_overlay.h"
 #include "mc_engine/ui/director_panel.h"
@@ -1301,6 +1302,7 @@ bool LarecompApp::RunBootBuild(rex::kernel::TitleRuntime& title) {
   InitPauseMenuHooks();
   larecomp::StartOnlineToast(GetUI());
   mcla::ui::StartModFileToasts(GetUI());  // after the boot build: the mod files it refused
+  mcla::ui::StartSaveNotice(GetUI());
   larecomp::StartServerBrowser(GetUI(), &GetInput());
   larecomp::StartIdentity(GetUI());
   larecomp::StartFriendsWindow(GetUI());
