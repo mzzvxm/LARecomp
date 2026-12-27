@@ -518,6 +518,7 @@ static void RoomListChecks(uint16_t port) {
   Check(StatusInt("peers") == 0, "earlier peers expired");
   g_test_session_timeout_ms.store(1000000000);
   g_test_link_ttl_ms.store(1000000000);
+  g_test_together_ms.store(0);  // a room counts its guests at once here
 
   Member player = Join(port, 0x7000, false, 8);
   Member other = Join(port, 0x7001, false, 8);
