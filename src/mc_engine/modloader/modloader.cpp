@@ -4856,13 +4856,60 @@ constexpr size_t kRimMaxSubmeshes = 4;    // the wheel's own, beside the donor's
 // which has to sit inside one (see MeshOffset::block_align), with every buffer
 // the donor shipped left inside the first. A mesh with more vertices than the
 // biggest block holds is shared among the submeshes (MeshOffset::share_blocks).
-bool GrowRimBlocks(Rsc5Resource& resource, const Mesh& mesh, std::string& error) {
+bool GrowRimBlocks(Rsc5Resource& resource, const Mesh& mesh, size_t slot_vertices, std::string& error) {
     constexpr size_t kRimStride = 28;
-    const size_t biggest = std::max(mesh.vertices.size() * kRimStride,
+    const size_t biggest = std::max((slot_vertices != 0 ? slot_vertices : mesh.vertices.size()) * kRimStride,
                                     std::min(mesh.indices.size(), kDrawIndices) * 2);
     uint32_t shift = (resource.flag >> 26) & 0xFu;
     while (shift < kRimMaxPageShift && (size_t(4096) << shift) < biggest + 8192) ++shift;
     return SetPhysicalPageShift(resource, shift, error) && RoundPhysicalToBlock(resource, error);
+}
+
+// Orders a wheel's triangles round its axle, the thinnest side of its box, so that a run of them shares its
+// vertices, and returns the most vertices one submesh's run uses. Left in the model's order, each of three
+// submeshes repeated four fifths of the wheel's vertices, and the wheel took 5 MB.
+uint32_t OrderRimTriangles(Mesh& mesh) {
+    float low[3], high[3];
+    mesh.Bounds(low, high);
+    int axle = 0;
+    for (int i = 1; i < 3; ++i) {
+        if (high[i] - low[i] < high[axle] - low[axle]) axle = i;
+    }
+    const int a = (axle + 1) % 3, b = (axle + 2) % 3;
+    const float centre_a = (low[a] + high[a]) * 0.5f, centre_b = (low[b] + high[b]) * 0.5f;
+
+    std::vector<std::pair<float, uint32_t>> order(mesh.indices.size() / 3);
+    for (uint32_t t = 0; t < order.size(); ++t) {
+        float along_a = 0.0f, along_b = 0.0f;
+        for (int c = 0; c < 3; ++c) {
+            const MeshVertex& vertex = mesh.vertices[mesh.indices[t * 3 + c]];
+            const float at[3] = {vertex.px, vertex.py, vertex.pz};
+            along_a += at[a] / 3.0f - centre_a / 3.0f;
+            along_b += at[b] / 3.0f - centre_b / 3.0f;
+        }
+        order[t] = {std::atan2(along_b, along_a), t};
+    }
+    std::sort(order.begin(), order.end());
+
+    decltype(mesh.indices) indices;
+    indices.reserve(order.size() * 3);
+    for (const auto& [angle, t] : order) {
+        for (int c = 0; c < 3; ++c) indices.push_back(mesh.indices[t * 3 + c]);
+    }
+    mesh.indices = std::move(indices);
+
+    uint32_t widest = 0;
+    std::vector<uint32_t> seen_in(mesh.vertices.size(), 0);
+    for (size_t from = 0, run = 1; from < mesh.indices.size(); from += kDrawIndices, ++run) {
+        uint32_t used = 0;
+        for (size_t i = from; i < std::min(from + kDrawIndices, mesh.indices.size()); ++i) {
+            if (std::exchange(seen_in[mesh.indices[i]], static_cast<uint32_t>(run)) != run) ++used;
+        }
+        widest = std::max(widest, used);
+    }
+    // Vertices no triangle uses are counted against the room too.
+    const size_t runs = (mesh.indices.size() + kDrawIndices - 1) / kDrawIndices;
+    return std::max(widest, static_cast<uint32_t>(mesh.vertices.size() / std::max<size_t>(runs, 1) + 1));
 }
 
 // Builds every wheel replacement into `writer`, and reports how many were built.
@@ -5199,7 +5246,10 @@ void BuildWheel(const ModEntry& mod, const Rpf3Reader& archive, const std::files
                                           added_submeshes, error)) {
                     break;
                 }
-                if (!GrowRimBlocks(resource, mesh, error)) break;
+                if (added_submeshes != 0 && offset.slot_vertices == 0) {
+                    offset.slot_vertices = OrderRimTriangles(mesh);
+                }
+                if (!GrowRimBlocks(resource, mesh, offset.slot_vertices, error)) break;
                 offset.block_align = PhysicalBlockSize(resource);
                 offset.share_blocks = offset.block_align == (4096u << kRimMaxPageShift);
                 stats = RewriteStats{};
