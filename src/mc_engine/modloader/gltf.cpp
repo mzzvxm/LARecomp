@@ -777,7 +777,7 @@ bool LoadGltf(const std::filesystem::path& path, Mesh& out, std::string& error) 
         const Json* attributes = primitive->Find("attributes");
         if (!attributes) continue;
 
-        std::vector<float> positions, normals, uvs, weights;
+        std::vector<float> positions, normals, uvs, weights, colours;
         std::vector<uint32_t> joints, indices;
         size_t components = 0;
 
@@ -796,6 +796,10 @@ bool LoadGltf(const std::filesystem::path& path, Mesh& out, std::string& error) 
         if (const int accessor = attributes->IntField("TEXCOORD_0", -1); accessor >= 0) {
             gltf.ReadAccessor(accessor, uvs, components);
             if (components != 2) uvs.clear();
+        }
+        if (const int accessor = attributes->IntField("COLOR_0", -1); accessor >= 0) {
+            gltf.ReadAccessor(accessor, colours, components);
+            if (components != 4) colours.clear();
         }
         if (const int accessor = attributes->IntField("JOINTS_0", -1); accessor >= 0) {
             gltf.ReadAccessorInts(accessor, joints, components);
@@ -824,6 +828,14 @@ bool LoadGltf(const std::filesystem::path& path, Mesh& out, std::string& error) 
             if (uvs.size() >= (i + 1) * 2) {
                 vertex.u = uvs[i * 2 + 0];
                 vertex.v = uvs[i * 2 + 1];
+            }
+            if (colours.size() >= (i + 1) * 4) {
+                auto byte = [&](size_t c) {
+                    const float value = std::clamp(colours[i * 4 + c], 0.0f, 1.0f);
+                    return static_cast<uint32_t>(value * 255.0f + 0.5f);
+                };
+                vertex.colour = (byte(3) << 24) | (byte(0) << 16) | (byte(1) << 8) | byte(2);
+                vertex.lit = 0;
             }
             if (reference.placed) {
                 TransformPoint(reference.world, vertex.px, vertex.py, vertex.pz);

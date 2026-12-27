@@ -18,6 +18,11 @@ struct MeshVertex {
     float u = 0.0f, v = 0.0f;
     // A wheel's material zone, written over texcoord1.x when not negative.
     int8_t zone = -1;
+    // The file's own vertex colour, in the game's order (0xAARRGGBB), and
+    // whether it replaces the template's: -1 the file has none, 0 it has one
+    // nobody asked for, 1 it is written.
+    int8_t lit = -1;
+    uint32_t colour = 0;
 };
 
 // Up to four influences per vertex, in the file's own joint numbering.
