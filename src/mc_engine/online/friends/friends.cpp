@@ -33,6 +33,7 @@
 #include "settings/immortal.h"
 #include "mc_engine/online/identity/identity_client.h"
 #include "mc_engine/online/identity/identity_store.h"
+#include "mc_engine/online/identity/site_post.h"
 #include "mc_engine/online/relay_info.h"
 #include "mc_engine/online/server_alias.h"
 #include "mc_engine/online/server_auto_control.h"
@@ -179,6 +180,10 @@ class Worker {
         command_file_ = root / "friends_cmd.txt";
         status_file_ = root / "friends_status.txt";
         list_.Load(list_file_);
+        {
+            const identity::KeyPair keys = identity::Keys();
+            std::memcpy(list_.self.data(), keys.pub, kIdSize);
+        }
         picture_file_ = root / ("friends_picture_" + tag + ".bin");
         LoadOwnPicture();
         seq_ = static_cast<uint32_t>(UnixNow());
@@ -224,6 +229,7 @@ class Worker {
             Invites();
             TickVisit();
             Resend(now);
+            Website();
             Publish();
             if (list_.dirty && !list_.Save(list_file_)) LARECOMP_APP_WARN("[friends] the list could not be saved");
             WriteStatus();
@@ -231,6 +237,44 @@ class Worker {
     }
 
  private:
+    // The copy of the list on the website, for who turned it on (site_friends_core.h).
+    void Website() {
+        if (site_job_ && site_job_->done.load(std::memory_order_acquire)) {
+            const identity::SiteReply reply = std::move(site_job_->reply);
+            site_job_.reset();
+            if (site_.state() == SiteShare::State::kShared && !reply.status)
+                LARECOMP_APP_WARN("[friends] the website did not answer: {}", reply.why);
+            std::vector<std::string> said;
+            const std::vector<SiteWish> wishes = site_.Take(list_, reply.status, reply.body, UnixNow(), NowMs(), said);
+            SiteShare::Apply(list_, wishes, UnixNow(), said);
+            identity::SiteAddress site;
+            const std::string name = identity::ConfiguredSite(site) ? site.authority : std::string("the website");
+            for (const std::string& line : said) {
+                LARECOMP_APP_INFO("[friends] from {}: {}", name, line);
+                Notify(name + ": " + line);
+            }
+        }
+        if (site_job_ || !identity::KeyStored() || identity::RestartNeeded()) return;
+        identity::SiteAddress site;
+        if (!identity::ConfiguredSite(site)) return;
+        std::optional<std::string> body = site_.Tick(list_, site, identity::Keys(), identity::Nick(),
+                                                     server_ == Server::kOk, UnixNow(), NowMs());
+        if (!body) return;
+        site_job_ = std::make_shared<SiteJob>();
+        try {
+            std::thread([job = site_job_, site, body = std::move(*body)] {
+                try {
+                    job->reply = identity::PostToSite(site, kSiteFriendsPath, body, kSiteFriendsMostAnswer);
+                } catch (const std::exception&) {
+                    job->reply = {};
+                }
+                job->done.store(true, std::memory_order_release);
+            }).detach();
+        } catch (const std::exception&) {
+            site_job_->done.store(true, std::memory_order_release);  // no answer: later
+        }
+    }
+
     void Receive() {
         std::deque<Message> inbox;
         {
@@ -687,6 +731,11 @@ class Worker {
         v.code_enabled = list_.code_enabled;
         v.show_last_seen = list_.show_last_seen;
         v.show_presence = list_.show_presence;
+        v.add_policy = list_.AddPolicy();
+        v.add_text = list_.AddPolicyText();
+        v.share_site = list_.share_site;
+        v.site_stopping = list_.site_stop;
+        v.site = site_.state();
         v.reply = reply_;
         v.replies = replies_;
         v.own_picture = own_;
@@ -766,6 +815,12 @@ class Worker {
     }
 
     List list_;
+    struct SiteJob {
+        std::atomic<bool> done{false};
+        identity::SiteReply reply;
+    };
+    SiteShare site_;
+    std::shared_ptr<SiteJob> site_job_;
     std::filesystem::path list_file_, command_file_, status_file_;
     struct Fetch {
         std::shared_ptr<const Picture> picture;

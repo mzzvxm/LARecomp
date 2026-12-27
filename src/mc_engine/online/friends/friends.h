@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "friends_list.h"
+#include "site_friends_core.h"
 
 namespace larecomp::friends {
 
@@ -60,6 +61,10 @@ struct View {
     Visibility visibility = Visibility::kOnline;
     JoinPolicy policy = JoinPolicy::kFriends;
     bool inbox_open = true, code_enabled = true, show_last_seen = false, show_presence = true;
+    std::string add_policy = "met", add_text;  // who can add this player (List::AddPolicy)
+    bool share_site = false;  // the list is copied to the website
+    bool site_stopping = false;  // turned off, and the website has not answered yet
+    SiteShare::State site = SiteShare::State::kOff;
     std::string reply;    // what the last action said
     uint32_t replies = 0;  // counts them
     // This player's own card.
