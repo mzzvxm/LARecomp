@@ -7,8 +7,50 @@
 #include <cstdint>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace larecomp::car_guard {
+
+// What a scrub changed, one line per kind of value ("rim size: 92 -> 28"). A kind is listed once, with the first
+// value that was out of range.
+//
+// `lines` are the values nobody gets without editing a save: the players hear about them. `quiet` are the ones an
+// honest player can carry (vinyl layers this game cannot draw, the worked-out mod value): the car is made safe and
+// only the log says so.
+struct Report {
+  std::vector<std::string> lines, quiet;
+  int count = 0;  // values changed, vinyl layers included
+
+  void Add(const std::string& label, const std::string& from, const std::string& to) {
+    ++count;
+    const std::string head = label + ": ";
+    for (const std::string& l : lines)
+      if (l.compare(0, head.size(), head) == 0) return;
+    lines.push_back(head + from + " -> " + to);
+  }
+  void AddQuiet(const std::string& line, int values) {
+    count += values;
+    quiet.push_back(line);
+  }
+  explicit operator bool() const { return count != 0; }
+  // True when there is something to tell a player.
+  bool Spoken() const { return !lines.empty(); }
+  // Everything, for the log.
+  std::string Joined() const {
+    std::string s;
+    for (const std::vector<std::string>* list : {&lines, &quiet})
+      for (const std::string& l : *list) s += (s.empty() ? "" : ", ") + l;
+    return s;
+  }
+  // The spoken values, for one line of chat.
+  std::string Short() const {
+    constexpr size_t kMost = 2;
+    std::string s;
+    for (size_t i = 0; i < lines.size() && i < kMost; ++i) s += (i ? ", " : "") + lines[i];
+    if (lines.size() > kMost) s += " and " + std::to_string(lines.size() - kMost) + " more";
+    return s;
+  }
+};
 
 // The chat lines already given: one for a player's car in a whole room session.
 class RoomLines {
