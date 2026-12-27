@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 //
-// Where the chat box goes: the part that needs no ImGui, no SDK and no game.
+// Where the chat box goes, and the small rules of its text: the parts that need
+// no ImGui, no SDK and no game (chat_layout_test.cpp checks them).
 //
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
 
 namespace larecomp::chat {
 
@@ -72,6 +76,15 @@ inline Box PopupBox(const Box& box, float height, float screen_h) {
     popup.h = std::min(height, box.h);
     if (box.y + box.h * 0.5f > screen_h * 0.5f) popup.y = box.y + box.h - popup.h;
     return popup;
+}
+
+inline char LowerAscii(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; }
+
+// Which of `count` colours a name gets: the same one on every PC.
+inline size_t NameColorIndex(std::string_view name, size_t count) {
+    uint32_t hash = 2166136261u;
+    for (const char c : name) hash = (hash ^ static_cast<uint8_t>(LowerAscii(c))) * 16777619u;
+    return count ? (hash ^ (hash >> 16)) % count : 0;
 }
 
 }  // namespace larecomp::chat
