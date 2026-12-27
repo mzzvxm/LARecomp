@@ -981,6 +981,39 @@ void Client(const fs::path& tmp) {
     std::this_thread::sleep_for(std::chrono::milliseconds(1500));
     Check(relay.proofs() == proofs + 1, "once");
 
+    // A move someone else starts is noticed while the ticket in hand is good for hours, and a nick server that gives no
+    // answer costs nothing.
+    {
+        const auto look = [&](const char* what) {
+            const int posts = master.posts();
+            idn::CheckNow();
+            Check(WaitFor([&] { return master.posts() > posts && idn::GetStatus().check != idn::Check::kWorking; }, 15000), what);
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        };
+        std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+        const int quiet = master.posts(), proven = relay.proofs();
+        idn::AdmissionLost();
+        Check(WaitFor([&] { return relay.proofs() > proven; }, 25000), "an ordinary pass");
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        Check(master.posts() == quiet, "does not ask the nick server");
+        std::map<std::string, std::string> moving;
+        idn::ParseFields(RivalCall(master.port(), "recover", "Tester", rival, idn::PendingRecoveryCode()), moving);
+        CheckEq(moving["status"], "pending", "the rival starts a move");
+        look("the nick server is asked with a good ticket");
+        CheckEq(std::to_string(idn::GetStatus().incoming_until), moving["until"], "the player is told when the nick moves");
+        for (const char* answer : {"status=storage_error\n", "status=rate_limited\n", "status=ok\nticket=zz\n", "junk"}) {
+            master.SetAnswer(answer);
+            look("asked again");
+            Check(idn::GetStatus().check == idn::Check::kVerified && idn::GetStatus().incoming_until != 0,
+                  (std::string("still verified, the warning stays: ") + answer).c_str());
+        }
+        master.SetAnswer("");
+        idn::RequestCancelTransfer();
+        Check(WaitFor([] { return LogHas("cancel transfer of \"Tester\": ok"); }, 15000), "the player cancels in time");
+        Check(WaitFor([] { return idn::GetStatus().check == idn::Check::kVerified && !idn::GetStatus().incoming_until; }, 15000),
+              "and the warning goes");
+    }
+
     // Cancel with nothing to cancel.
     idn::RequestCancelTransfer();
     Check(WaitFor([] { return LogHas("cancel transfer of \"Tester\": nothing_pending"); }, 15000), "cancel with nothing pending is answered nothing_pending");
@@ -998,6 +1031,14 @@ void Client(const fs::path& tmp) {
                 "The nick server could not save right now. Try again later.",
                 "a failed cancel save shows the plain sentence");
         master.AllowSaves();
+        // Nobody cancels: the nick is gone, and the game says so before its ticket runs out.
+        std::this_thread::sleep_for(std::chrono::milliseconds(2600));
+        std::map<std::string, std::string> moved;
+        idn::ParseFields(RivalCall(master.port(), "claim", "Tester", rival, ""), moved);
+        CheckEq(moved["transferred"], "1", "the rival gets the nick after the wait");
+        idn::CheckNow();
+        Check(WaitFor([] { return idn::GetStatus().check == idn::Check::kTaken; }, 15000), "a lost nick is noticed");
+        Check(!idn::GetStatus().incoming_until && !idn::CurrentNameNotice().empty(), "and shown as taken");
     }
 
     // A relay that does not answer; then online off.
