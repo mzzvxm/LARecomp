@@ -94,6 +94,8 @@ constexpr int64_t kOpenKeyMs = 120;
 constexpr int64_t kNoteWaitMs = 30 * 1000;
 constexpr int64_t kFadeMs = 600;
 constexpr int64_t kNickReadMs = 1000;
+// Bytes left in the draft from which the box counts them down.
+constexpr size_t kCountFrom = 60;
 
 // The players' names. The yellow is left to the server and the chat's own notes, the teal to this player.
 constexpr ImVec4 kNameColors[] = {
@@ -627,12 +629,13 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const float title_w = ImGui::CalcTextSize(title).x;
         const float button_w = ImGui::CalcTextSize("Options").x + 2 * ImGui::GetStyle().FramePadding.x;
 
-        const char* hint = "Enter sends, Esc closes";
+        const size_t left = chat::kTextMax - std::strlen(draft_);
+        const std::string hint = left <= kCountFrom ? std::format("{} left", left) : "Enter sends, Esc closes";
         ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.8f);
         const float hint_x = at.x + title_w + 14.0f;
-        if (hint_x + ImGui::CalcTextSize(hint).x < at.x + width - button_w - 8.0f) {
+        if (hint_x + ImGui::CalcTextSize(hint.c_str()).x < at.x + width - button_w - 8.0f) {
             Shadowed(ImVec2(hint_x, at.y + (row - ImGui::GetFontSize()) * 0.5f),
-                     mcla::ui::kColorTextDim, hint);
+                     left <= kCountFrom ? mcla::ui::kColorWarn : mcla::ui::kColorTextDim, hint.c_str());
         }
         ImGui::PopFont();
 
