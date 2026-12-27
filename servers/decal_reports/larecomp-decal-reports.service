@@ -1,0 +1,28 @@
+[Unit]
+Description=LARecomp decal reports to Discord (the staff's channel)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# LARECOMP_DECAL_REPORTS_TOKEN and LARECOMP_DECAL_REPORTS_CHANNEL
+EnvironmentFile=/etc/larecomp/decal-reports.env
+LoadCredential=rmr_admin.key:/srv/larecomp/prod/rmr/rmr_admin.key
+ExecStart=/usr/bin/python3 -I /opt/larecomp-decal-reports/larecomp_decal_reports.py --rmr http://127.0.0.1:31002 --admin-key-file %d/rmr_admin.key
+Restart=always
+RestartSec=10
+DynamicUser=yes
+StateDirectory=larecomp/decal-reports
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target
