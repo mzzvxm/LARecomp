@@ -378,6 +378,15 @@ class ChatDialog final : public mcla::ui::PanelDialog {
                 data->ClearSelection();
                 data->CursorPos = data->BufTextLen;
             }
+            return 0;
+        }
+        const std::string* line =
+            data->EventKey == ImGuiKey_UpArrow
+                ? self->sent_.Older(std::string_view(data->Buf, static_cast<size_t>(data->BufTextLen)))
+                : self->sent_.Newer();
+        if (line) {
+            data->DeleteChars(0, data->BufTextLen);
+            data->InsertChars(0, line->c_str());
         }
         return 0;
     }
@@ -668,13 +677,14 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         ImGui::SetNextItemWidth(-1.0f);
         if (!ImGui::InputTextWithHint("##say", "Message everyone", draft_, sizeof(draft_),
                                       ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackCharFilter |
-                                          ImGuiInputTextFlags_CallbackAlways,
+                                          ImGuiInputTextFlags_CallbackHistory | ImGuiInputTextFlags_CallbackAlways,
                                       &OnInput, this)) {
             return;
         }
         focus_ = true;
         // A full queue keeps the draft for another try.
         if (chat::ValidText(draft_) && outbox_.Push({draft_})) {
+            sent_.Add(draft_);
             std::memset(draft_, 0, sizeof(draft_));
             jump_ = true;
         }
@@ -751,6 +761,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     ImVec2 options_size_{};
     uint32_t last_serial_ = 0;
     ImGuiKey held_key_ = ImGuiKey_None;
+    chat::SentHistory sent_;
     std::string nick_;
     int64_t nick_read_ms_ = -kNickReadMs;
     int64_t opened_ms_ = 0;
