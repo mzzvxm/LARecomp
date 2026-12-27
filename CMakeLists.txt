@@ -472,6 +472,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/race_props.cpp
     src/mc_engine/online/car_guard.cpp
     src/mc_engine/online/remote_players.cpp
+    src/mc_engine/gameplay/own_hardtop.cpp
     src/mc_engine/online/session_limits.cpp
     src/mc_engine/online/max_players.cpp
     src/mc_engine/online/net_sweep.cpp
@@ -741,6 +742,10 @@ target_compile_features(larecomp_identity_schedule_test PRIVATE cxx_std_20)
 # Dates from the friends list and the identity server, including ones that cannot be converted.
 add_executable(larecomp_local_date_test EXCLUDE_FROM_ALL src/mc_engine/online/local_date_test.cpp)
 target_compile_features(larecomp_local_date_test PRIVATE cxx_std_20)
+# The roof the player's own car kept from online (src/mc_engine/gameplay/own_hardtop_rules.h).
+#   cmake --build <build dir> --target larecomp_own_hardtop_test, then run <build dir>/larecomp_own_hardtop_test (exit 0 = passed).
+add_executable(larecomp_own_hardtop_test EXCLUDE_FROM_ALL src/mc_engine/gameplay/own_hardtop_rules_test.cpp)
+target_compile_features(larecomp_own_hardtop_test PRIVATE cxx_std_20)
 # A file the game cannot unpack (src/mc_engine/hooks/damaged_file_core.h): a damaged stream the test builds itself is noticed, and the
 # file and the mod behind its bytes are found.
 #   cmake --build <build dir> --target larecomp_damaged_file_test, then run <build dir>/larecomp_damaged_file_test (exit 0 = passed).
