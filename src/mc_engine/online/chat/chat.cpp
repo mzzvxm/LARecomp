@@ -722,6 +722,8 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             Toggle("Name colors", "online_chat_name_colors", s.online_chat_name_colors.Get());
             ImGui::Separator();
             if (ImGui::Button("Reset position and size")) KeepLayout({});
+            ImGui::SameLine();
+            if (ImGui::Button("Clear chat")) lines_.clear();
             ImGui::TextDisabled("Drag the box to move it, its edges to resize it.");
             options_size_ = ImGui::GetWindowSize();
         }
