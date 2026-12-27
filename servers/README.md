@@ -12,6 +12,16 @@ Rooms hold up to 31 players, with up to 16 in a race. A relay only accepts onlin
 
 The master keeps player names in `identity.sqlite3` in its data directory. Older versions used `identity_db.txt`. The first start of a new master imports that file and leaves it as it was. If the text file changes after that, because an older master ran on it, the new one refuses to start: move `identity.sqlite3` (with its `-wal` and `-shm` files) aside to import the text file again, which drops the names registered since the first import, or move `identity_db.txt` aside to keep the database.
 
+## Reported decals
+
+`larecomp_rmr_server` also stores the decals players make. When someone reports one, `decal_reports/larecomp_decal_reports.py` posts it to a Discord channel, with the picture hidden as a spoiler and a button that blocks it. It needs Python and nothing else. The top of the script lists its settings, and `larecomp-decal-reports.service` runs it on Linux.
+
+Without the script, use the server's admin address on the same computer, `/admin/v1`, with the key in `<data-dir>/rmr_admin.key` as the `X-Admin-Key` header:
+
+- `action=decal-reports` lists the reports.
+- `action=decal-picture&decal=<hex>` returns the picture, 512x512 in BC3.
+- `action=block-decal&decal=<hex>` deletes the decal and refuses it from then on. `unblock-decal` allows it again.
+
 ## Building
 
 You don't need the game or the SDK, only CMake and a C++23 compiler. From the root of the repository:
