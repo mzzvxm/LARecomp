@@ -607,10 +607,153 @@ int OrdinaryStop() {
   return result;
 }
 
+#ifdef LARECOMP_RELAY_TESTING
+// A player of a relay with the nick check on: proves a name, then registers on the same socket.
+bool ProveAndRegister(ServicePeer& p, uint64_t sid, uint16_t port, const std::string& nick,
+                      const uint8_t (&master_secret)[64]) {
+  namespace ident = larecomp::identity;
+  uint8_t secret[64], public_key[32], seed[32] = {};
+  seed[0] = static_cast<uint8_t>(sid);
+  crypto_eddsa_key_pair(secret, public_key, seed);
+  socket_t s = ServiceUdpClient();
+  if (s == INVALID_SOCKET) return false;
+  sockaddr_in relay{};
+  relay.sin_family = AF_INET;
+  relay.sin_addr.s_addr = htonl(0x7f000001);
+  relay.sin_port = htons(port);
+  auto ask = [&](const void* q, size_t len, uint8_t want, void* answer, size_t answer_len) {
+    for (int attempt = 0; attempt < 6; ++attempt) {
+      sendto(s, static_cast<const char*>(q), static_cast<int>(len), 0, reinterpret_cast<const sockaddr*>(&relay),
+             sizeof(relay));
+      const auto deadline = http::Clock::now() + std::chrono::milliseconds(500);
+      while (http::Ready(s, false, deadline)) {
+        uint8_t buf[2048];
+        const int n = static_cast<int>(recvfrom(s, reinterpret_cast<char*>(buf), sizeof(buf), 0, nullptr, nullptr));
+        if (n < static_cast<int>(answer_len) || reinterpret_cast<const MsgHeader*>(buf)->type != want) continue;
+        std::memcpy(answer, buf, answer_len);
+        return true;
+      }
+    }
+    return false;
+  };
+  ident::HelloMsg hello{};
+  hello.hdr.magic = kMagic;
+  hello.hdr.version = kProtocolVersion;
+  hello.hdr.type = ident::kHello;
+  hello.token = 1;
+  ident::ChallengeMsg challenge{};
+  bool ok = ask(&hello, sizeof(hello), ident::kChallenge, &challenge, sizeof(challenge));
+  ident::ProofMsg q{};
+  q.hdr.magic = kMagic;
+  q.hdr.version = kProtocolVersion;
+  q.hdr.type = ident::kProof;
+  q.token = 2;
+  std::memcpy(q.nonce, challenge.nonce, 16);
+  std::snprintf(q.relay, sizeof(q.relay), "127.0.0.1:%u", unsigned(port));
+  q.ticket.body.version = ident::kTicketVersion;
+  q.ticket.body.nick_len = static_cast<uint8_t>(nick.size());
+  std::memcpy(q.ticket.body.nick, nick.data(), nick.size());
+  std::memcpy(q.ticket.body.pubkey, public_key, 32);
+  q.ticket.body.expires = static_cast<uint64_t>(ident::NowUnix()) + 3600;
+  const std::string ticket = ident::TicketMessage(q.ticket.body);
+  crypto_eddsa_sign(q.ticket.sig, master_secret, reinterpret_cast<const uint8_t*>(ticket.data()), ticket.size());
+  const std::string proof = ident::ProofMessage(q.nonce, q.relay, q.ticket);
+  crypto_eddsa_sign(q.sig, secret, reinterpret_cast<const uint8_t*>(proof.data()), proof.size());
+  ident::ProofAckMsg ack{};
+  ok = ok && ask(&q, sizeof(q), ident::kProofAck, &ack, sizeof(ack)) && ack.status == ident::kProofOk;
+  LARECOMP_CLOSESOCK(s);
+  return ok && p.Register(sid, port, nick.c_str());
+}
+
+bool ListAnswered(ServicePeer& p) {
+  p.SetNonblocking();
+  uint8_t buf[2048];
+  while (recv(p.sock, reinterpret_cast<char*>(buf), sizeof(buf), 0) > 0) {
+  }
+  MsgHeader query{};
+  query.magic = kMagic;
+  query.version = kProtocolVersion;
+  query.type = static_cast<uint8_t>(MsgType::kQuery);
+  for (int attempt = 0; attempt < 4; ++attempt) {
+    sendto(p.sock, reinterpret_cast<const char*>(&query), sizeof(query), 0,
+           reinterpret_cast<const sockaddr*>(&p.relay), sizeof(p.relay));
+    const auto deadline = http::Clock::now() + std::chrono::milliseconds(300);
+    while (http::Ready(p.sock, false, deadline)) {
+      const int n = static_cast<int>(recv(p.sock, reinterpret_cast<char*>(buf), sizeof(buf), 0));
+      if (n >= static_cast<int>(sizeof(MsgHeader)) &&
+          reinterpret_cast<const MsgHeader*>(buf)->type == static_cast<uint8_t>(MsgType::kList))
+        return true;
+    }
+  }
+  return false;
+}
+
+// After a deploy the old relay drains and gets no more proofs from its players. Run as a process of its
+// own (--drain-admission): the relay's clock is moved on past the ten minutes a proof lasts.
+int DrainAdmission() {
+#ifdef _WIN32
+  WSADATA wsa;
+  if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;
+#endif
+  uint8_t master_secret[64], master_public[32], seed[32] = {7};
+  crypto_eddsa_key_pair(master_secret, master_public, seed);
+  const fs::path dir = fs::temp_directory_path() /
+                       ("larecomp_relay_drain_" + std::to_string(http::Clock::now().time_since_epoch().count()));
+  fs::create_directories(dir);
+  WriteFile(dir / "server.toml", "identity_master_key = \"" + larecomp::identity::ToHex(master_public, 32) +
+                                     "\"\nidentity_master = \"127.0.0.1:1\"\nidentity_grace_sec = 1\n");
+  const uint16_t port = PickPortPair();
+  std::vector<std::string> arg_text = {"larecomp_relay_server", "--bind",     "127.0.0.1", "--port",
+                                       std::to_string(port),    "--data-dir", dir.string()};
+  std::vector<char*> args;
+  for (auto& s : arg_text) args.push_back(s.data());
+  g_test_session_timeout_ms.store(1000000000);
+  std::thread relay([&] { larecomp_relay_program_main(static_cast<int>(args.size()), args.data()); });
+  auto move_on = [](int seconds) {
+    g_test_now_offset_ms.fetch_add(int64_t(seconds) * 1000);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1600));  // a sweep has run
+  };
+  int failed = 0;
+  auto expect = [&](bool ok, const char* what) {
+    if (!ok) {
+      std::fprintf(stderr, "FAIL: %s\n", what);
+      ++failed;
+    }
+  };
+  ServicePeer lapses, stays;
+  std::string status;
+  const bool up = port && WaitForStatus(static_cast<uint16_t>(port + 1), &status);
+  expect(up, "the relay with the nick check starts");
+  if (up) {
+    expect(ProveAndRegister(lapses, 0x7f40000000000001ull, port, "Lapses", master_secret), "a proved player registers");
+    expect(ListAnswered(lapses), "a proved player gets the room list");
+    move_on(601);
+    expect(!ListAnswered(lapses), "without a drain a proof that is not renewed runs out");
+    expect(ProveAndRegister(stays, 0x7f40000000000002ull, port, "Stays", master_secret), "a second player registers");
+    const std::string key = ReadFirstLine(dir / "relay_admin.key");
+    expect(Panel(static_cast<uint16_t>(port + 1), "POST", "/drain?key=" + key, nullptr).find(" 200 ") !=
+               std::string::npos,
+           "drain is accepted");
+    std::this_thread::sleep_for(std::chrono::milliseconds(1600));
+    move_on(500);
+    move_on(500);
+    expect(ListAnswered(stays), "a draining relay keeps its player past the proof's time");
+  }
+  std::raise(SIGTERM);
+  relay.join();
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  return failed ? 1 : 0;
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
   if (argc > 1 && std::string(argv[1]) == "--ordinary-stop") std::_Exit(OrdinaryStop());
+#ifdef LARECOMP_RELAY_TESTING
+  if (argc > 1 && std::string(argv[1]) == "--drain-admission") std::_Exit(DrainAdmission());
+#endif
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   g_service_wait_budget = http::Clock::now() + std::chrono::seconds(60);
   RaiseOpenFileLimit();
@@ -714,6 +857,8 @@ int main(int argc, char** argv) {
           "/status reports zero budget drops on a plain start");
   }
   check(status.find("\"draining\":false") != std::string::npos, "/status reports draining false");
+  check(status.find("\"drain_keeps_proofs\":true") != std::string::npos,
+        "/status says a drain keeps the proofs");
   {
     std::string denied;
     check(HttpRequest(http_port,
@@ -2117,6 +2262,11 @@ int main(int argc, char** argv) {
 
   check(std::system(("\"" + std::string(argv[0]) + "\" --ordinary-stop").c_str()) == 0,
         "an ordinary stop sends the players no line");
+
+#ifdef LARECOMP_RELAY_TESTING
+  check(std::system(("\"" + std::string(argv[0]) + "\" --drain-admission").c_str()) == 0,
+        "a draining relay keeps the players whose proofs it can no longer renew");
+#endif
 
   // A drain tells the players, once.
   {

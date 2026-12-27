@@ -2475,6 +2475,8 @@ std::string BuildStatusJson() {
   j += ",\"link\":\"" + std::string(kLinkText[g_status_link.load()]) + "\"";
   j += ",\"draining\":";
   j += g_drain_active.load() ? "true" : "false";
+  // For the installer: this relay can be drained without its players losing their proofs.
+  j += ",\"drain_keeps_proofs\":true";
   j += ",\"search_routing\":\"";
   j += SearchRoutingName(static_cast<SearchRouting>(g_search_routing_mode.load()));
   j += "\"";
@@ -5901,6 +5903,10 @@ int main(int argc, char** argv) {
           ++it;
       }
       for (auto it = admitted.begin(); it != admitted.end();) {
+        // A draining relay gets no new proofs: a game sends each from a new
+        // socket, which the public port now takes to the other relay. Its
+        // players keep what they had when the drain began.
+        if (drain_started && it->second >= now) it->second = now + larecomp::identity::kAdmitSec * 1000;
         if (it->second < now) {
           proven.erase(it->first);
           it = admitted.erase(it);
