@@ -61,6 +61,12 @@ struct Plan {
     uint32_t sample_count = 0;
     uint32_t sample_next = 0;
     double gpu_late_ms = 0;
+    int queue_late = 0;        // frames in a row that reached the screen whole refreshes behind
+    int queue_depth = 0;       // how many refreshes behind the last of them was
+    int queue_given = 0;       // that number when a refresh was last given up; 0 once a frame is on time
+    int64_t queue_target = 0;  // frames planned up to here were in line before it was given up
+    int queue_wait = 0;        // the frames in a row the next one takes; 0: kQueueFrames
+    int queue_calm = 0;        // frames on screen since the last one
     double need_ms = 0;
     double bound_ms = 0;
     int64_t last_log = 0;
@@ -87,6 +93,44 @@ inline bool NoteScreen(Plan& plan, double late_ms) {
     plan.gpu_late_ms = std::max(plan.gpu_late_ms, late_ms);
     return true;
 }
+
+// A screen that held one image for a long time can leave frames waiting for it that
+// were not in line before. Present paces the game to the screen, so they stay there:
+// every frame after it reaches the screen whole refreshes behind its target. This many
+// such frames in a row, and the plan gives up one refresh to shorten the line. Another
+// is given up only if the frames measured since are less far behind, so a screen that
+// is simply a refresh later than planned costs one refresh and no more.
+//
+// Where late frames keep coming, the line is what hides them, and draining it each
+// time would show every one. So each refresh given up doubles the frames the next
+// takes, up to kQueueFramesMost, until none has been given up for kQueueCalmFrames.
+inline constexpr int kQueueFrames = 30;
+inline constexpr int kQueueFramesMost = 1920;
+inline constexpr int kQueueCalmFrames = 7200;
+inline constexpr int kQueueDeepest = 3;  // refreshes behind; further is not a line of frames
+
+// What the screen said of the frame planned for `target`: how late it was for the
+// time it was to be shown, and how far behind that target it arrived.
+inline void NoteShown(Plan& plan, int64_t target, double late_ms, double behind_ms, double ticks_per_ms,
+                      bool drain) {
+    if (target != 0 && target <= plan.queue_target) return;
+    NoteScreen(plan, late_ms);
+    const double refresh_ms = plan.refresh_period / ticks_per_ms;
+    const int depth = refresh_ms > 0 && behind_ms > 0 && behind_ms < (kQueueDeepest + 0.5) * refresh_ms
+                          ? static_cast<int>(behind_ms / refresh_ms + 0.5)
+                          : 0;
+    if (behind_ms < 0.5 * refresh_ms) plan.queue_given = 0;
+    if (plan.queue_calm < kQueueCalmFrames && ++plan.queue_calm == kQueueCalmFrames) plan.queue_wait = 0;
+    if (drain && target != 0 && depth > 0) {
+        ++plan.queue_late;
+        plan.queue_depth = depth;
+    } else {
+        plan.queue_late = 0;
+    }
+}
+
+// A frame that was not ready by its target is late of itself, not for waiting.
+inline void NoteNotReady(Plan& plan) { plan.queue_late = 0; }
 
 struct Ages {
     double p50 = 0;
@@ -184,7 +228,20 @@ inline int64_t AdvanceRefresh(Plan& plan, int64_t now, int64_t period, double ti
     plan.ideal_target = std::max(ideal, earliest);
     // A later readiness estimate only absorbs a miss if it crosses a blank
     // beyond the one the cap would have selected anyway.
-    const int64_t next = earliest > scheduled ? boundary(earliest) : scheduled;
+    int64_t next = earliest > scheduled ? boundary(earliest) : scheduled;
+    // Never where the game does not hold the limit: nothing waits in line there.
+    if (plan.whole_refreshes && plan.queue_late >= std::max(plan.queue_wait, kQueueFrames) &&
+        (plan.queue_given == 0 || plan.queue_depth < plan.queue_given) &&
+        plan.step <= 1.02 * std::max(period, refresh)) {
+        plan.queue_target = next;
+        next += refresh;
+        plan.ideal_target += refresh;  // or a longer limit takes the refresh straight back
+        plan.queue_given = plan.queue_depth;
+        plan.queue_late = 0;
+        plan.queue_wait = std::min(2 * std::max(plan.queue_wait, kQueueFrames), kQueueFramesMost);
+        plan.queue_calm = 0;
+        plan.gpu_late_ms = 0;  // the wait in line was read as GPU time
+    }
     const int64_t step = next - plan.target;
     plan.target = next;
     if (step < 250.0 * ticks_per_ms) {

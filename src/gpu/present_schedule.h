@@ -111,6 +111,7 @@ class PresentSchedule {
  private:
   struct Entry {
     uint32_t present_count = 0;
+    int64_t target = 0;
     int64_t due = 0;
     int64_t ready = 0;
   };
@@ -143,6 +144,7 @@ class PresentSchedule {
 
 // A report for gpu.h TakePresentReports (render thread; dropped when the
 // reader has fallen 256 behind).
-void PushPresentReport(int64_t target, int64_t late, bool on_screen);
+void PushPresentReport(int64_t target, int64_t late, bool on_screen, int64_t planned = 0,
+                       int64_t behind = 0);
 
 }  // namespace mcla::gpu

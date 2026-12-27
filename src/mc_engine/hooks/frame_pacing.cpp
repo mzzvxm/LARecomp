@@ -173,8 +173,11 @@ void FeedReports([[maybe_unused]] double ms) {
     for (uint32_t i = 0; i < n; ++i) {
         const auto& report = reports[i];
         if (report.on_screen) {
-            rules::NoteScreen(g_plan, static_cast<double>(report.late) / ms);
+            rules::NoteShown(g_plan, report.planned, static_cast<double>(report.late) / ms,
+                             static_cast<double>(report.behind) / ms, ms,
+                             !larecomp::settings::frame_pacing_carry_missed_refresh.Get());
         } else if (const int64_t start = rules::StartOf(g_plan, report.target)) {
+            if (report.late > 0) rules::NoteNotReady(g_plan);
             rules::NoteReady(g_plan, static_cast<double>(report.target + report.late - start) / ms);
         }
     }
