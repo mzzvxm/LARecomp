@@ -299,6 +299,19 @@ int main(int argc, char** argv) {
         Check(!merge::AddStreamableNames(Bytes(unclosed.begin(), unclosed.end()), {"y"}, out, added,
                                          error),
               "streamables: a list with no closing brace is refused");
+
+        // Two mods with a list of their own, and another mod's pictures.
+        const auto list = [](const std::string& text) { return Bytes(text.begin(), text.end()); };
+        const std::vector<Bytes> mine = {list("Resources\n{\nbroken\n"), list("Resources\n{\n  vinyl_a \n}\n"),
+                                         list("Resources\n{\nVINYL_A\nvinyl_b\n}\nafter\n")};
+        size_t used = 9;
+        const bool combined = merge::CombineStreamables(mine, {"car_photo", "vinyl_b"}, out, used, added, error);
+        Check(combined && used == 1 && added == 3, "streamables: the first list that can be added to is used");
+        Check(std::string(out.begin(), out.end()) == "Resources\n{\n  vinyl_a \nbroken \nvinyl_b \ncar_photo \n}\n",
+              "streamables: the other lists' names and the pictures, none twice");
+        Check(!merge::CombineStreamables({mine[0]}, {"car_photo"}, out, used, added, error) &&
+                  !merge::CombineStreamables({}, {"car_photo"}, out, used, added, error),
+              "streamables: no list that can be added to");
     }
 
     {

@@ -922,6 +922,45 @@ bool AddStreamableNames(const Bytes& base, const std::vector<std::string>& names
     return true;
 }
 
+std::vector<std::string> StreamableNames(const Bytes& list) {
+    std::vector<std::string> names;
+    const std::string text(list.begin(), list.end());
+    bool inside = false;
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        size_t first = at, last = end;
+        while (first < last && std::isspace(static_cast<unsigned char>(text[first]))) ++first;
+        while (last > first && std::isspace(static_cast<unsigned char>(text[last - 1]))) --last;
+        at = end + 1;
+        if (first == last) continue;
+        if (text[first] == '{') {
+            inside = true;
+        } else if (text[first] == '}') {
+            inside = false;
+        } else if (inside) {
+            names.push_back(text.substr(first, last - first));
+        }
+    }
+    return names;
+}
+
+bool CombineStreamables(const std::vector<Bytes>& lists, const std::vector<std::string>& more, Bytes& out,
+                        size_t& used, size_t& added, std::string& error) {
+    error = "there is no list";
+    for (used = 0; used < lists.size(); ++used) {
+        std::vector<std::string> names;
+        for (size_t i = 0; i < lists.size(); ++i) {
+            if (i == used) continue;
+            const std::vector<std::string> theirs = StreamableNames(lists[i]);
+            names.insert(names.end(), theirs.begin(), theirs.end());
+        }
+        names.insert(names.end(), more.begin(), more.end());
+        if (AddStreamableNames(lists[used], names, out, added, error)) return true;
+    }
+    return false;
+}
+
 Kind KindOf(const std::string& archive_path) {
     const std::string path = Lower(archive_path);
     if (path.starts_with("ui/") && path.ends_with(".strtbl")) return Kind::kStringTable;

@@ -7357,6 +7357,8 @@ void BuildModArchivesEnabled() {
                    taken_paths, taken_sources);
     }
 
+    constexpr std::string_view kStreamables = "resources/ui/textures/streamables.xlist";
+    std::vector<RawFile> own_streamables;  // the mods' copies of that list, the one that wins first
     if (!raw_files.empty()) boot::BeginPhase("Files", static_cast<int>(raw_files.size()));
     // Names the mod of the file in hand for the resource gate, until the file is done.
     struct GateMod {
@@ -7371,6 +7373,10 @@ void BuildModArchivesEnabled() {
         std::string key = file.archive_path;
         std::transform(key.begin(), key.end(), key.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (key == kStreamables) {
+            own_streamables.push_back(std::move(file));  // written after the pictures are known
+            continue;
+        }
         const auto taken = std::find(taken_paths.begin(), taken_paths.end(), key);
         if (taken != taken_paths.end()) {
             // What the rim shop built over this very file is already in.
@@ -7712,15 +7718,14 @@ void BuildModArchivesEnabled() {
     // resources/ui/textures/streamables.xlist at boot and the game finds a
     // picture only by a name listed there, so the photos of a mod's car (showroom,
     // mini showroom, my rides, reward) stayed blank. List them here, over the
-    // game's own copy of the list.
+    // game's own copy of the list, or over a mod's when one ships it (a vinyl
+    // pack does): its names and every picture's go into one list.
     {
-        constexpr std::string_view kList = "resources/ui/textures/streamables.xlist";
+        constexpr std::string_view kList = kStreamables;
         constexpr std::string_view kTextures = "resources/ui/textures/";
         constexpr std::string_view kPictures = "resources/ui/textures/garage/dyntextures/";
         std::vector<std::string> names;
-        bool own_list = false;
         for (const std::string& path : taken_paths) {
-            if (path == kList) own_list = true;
             if (path.starts_with(kPictures) && path.ends_with(".xtd")) {
                 std::string name = path.substr(kTextures.size());  // "garage/..."
                 name.resize(name.size() - 4);
@@ -7728,38 +7733,68 @@ void BuildModArchivesEnabled() {
                 names.push_back(std::move(name));
             }
         }
-        if (!names.empty() && own_list) {
-            LARECOMP_APP_WARN("[mods] {} ships its own list of streamable pictures: the {} garage "
-                              "picture(s) of the mods are not added to it", kList, names.size());
-        } else if (!names.empty()) {
-            std::vector<uint8_t> base;
+        std::vector<merge::Bytes> lists;
+        for (const RawFile& file : own_streamables) {
+            std::ifstream input(file.source, std::ios::binary);
+            lists.emplace_back(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+        }
+        if (!names.empty() || !lists.empty()) {
             const std::vector<DlcContent::Version> content =
                 InstalledDlc().Versions(std::string(kList));
-            Rpf3Reader game_archive;
-            Rpf3Entry entry;
-            bool have_base = false;
-            if (!content.empty()) {
-                base = content.back().data;
-                have_base = true;
-            } else {
-                have_base = game_archive.Open(source_archive) && game_archive.Find(kList, entry) &&
-                            game_archive.ReadPlainFile(entry, base);
-            }
             std::vector<uint8_t> listed;
-            size_t added = 0;
+            size_t used = 0, added = 0;
             std::string error;
-            if (!have_base) {
-                LARECOMP_APP_ERROR("[mods] cannot read the game's {}: the garage pictures of the "
-                                   "mods will not show", kList);
-            } else if (!merge::AddStreamableNames(base, names, listed, added, error)) {
-                LARECOMP_APP_ERROR("[mods] cannot add the garage pictures to {}: {}", kList,
-                                   error);
+            std::filesystem::path source;
+            std::vector<std::string> origins;
+            bool done = false;
+            if (!lists.empty()) {
+                std::vector<std::string> more = names;
+                if (!content.empty()) {
+                    const auto theirs = merge::StreamableNames(content.back().data);
+                    more.insert(more.end(), theirs.begin(), theirs.end());
+                }
+                done = merge::CombineStreamables(lists, more, listed, used, added, error);
+                if (!done) {
+                    LARECOMP_APP_ERROR("[mods] cannot add to {}: {}; the copy of {} is used as it is",
+                                       kList, error, own_streamables.front().mod_name);
+                    listed = lists.front();
+                    used = 0;
+                    done = true;
+                }
+                for (const RawFile& file : own_streamables) {
+                    const auto more_origins = RawOrigins(file);
+                    origins.insert(origins.end(), more_origins.begin(), more_origins.end());
+                }
+                source = own_streamables[used].source;
             } else {
+                std::vector<uint8_t> base;
+                Rpf3Reader game_archive;
+                Rpf3Entry entry;
+                bool have_base = false;
+                if (!content.empty()) {
+                    base = content.back().data;
+                    have_base = true;
+                } else {
+                    have_base = game_archive.Open(source_archive) && game_archive.Find(kList, entry) &&
+                                game_archive.ReadPlainFile(entry, base);
+                }
+                if (!have_base) {
+                    LARECOMP_APP_ERROR("[mods] cannot read the game's {}: the garage pictures of the "
+                                       "mods will not show", kList);
+                } else if (!merge::AddStreamableNames(base, names, listed, added, error)) {
+                    LARECOMP_APP_ERROR("[mods] cannot add the garage pictures to {}: {}", kList,
+                                       error);
+                } else {
+                    done = true;
+                }
+            }
+            if (done) {
+                const ModOrigin origin(writer, origins);
                 const uint32_t listed_size = static_cast<uint32_t>(listed.size());
                 writer.Add(std::string(kList), std::move(listed), listed_size, 0);
                 taken_paths.push_back(std::string(kList));
-                taken_sources.emplace_back();
-                LARECOMP_APP_INFO("[mods] {}: {} garage picture(s) of mods listed ({} bytes)",
+                taken_sources.push_back(std::move(source));
+                LARECOMP_APP_INFO("[mods] {}: {} name(s) added for the mods' pictures and lists ({} bytes)",
                                   kList, added, listed_size);
             }
         }

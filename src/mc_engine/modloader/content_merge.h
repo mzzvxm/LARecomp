@@ -145,6 +145,14 @@ uint32_t MoveRimIndex(const std::vector<std::string>& native,
 bool AddStreamableNames(const Bytes& base, const std::vector<std::string>& names, Bytes& out,
                         size_t& added, std::string& error);
 
+// The names a streamables list holds, as written, between its "{" and its "}".
+std::vector<std::string> StreamableNames(const Bytes& list);
+
+// The mods' own copies of that list made into one: the first copy that can be added to, with the names of the other
+// copies and then `more` added. `used` is that copy's index. False, with `error`, when no copy can be added to.
+bool CombineStreamables(const std::vector<Bytes>& lists, const std::vector<std::string>& more, Bytes& out,
+                        size_t& used, size_t& added, std::string& error);
+
 enum class Kind { kNone, kStringTable, kSampleList, kVehicleList };
 
 // What can merge the file at this archive path.
