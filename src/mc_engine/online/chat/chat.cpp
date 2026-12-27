@@ -521,7 +521,11 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const float footer = -ImGui::GetFrameHeightWithSpacing();
         if (ImGui::BeginChild("##lines", ImVec2(0.0f, footer), ImGuiChildFlags_None)) {
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 4.0f));
-            at_end_ = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 3.0f;
+            // Another size of the box moves the end: a list that was at its end stays there.
+            const float scroll_max = ImGui::GetScrollMaxY();
+            if (at_end_ && scroll_max != scroll_max_) jump_ = true;
+            scroll_max_ = scroll_max;
+            at_end_ = ImGui::GetScrollY() >= scroll_max - 3.0f;
             const float width = ImGui::GetContentRegionAvail().x - 4.0f;
             if (lines_.empty()) {
                 Shadowed(ImGui::GetCursorScreenPos(), mcla::ui::kColorTextDim,
@@ -571,6 +575,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     bool scroll_ = false;  // a new line came
     bool jump_ = false;    // to the last line, wherever the list is
     bool at_end_ = true;
+    float scroll_max_ = 0.0f;
     bool box_drawn_ = false;
     bool dragged_ = false;
     chat::Box live_;  // where the drag has the box
