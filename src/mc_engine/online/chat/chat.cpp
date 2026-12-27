@@ -277,6 +277,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     void Close() {
         if (!open_) return;
         open_ = focus_ = scroll_ = jump_ = options_ = false;
+        unread_ = 0;
         popup_until_ms_ = 0;
         std::memset(draft_, 0, sizeof(draft_));
     }
@@ -306,6 +307,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         line.mention = !line.name.empty() && line.name != nick_ && chat::Mentions(line.text, nick_);
         line.serial = ++last_serial_;
         lines_.push_back(std::move(line));
+        if (open_ && !at_end_) ++unread_;
         const int seconds = std::clamp<int>(Settings().online_chat_popup_seconds.Get(), 0, 60);
         if (seconds) popup_until_ms_ = now + seconds * 1000;
         scroll_ = true;
@@ -663,6 +665,17 @@ class ChatDialog final : public mcla::ui::PanelDialog {
                 at_end_ = true;
             }
             jump_ = scroll_ = false;
+            if (at_end_) unread_ = 0;
+            if (unread_ > 0) {
+                const std::string text = std::format("{} new below", unread_);
+                const ImVec2 pos = ImGui::GetWindowPos();
+                const ImVec2 size = ImGui::GetWindowSize();
+                const ImVec2 pad = ImGui::GetStyle().FramePadding;
+                ImGui::SetCursorScreenPos(
+                    ImVec2(pos.x + size.x - ImGui::CalcTextSize(text.c_str()).x - 2 * pad.x - 14.0f,
+                           pos.y + size.y - ImGui::GetFrameHeight()));
+                if (ImGui::Button((text + "###new").c_str())) jump_ = true;
+            }
             ImGui::PopStyleVar();
         }
         ImGui::EndChild();
@@ -733,7 +746,10 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             ImGui::Separator();
             if (ImGui::Button("Reset position and size")) KeepLayout({});
             ImGui::SameLine();
-            if (ImGui::Button("Clear chat")) lines_.clear();
+            if (ImGui::Button("Clear chat")) {
+                lines_.clear();
+                unread_ = 0;
+            }
             ImGui::TextDisabled("Drag the box to move it, its edges to resize it.");
             options_size_ = ImGui::GetWindowSize();
         }
@@ -759,6 +775,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     bool dragged_ = false;
     chat::Box live_;  // where the drag has the box
     ImVec2 options_size_{};
+    int unread_ = 0;
     uint32_t last_serial_ = 0;
     ImGuiKey held_key_ = ImGuiKey_None;
     chat::SentHistory sent_;
