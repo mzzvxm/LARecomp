@@ -42,8 +42,9 @@ names = [
 [[exception]]
 why = "the lobby chat: changed in the chat box itself, under OPTIONS or by dragging it (online_chat, which turns it off, in the F4 panel)"
 names = [
-  "online_chat", "online_chat_popup_seconds", "online_chat_opacity", "online_chat_popup_opacity",
-  "online_chat_text_size", "online_chat_x", "online_chat_y", "online_chat_width", "online_chat_height",
+  "online_chat", "online_chat_popup_seconds", "online_chat_popup_lines", "online_chat_opacity",
+  "online_chat_popup_opacity", "online_chat_text_size", "online_chat_x", "online_chat_y", "online_chat_width",
+  "online_chat_height",
 ]
 
 [[exception]]
