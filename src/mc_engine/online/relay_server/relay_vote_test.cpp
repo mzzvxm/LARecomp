@@ -24,6 +24,20 @@ static ident::KeyPair Keys(uint8_t n) {
   return ident::KeyPairFromSeed(seed);
 }
 
+// macOS gives loopback only 127.0.0.1, so there the fake games all share it and
+// what tells addresses apart cannot be checked.
+static bool g_own_addresses = true;
+
+static bool SecondLoopback() {
+  const socket_t s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  sockaddr_in a{};
+  a.sin_family = AF_INET;
+  a.sin_addr.s_addr = htonl(0x7f000002);
+  const bool bound = bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0;
+  LARECOMP_CLOSESOCK(s);
+  return bound;
+}
+
 struct Game {
   socket_t s = INVALID_SOCKET;
   uint16_t port = 0;
@@ -319,7 +333,8 @@ static void Votes(uint16_t port) {
   d.Play(0, kDiscoveryPort);
   x.Play(0, kDiscoveryPort);
   Until(all, {}, [&] { return a.heard.count(x.vip) != 0; });
-  Check(a.heard.count(x.vip) && !a.heard.count(d.vip), "nor does its search for rooms reach them");
+  if (g_own_addresses)
+    Check(a.heard.count(x.vip) && !a.heard.count(d.vip), "nor does its search for rooms reach them");
   Check(Until(all, {&d, &x, &y}, [&] { d.AskRoster(); return d.roster.size() == 3; }), "another room takes it in");
 
   // The same person with a new game and another address.
@@ -417,7 +432,8 @@ static void Owner(uint16_t port, const fs::path& data) {
   }
   Game moved(port, 0x1C2, "Ivy", 33, 43), renamed(port, 0x1C3, "Ken", 35, 33);
   Join(moved);
-  Check(moved.Told(vk::Reason::kRelayBan) && alone(d, moved), "another address does not get around it");
+  const bool moved_out = moved.Told(vk::Reason::kRelayBan) && alone(d, moved);
+  if (g_own_addresses) Check(moved_out, "another address does not get around it");
   Join(renamed);
   Check(renamed.Told(vk::Reason::kRelayBan) && !renamed.acked, "nor does a new identity on the same address");
   Check(!renamed.notices.empty() && renamed.notices.back().left_sec > 6 * 24 * 3600 && !moved.notices.empty() &&
@@ -452,12 +468,14 @@ static void Owner(uint16_t port, const fs::path& data) {
     Check(back[0].Over(), "and is over with its address");
   }
 
-  // The address ban from before still works, and now says so.
-  Check(Http(http, "POST", "/api/ban?ip=127.0.0.34").find(" 200 ") != std::string::npos, "ban an address");
-  d.notices.clear();
-  Check(Until({&c, &d}, {}, [&] { return d.Told(vk::Reason::kRelayBan); }) && alone(c, d), "its player is told and gone");
-  Http(http, "POST", "/api/unban?ip=127.0.0.34");
-  Check(Until({&c, &d}, {&c, &d}, [&] { return c.heard.count(d.vip) != 0; }, 6000), "until it is lifted");
+  if (g_own_addresses) {
+    // The address ban from before still works, and now says so.
+    Check(Http(http, "POST", "/api/ban?ip=127.0.0.34").find(" 200 ") != std::string::npos, "ban an address");
+    d.notices.clear();
+    Check(Until({&c, &d}, {}, [&] { return d.Told(vk::Reason::kRelayBan); }) && alone(c, d), "its player is told and gone");
+    Http(http, "POST", "/api/unban?ip=127.0.0.34");
+    Check(Until({&c, &d}, {&c, &d}, [&] { return c.heard.count(d.vip) != 0; }, 6000), "until it is lifted");
+  }
 }
 
 int main() {
@@ -477,6 +495,10 @@ int main() {
   g_test_session_timeout_ms.store(int64_t(1) << 40);
   g_test_link_ttl_ms.store(1500);
   g_test_settled_ms.store(1000);
+  g_own_addresses = SecondLoopback();
+  if (!g_own_addresses)
+    std::puts("SKIP: the checks that tell players apart by address: needs a second loopback address "
+              "(127.0.0.2 cannot be bound on this system)");
   TestLogCapture capture(root / "relay.log");
   uint16_t port = 0;
   for (int i = 0; i < 100 && !port; ++i) {
