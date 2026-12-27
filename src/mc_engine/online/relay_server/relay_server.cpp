@@ -5901,6 +5901,10 @@ int main(int argc, char** argv) {
           ++it;
       }
       for (auto it = admitted.begin(); it != admitted.end();) {
+        // A draining relay gets no new proofs: a game sends each from a new
+        // socket, which the public port now takes to the other relay. Its
+        // players keep what they had when the drain began.
+        if (drain_started && it->second >= now) it->second = now + larecomp::identity::kAdmitSec * 1000;
         if (it->second < now) {
           proven.erase(it->first);
           it = admitted.erase(it);
