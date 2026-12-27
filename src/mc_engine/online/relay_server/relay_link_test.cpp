@@ -628,6 +628,7 @@ void JoinHints() {
   const uint16_t port = FreePort({});
   g_test_session_timeout_ms.store(1000000000);
   g_test_link_ttl_ms.store(1000000000);
+  g_test_together_ms.store(0);  // a room with a guest counts as active at once here
   std::vector<std::string> text = {"larecomp_relay_server", "--bind",     "127.0.0.1", "--port",
                                    std::to_string(port),    "--data-dir", root.string()};
   std::vector<char*> args;
