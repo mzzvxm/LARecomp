@@ -32,7 +32,7 @@ void ServerBrowserOpen();
 // the keyboard or pad.
 bool ServerBrowserCapturesInput();
 
-// This window alone.
+// The server and room tabs share a window. Chat stays closed over either.
 bool ServerBrowserWindowOpen();
 
 }  // namespace larecomp

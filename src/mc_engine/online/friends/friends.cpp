@@ -23,6 +23,9 @@
 #include <rex/xam/title_channel.h>
 
 #include "../protocol/identity_protocol.h"
+#include "../protocol/chat_protocol.h"
+#include "../protocol/vote_protocol.h"
+#include "../vote_kick/vote_kick.h"
 #include "discord_rpc/discord_rpc.h"
 #include "friend_visit.h"
 #include "friends_list.h"
@@ -889,6 +892,12 @@ void GuestTick() {
 }
 
 void OnTitleMessage(uint8_t type, const uint8_t* body, size_t len) {
+    // Chat forwards the rest of the title channel here. Sync only goes out.
+    static_assert(vote::kFromRelay > chat::kChatDeliverAck && vote::kFromRelay == kSync);
+    if (type == vote::kFromRelay) {
+        vote_kick::OnTitleMessage(body, len);
+        return;
+    }
     if ((type != kState && type != kReply && type != kProfile) || len > kBodyMax) return;
     std::lock_guard lock(g_mutex);
     if (g_inbox.size() < 64) g_inbox.push_back({type, std::vector<uint8_t>(body, body + len)});

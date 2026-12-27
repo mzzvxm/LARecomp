@@ -5,10 +5,9 @@
 // (vote_kick/vote_kick.cpp) and the relay (relay_server.cpp). No SDK, no
 // platform headers.
 //
-// The SDK carries message types 50..59 and all ten are taken, but two of them
-// only ever travel one way: a relay without this ignores type 51 from a game,
-// and a game without it ignores type 53 from a relay. The votes use those two
-// the other way around, so either side can be older than the other.
+// The title channel has ten types. Chat acknowledgements (51) only come
+// from the relay and friend list updates (54) only come from the game.
+// Votes use each in the other direction. Older receivers ignore them.
 //
 //   game  -> relay  kFromGame   first byte = Ask
 //   relay -> game   kFromRelay  first byte = Tell
@@ -27,7 +26,7 @@
 namespace larecomp::vote {
 
 constexpr uint8_t kFromGame = 51;
-constexpr uint8_t kFromRelay = 53;
+constexpr uint8_t kFromRelay = 54;
 
 constexpr size_t kNameSize = 16;  // NUL padded
 constexpr size_t kRosterMax = 40;

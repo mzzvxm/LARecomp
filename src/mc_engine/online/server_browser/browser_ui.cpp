@@ -1126,7 +1126,9 @@ bool ServerBrowserCapturesInput() {
            vote_kick::RoomCapturesInput();
 }
 
-bool ServerBrowserWindowOpen() { return g_open.load(std::memory_order_relaxed); }
+bool ServerBrowserWindowOpen() {
+    return g_open.load(std::memory_order_relaxed) || vote_kick::RoomCapturesInput();
+}
 
 bool FeedBrowserGamepad(ImGuiIO& io, bool* b_pressed) { return FeedGamepad(io, b_pressed); }
 
