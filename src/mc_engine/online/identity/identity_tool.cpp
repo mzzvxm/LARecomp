@@ -4,6 +4,8 @@
 //
 //   keygen                              -> seed=<hex> pubkey=<hex> xuid=<hex>
 //   request <seed> <op> <nick> [code]   -> the POST body for the master
+//   site <site seed> <master_pub> <op> <nick> <linked_pub> <new_pub>
+//                                       -> the POST body the website sends the master
 //   proof <seed> <nonce> <relay> <ticket>
 //                                       -> sig=<hex> over ProofMessage
 //   check <master_pub> <ticket>         -> ok / bad (and the nick)
@@ -29,6 +31,7 @@ bool Seed(const char* hex, id::KeyPair& kp) {
 int Usage() {
     std::fprintf(stderr,
                  "usage: larecomp_identity_tool keygen | request <seed> <op> <nick> [code] |\n"
+                 "       site <site seed> <master_pub> <op> <nick> <linked_pub> <new_pub> |\n"
                  "       proof <seed> <nonce> <relay> <ticket> | check <master_pub> <ticket>\n");
     return 2;
 }
@@ -61,6 +64,17 @@ int main(int argc, char** argv) {
         std::printf("op=%s\nnick=%s\npubkey=%s\ntime=%lld\nsalt=%s\nsig=%s\n", op.c_str(), nick.c_str(),
                     pub.c_str(), static_cast<long long>(now), salt.c_str(), id::ToHex(sig, 64).c_str());
         if (!code.empty()) std::printf("code=%s\n", code.c_str());
+        return 0;
+    }
+    if (cmd == "site" && argc == 8) {
+        id::KeyPair kp;
+        if (!Seed(argv[2], kp)) return Usage();
+        const int64_t now = id::NowUnix();
+        const std::string salt = id::NewSalt();
+        uint8_t sig[64];
+        id::Sign(sig, kp, id::SiteRequestMessage(argv[3], argv[4], argv[5], argv[6], argv[7], now, salt));
+        std::printf("op=%s\nnick=%s\nlinked=%s\npubkey=%s\ntime=%lld\nsalt=%s\nsig=%s\n", argv[4], argv[5],
+                    argv[6], argv[7], static_cast<long long>(now), salt.c_str(), id::ToHex(sig, 64).c_str());
         return 0;
     }
     if (cmd == "proof" && argc == 6) {
