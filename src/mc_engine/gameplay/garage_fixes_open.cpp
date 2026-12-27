@@ -16,6 +16,7 @@
 #include "garage_fixes.h"
 
 #include "larecomp_log.h"
+#include "mc_engine/core/player_save.h"
 #include "mc_engine/hooks/hooks_internal.h"
 #include "mc_engine/modloader/modloader.h"
 
@@ -49,6 +50,7 @@ constexpr size_t kMaxText = 128 * 1024;     // the largest is Vinyls.sc.xml, ~62
 constexpr const char* kVinylMenu = "tune/ui/garage/vinyls.sc.xml";
 constexpr const char* kPhotoDialog = "tune/ui/photo/dialog.sc.xml";
 constexpr const char* kPaintMenu = "tune/ui/garage/paint.sc.xml";
+constexpr const char* kPauseMenu = "tune/ui/pausemenu.sc.xml";
 constexpr uint32_t kPathRoom = 160;
 
 struct Served {
@@ -115,6 +117,13 @@ bool IsPaintMenu(const uint8_t* base, uint32_t name, uint32_t ext) {
     return full == "garage/paint.sc" || full == "garage/paint.sc.xml";
 }
 
+// The pause menu: its SAVE GAME row (core/player_save.cpp).
+bool IsPauseMenu(const uint8_t* base, uint32_t name, uint32_t ext) {
+    if (Lower(GuestString(base, ext)) != "xml") return false;
+    const std::string full = Lower(GuestString(base, name));
+    return full == "pausemenu.sc" || full == "pausemenu.sc.xml";
+}
+
 // Calls a guest function on the thread's own register file, which comes back as
 // it was (larecomp_guest.h: a copy of the context is not safe on this SDK).
 PPCFunc* GuestFunction(uint32_t address) {
@@ -169,15 +178,18 @@ extern "C" REX_FUNC(rex_sub_821CA6A8) {
     const bool vinyl_menu = read_only && IsVinylMenu(base, ctx.r4.u32, ctx.r5.u32);
     const bool photo_dialog = read_only && IsPhotoDialog(base, ctx.r4.u32, ctx.r5.u32);
     const bool paint_menu = read_only && IsPaintMenu(base, ctx.r4.u32, ctx.r5.u32);
+    const bool pause_menu = read_only && IsPauseMenu(base, ctx.r4.u32, ctx.r5.u32);
     const std::string path =
         vinyl_menu     ? std::string(kVinylMenu)
         : photo_dialog ? std::string(kPhotoDialog)
         : paint_menu   ? std::string(kPaintMenu)
+        : pause_menu   ? std::string(kPauseMenu)
         : larecomp::settings::garage_menu_fixes.Get() && read_only
             ? WantedFix(base, ctx.r4.u32, ctx.r5.u32)
             : std::string();
-    // A file a mod ships is the mod's to keep.
-    if (path.empty() || !mc::modloader::ModRawFile(path).empty()) {
+    // A file a mod ships is the mod's to keep. The pause menu is amended anyway:
+    // only the game's own save row is touched.
+    if (path.empty() || (!pause_menu && !mc::modloader::ModRawFile(path).empty())) {
         __imp__rex_sub_821CA6A8(ctx, base);
         return;
     }
@@ -191,7 +203,8 @@ extern "C" REX_FUNC(rex_sub_821CA6A8) {
     const PPCContext entry = ctx;  // the arguments, for a second open
     __imp__rex_sub_821CA6A8(ctx, base);
     const uint32_t original = ctx.r3.u32;
-    const bool new_file = !vinyl_menu && !photo_dialog && !paint_menu && mc::garage_fixes::IsNewFile(path);
+    const bool amends = vinyl_menu || photo_dialog || paint_menu || pause_menu;
+    const bool new_file = !amends && mc::garage_fixes::IsNewFile(path);
     if (new_file ? original != 0 : original == 0) return;
 
     std::string text;
@@ -206,6 +219,7 @@ extern "C" REX_FUNC(rex_sub_821CA6A8) {
                   (vinyl_menu     ? AmendVinylMenu(text)
                    : photo_dialog ? AmendPhotoDialog(text)
                    : paint_menu   ? (AmendPaintMenu(text) | AmendCarbonMenu(text)) != 0
+                   : pause_menu   ? AmendPauseMenu(text)
                                   : mc::garage_fixes::Apply(path, text));
         // Read or not, this stream has moved: it is not handed to the game.
         CallGuest(kStreamClose, original);

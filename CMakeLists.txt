@@ -287,6 +287,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/gameplay/carbon_parts.cpp
     src/mc_engine/menus/pause_menu.cpp
     src/mc_engine/core/config_save.cpp
+    src/mc_engine/core/player_save.cpp
     src/mc_engine/menus/debug_menu.cpp
     src/mc_engine/menus/debug_menu_pages.cpp
     src/mc_engine/menus/ui_palette.cpp
@@ -606,6 +607,7 @@ target_compile_features(larecomp_car_guard_rules_test PRIVATE cxx_std_20)
     src/mc_engine/ui/controller_toast.cpp
     src/mc_engine/ui/wheel_setup.cpp
     src/mc_engine/ui/mod_file_toast.cpp
+    src/mc_engine/ui/save_notice.cpp
     src/mc_engine/ui/pad_vendor.cpp
     src/mc_engine/core/restart.cpp
     src/mc_engine/ui/gamepad.cpp
@@ -656,6 +658,11 @@ add_executable(larecomp_freed_textures_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/freed_textures_test.cpp)
 target_include_directories(larecomp_freed_textures_test PRIVATE src/mc_engine/hooks)
 target_compile_features(larecomp_freed_textures_test PRIVATE cxx_std_20)
+# A save the player asks for (src/mc_engine/core/player_save_rules.h): no game, no SDK.
+add_executable(larecomp_player_save_test EXCLUDE_FROM_ALL
+    src/mc_engine/core/player_save_test.cpp)
+target_include_directories(larecomp_player_save_test PRIVATE src/mc_engine/core)
+target_compile_features(larecomp_player_save_test PRIVATE cxx_std_20)
 # The mark an owned car needs for the garage to keep it (src/mc_engine/hooks/owned_car_mark.h): no game, no SDK.
 add_executable(larecomp_owned_car_mark_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/owned_car_mark_test.cpp)
