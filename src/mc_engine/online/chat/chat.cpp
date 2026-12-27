@@ -443,11 +443,12 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         if (!line.name.empty()) {
             const ImVec4 color = muted ? mcla::ui::kColorTextDim : NameColor(line.name);
             Shadowed(name_at, color, line.name.c_str());
-            if (open_) {
-                const ImVec2 name_size = ImGui::CalcTextSize(line.name.c_str());
+            const ImVec2 name_size = ImGui::CalcTextSize(line.name.c_str());
+            if (open_ && name_size.x > 0.0f) {
                 ImGui::SetCursorScreenPos(name_at);
                 if (ImGui::InvisibleButton("##name", name_size)) ImGui::OpenPopup("##player");
                 if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Mention, mute or copy");
                     ImGui::GetWindowDrawList()->AddLine(ImVec2(name_at.x, name_at.y + size),
                                                         ImVec2(name_at.x + name_size.x, name_at.y + size),
                                                         ImGui::GetColorU32(color));
