@@ -17,6 +17,8 @@ namespace {
 
 // The car whose parts are being attached on this thread, 0 outside an attach.
 thread_local uint32_t t_attaching = 0;
+// That attach met a part with no instance.
+thread_local bool t_mismatch = false;
 
 std::mutex g_mutex;
 std::map<uint32_t, int> g_redone;  // by car address
@@ -33,10 +35,17 @@ uint32_t U32(const uint8_t* base, uint32_t address) {
 }  // namespace
 
 extern "C" REX_FUNC(rex_sub_8235CBD0) {
-    const uint32_t outer = t_attaching;
-    t_attaching = ctx.r3.u32;
+    const uint32_t car = ctx.r3.u32, outer = t_attaching;
+    const bool outer_mismatch = t_mismatch, pending = base[car + 6467] != 0;
+    t_attaching = car;
+    t_mismatch = false;
     __imp__rex_sub_8235CBD0(ctx, base);
+    if (larecomp::part_attach::StartsCountAgain(pending, pending && base[car + 6467] != 0, t_mismatch)) {
+        std::lock_guard lock(g_mutex);
+        g_redone.erase(car);
+    }
     t_attaching = outer;
+    t_mismatch = outer_mismatch || t_mismatch;
 }
 
 extern "C" REX_FUNC(rex_sub_82357600) {
@@ -60,6 +69,8 @@ extern "C" REX_FUNC(rex_sub_82357600) {
     const uint32_t part = ctx.r3.u32;
     ctx = saved;
     ctx.r3.u64 = 0;
+
+    if (part != 0) t_mismatch = true;
 
     pa::Missing missing;
     {

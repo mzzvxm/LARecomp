@@ -27,6 +27,11 @@ int main() {
     const Missing spent = OnMissingInstance(true, kRedoLimit);
     check(!spent.report && !spent.redo, "past the limit the car is left alone, and the log too");
 
+    check(StartsCountAgain(true, false, false), "a pending attach that ran clean starts the count again");
+    check(!StartsCountAgain(false, false, false), "a call with nothing pending does not");
+    check(!StartsCountAgain(true, true, false), "nor one that did not run yet");
+    check(!StartsCountAgain(true, false, true), "nor one that met a missing instance");
+
     if (!failed) std::printf("part_attach_guard: passed\n");
     return failed ? 1 : 0;
 }

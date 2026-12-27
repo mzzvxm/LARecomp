@@ -29,4 +29,10 @@ inline Missing OnMissingInstance(bool part_there, int earlier) {
     return {earlier < kRedoLimit, earlier < kRedoLimit};
 }
 
+// Whether a car's count starts again: an attach that was pending when it was entered, ran (so is no longer
+// pending) and left no part without its instance has put right what the count was for.
+inline bool StartsCountAgain(bool pending_on_entry, bool pending_on_exit, bool mismatch) {
+    return pending_on_entry && !pending_on_exit && !mismatch;
+}
+
 }  // namespace larecomp::part_attach
