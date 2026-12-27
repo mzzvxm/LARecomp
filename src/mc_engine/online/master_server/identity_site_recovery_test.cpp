@@ -101,10 +101,11 @@ int main() {
     };
 
     {
-        const id::RegistryConfig c = config();
+        id::RegistryConfig c = config();
+        Check(c.site_hold_sec == 7 * 86400 && c.transfer_hold_sec == 7 * 86400, "7 days either way");
+        c.site_hold_sec = 24 * 3600;
         id::Registry reg;
         Check(reg.Open(c, &error), "open: " + error);
-        Check(c.site_hold_sec == 24 * 3600 && c.transfer_hold_sec == 7 * 24 * 3600, "24 hours, and 7 days with a code");
         std::string code = Player(reg, old_pc, "claim", "Elizabeth")["recovery"];
         Check(!code.empty(), "the old PC registers the nick");
 

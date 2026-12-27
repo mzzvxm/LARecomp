@@ -28,7 +28,7 @@
 //
 //   --transfer-hold-hours N  how long a recovery code waits before the nick
 //                            moves, while the owner can cancel (default 168)
-//   --site-transfer-hold-hours N  the same for a move the website started (default 24)
+//   --site-transfer-hold-hours N  the same for a move the website started (default 168)
 //   --expire-days N          a nick unused this long is free again (default 90)
 //   --registrations-per-ip-per-day N  new nicks per caller IP per day (default 50)
 //   --registrations-per-day N         global new-nick cap per day (default 0 = no cap)
@@ -706,7 +706,7 @@ int main(int argc, char** argv) {
       }
     } else {
       std::printf("usage: larecomp_master_server [--port %u] [--bind <ip>] [--data-dir <dir>] [--transfer-hold-hours 168] "
-                  "[--site-transfer-hold-hours 24] "
+                  "[--site-transfer-hold-hours 168] "
                   "[--expire-days 90] [--http-per-ip 4] [--registrations-per-ip-per-day 50] "
                   "[--http-body-budget 67108864] "
                   "[--registrations-per-day 0] [--requests-per-ip-per-minute 120] "

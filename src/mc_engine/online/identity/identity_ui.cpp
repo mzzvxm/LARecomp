@@ -600,7 +600,7 @@ private:
         const std::string site = id::SiteName();
         Heading("Recover with Discord");
         Note(("For a name linked to your Discord account. Sign in at " + site + ", open Game names in your account and "
-              "type the code there. The name moves after 24 hours, so its current owner can cancel.").c_str());
+              "type the code there. The name moves after 7 days, so its current owner can cancel.").c_str());
         DrawBigNick();
         DrawNickState();
         ImGui::Spacing();

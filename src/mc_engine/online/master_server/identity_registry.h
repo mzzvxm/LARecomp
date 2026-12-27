@@ -47,7 +47,7 @@ inline constexpr int64_t kLastSeenSaveGapSec = 6 * 3600;
 struct RegistryConfig {
     std::string dir;                              // with a trailing slash; empty = cwd
     int64_t transfer_hold_sec = 7 * 24 * 3600;    // recovery code -> new key, cancelable
-    int64_t site_hold_sec = 24 * 3600;            // the same for a move the website started
+    int64_t site_hold_sec = 7 * 24 * 3600;        // the same for a move the website started
     int64_t expire_sec = 90 * 24 * 3600;          // unused this long = free again
     bool log_full_addresses = false;
     // Abuse limits; larger defaults for players behind one carrier address.
