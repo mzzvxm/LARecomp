@@ -209,7 +209,7 @@ protected:
 private:
     // The setup is kName > kCode > kDone, with kTaken in place of kName when
     // the nick belongs to someone else. kManage is what the My profile tab shows.
-    enum class Page { kName, kTaken, kCode, kDone, kManage, kRecover, kChange, kBackup, kKeptCode, kSite };
+    enum class Page { kName, kTaken, kCode, kDone, kManage, kRecover, kChange, kBackup, kKeptCode, kSite, kSiteRecover };
     enum class RestartPage { kNone, kImportedBackup, kChangedNick };
 
     void DrawRestartButton(const char* label, RestartPage page) {
@@ -299,6 +299,7 @@ private:
             case Page::kBackup: DrawBackup(); break;
             case Page::kKeptCode: DrawKeptCode(); break;
             case Page::kSite: DrawSite(); break;
+            case Page::kSiteRecover: DrawSiteRecover(); break;
         }
     }
 
@@ -402,6 +403,10 @@ private:
         DrawChangeNick();
         ImGui::Spacing();
         if (ImGui::Button("It is mine")) Go(Page::kRecover);
+        if (CanRecoverOnSite()) {
+            ImGui::SameLine();
+            if (ImGui::Button("Recover with Discord")) Go(Page::kSiteRecover);
+        }
     }
 
     void DrawCodeText() { DrawCodeText(code_); }
@@ -420,8 +425,8 @@ private:
     void DrawCode() {
         Steps(2);
         Heading("Save your recovery code");
-        Note("It is the only way to get your name back on a new PC without a backup file, and it is shown only "
-             "until you confirm. Anyone with it can claim the name.");
+        Note("It gets your name back on a new PC without a backup file, and it is shown only until you confirm. "
+             "Anyone with it can claim the name.");
         if (code_.empty()) {
             Go(Page::kDone);
             return;
@@ -499,7 +504,7 @@ private:
         }
         ImGui::Separator();
         if (id::KeyStored() && (status_.check == id::Check::kTaken || status_.check == id::Check::kClaimPending)) {
-            if (Row("Recover this name with its code")) Go(Page::kRecover);
+            if (Row("Recover this name")) Go(Page::kRecover);
         }
         if (!code_.empty() && Row("Recovery code")) Go(Page::kKeptCode);
         if (Row("Change name")) Go(Page::kChange);
@@ -521,12 +526,45 @@ private:
     void DrawSite() {
         const std::string site = id::SiteName();
         Heading(("Link to " + site).c_str());
-        Note(("Sign in at " + site + ", open Game names in your account and type the code there. It registers your "
-              "name to that account.").c_str());
+        Note(("Sign in at " + site + " with Discord, open Game names in your account and type the code there. If you "
+              "lose this PC, that account can bring your name back.").c_str());
         DrawBigNick();
         DrawNickState();
         ImGui::Spacing();
-        const id::SiteLink link = id::GetSiteLink();
+        const bool ready = !id::RestartNeeded() && status_.check == id::Check::kVerified;
+        DrawSiteCode(id::SiteCode::kLink, ready, "The name has to be verified first. Go online on an official server.");
+    }
+
+    static bool CanRecoverOnSite() {
+        return id::KeyStored() && !id::RestartNeeded() && !id::SiteName().empty();
+    }
+
+    // A code that brings the name to this PC, for the account it is linked to.
+    void DrawSiteRecover() {
+        const std::string site = id::SiteName();
+        Heading("Recover with Discord");
+        Note(("For a name linked to your Discord account. Sign in at " + site + ", open Game names in your account and "
+              "type the code there. The name moves after 24 hours, so its current owner can cancel.").c_str());
+        DrawBigNick();
+        DrawNickState();
+        ImGui::Spacing();
+        if (status_.check == id::Check::kClaimPending || status_.check == id::Check::kVerified) return;
+        DrawSiteCode(id::SiteCode::kRecover, CanRecoverOnSite(), "Restart the game first.");
+        // Once the code is typed, the nick server answers that the name is on its way.
+        if (!id::GetSiteLink().code.empty() && ImGui::GetTime() - site_checked_ > 30.0) {
+            site_checked_ = ImGui::GetTime();
+            id::CheckNow();
+        }
+    }
+
+    // The code of one kind with its buttons, or the button that asks for it.
+    void DrawSiteCode(id::SiteCode kind, bool ready, const char* not_ready) {
+        const std::string site = id::SiteName();
+        id::SiteLink link = id::GetSiteLink();
+        if (link.kind != kind) {
+            link.code.clear();
+            link.problem.clear();
+        }
         if (!link.code.empty()) {
             DrawCodeText(link.code);
             ImGui::TextColored(kDim, "Works for %d:%02d", link.seconds_left / 60, link.seconds_left % 60);
@@ -542,19 +580,19 @@ private:
             }
 #endif
             ImGui::SameLine();
-            if (ImGui::Button("Get a new code")) id::RequestSiteCode();
+            if (ImGui::Button("Get a new code")) id::RequestSiteCode(kind);
             return;
         }
-        const bool ready = !link.working && !id::RestartNeeded() && status_.check == id::Check::kVerified;
-        if (!ready) ImGui::BeginDisabled();
-        if (Primary("Get a code")) id::RequestSiteCode();
-        if (!ready) ImGui::EndDisabled();
+        const bool enabled = ready && !link.working;
+        if (!enabled) ImGui::BeginDisabled();
+        if (Primary("Get a code")) id::RequestSiteCode(kind);
+        if (!enabled) ImGui::EndDisabled();
         if (link.working)
             ImGui::TextColored(kDim, "Asking the website...");
         else if (!link.problem.empty())
             ImGui::TextWrapped("%s", link.problem.c_str());
         else if (!ready && !id::RestartNeeded())
-            ImGui::TextWrapped("The name has to be verified first. Go online on an official server.");
+            ImGui::TextWrapped("%s", not_ready);
     }
 
     void DrawChange() {
@@ -634,6 +672,10 @@ private:
         }
         ImGui::SameLine();
         if (ImGui::Button("Use a backup file")) Go(Page::kBackup);
+        if (CanRecoverOnSite()) {
+            ImGui::SameLine();
+            if (ImGui::Button("Recover with Discord")) Go(Page::kSiteRecover);
+        }
         ImGui::Spacing();
         DrawNickState();
         if (!status_.detail.empty()) ImGui::TextWrapped("%s", status_.detail.c_str());
@@ -766,6 +808,7 @@ private:
     int64_t shown_incoming_ = 0;
     bool shown_taken_ = false;
     bool first_frame_ = false;
+    double site_checked_ = 0.0;
     static constexpr float kTextSize = 18.0f;
     bool focus_primary_ = false;
     Page page_ = Page::kManage;
