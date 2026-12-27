@@ -4,11 +4,15 @@
 // public key that registered it first, a recovery code per nick, and tickets
 // signed with the master's own key.
 //
-// No admin path: a nick changes hands only by its recovery code (after a hold
-// the current owner can cancel from the game) or by sitting unused past the
-// expiry. Everything lives in two files next to the exe:
+// No admin path: a nick changes hands only by its recovery code or by the website
+// account it is linked to (both after a hold the current owner can cancel from the
+// game), or by sitting unused past the expiry. Everything lives in two files next to
+// the exe:
 //   identity_master.key  the master's signing seed (hex); made on first run
 //   identity.sqlite3     the nicks, one row each
+// and, only where the website may recover nicks:
+//   identity_site.pub    the website's public key (hex). Read at each of its requests, so
+//                        removing the file turns this off at once.
 // A server from before the database kept them in identity_db.txt, one nick per
 // line. The first start without identity.sqlite3 imports that file (or its .bak
 // when it is damaged) and leaves it as it was. It is never read as data again: a
@@ -43,12 +47,16 @@ inline constexpr int64_t kLastSeenSaveGapSec = 6 * 3600;
 struct RegistryConfig {
     std::string dir;                              // with a trailing slash; empty = cwd
     int64_t transfer_hold_sec = 7 * 24 * 3600;    // recovery code -> new key, cancelable
+    int64_t site_hold_sec = 24 * 3600;            // the same for a move the website started
     int64_t expire_sec = 90 * 24 * 3600;          // unused this long = free again
     bool log_full_addresses = false;
     // Abuse limits; larger defaults for players behind one carrier address.
     int requests_per_ip_per_minute = 120;
     int recover_per_ip_per_hour = 20;
     int recover_per_nick_per_hour = 5;
+    // Moves the website may start: the second bounds what a stolen website key can do.
+    int site_recover_per_nick_per_day = 3;
+    int site_recover_per_day = 30;
     int registrations_per_ip_per_day = kDefaultRegistrationsPerIpPerDay;
     int registrations_per_day = kDefaultRegistrationsPerDay;  // global daily cap; 0 = no global cap
     int64_t last_seen_save_gap_sec = kLastSeenSaveGapSec;
@@ -125,6 +133,8 @@ public:
     std::string Recover(const std::map<std::string, std::string>& f, int64_t now,
                         const std::string& peer_ip);
     std::string Cancel(const std::map<std::string, std::string>& f, int64_t now);
+    // site-recover, site-cancel and site-status.
+    std::string FromSite(const std::map<std::string, std::string>& f, const std::string& op, int64_t now);
     // False when this signature was seen before.
     bool FreshSignature(const uint8_t (&sig)[64], int64_t now);
     std::string HandleRequest(const std::string& body, const std::string& peer_ip);
@@ -168,6 +178,9 @@ public:
     std::unordered_map<std::string, std::pair<int64_t, int>> ip_rate_;
     std::unordered_map<std::string, std::pair<int64_t, int>> recover_ip_rate_;
     std::unordered_map<std::string, std::pair<int64_t, int>> recover_nick_rate_;
+    std::unordered_map<std::string, std::pair<int64_t, int>> site_nick_rate_;
+    std::unordered_map<std::string, std::pair<int64_t, int>> site_day_rate_;
+    int64_t opened_at_ = 0;  // the replay guard remembers nothing from before
     std::unordered_map<std::string, std::pair<int64_t, int>> register_ip_rate_;
     std::unordered_map<std::string, std::pair<int64_t, int>> register_day_rate_;
     int64_t global_cap_logged_window_ = 0;

@@ -25,6 +25,11 @@
 // lines both ways): ops claim, recover, cancel. Every request is signed by the
 // player's key and carries a wall-clock time the master checks.
 //
+// The website sends three more, signed by its own key (SiteRequestMessage):
+// site-recover, site-cancel, site-status. They start, stop and look up the move
+// of a nick to a new key, for a player who signed in with the account the nick is
+// linked to. None of them can shorten or skip the wait.
+//
 
 #include <array>
 #include <cstddef>
@@ -43,6 +48,7 @@ constexpr uint8_t kTicketVersion = 1;
 constexpr size_t kNickMax = 15;                 // Xbox gamertag limit
 constexpr int64_t kTicketLifetimeSec = 24 * 3600;
 constexpr int64_t kClockSkewSec = 600;          // request time vs master clock
+constexpr int64_t kSiteClockSkewSec = 120;      // the same for the website, a server with a set clock
 constexpr int64_t kAdmitSec = 10 * 60;          // relay keeps an IP+nick admitted this long
 constexpr int64_t kNonceEpochSec = 300;         // a challenge nonce is good for 1-2 epochs
 constexpr const char* kMasterPath = "/identity/v1";
@@ -262,6 +268,15 @@ inline std::string RequestMessage(const std::string& op, const std::string& nick
                                   const std::string& salt, const std::string& extra) {
     return "LRID-master-v1|" + op + "|" + nick + "|" + pubkey_hex + "|" + std::to_string(time) +
            "|" + salt + "|" + extra;
+}
+
+// What the website signs for the master: move `nick` from the key it was linked with
+// to a new one. The master's key is in it, so it is worth nothing at another master.
+inline std::string SiteRequestMessage(const std::string& master_hex, const std::string& op,
+                                      const std::string& nick, const std::string& linked_hex,
+                                      const std::string& new_hex, int64_t time, const std::string& salt) {
+    return "LRID-site-master-v1|" + master_hex + "|" + op + "|" + nick + "|" + linked_hex + "|" +
+           new_hex + "|" + std::to_string(time) + "|" + salt;
 }
 
 inline std::string NewSalt() {

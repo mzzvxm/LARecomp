@@ -21,6 +21,7 @@ namespace {
 
 constexpr const char* kKeyFile = "identity_master.key";
 constexpr const char* kDbFile = "identity.sqlite3";
+constexpr const char* kSiteKeyFile = "identity_site.pub";
 // The text file of a server from before the database, its header and the size it could reach.
 constexpr const char* kLegacyFile = "identity_db.txt";
 constexpr const char* kDbHeader = "# larecomp nick registry v1";
@@ -308,6 +309,7 @@ Registry::DbRead Registry::ReadDbFile(const std::filesystem::path& path, std::st
 bool Registry::Open(const RegistryConfig& config, std::string* error) {
     std::lock_guard<std::mutex> lk(mtx_);
     config_ = config;
+    opened_at_ = NowUnix();
 
     // Master key: made once, then kept. Losing it means every relay must pin
     // the new public key and every ticket in the wild stops working.
@@ -712,6 +714,7 @@ std::string Registry::HandleRequest(const std::string& body, const std::string& 
     if (op == "claim") return Claim(f, now, peer_ip);
     if (op == "recover") return Recover(f, now, peer_ip);
     if (op == "cancel") return Cancel(f, now);
+    if (op == "site-recover" || op == "site-cancel" || op == "site-status") return FromSite(f, op, now);
     return Reply({{"status", "bad_request"}});
 }
 
@@ -781,7 +784,7 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
         if (now < r.pending_until)
             return Reply({{"status", "pending"}, {"until", std::to_string(r.pending_until)}});
         // The hold ran out and the owner never cancelled: the nick moves.
-        online::WriteLogf("identity: \"%s\" moved to key %s (recovery code, hold over)\n", nick.c_str(),
+        online::WriteLogf("identity: \"%s\" moved to key %s (hold over)\n", nick.c_str(),
                           Fingerprint(pub).c_str());
         std::memcpy(r.pub, pub, 32);
         std::memset(r.pending_pub, 0, 32);
@@ -821,8 +824,11 @@ std::string Registry::Recover(const std::map<std::string, std::string>& f, int64
                           larecomp::online::LogAddress(peer_ip, config_.log_full_addresses).c_str());
         return Reply({{"status", "bad_code"}});
     }
+    // The code of a player already waiting for this nick does not move the date back.
+    const int64_t until = now + config_.transfer_hold_sec;
+    if (!r.pending_until || std::memcmp(r.pending_pub, pub, 32) != 0 || r.pending_until > until)
+        r.pending_until = until;
     std::memcpy(r.pending_pub, pub, 32);
-    r.pending_until = now + config_.transfer_hold_sec;
     if (!Put(norm, r, false)) return Reply({{"status", "storage_error"}});
     online::WriteLogf("identity: transfer of \"%s\" to key %s pending until %lld\n", r.display.c_str(),
                       Fingerprint(pub).c_str(), static_cast<long long>(r.pending_until));
@@ -848,6 +854,78 @@ std::string Registry::Cancel(const std::map<std::string, std::string>& f, int64_
     if (!Put(norm, r, false)) return Reply({{"status", "storage_error"}});
     online::WriteLogf("identity: owner of \"%s\" cancelled a transfer\n", r.display.c_str());
     return Reply({{"status", "ok"}, {"recovery", code}});
+}
+
+std::string Registry::FromSite(const std::map<std::string, std::string>& f, const std::string& op, int64_t now) {
+    uint8_t site[32];
+    {
+        std::ifstream in(std::filesystem::path(config_.dir + kSiteKeyFile));
+        std::string hex;
+        if (!(in >> hex) || !FromHex(hex, site, sizeof(site)) || Zero(site))
+            return Reply({{"status", "not_available"}});
+    }
+    const std::string nick = Field(f, "nick");
+    const std::string linked_hex = Field(f, "linked");
+    const std::string new_hex = Field(f, "pubkey");
+    const std::string salt = Field(f, "salt");
+    const int64_t time = std::atoll(Field(f, "time").c_str());
+    uint8_t linked[32], pub[32], sig[64];
+    if (!ValidNick(nick)) return Reply({{"status", "bad_nick"}});
+    if (!FromHex(linked_hex, linked, 32) || !FromHex(new_hex, pub, 32) || !FromHex(Field(f, "sig"), sig, 64) ||
+        salt.size() != 16 || Zero(pub))
+        return Reply({{"status", "bad_request"}});
+    // Signed before this start: the replay guard would not know it.
+    if (time < now - kSiteClockSkewSec || time > now + kSiteClockSkewSec || time < opened_at_)
+        return Reply({{"status", "bad_clock"}, {"server_time", std::to_string(now)}});
+    if (!CheckSignature(sig, site, SiteRequestMessage(ToHex(keys_.pub, 32), op, nick, linked_hex, new_hex, time, salt)))
+        return Reply({{"status", "bad_signature"}});
+    if (!FreshSignature(sig, now)) return Reply({{"status", "replay"}});
+
+    const std::string norm = NormalizeNick(nick);
+    Record r;
+    const Found found = Find(norm, &r);
+    if (found == Found::kError) return Reply({{"status", "storage_error"}});
+    if (found == Found::kNo) return Reply({{"status", "unknown_nick"}});
+    if (std::memcmp(r.pub, pub, 32) == 0) return Reply({{"status", "moved"}});
+    // The nick changed hands after it was linked: the account has no say in it any more.
+    if (std::memcmp(r.pub, linked, 32) != 0) {
+        if (op == "site-recover")
+            online::WriteLogf("identity: the website asked for \"%s\" with a key that is not its owner's\n",
+                              r.display.c_str());
+        return Reply({{"status", "not_linked_key"}});
+    }
+    const bool waiting = r.pending_until && std::memcmp(r.pending_pub, pub, 32) == 0;
+    if (op == "site-status") {
+        // Another key waits instead (its player had the recovery code), or the owner cancelled.
+        if (!waiting) return Reply({{"status", r.pending_until ? "replaced" : "nothing_pending"}});
+        return Reply({{"status", "pending"}, {"until", std::to_string(r.pending_until)}});
+    }
+    if (op == "site-cancel") {
+        if (!waiting) return Reply({{"status", "nothing_pending"}});
+        std::memset(r.pending_pub, 0, 32);
+        r.pending_until = 0;
+        if (!Put(norm, r, false)) return Reply({{"status", "storage_error"}});
+        online::WriteLogf("identity: the website cancelled the transfer of \"%s\"\n", r.display.c_str());
+        return Reply({{"status", "ok"}});
+    }
+    const int64_t until = now + config_.site_hold_sec;
+    // Asked again: the wait goes on, it does not start over.
+    if (waiting && r.pending_until <= until)
+        return Reply({{"status", "pending"}, {"until", std::to_string(r.pending_until)}});
+    if (RateLimitReached(site_nick_rate_, norm, 86400, config_.site_recover_per_nick_per_day, now) ||
+        RateLimitReached(site_day_rate_, "all", 86400, config_.site_recover_per_day, now)) {
+        online::WriteLogf("identity: the website started too many transfers; \"%s\" refused\n", r.display.c_str());
+        ++refused_["rate_site"];
+        return Reply({{"status", "rate_limited"}});
+    }
+    std::memcpy(r.pending_pub, pub, 32);
+    r.pending_until = until;
+    if (!Put(norm, r, false)) return Reply({{"status", "storage_error"}});
+    CountRate(site_nick_rate_, norm, 86400, now);
+    CountRate(site_day_rate_, "all", 86400, now);
+    online::WriteLogf("identity: transfer of \"%s\" to key %s asked by the website, pending until %lld\n",
+                      r.display.c_str(), Fingerprint(pub).c_str(), static_cast<long long>(until));
+    return Reply({{"status", "pending"}, {"until", std::to_string(until)}});
 }
 
 Registry::Stats Registry::GetStats() const {
