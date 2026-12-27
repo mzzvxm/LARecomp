@@ -722,6 +722,9 @@ add_executable(larecomp_join_answer_test EXCLUDE_FROM_ALL src/mc_engine/online/j
 target_compile_features(larecomp_join_answer_test PRIVATE cxx_std_20)
 add_executable(larecomp_chat_protocol_test EXCLUDE_FROM_ALL src/mc_engine/online/chat/chat_protocol_test.cpp)
 target_compile_features(larecomp_chat_protocol_test PRIVATE cxx_std_20)
+# Where the chat box goes on the screen, and its text rules.
+add_executable(larecomp_chat_layout_test EXCLUDE_FROM_ALL src/mc_engine/online/chat/chat_layout_test.cpp)
+target_compile_features(larecomp_chat_layout_test PRIVATE cxx_std_20)
 add_executable(larecomp_hud_track_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/hud_track_test.cpp
     src/mc_engine/cinematic/hud_track.cpp)
