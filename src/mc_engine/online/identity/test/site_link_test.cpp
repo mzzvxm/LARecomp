@@ -2,7 +2,7 @@
 //   larecomp_site_link_test              the checks that need no website (exit 0 = passed)
 //   larecomp_site_link_test pubkey       the made-up master's public key, for SITE_MASTER_PUBKEY of a test website
 //   larecomp_site_link_test <address>    asks that website for a code, as the game does (exit 0 = got one)
-//   larecomp_site_link_test <address> recover   the same for a recovery
+//   larecomp_site_link_test <address> recover|status   the same for a recovery, or whether the name is linked
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -111,6 +111,19 @@ void TestAnswer() {
     }
 }
 
+void TestLinked() {
+    using L = id::SiteLinked;
+    Check(id::ReadSiteLinked(200, "status=ok\nlinked=1\nrecover=1\n") == L::kYes, "linked");
+    Check(id::ReadSiteLinked(200, "status=ok\nlinked=0\nrecover=1\n") == L::kNo, "not linked");
+    for (const char* body : {"", "status=ok\n", "status=ok\nlinked=0\nrecover=0\n", "status=ok\nlinked=2\nrecover=1\n",
+                             "status=bad_request\nlinked=0\nrecover=1\n", "status=not_owner\n"})
+        Check(id::ReadSiteLinked(200, body) == L::kUnknown, std::string("not known: ") + body);
+    for (long http : {0L, 400L, 404L, 429L, 500L})
+        Check(id::ReadSiteLinked(http, "status=ok\nlinked=0\nrecover=1\n") == L::kUnknown, "not known with HTTP " + std::to_string(http));
+    Check(id::ReadSiteLinkAnswer(200, "status=not_linked\n").problem.find("not linked") != std::string::npos, "a name nobody linked");
+    Check(id::ReadSiteLinkAnswer(200, "status=not_available\n").problem.find("yet") != std::string::npos, "a site without recovery");
+}
+
 // The website refuses a request more than ten minutes from its own clock and says its time.
 void TestWrongClock() {
     struct Reply {
@@ -192,6 +205,15 @@ int main(int argc, char** argv) {
         std::printf("%s\n", id::ToHex(Master().pub, 32).c_str());
         return 0;
     }
+    if (argc == 3 && std::strcmp(argv[2], "status") == 0) {
+        larecomp::cvar::SetFlagByName("online_site", argv[1]);
+        id::AskSiteLinked(std::chrono::seconds(0));
+        for (int i = 0; i < 100 && id::GetSiteLinked() == id::SiteLinked::kUnknown; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        const id::SiteLinked linked = id::GetSiteLinked();
+        std::printf("linked=%s\n", linked == id::SiteLinked::kYes ? "yes" : linked == id::SiteLinked::kNo ? "no" : "unknown");
+        return linked == id::SiteLinked::kUnknown ? 1 : 0;
+    }
     if (argc == 2 || (argc == 3 && std::strcmp(argv[2], "recover") == 0)) {
         larecomp::cvar::SetFlagByName("online_site", argv[1]);
         id::RequestSiteCode(argc == 3 ? id::SiteCode::kRecover : id::SiteCode::kLink);
@@ -202,6 +224,7 @@ int main(int argc, char** argv) {
     TestAddress();
     TestBody();
     TestAnswer();
+    TestLinked();
     TestWrongClock();
     TestRequests();
     if (g_failures == 0) std::printf("site_link_test: all checks passed\n");

@@ -34,6 +34,10 @@ constexpr auto kTimeLimit = std::chrono::seconds(20);
 struct State {
     std::mutex mtx;
     SiteCode kind = SiteCode::kLink;
+    SiteLinked linked = SiteLinked::kUnknown;
+    bool asking_linked = false;
+    bool asked_linked = false;
+    Clock::time_point linked_at;
     bool working = false;
     std::string code;
     Clock::time_point until;
@@ -153,6 +157,19 @@ SiteLinkAnswer Ask(SiteCode kind) {
     return out;
 }
 
+void WorkLinked(const SiteAddress& site, const Ticket& ticket) {
+    SiteLinked linked = SiteLinked::kUnknown;
+    try {
+        const Reply reply = PostSiteRequest(site, Keys(), AskWithTicket("status", ticket), NowUnix(),
+                                            [&site](const std::string& body) { return Post(site, body); });
+        linked = ReadSiteLinked(reply.status, reply.body);
+    } catch (const std::exception&) {
+    }
+    std::lock_guard<std::mutex> lk(g_state.mtx);
+    g_state.asking_linked = false;
+    if (linked != SiteLinked::kUnknown) g_state.linked = linked;
+}
+
 void Work(SiteCode kind) {
     SiteLinkAnswer answer;
     try {
@@ -200,6 +217,32 @@ void RequestSiteCode(SiteCode kind) {
         g_state.working = true;
     } catch (const std::exception&) {
         g_state.problem = "The code could not be asked for. Try again.";
+    }
+}
+
+SiteLinked GetSiteLinked() {
+    std::lock_guard<std::mutex> lk(g_state.mtx);
+    return g_state.linked;
+}
+
+void AskSiteLinked(std::chrono::seconds gap) {
+    {
+        std::lock_guard<std::mutex> lk(g_state.mtx);
+        if (g_state.asking_linked || (g_state.asked_linked && Clock::now() - g_state.linked_at < gap)) return;
+    }
+    SiteAddress site;
+    Ticket ticket;
+    const bool ready = Site(site) && KeyStored() && !RestartNeeded() && VerifiedTicket(ticket);
+    std::lock_guard<std::mutex> lk(g_state.mtx);
+    if (g_state.asking_linked) return;
+    g_state.asked_linked = true;
+    // This is called every frame and the ticket is a file: when there is none, look again in ten seconds.
+    g_state.linked_at = ready ? Clock::now() : Clock::now() - gap + std::chrono::seconds(10);
+    if (!ready) return;
+    try {
+        std::thread(WorkLinked, site, ticket).detach();
+        g_state.asking_linked = true;
+    } catch (const std::exception&) {
     }
 }
 

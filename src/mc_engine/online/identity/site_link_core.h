@@ -6,10 +6,11 @@
 //   POST <site>/api/game/v1/code, text/plain, one key=value per line
 //     op      link     a code that registers this player's name there
 //             recover  a code that brings a name registered there to this PC
+//             status   whether this name is registered there with this PC's key
 //     nick  pubkey  time  salt  ticket (the master's, in hex; empty for recover)
 //     sig = the player's signature over
 //           LRID-site-v1|<site host>|<op>|<nick>|<pubkey>|<time>|<salt>|<ticket>
-//   status=ok, code=XXXX-XXXX, expires_in=<seconds>; or another status.
+//   status=ok, code=XXXX-XXXX, expires_in=<seconds>; status=ok, linked=0 or 1; or another status.
 //
 // The site's name is signed, so the request is worth nothing on another site.
 //
@@ -150,6 +151,17 @@ inline SiteLinkAnswer ReadSiteLinkAnswer(long http, const std::string& body) {
     }
     if (out.code.empty() && out.problem.empty()) out.problem = "The website refused the request. Try again later.";
     return out;
+}
+
+enum class SiteLinked { kUnknown, kNo, kYes };
+
+// The answer to "status". A website from before this question, or one that recovers no names, leaves it unknown.
+inline SiteLinked ReadSiteLinked(long http, const std::string& body) {
+    std::map<std::string, std::string> f;
+    ParseFields(body, f);
+    if (http != 200 || f["status"] != "ok" || f["recover"] != "1") return SiteLinked::kUnknown;
+    if (f["linked"] == "1") return SiteLinked::kYes;
+    return f["linked"] == "0" ? SiteLinked::kNo : SiteLinked::kUnknown;
 }
 
 }  // namespace larecomp::identity

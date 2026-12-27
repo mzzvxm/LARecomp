@@ -6,7 +6,10 @@
 // the name (the master's ticket and a signature) or just this PC's key; the key stays here.
 //
 
+#include <chrono>
 #include <string>
+
+#include "site_link_core.h"  // SiteLinked
 
 namespace larecomp::identity {
 
@@ -23,6 +26,12 @@ SiteLink GetSiteLink();
 
 // Asks for a new code on a thread of its own; nothing while a request is under way.
 void RequestSiteCode(SiteCode kind = SiteCode::kLink);
+
+// Whether the website has this name registered with this PC's key: what it last said.
+SiteLinked GetSiteLinked();
+// Asks it, on a thread of its own; nothing when the last question is younger than `gap`,
+// or while the name is not verified.
+void AskSiteLinked(std::chrono::seconds gap);
 
 // The website as the player reads it ("larecomp.com"), and its page that takes the code.
 // Both empty when the online_site setting is not a site.
