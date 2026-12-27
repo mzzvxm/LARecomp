@@ -4094,6 +4094,12 @@ bool RewriteDrawableGeometry(Rsc5Resource& resource, Mesh mesh, uint32_t bone,
         }
     }
 
+    // What the mod baked for its own shape wins over anything read off the
+    // template. See MeshVertex::lit.
+    for (size_t i = 0; i < mesh.vertices.size() && i < shade.size(); ++i) {
+        if (mesh.vertices[i].lit > 0) shade[i] = mesh.vertices[i].colour;
+    }
+
     Rsc5View patched(resource.data, resource.virtual_size);
     std::vector<bool> used(geometries.size(), false);
 

@@ -1221,6 +1221,14 @@ struct VehiclePlan {
     // and UV scale.
     std::map<std::string, float> bands;
 
+    // `light.<slot> = vertex`: the slot's vertices wear the model file's own
+    // colours (glTF COLOR_0) instead of the donor's. In a cabin the word is the
+    // light baked into every vertex: alpha is how much daylight reaches it and
+    // scales everything that lights the pixel, red, green and blue weight the
+    // car's three interior lights. The donor's is right for the donor's shape
+    // only. Opt-in, because exporters write a white COLOR_0 nobody painted.
+    std::set<std::string> lights;
+
     // `dial.<clip> = tx ty tz rx ry rz, frame degrees, frame degrees, ...`: a
     // gauge the game turns with one of the body's clips (`tach`, `speedo`) moved
     // to this car's dial, its needle swept to this car's face. See
@@ -1463,6 +1471,14 @@ VehiclePlan ReadVehiclePlan(const std::vector<PartMapping>& mappings) {
         }
         if (lower.rfind("band.", 0) == 0) {
             plan.bands[key.substr(5)] = std::strtof(mapping.groups.front().c_str(), nullptr);
+            continue;
+        }
+        if (lower.rfind("light.", 0) == 0) {
+            if (mapping.groups.front() == "vertex") {
+                plan.lights.insert(key.substr(6));
+            } else {
+                LARECOMP_APP_ERROR("[mods] parts.txt: {} wants 'vertex'", key);
+            }
             continue;
         }
         if (lower.rfind("bone.", 0) == 0) {
@@ -3467,6 +3483,19 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
                                     slot_min[1] < 0.0f && slot_max[1] > 0.0f &&
                                     slot_min[2] < 0.0f && slot_max[2] > 0.0f);
             Mesh placed = source;
+            if (plan.lights.count(mapping.slot)) {
+                size_t lit = 0;
+                for (MeshVertex& vertex : placed.vertices) {
+                    if (vertex.lit < 0) continue;
+                    vertex.lit = 1;
+                    ++lit;
+                }
+                if (lod == 0) {
+                    LARECOMP_APP_INFO("[mods] {}/vehicles/{}: {} wears its own light on {} of {} "
+                                      "vertices", vehicle.mod_name, car, name, lit,
+                                      placed.vertices.size());
+                }
+            }
             if (frame != frames.end()) {
                 PlaceInBoneFrame(placed, frame->second);
                 if (lod == 0) {
