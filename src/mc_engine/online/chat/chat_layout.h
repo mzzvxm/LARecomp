@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+//
+// Where the chat box goes: the part that needs no ImGui, no SDK and no game.
+//
+
+#include <algorithm>
+#include <cmath>
+
+namespace larecomp::chat {
+
+struct Box {
+    float x = 0, y = 0, w = 0, h = 0;
+};
+
+// What the settings keep. The size is a share of the screen and the position a
+// share of the room left around the box, so a box against an edge stays there on
+// another resolution. Negative = the default for that value.
+struct Layout {
+    double x = -1, y = -1, w = -1, h = -1;
+};
+
+constexpr float kScreenMargin = 16.0f;
+
+struct SizeLimits {
+    float min_w, min_h, max_w, max_h;
+};
+
+// `font` is the theme's text size, before the player's own text size.
+inline SizeLimits Limits(float screen_w, float screen_h, float font) {
+    SizeLimits l{};
+    l.max_w = std::max(1.0f, screen_w - 2 * kScreenMargin);
+    l.max_h = std::max(1.0f, screen_h - 2 * kScreenMargin);
+    l.min_w = std::min(l.max_w, font * 15.0f);
+    l.min_h = std::min(l.max_h, font * 8.0f);
+    return l;
+}
+
+inline double Share(double value, double fallback) {
+    return std::isfinite(value) && value >= 0 ? std::min(value, 1.0) : fallback;
+}
+
+inline Box Place(const Layout& layout, float screen_w, float screen_h, float font) {
+    const SizeLimits l = Limits(screen_w, screen_h, font);
+    const double w = Share(layout.w, std::max(font * 22.0f, screen_w * 0.32f) / std::max(1.0f, screen_w));
+    const double h = Share(layout.h, std::max(font * 12.0f, screen_h * 0.34f) / std::max(1.0f, screen_h));
+    Box box;
+    box.w = std::clamp(static_cast<float>(w * screen_w), l.min_w, l.max_w);
+    box.h = std::clamp(static_cast<float>(h * screen_h), l.min_h, l.max_h);
+    // Left edge, under the game's own HUD text.
+    box.x = kScreenMargin + static_cast<float>((l.max_w - box.w) * Share(layout.x, 0.0));
+    box.y = kScreenMargin + static_cast<float>((l.max_h - box.h) * Share(layout.y, 0.62));
+    return box;
+}
+
+// The closed chat's new lines: as tall as they need, on the side of the open box
+// that is nearest to the screen's edge.
+inline Box PopupBox(const Box& box, float height, float screen_h) {
+    Box popup = box;
+    popup.h = std::min(height, box.h);
+    if (box.y + box.h * 0.5f > screen_h * 0.5f) popup.y = box.y + box.h - popup.h;
+    return popup;
+}
+
+}  // namespace larecomp::chat

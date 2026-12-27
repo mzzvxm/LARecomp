@@ -16,12 +16,14 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <imgui.h>
 
 #include <rex/ui/ui_system.h>
 #include <rex/xam/title_channel.h>
 
+#include "chat_layout.h"
 #include "settings/larecomp_settings.h"
 #include "mc_engine/online/protocol/chat_protocol.h"
 #include "mc_engine/online/friends/friends.h"
@@ -60,6 +62,9 @@ constexpr int64_t kSessionGoneMs = 10000;
 constexpr int64_t kOpenKeyMs = 120;
 // A note waits this long for the session it is about.
 constexpr int64_t kNoteWaitMs = 30 * 1000;
+constexpr float kOpacity = 0.85f;
+constexpr size_t kPopupLines = 4;
+constexpr int64_t kFadeMs = 600;
 
 int64_t NowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
@@ -70,6 +75,7 @@ struct Line {
     int64_t at = 0;
     std::string name;  // empty = a note from the chat itself
     std::string text;
+    uint32_t serial = 0;  // stays the line's own while older ones leave the history
 };
 
 // A line on its way to the relay.
@@ -166,33 +172,47 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         Send(now);
 
         const bool asked = g_open_asked.exchange(false);
-        const bool blocked = !enabled || !in_session || OtherOverlayOpen();
+        const bool blocked = !enabled || !in_session || OtherOverlayOpen() || io.DisplaySize.x < 1.0f;
         if (blocked) {
             Close();
         } else if (asked && !open_) {
-            open_ = focus_ = scroll_ = true;
+            open_ = focus_ = jump_ = true;
             opened_ms_ = now;
             io.InputQueueCharacters.resize(0);
         }
         if (open_ && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
             Close();
-            esc_held_ = true;
+            held_key_ = ImGuiKey_Escape;
         }
-        // Held until Esc is up again, or the game would see the same press.
-        if (esc_held_ && !ImGui::IsKeyDown(ImGuiKey_Escape)) esc_held_ = false;
-        const bool capture = open_ || esc_held_;
+        // Held until the key is up again, or the game would see the same press.
+        if (held_key_ != ImGuiKey_None && !ImGui::IsKeyDown(held_key_)) held_key_ = ImGuiKey_None;
+        if (!blocked) {
+            if (open_) {
+                DrawBox(io);
+            } else if (now < popup_until_ms_ && !lines_.empty()) {
+                DrawPopup(io, now);
+            }
+        }
+        const bool capture = open_ || held_key_ != ImGuiKey_None;
         g_captures.store(capture);
         if (capture) {
             ImGui::SetNextFrameWantCaptureKeyboard(true);
             ImGui::SetNextFrameWantCaptureMouse(true);
         }
-        if (!blocked && (open_ || (now < popup_until_ms_ && !lines_.empty()))) DrawBox(io, now);
     }
 
  private:
+    // One line's text around its name: the text goes on under the name.
+    struct Flow {
+        float name_w = 0;
+        const char* first_end = nullptr;  // of the part next to the name
+        const char* rest = nullptr;
+        float height = 0;
+    };
+
     void Close() {
         if (!open_) return;
-        open_ = focus_ = scroll_ = false;
+        open_ = focus_ = scroll_ = jump_ = false;
         popup_until_ms_ = 0;
         std::memset(draft_, 0, sizeof(draft_));
     }
@@ -205,6 +225,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
 
     void Add(Line line, int64_t now) {
         if (lines_.size() >= kHistory) lines_.pop_front();
+        line.serial = ++last_serial_;
         lines_.push_back(std::move(line));
         const int seconds = std::clamp<int>(Settings().online_chat_popup_seconds.Get(), 0, 60);
         if (seconds) popup_until_ms_ = now + seconds * 1000;
@@ -267,90 +288,213 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         if (gave_up && sending_typed_) Add({now, {}, "Message not delivered. This server may not have chat."}, now);
     }
 
-    static int DropOpeningKey(ImGuiInputTextCallbackData* data) {
-        const auto* self = static_cast<const ChatDialog*>(data->UserData);
-        return NowMs() - self->opened_ms_ < kOpenKeyMs ? 1 : 0;
+    static int OnInput(ImGuiInputTextCallbackData* data) {
+        auto* self = static_cast<ChatDialog*>(data->UserData);
+        if (data->EventFlag == ImGuiInputTextFlags_CallbackCharFilter) {
+            return NowMs() - self->opened_ms_ < kOpenKeyMs ? 1 : 0;
+        }
+        if (data->EventFlag == ImGuiInputTextFlags_CallbackAlways) {
+            // The field selects its text when it is given the keyboard, and the next key would replace the draft.
+            if (std::exchange(self->focused_, false)) {
+                data->ClearSelection();
+                data->CursorPos = data->BufTextLen;
+            }
+        }
+        return 0;
     }
 
-    void DrawBox(ImGuiIO& io, int64_t now) {
-        const float font = ImGui::GetFontSize();
-        const float w = std::min(io.DisplaySize.x - 32.0f, std::max(font * 22.0f, io.DisplaySize.x * 0.32f));
-        const float full = std::min(io.DisplaySize.y - 32.0f, std::max(font * 12.0f, io.DisplaySize.y * 0.34f));
-        const float height = open_ ? full : std::min(full, std::max(font * 7.0f, full * 0.5f));
-        // Left edge, under the game's own HUD text; both sizes keep the same anchor.
-        const float y = 16.0f + (io.DisplaySize.y - 32.0f - full) * 0.62f + (full - height) * 0.62f;
-        ImGui::SetNextWindowPos(ImVec2(16.0f, y));
-        ImGui::SetNextWindowSize(ImVec2(w, height));
-        ImGui::SetNextWindowBgAlpha(0.85f);
-        ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
-                                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNav;
-        if (!open_) flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing;
-        if (ImGui::Begin("##larecomp_chat", nullptr, flags)) {
-            ImGui::TextColored(mcla::ui::kColorYellow, "LOBBY CHAT");
-            ImGui::SameLine();
+    // Text with a dark edge, readable over the road with no background at all.
+    static void Shadowed(ImVec2 at, const ImVec4& color, const char* begin, const char* end = nullptr,
+                         float wrap = 0.0f) {
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        ImFont* font = ImGui::GetFont();
+        const float size = ImGui::GetFontSize();
+        const float off = std::max(1.0f, size / 18.0f);
+        const ImU32 dark = ImGui::GetColorU32(ImVec4(0.0f, 0.0f, 0.0f, 0.85f * color.w));
+        draw->AddText(font, size, ImVec2(at.x + off, at.y + off), dark, begin, end, wrap);
+        draw->AddText(font, size, at, ImGui::GetColorU32(color), begin, end, wrap);
+    }
+
+    static Flow Measure(const Line& line, float width) {
+        Flow flow;
+        ImFont* font = ImGui::GetFont();
+        const float size = ImGui::GetFontSize();
+        const char* begin = line.text.c_str();
+        const char* end = begin + line.text.size();
+        const float space = size * 0.35f;
+        if (!line.name.empty()) flow.name_w = ImGui::CalcTextSize(line.name.c_str()).x + space;
+        const float room = width - flow.name_w;
+        flow.first_end = room > size * 2.0f ? font->CalcWordWrapPosition(size, begin, end, room) : begin;
+        if (flow.first_end != end && std::find(begin, flow.first_end, ' ') == flow.first_end && *flow.first_end != ' ') {
+            // The first word was cut: it goes whole to the next row when it fits there.
+            const char* word_end = std::find(begin, end, ' ');
+            if (font->CalcTextSizeA(size, FLT_MAX, 0.0f, begin, word_end).x <= width) flow.first_end = begin;
+        }
+        flow.rest = std::find_if(flow.first_end, end, [](char c) { return c != ' '; });
+        flow.height = size;
+        if (flow.rest != end) flow.height += font->CalcTextSizeA(size, FLT_MAX, width, flow.rest, end).y;
+        return flow;
+    }
+
+    void DrawLine(const Line& line, float width) {
+        const Flow flow = Measure(line, width);
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float size = ImGui::GetFontSize();
+        const char* begin = line.text.c_str();
+        const char* end = begin + line.text.size();
+        const bool muted = muted_.count(line.name) != 0;
+        ImGui::PushID(static_cast<int>(line.serial));
+        if (!line.name.empty()) {
+            const ImVec4 color = muted ? mcla::ui::kColorTextDim : mcla::ui::kColorYellow;
+            Shadowed(at, color, line.name.c_str());
             if (open_) {
-                ImGui::TextDisabled("Enter sends, Esc closes, click a name to mute");
-            } else {
-                ImGui::TextDisabled("%s to reply", mcla::ui::BindText("chat", "chat key").c_str());
+                const ImVec2 name_size = ImGui::CalcTextSize(line.name.c_str());
+                ImGui::SetCursorScreenPos(at);
+                if (ImGui::InvisibleButton("##name", name_size)) {
+                    if (muted) {
+                        muted_.erase(line.name);
+                    } else {
+                        muted_.insert(line.name);
+                    }
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip(muted ? "Unmute" : "Mute");
+                    ImGui::GetWindowDrawList()->AddLine(ImVec2(at.x, at.y + size),
+                                                        ImVec2(at.x + name_size.x, at.y + size),
+                                                        ImGui::GetColorU32(color));
+                }
             }
-            ImGui::Separator();
-            const float footer = open_ ? -ImGui::GetFrameHeightWithSpacing() : 0.0f;
-            if (ImGui::BeginChild("##lines", ImVec2(0.0f, footer), ImGuiChildFlags_None,
-                                  open_ ? 0 : ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollbar)) {
-                const bool at_end = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 3.0f;
-                if (lines_.empty()) ImGui::TextDisabled("Send a message to everyone in this lobby.");
-                const size_t first = !open_ && lines_.size() > 4 ? lines_.size() - 4 : 0;
-                for (size_t i = first; i < lines_.size(); ++i) DrawLine(lines_[i], static_cast<int>(i));
-                if (!open_ || focus_ || (scroll_ && at_end)) ImGui::SetScrollHereY(1.0f);
-                scroll_ = false;
-            }
-            ImGui::EndChild();
-            if (open_) DrawInput(now);
+        }
+        const ImVec2 text_at(at.x + flow.name_w, at.y);
+        if (muted) {
+            Shadowed(text_at, mcla::ui::kColorTextDim, "(muted)");
+        } else {
+            const ImVec4& color = line.name.empty() ? mcla::ui::kColorWarn : mcla::ui::kColorTextWhite;
+            if (flow.first_end != begin) Shadowed(text_at, color, begin, flow.first_end);
+            if (flow.rest != end) Shadowed(ImVec2(at.x, at.y + size), color, flow.rest, end, width);
+        }
+        ImGui::SetCursorScreenPos(at);
+        ImGui::Dummy(ImVec2(width, muted ? size : flow.height));
+        ImGui::PopID();
+    }
+
+    // The new lines while the box is closed. Takes no input.
+    void DrawPopup(ImGuiIO& io, int64_t now) {
+        const float base = ImGui::GetFontSize();
+        const chat::Box box = chat::Place({}, io.DisplaySize.x, io.DisplaySize.y, base);
+        const float fade = std::min(1.0f, static_cast<float>(popup_until_ms_ - now) / static_cast<float>(kFadeMs));
+        const ImVec2 padding(14.0f, 10.0f);
+        const float width = box.w - 2 * padding.x;
+        const float gap = 4.0f;
+
+        const float hint = ImGui::GetFontSize();
+        float height = 2 * padding.y + hint;
+        size_t first = lines_.size();
+        while (first > 0 && lines_.size() - first < kPopupLines) {
+            const float line = Measure(lines_[first - 1], width).height + gap;
+            if (first < lines_.size() && height + line > box.h) break;
+            height += line;
+            --first;
+        }
+
+        const chat::Box at = chat::PopupBox(box, height, io.DisplaySize.y);
+        ImGui::SetNextWindowPos(ImVec2(at.x, at.y));
+        ImGui::SetNextWindowSize(ImVec2(at.w, at.h));
+        ImGui::SetNextWindowBgAlpha(kOpacity * fade);
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * fade);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, gap));
+        if (ImGui::Begin("##larecomp_chat_new", nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+                             ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs |
+                             ImGuiWindowFlags_NoFocusOnAppearing)) {
+            for (size_t i = first; i < lines_.size(); ++i) DrawLine(lines_[i], width);
+            const std::string reply = mcla::ui::BindText("chat", "chat key") + " to reply";
+            Shadowed(ImGui::GetCursorScreenPos(), mcla::ui::kColorTextDim, reply.c_str());
+        }
+        ImGui::End();
+        ImGui::PopStyleVar(4);
+    }
+
+    void DrawBox(ImGuiIO& io) {
+        const float base = ImGui::GetFontSize();
+        const ImVec2 screen = io.DisplaySize;
+        const chat::Box box = chat::Place({}, screen.x, screen.y, base);
+        ImGui::SetNextWindowPos(ImVec2(box.x, box.y));
+        ImGui::SetNextWindowSize(ImVec2(box.w, box.h));
+        ImGui::SetNextWindowBgAlpha(kOpacity);
+        if (ImGui::Begin("##larecomp_chat", nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+                             ImGuiWindowFlags_NoNav)) {
+            DrawHeader();
+            DrawLines();
+            DrawInput();
         }
         ImGui::End();
     }
 
-    void DrawLine(const Line& line, int index) {
-        if (line.name.empty()) {
-            ImGui::PushTextWrapPos(0.0f);
-            ImGui::TextColored(mcla::ui::kColorWarn, "%s", line.text.c_str());
-            ImGui::PopTextWrapPos();
-            return;
+    void DrawHeader() {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float width = ImGui::GetContentRegionAvail().x;
+        const float row = ImGui::GetFrameHeight();
+        const float text_y = at.y + (row - ImGui::GetFontSize()) * 0.5f;
+        const char* title = "LOBBY CHAT";
+        Shadowed(ImVec2(at.x, text_y), mcla::ui::kColorYellow, title);
+        const float title_w = ImGui::CalcTextSize(title).x;
+
+        const char* hint = "Enter sends, Esc closes";
+        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.8f);
+        const float hint_x = at.x + title_w + 14.0f;
+        if (hint_x + ImGui::CalcTextSize(hint).x < at.x + width) {
+            Shadowed(ImVec2(hint_x, at.y + (row - ImGui::GetFontSize()) * 0.5f),
+                     mcla::ui::kColorTextDim, hint);
         }
-        const bool muted = muted_.count(line.name) != 0;
-        ImGui::PushID(index);
-        ImGui::TextColored(mcla::ui::kColorYellow, "%s", line.name.c_str());
-        if (open_ && ImGui::IsItemHovered()) ImGui::SetTooltip(muted ? "Unmute" : "Mute");
-        if (open_ && ImGui::IsItemClicked()) {
-            if (muted) {
-                muted_.erase(line.name);
-            } else {
-                muted_.insert(line.name);
-            }
-        }
-        ImGui::PopID();
-        ImGui::SameLine();
-        ImGui::PushTextWrapPos(0.0f);
-        if (muted) {
-            ImGui::TextDisabled("(muted)");
-        } else {
-            ImGui::TextUnformatted(line.text.c_str());
-        }
-        ImGui::PopTextWrapPos();
+        ImGui::PopFont();
+
+        ImGui::Dummy(ImVec2(width, row));
+        ImGui::Separator();
     }
 
-    void DrawInput(int64_t) {
+    void DrawLines() {
+        const float footer = -ImGui::GetFrameHeightWithSpacing();
+        if (ImGui::BeginChild("##lines", ImVec2(0.0f, footer), ImGuiChildFlags_None)) {
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 4.0f));
+            at_end_ = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 3.0f;
+            const float width = ImGui::GetContentRegionAvail().x - 4.0f;
+            if (lines_.empty()) {
+                Shadowed(ImGui::GetCursorScreenPos(), mcla::ui::kColorTextDim,
+                         "Send a message to everyone in this lobby.", nullptr, width);
+            }
+            for (const Line& line : lines_) DrawLine(line, width);
+            if (jump_ || (scroll_ && at_end_)) {
+                ImGui::SetScrollHereY(1.0f);
+                at_end_ = true;
+            }
+            jump_ = scroll_ = false;
+            ImGui::PopStyleVar();
+        }
+        ImGui::EndChild();
+    }
+
+    void DrawInput() {
         if (focus_) {
             ImGui::SetKeyboardFocusHere();
             focus_ = false;
+            focused_ = true;
         }
         ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::InputTextWithHint("##say", "Message everyone", draft_, sizeof(draft_),
-                                     ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackCharFilter,
-                                     &DropOpeningKey, this)) {
-            // A full queue keeps the draft for another try.
-            if (chat::ValidText(draft_) && outbox_.Push({draft_})) std::memset(draft_, 0, sizeof(draft_));
-            focus_ = true;
+        if (!ImGui::InputTextWithHint("##say", "Message everyone", draft_, sizeof(draft_),
+                                      ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackCharFilter |
+                                          ImGuiInputTextFlags_CallbackAlways,
+                                      &OnInput, this)) {
+            return;
+        }
+        focus_ = true;
+        // A full queue keeps the draft for another try.
+        if (chat::ValidText(draft_) && outbox_.Push({draft_})) {
+            std::memset(draft_, 0, sizeof(draft_));
+            jump_ = true;
         }
     }
 
@@ -361,9 +505,13 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     std::multiset<std::string> own_notices_;  // sent, and not back from the relay yet
     char draft_[chat::kTextMax + 1] = {};
     bool open_ = false;
-    bool focus_ = false;
-    bool scroll_ = false;
-    bool esc_held_ = false;
+    bool focus_ = false;    // give the text field the keyboard
+    bool focused_ = false;  // it was just given
+    bool scroll_ = false;  // a new line came
+    bool jump_ = false;    // to the last line, wherever the list is
+    bool at_end_ = true;
+    uint32_t last_serial_ = 0;
+    ImGuiKey held_key_ = ImGuiKey_None;
     int64_t opened_ms_ = 0;
     int64_t popup_until_ms_ = 0;
     int64_t session_seen_ms_ = -kSessionGoneMs;
