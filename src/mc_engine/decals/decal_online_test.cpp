@@ -67,11 +67,13 @@ static net::Reply Over(net::Store& server, const net::Request& q, uint64_t owner
 
 static void Protocol() {
     net::Request q = Ask(net::Op::kPublish, 7);
+    q.name = "a name that is too long";
     q.car.fill(9);
     q.sheet = {{23001, HashBytes("a", 1)}, {23002, HashBytes("b", 1)}};
     const std::vector<uint8_t> wire = net::Encode(q);
     net::Request r;
-    CHECK(net::Decode(wire, r) && r.sheet == q.sheet && r.car == q.car && r.token == q.token);
+    CHECK(net::Decode(wire, r) && r.sheet == q.sheet && r.car == q.car && r.token == q.token &&
+          r.name == "a name that is ");
     for (size_t n = 0; n < wire.size(); ++n)
         CHECK(!net::Decode(std::vector<uint8_t>(wire.begin(), wire.begin() + n), r));
     std::vector<uint8_t> more = wire;
@@ -83,6 +85,14 @@ static void Protocol() {
     CHECK(!net::Decode(net::Encode(q), r));
     q.sheet.clear();
     CHECK(!net::Decode(net::Encode(q), r));
+
+    net::Request ask = Ask(net::Op::kBlocked, 7);
+    ask.hashes = {HashBytes("a", 1), HashBytes("b", 1)};
+    const std::vector<uint8_t> list = net::Encode(ask);
+    CHECK(net::Decode(list, r) && r.hashes == ask.hashes);
+    CHECK(!net::Decode(std::vector<uint8_t>(list.begin(), list.end() - 1), r));
+    ask.hashes.resize(net::kMaxAsked + 1);
+    CHECK(!net::Decode(net::Encode(ask), r));
 }
 
 static void Server(const fs::path& dir) {
@@ -95,6 +105,7 @@ static void Server(const fs::path& dir) {
         net::Request q = Ask(net::Op::kPut, 1);
         q.hash = HashBytes(picture.data(), picture.size());
         q.packed = PackBlocks(picture.data(), picture.size());
+        q.name = "Ana \"1\"\n";
         return Over(s, q, owner, address).status;
     };
     net::Request bad = Ask(net::Op::kPut, 1);
@@ -141,6 +152,7 @@ static void Server(const fs::path& dir) {
     CHECK(Over(s, report, 2).status == net::Status::kOk);
     CHECK(s.usage().reported == 1);
     CHECK(s.AdminReports(10).find("\"reports\":1") != std::string::npos);
+    CHECK(s.AdminReports(10).find("\"name\":\"Ana 1\",\"no_uploads\":0") != std::string::npos);
     std::vector<uint8_t> shown;
     CHECK(s.AdminPicture(ha, shown) && shown == a);
     std::string detail;
@@ -151,7 +163,27 @@ static void Server(const fs::path& dir) {
     CHECK(put(a, 3) == net::Status::kRefused);
     CHECK(Over(s, pub, 1).status == net::Status::kRefused);
     CHECK(s.usage().reported == 0 && s.usage().pictures == 1);
+    // A sheet leaves out what is blocked, and is refused when nothing is left.
+    CHECK(Over(s, sheet, 2).sheet == steal.sheet);
+    CHECK(s.AdminBlock(hb, &detail));
+    CHECK(Over(s, sheet, 2).status == net::Status::kRefused);
+    net::Request blocked = Ask(net::Op::kBlocked, 2);
+    blocked.hashes = {ha, HashBytes("other", 5), hb};
+    CHECK(Over(s, blocked, 2).blocked == (std::vector<Hash>{ha, hb}));
+    CHECK(s.AdminUnblock(hb, &detail) && put(b, 1) == net::Status::kOk);
     CHECK(s.AdminUnblock(ha, &detail) && !s.AdminUnblock(ha, &detail));
+
+    // No uploads for a day, then for good, then again. The others go on.
+    CHECK(s.AdminUploads(1, clock + 24 * 3600, &detail));
+    CHECK(put(a, 1) == net::Status::kRefused && Over(s, steal, 1).status == net::Status::kRefused);
+    CHECK(put(Picture(30), 4) == net::Status::kOk);
+    CHECK(Over(s, sheet, 1).status == net::Status::kOk);  // what the others wear is still seen
+    clock += 24 * 3600;
+    CHECK(put(Picture(31), 1) == net::Status::kOk);
+    CHECK(s.AdminUploads(1, net::Store::kForever, &detail));
+    clock += 4000ll * 24 * 3600;
+    CHECK(put(Picture(32), 1) == net::Status::kRefused);
+    CHECK(s.AdminUploads(1, 0, &detail) && put(Picture(32), 1) == net::Status::kOk);
 
     net::Store::Limits limits;
     limits.pictures_per_owner_day = 3;
@@ -278,6 +310,24 @@ static void TwoPlayers(const fs::path& dir) {
         CHECK(bia.changed.size() == 2);
     }
     CHECK(Within(15000, [&] { return server.usage().reported == 1; }));
+
+    // Blocked while it is worn: gone from the car and from the disk, the others stay.
+    std::string detail;
+    on.blocked_every_ms = 100;
+    bia.online->SetOptions(on);
+    CHECK(bia.online->Packed(i2) != nullptr);
+    CHECK(server.AdminBlock(h2, &detail));
+    CHECK(Within(5000, [&] { return !bia.online->Tex(i2); }));
+    CHECK(bia.online->StateOf(i2).blocked && !bia.online->StateOf(i1).blocked && !bia.online->Packed(i2));
+    CHECK(Within(2000, [&] { return !PictureStore(dir / "bia" / "cache").Has(h2); }));
+    // Allowed again, and sent again by its owner: back on the car.
+    CHECK(server.AdminUnblock(h2, &detail));
+    CHECK(Within(5000, [&] { return !bia.online->StateOf(i2).blocked; }));
+    net::Request again = Ask(net::Op::kPut, 1);
+    again.hash = h2;
+    again.packed = PackBlocks(two.data(), two.size());
+    CHECK(Over(server, again, 1).status == net::Status::kOk);
+    CHECK(Within(15000, [&] { return bia.online->Tex(i2) != nullptr; }));
 
     // Another decal wants a place: worn ones are not taken from.
     Fingerprint crowd{};
