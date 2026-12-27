@@ -481,6 +481,10 @@ void TestCore(const fs::path& tmp) {
     Check(back.SameKeyAs(rec) && back.has_rmr && back.rmr == rec.rmr && back.pending_code == rec.pending_code &&
               back.code_remind == 1234,
           "the key file text round trips");
+    rec.site_remind = 99;
+    Check(core::Serialize(rec).ends_with("code_remind=1234\nsite_remind=99\n") && core::Parse(core::Serialize(rec), back) &&
+              back.site_remind == 99, "and so does the date of the website invitation");
+    rec.site_remind = 0;
     core::KeyRecord junk;
     Check(!core::Parse("LRIDSTORE2\nseed=00\n", junk), "another magic is not a key file");
     Check(!core::Parse("LRIDSTORE1\nseed=0011\n", junk), "a short seed is not a key file");

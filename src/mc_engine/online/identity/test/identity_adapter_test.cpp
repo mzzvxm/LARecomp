@@ -374,6 +374,18 @@ void Ops(const fs::path& tmp) {
     CheckEq(std::to_string(idn::RecoveryCodeRemindAfter()), "0", "no reminder is set when no code waits");
     CheckEq(f["seed"], seed_hex, "the seed is unchanged");
 
+    // The invitation to link the name has its own date, with or without a code.
+    idn::SetSiteLinkRemindAfter(1234);
+    CheckEq(std::to_string(idn::SiteLinkRemindAfter()), "1234", "the invitation is put off");
+    CheckEq(ReadKeyFile(key)["site_remind"], "1234", "in the file");
+    idn::SetPendingRecoveryCode("ABCDE-FGHJK-MNPQR-STVWX");
+    idn::AcknowledgeRecoveryCode();
+    CheckEq(ReadKeyFile(key)["site_remind"], "1234", "a recovery code does not touch it");
+    idn::SetSiteLinkRemindAfter(idn::kNeverRemind);
+    CheckEq(ReadKeyFile(key)["site_remind"], "-1", "never");
+    idn::SetSiteLinkRemindAfter(0);
+    Check(!ReadKeyFile(key).count("site_remind"), "no line while it is 0");
+
     // Tickets.
     uint8_t master[32];
     for (int i = 0; i < 32; ++i) master[i] = uint8_t(200 + i);
