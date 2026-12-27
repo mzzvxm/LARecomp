@@ -753,6 +753,19 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             Toggle("Time of each message", "online_chat_timestamps", s.online_chat_timestamps.Get());
             Toggle("Name colors", "online_chat_name_colors", s.online_chat_name_colors.Get());
             Toggle("Close after sending", "online_chat_close_on_send", s.online_chat_close_on_send.Get());
+            if (!muted_.empty()) {
+                ImGui::Separator();
+                ImGui::TextDisabled("Muted players");
+                std::string unmute;
+                for (const std::string& name : muted_) {
+                    ImGui::PushID(name.c_str());
+                    if (ImGui::SmallButton("Unmute")) unmute = name;
+                    ImGui::SameLine();
+                    ImGui::TextUnformatted(name.c_str());
+                    ImGui::PopID();
+                }
+                muted_.erase(unmute);
+            }
             ImGui::Separator();
             if (ImGui::Button("Reset position and size")) KeepLayout({});
             ImGui::SameLine();
