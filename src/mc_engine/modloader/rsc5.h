@@ -169,6 +169,19 @@ uint32_t PhysicalBlockSize(const Rsc5Resource& resource);
 bool RoundPhysicalToBlock(Rsc5Resource& resource, std::string& error);
 bool SetPhysicalPageShift(Rsc5Resource& resource, uint32_t shift, std::string& error);
 
+// Gives the high LOD of a drawable `count` submeshes that no `reserved` shader draws, by adding empty copies of
+// its largest one to the model that owns it. Does nothing when it has that many.
+//
+// The game draws a model by walking its lists for as many entries as the model states (sub_82190BD8), so a submesh
+// is a record, not a shape the resource was built around: car bodies ship with up to twelve in one model, wheels
+// with one to three. A copy shares nothing with its source but the buffers it points at, states no vertices and no
+// indices, and takes the model's own bounding sphere, so the culling between submeshes never drops a part of the
+// mesh. RewriteDrawableGeometry with grow_buffers gives it buffers of its own.
+//
+// `added` comes back as the submeshes made. `reserved` below 0 reserves nothing.
+bool AddDrawableSubmeshes(Rsc5Resource& resource, int32_t reserved, uint32_t count, uint32_t& added,
+                          std::string& error);
+
 // Widens the bounding sphere of every submesh of the high LOD that no longer holds its vertices, and of the model
 // with it. The game tests a submesh's sphere against the view on its own when the model has more than one, so a
 // mesh dealt into a donor's hub cap vanished at the edge of the screen with the hub cap's sphere. Returns how many

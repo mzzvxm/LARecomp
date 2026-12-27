@@ -4443,6 +4443,153 @@ bool SetPhysicalPageShift(Rsc5Resource& resource, uint32_t shift, std::string& e
     return true;
 }
 
+bool AddDrawableSubmeshes(Rsc5Resource& resource, int32_t reserved, uint32_t count, uint32_t& added,
+                          std::string& error) {
+    added = 0;
+    constexpr uint32_t kGeometryBytes = 80;
+    constexpr uint32_t kGpuHeaderBytes = 32;
+    constexpr uint32_t kVertexBufferBytes = 32;
+    constexpr uint32_t kIndexBufferBytes = 16;
+    constexpr uint32_t kDeclarationBytes = 16;
+    constexpr uint32_t kSphereBytes = 16;
+    constexpr uint32_t kCopyBytes = kGeometryBytes + kVertexBufferBytes + kGpuHeaderBytes +
+                                    kIndexBufferBytes + kGpuHeaderBytes + kDeclarationBytes;
+
+    Rsc5View view(resource.data, resource.virtual_size);
+    DrawableLayout drawable;
+    uint32_t lod = 0, model_array = 0;
+    uint16_t model_count = 0;
+    if (!ResolveDrawable(view, resource.type, drawable) ||
+        !view.U32(drawable.drawable + drawable.lod_field, lod) || lod == 0 ||
+        !view.U32(lod, model_array) || !view.U16(lod + 4, model_count)) {
+        error = "drawable has no high LOD";
+        return false;
+    }
+
+    // The largest submesh the mesh may be written into, and how many there are. With nothing but the reserved
+    // shader in the drawable the reservation is dropped, as RewriteDrawableGeometry does.
+    struct Source {
+        uint32_t model = 0, geometry = 0, slot = 0, vertices = 0;
+    };
+    Source source;
+    uint32_t have = 0;
+    for (const bool obey : {true, false}) {
+        for (uint16_t m = 0; m < model_count; ++m) {
+            uint32_t model = 0, geometries = 0, shaders = 0;
+            uint16_t geometry_count = 0;
+            if (!view.U32(model_array + m * 4u, model) || model == 0 || !view.U32(model + 4, geometries) ||
+                !view.U16(model + 8, geometry_count) || !view.U32(model + 16, shaders) || shaders == 0) {
+                continue;
+            }
+            for (uint16_t g = 0; g < geometry_count; ++g) {
+                uint32_t geometry = 0, vertex_buffer = 0;
+                uint16_t shader = 0, vertices = 0;
+                VertexLayout layout;
+                if (!view.U32(geometries + g * 4u, geometry) || geometry == 0 ||
+                    !view.U16(shaders + g * 2u, shader) || !view.U16(geometry + 52, vertices) ||
+                    !view.U32(geometry + 12, vertex_buffer) || !ReadVertexLayout(view, vertex_buffer, layout)) {
+                    continue;
+                }
+                if (obey && reserved >= 0 && shader == static_cast<uint32_t>(reserved)) continue;
+                ++have;
+                if (source.geometry == 0 || vertices > source.vertices) source = {model, geometry, g, vertices};
+            }
+        }
+        if (have != 0) break;
+    }
+    if (source.geometry == 0) {
+        error = "drawable has no submesh to copy";
+        return false;
+    }
+    if (have >= count) return true;
+    const uint32_t extra = count - have;
+
+    uint32_t geometries = 0, spheres = 0, shaders = 0, palette = 0;
+    uint32_t vertex_buffer = 0, index_buffer = 0, declaration = 0, vertex_gpu = 0, index_gpu = 0;
+    uint16_t geometry_count = 0, drawn_count = 0;
+    if (!view.U32(source.model + 4, geometries) || !view.U16(source.model + 8, geometry_count) ||
+        !view.U32(source.model + 12, spheres) || !view.U32(source.model + 16, shaders) ||
+        !view.U16(source.model + 26, drawn_count) || !view.U32(source.geometry + 12, vertex_buffer) ||
+        !view.U32(source.geometry + 28, index_buffer) || !view.U32(source.geometry + 56, palette) ||
+        !view.U32(vertex_buffer + 16, declaration) || !view.U32(vertex_buffer + 28, vertex_gpu) ||
+        !view.U32(index_buffer + 12, index_gpu)) {
+        error = "cannot read the submesh to copy";
+        return false;
+    }
+    if (drawn_count != geometry_count || palette != 0 || spheres == 0) {
+        error = "the model holding the largest submesh is not one that can be extended";
+        return false;
+    }
+
+    // The records go after the last byte in use. Unused space ships as 0xCD, and a grown segment ends in zeros.
+    size_t end = resource.virtual_size;
+    while (end > 0 && resource.data[end - 1] == 0xCD) --end;
+    const uint32_t total = geometry_count + extra;
+    const auto align16 = [](size_t at) { return (at + 15) & ~size_t(15); };
+    const size_t list_at = align16(end);
+    const size_t sphere_at = align16(list_at + total * 4u);
+    const size_t shader_at = align16(sphere_at + (total + 1) * size_t(kSphereBytes));
+    const size_t copies_at = align16(shader_at + total * 2u);
+    const size_t need = copies_at + extra * size_t(kCopyBytes);
+    if (need > resource.virtual_size &&
+        !GrowVirtualSegment(resource, static_cast<uint32_t>(need - resource.virtual_size), error)) {
+        return false;
+    }
+
+    Rsc5View patched(resource.data, resource.virtual_size);
+    const auto address = [](size_t at) { return kVirtualBase + static_cast<uint32_t>(at); };
+    const auto copy = [&](uint32_t from, size_t to, size_t bytes) {
+        size_t at = 0;
+        if (!patched.Offset(from, bytes, at)) return false;
+        std::memmove(resource.data.data() + to, resource.data.data() + at, bytes);
+        return true;
+    };
+
+    // The model's lists, longer. A model of one submesh ships its own sphere alone; one of several ships the sphere
+    // of them all first. The mesh is dealt across the source and its copies, so each of them gets the whole's.
+    bool ok = copy(geometries, list_at, geometry_count * 4u) && copy(shaders, shader_at, geometry_count * 2u) &&
+              copy(spheres, sphere_at, kSphereBytes);
+    ok = ok && (geometry_count == 1 ||
+                copy(spheres + kSphereBytes, sphere_at + kSphereBytes, geometry_count * size_t(kSphereBytes)));
+    ok = ok && copy(spheres, sphere_at + (source.slot + 1) * size_t(kSphereBytes), kSphereBytes);
+
+    for (uint32_t i = 0; ok && i < extra; ++i) {
+        const uint32_t slot = geometry_count + i;
+        const size_t geometry_at = copies_at + i * size_t(kCopyBytes);
+        const size_t vertex_at = geometry_at + kGeometryBytes;
+        const size_t vertex_gpu_at = vertex_at + kVertexBufferBytes;
+        const size_t index_at = vertex_gpu_at + kGpuHeaderBytes;
+        const size_t index_gpu_at = index_at + kIndexBufferBytes;
+        const size_t declaration_at = index_gpu_at + kGpuHeaderBytes;
+        ok = copy(source.geometry, geometry_at, kGeometryBytes) && copy(vertex_buffer, vertex_at, kVertexBufferBytes) &&
+             copy(vertex_gpu, vertex_gpu_at, kGpuHeaderBytes) && copy(index_buffer, index_at, kIndexBufferBytes) &&
+             copy(index_gpu, index_gpu_at, kGpuHeaderBytes) && copy(declaration, declaration_at, kDeclarationBytes) &&
+             copy(spheres, sphere_at + (slot + 1) * size_t(kSphereBytes), kSphereBytes) &&
+             copy(shaders + source.slot * 2u, shader_at + slot * 2u, 2);
+        ok = ok && patched.SetU32(address(list_at) + slot * 4u, address(geometry_at)) &&
+             patched.SetU32(address(geometry_at) + 12, address(vertex_at)) &&
+             patched.SetU32(address(geometry_at) + 28, address(index_at)) &&
+             patched.SetU32(address(geometry_at) + 44, 0) && patched.SetU32(address(geometry_at) + 48, 0) &&
+             patched.SetU16(address(geometry_at) + 52, 0) && patched.SetU16(address(vertex_at) + 4, 0) &&
+             patched.SetU32(address(vertex_at) + 16, address(declaration_at)) &&
+             patched.SetU32(address(vertex_at) + 28, address(vertex_gpu_at)) &&
+             patched.SetU32(address(index_at) + 4, 0) &&
+             patched.SetU32(address(index_at) + 12, address(index_gpu_at));
+    }
+    ok = ok && patched.SetU32(source.model + 4, address(list_at)) &&
+         patched.SetU16(source.model + 8, static_cast<uint16_t>(total)) &&
+         patched.SetU16(source.model + 10, static_cast<uint16_t>(total)) &&
+         patched.SetU32(source.model + 12, address(sphere_at)) &&
+         patched.SetU32(source.model + 16, address(shader_at)) &&
+         patched.SetU16(source.model + 26, static_cast<uint16_t>(total));
+    if (!ok) {
+        error = "cannot write the added submeshes";
+        return false;
+    }
+    added = extra;
+    return true;
+}
+
 size_t WidenSubmeshSpheres(Rsc5Resource& resource) {
     Rsc5View view(resource.data, resource.virtual_size);
     DrawableLayout drawable;
