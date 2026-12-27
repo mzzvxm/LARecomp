@@ -48,7 +48,8 @@ bool Store::Open(std::string* error) {
                   "CREATE TABLE IF NOT EXISTS blocked(hash BLOB PRIMARY KEY, created INTEGER NOT NULL);"
                   "CREATE TABLE IF NOT EXISTS reports(hash BLOB NOT NULL, owner INTEGER NOT NULL,"
                   " created INTEGER NOT NULL, PRIMARY KEY(hash, owner));"
-                  "CREATE TABLE IF NOT EXISTS players(owner BLOB PRIMARY KEY, name TEXT NOT NULL);",
+                  "CREATE TABLE IF NOT EXISTS players(owner BLOB PRIMARY KEY, name TEXT NOT NULL);"
+                  "CREATE TABLE IF NOT EXISTS no_uploads(owner BLOB PRIMARY KEY, until INTEGER NOT NULL);",
                   error))
         return false;
     bytes_ = uint64_t(Number("SELECT COALESCE(SUM(size), 0) FROM pictures;"));
@@ -115,6 +116,16 @@ Reply Store::Handle(const Request& q, uint64_t owner, const std::string& address
     return {};
 }
 
+int64_t Store::NoUploadsUntil(uint64_t owner) {
+    SqliteStatement s;
+    bool ok = true;
+    if (!s.Prepare(db_, "SELECT until FROM no_uploads WHERE owner = ?;") || !s.BindU64(1, owner) ||
+        !s.Step(&ok) || !ok)
+        return 0;
+    const int64_t until = s.ColumnInt(0);
+    return until == kForever || until > Now() ? until : 0;
+}
+
 void Store::Remember(uint64_t owner, const std::string& name) {
     const std::string plain = PlainName(name);
     if (plain.empty()) return;
@@ -130,6 +141,11 @@ Reply Store::Publish(const Request& q, uint64_t owner, std::string* line) {
     *line = "publish " + Short(q.car) + ", " + std::to_string(q.sheet.size()) + " pictures: ";
     if (!SheetValid(q.sheet)) {
         *line += "bad sheet";
+        return a;
+    }
+    if (NoUploadsUntil(owner)) {
+        *line += "player may not upload";
+        a.status = Status::kRefused;
         return a;
     }
     for (const SheetEntry& e : q.sheet)
@@ -183,6 +199,11 @@ Reply Store::Put(const Request& q, uint64_t owner, const std::string& address, s
     if (!UnpackBlocks(q.packed.data(), q.packed.size(), kPictureBytes, picture) ||
         HashBytes(picture.data(), picture.size()) != q.hash) {
         *line += "not a picture";
+        return a;
+    }
+    if (NoUploadsUntil(owner)) {
+        *line += "player may not upload";
+        a.status = Status::kRefused;
         return a;
     }
     if (Any("SELECT 1 FROM blocked WHERE hash = ?;", q.hash.data(), q.hash.size())) {
@@ -336,6 +357,27 @@ bool Store::AdminUnblock(const Hash& hash, std::string* detail) {
     return true;
 }
 
+bool Store::AdminUploads(uint64_t owner, int64_t until, std::string* detail) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    char who[24];
+    std::snprintf(who, sizeof(who), "%016llx", (unsigned long long)(owner));
+    SqliteStatement s;
+    const bool ok = until ? s.Prepare(db_, "INSERT INTO no_uploads(owner, until) VALUES(?1, ?2)"
+                                           " ON CONFLICT(owner) DO UPDATE SET until = ?2;") &&
+                                s.BindU64(1, owner) && s.BindInt(2, until) && s.StepDone()
+                          : s.Prepare(db_, "DELETE FROM no_uploads WHERE owner = ?;") &&
+                                s.BindU64(1, owner) && s.StepDone();
+    if (!ok) {
+        *detail = "the player's uploads cannot be changed: " + db_.LastError();
+        return false;
+    }
+    *detail = std::string("player ") + who +
+              (!until             ? " may upload decals"
+               : until == kForever ? " may never upload decals"
+                                   : " may not upload decals until " + std::to_string(until));
+    return true;
+}
+
 std::string Store::AdminReports(size_t limit) {
     std::lock_guard<std::mutex> lock(mutex_);
     std::string json = "[";
@@ -356,7 +398,8 @@ std::string Store::AdminReports(size_t limit) {
             if (json.size() > 1) json += ",";
             json += "{\"decal\":\"" + ToHex(hash) + "\",\"reports\":" + std::to_string(s.ColumnInt(1)) +
                     ",\"owner\":\"" + owner + "\",\"last\":" + std::to_string(s.ColumnInt(3)) + ",\"name\":\"" +
-                    PlainName(s.ColumnText(4)) + "\"}";
+                    PlainName(s.ColumnText(4)) + "\",\"no_uploads\":" +
+                    std::to_string(NoUploadsUntil(s.ColumnU64(2))) + "}";
         }
     }
     return json + "]";

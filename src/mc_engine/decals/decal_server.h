@@ -41,6 +41,9 @@ class Store {
 
     bool AdminBlock(const Hash& hash, std::string* detail);
     bool AdminUnblock(const Hash& hash, std::string* detail);
+    static constexpr int64_t kForever = -1;
+    // No uploads from this player until then (unix seconds); 0 lets them upload again.
+    bool AdminUploads(uint64_t owner, int64_t until, std::string* detail);
     std::string AdminReports(size_t limit);  // JSON, the last reported first
     bool AdminPicture(const Hash& hash, std::vector<uint8_t>& picture);  // kPictureBytes of BC3
 
@@ -54,6 +57,7 @@ class Store {
     Reply Get(const Request& q, std::string* line);
     Reply Report(const Request& q, uint64_t owner, std::string* line);
 
+    int64_t NoUploadsUntil(uint64_t owner);  // 0: may upload
     void Remember(uint64_t owner, const std::string& name);
     bool Any(const char* sql, const void* blob, size_t size);
     int64_t Number(const char* sql);
