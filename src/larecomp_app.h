@@ -110,6 +110,7 @@ class LarecompApp final : public rex::app::TitleApp, private rex::ui::IUIEventLi
   enum class SetupStep : uint8_t { kRendererNotice, kProfile, kInstall, kSaveOffer, kDone };
 
   void ApplyStartupDefaults(rex::SettingsRegistry& settings);
+  void ApplyGraphicsProbeDefaults() const;  // GetRequirements: the XENIA renderer's adapter defaults, after the log is open
   void ApplyCommandLineSettings(rex::SettingsRegistry& settings);  // OnConfigure: the setting options PrepareCommandLine kept back
   void ApplyJoinServerLaunch(rex::SettingsRegistry& settings);     // OnConfigure: --join_server puts the game online on that server
   void ChooseUserFolder();           // OnConfigure: the default of app.user_root
@@ -124,7 +125,7 @@ class LarecompApp final : public rex::app::TitleApp, private rex::ui::IUIEventLi
   // The hidden fallback to the XENIA renderer, called the compatibility renderer wherever a player sees it (gpu/renderer_fallback.h).
   bool LaunchSetsRendererDriver() const;           // a command line option or an environment variable sets gpu.driver: a saved choice cannot win
   bool SwitchToCompatibilityRenderer();            // writes gpu.driver into larecomp.toml and starts the game again; false (with a box) if it could not
-  void EndIfNoGraphics();            // OnConfigure: the compatibility renderer chosen on a PC no renderer can use
+  void EndIfNoGraphics() const;      // GetRequirements: the compatibility renderer chosen on a PC no renderer can use
   bool OfferCompatibilityRendererAfterCrashes();   // OnInit: arms the start watch; true when the player took the offer made after two unfinished starts
   // The way back from it (gpu/renderer_retry.h, mc_engine/ui/renderer_notice.h).
   std::filesystem::path ConfigFilePath() const;
@@ -145,6 +146,7 @@ class LarecompApp final : public rex::app::TitleApp, private rex::ui::IUIEventLi
   std::filesystem::path machine_output_;
   larecomp::machine::GamePublisher machine_facts_;
   SetupStep step_ = SetupStep::kRendererNotice;
+  bool configured_ = false;          // OnConfigure has run and the settings file, environment and command line are applied
   bool trying_normal_renderer_ = false;  // this start is the one try after an update
   bool normal_renderer_failed_ = false;  // in this start: closing it then does not leave the try undecided
   std::string session_log_;              // this session's log, UTF-8, for the record of a try (gpu/renderer_retry.h)

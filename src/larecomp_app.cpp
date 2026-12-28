@@ -151,6 +151,10 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "gpu/gfx_preset_apply.h"  // the graphics presets at run time (the table and the rules: gpu/gfx_preset.h)
 #include "gpu/gpu.h"
 #include "gpu/native_window.h"
+#include "gpu/vulkan_start.h"
+#if defined(_WIN32)
+#include "gpu/vulkan_start_guard.h"
+#endif
 #endif
 #include "mc_engine/display/effect_compare.h"  // developer tool: its contents are there only with LARECOMP_DEV_TOOLS
 
@@ -347,6 +351,9 @@ LarecompApp::LarecompApp() : TitleApp("larecomp", GetRecompiledModule()) {
   // CHECK (L3): LARecomp's own spdlog console/file sink (spdlog_console.cpp) is the SDK's rex::Logger now
   // (ILogger::AddSink, log.* settings); InitLarecompLogging has to become an AddSink in OnInit.
   InitLarecompLogging();
+#if defined(_WIN32) && defined(LARECOMP_HAS_GPU)
+  const bool vulkan_layer_guard = mcla::gpu::ApplyVulkanStartEnvironment();
+#endif
   if (restarted) {
     MC_INFO("[restart] waited for the previous game to exit");
   }
@@ -359,6 +366,12 @@ LarecompApp::LarecompApp() : TitleApp("larecomp", GetRecompiledModule()) {
                       larecomp::cpu::BuiltLevel(), larecomp::cpu::BuiltTranslatedFallback());
   }
   LARECOMP_APP_INFO("[marker] {}", larecomp::marker::Describe());
+#if defined(_WIN32) && defined(LARECOMP_HAS_GPU)
+  if (vulkan_layer_guard) {
+    LARECOMP_APP_INFO("[gpu] disabled the AMD switchable-graphics Vulkan layer for this process ({} = 1)",
+                      mcla::gpu::vulkan_start::kAmdSwitchableEnv);
+  }
+#endif
   if (!dropped_appimage_variables.empty()) {
     LARECOMP_APP_INFO("[env] the launcher's AppImage variables ({}) are not the game's: removed from its environment",
                       dropped_appimage_variables);
@@ -374,7 +387,15 @@ LarecompApp::~LarecompApp() = default;
 // which run before any window, renderer or runtime exists (the 0.10 SetupEnvironment did the same by exiting early).
 rex::AppSysRequirements LarecompApp::GetRequirements() const {
   if (batch_ != BatchMode::kNone) {
+    rex::log::Flush();
     return {};
+  }
+  // The SDK opens this run's log file before asking for the systems, and asks before it loads any module. Put the
+  // lines written so far on disk first: a graphics driver that ends the process during the start then leaves its log.
+  rex::log::Flush();
+  if (configured_) {
+    EndIfNoGraphics();
+    ApplyGraphicsProbeDefaults();
   }
   return TitleApp::GetRequirements();
 }
@@ -462,7 +483,6 @@ rex::Result<void> LarecompApp::OnConfigure(rex::SettingsRegistry& settings) {
   REX_TRY_VOID(larecomp::mods::LockWithoutMods(settings, larecomp::settings::play_without_mods));
   (void)larecomp::mods::ActiveSession();
   ApplyJoinServerLaunch(settings);
-  EndIfNoGraphics();
 #if defined(LARECOMP_MAC_NATIVE_ONLY)
   // The SDK will read the file and environment again after OnConfigure. Lock the
   // interactive renderer or headless driver so an unavailable saved driver cannot win that pass.
@@ -486,6 +506,7 @@ rex::Result<void> LarecompApp::OnConfigure(rex::SettingsRegistry& settings) {
     REX_TRY_VOID(settings.SetText(rex::SettingLayer::kLock, "mcla_gpu_upscaler", "off"));
     REX_TRY_VOID(settings.SetText(rex::SettingLayer::kLock, "mcla_gpu_frame_generation", "off"));
   }
+  configured_ = true;
   return rex::Ok();
 }
 
@@ -601,19 +622,8 @@ void LarecompApp::ApplyStartupDefaults(rex::SettingsRegistry&) {
   // The SDK's own default is 127.0.0.1; the setting's owner may register later, and the value waits for it.
   def("mcla_online.server", "62.83.235.134:443");  // the official server's address: see mc_engine/online/server_alias.h
 
-  // Texture cache limits from the adapter's VRAM (a flat 2560/4096 is the whole of a 4 GB card): half the VRAM for the
-  // hard ceiling, three quarters of that for the soft one, floored at the SDK stock and capped at 2560/4096.
-  const uint32_t vram_mb = DetectVideoMemoryMB();
-  const uint32_t hard_mb = vram_mb ? std::clamp<uint32_t>(vram_mb / 2, 768, 4096) : 2048;
-  const uint32_t soft_mb = std::clamp<uint32_t>(hard_mb * 3 / 4, 384, 2560);
-  MC_INFO("[gpu] adapter VRAM {} MB -> texture cache soft {} MB / hard {} MB", vram_mb, soft_mb, hard_mb);
-  const auto env_or = [](const char* var, uint32_t fallback) {
-    const char* v = std::getenv(var);
-    return (v && *v) ? std::string(v) : std::to_string(fallback);
-  };
-  def("gpu.xenos.texture_cache_memory_limit_soft", env_or("MCLA_TEX_SOFT", soft_mb));
-  def("gpu.xenos.texture_cache_memory_limit_hard", env_or("MCLA_TEX_HARD", hard_mb));
-  def("gpu.xenos.texture_cache_memory_limit_render_to_texture", env_or("MCLA_TEX_RTT", 64));
+  const char* rtt = std::getenv("MCLA_TEX_RTT");
+  def("gpu.xenos.texture_cache_memory_limit_render_to_texture", (rtt && *rtt) ? rtt : "64");
   def("gpu.anisotropic_override", "5");  // 16x unless larecomp.toml says otherwise
 
   // The Xenia GPU's own settings (the XENIA renderer only; a name whose owner is not loaded waits and is dropped).
@@ -654,15 +664,48 @@ void LarecompApp::SetXeniaHostDefaults() {
   for (const auto& d : kDefaults) {
     (void)ls::SetDefault(d[0], d[1]);
   }
+}
+
+// The XENIA renderer's init-only adapter settings and texture cache limits. Asked from GetRequirements, after the log
+// file is open, and only when that renderer is the one that runs: the native renderer probes no adapter here and never
+// loads Vulkan on a Direct3D 12 start.
+void LarecompApp::ApplyGraphicsProbeDefaults() const {
 #if defined(LARECOMP_HAS_GPU)
+  namespace vs = mcla::gpu::vulkan_start;
+#if defined(_WIN32)
+  constexpr bool kWindows = true;
+#else
+  constexpr bool kWindows = false;
+#endif
+  const std::string driver = larecomp::cvar::GetFlagByName("gpu.driver");
+  const vs::Probes probes = vs::ProbesForDriver(driver, kWindows);
+  if (!probes.d3d12 && !probes.vulkan) return;
+
+  // Texture cache limits from the adapter's VRAM (a flat 2560/4096 is the whole of a 4 GB card): half the VRAM for the
+  // hard ceiling, three quarters of that for the soft one, floored at the SDK stock and capped at 2560/4096.
+  const uint32_t vram_mb = DetectVideoMemoryMB();
+  const uint32_t hard_mb = vram_mb ? std::clamp<uint32_t>(vram_mb / 2, 768, 4096) : 2048;
+  const uint32_t soft_mb = std::clamp<uint32_t>(hard_mb * 3 / 4, 384, 2560);
+  MC_INFO("[gpu] adapter VRAM {} MB -> texture cache soft {} MB / hard {} MB", vram_mb, soft_mb, hard_mb);
+  const auto env_or = [](const char* var, uint32_t fallback) {
+    const char* v = std::getenv(var);
+    return (v && *v) ? std::string(v) : std::to_string(fallback);
+  };
+  (void)ls::SetDefault("gpu.xenos.texture_cache_memory_limit_soft", env_or("MCLA_TEX_SOFT", soft_mb));
+  (void)ls::SetDefault("gpu.xenos.texture_cache_memory_limit_hard", env_or("MCLA_TEX_HARD", hard_mb));
+
   // Which GPU the emulated GPU runs on: the number of the GPU the Plume renderer would use (gpu.h XeniaAdapterIndex),
-  // for both APIs, since the API is only known after the layers apply.
+  // for the API it itself will use.
   const std::string adapter_name = ls::mcla_gpu_adapter.Get();
-  if (const int d3d12 = mcla::gpu::XeniaAdapterIndex(false, adapter_name); d3d12 >= 0) {
-    (void)ls::SetDefault("gpu.d3d12.adapter", std::to_string(d3d12));
+  if (probes.d3d12) {
+    if (const int d3d12 = mcla::gpu::XeniaAdapterIndex(false, adapter_name); d3d12 >= 0) {
+      (void)ls::SetDefault("gpu.d3d12.adapter", std::to_string(d3d12));
+    }
   }
-  if (const int vulkan = mcla::gpu::XeniaAdapterIndex(true, adapter_name); vulkan >= 0) {
-    (void)ls::SetDefault("gpu.vulkan.device", std::to_string(vulkan));
+  if (probes.vulkan) {
+    if (const int vulkan = mcla::gpu::XeniaAdapterIndex(true, adapter_name); vulkan >= 0) {
+      (void)ls::SetDefault("gpu.vulkan.device", std::to_string(vulkan));
+    }
   }
 #endif
 }
@@ -855,6 +898,7 @@ rex::Result<void> LarecompApp::OnInit() {
   // The Plume renderer starts BEFORE LaunchTitle: LaunchTitle runs the first-launch profile prompt and the DLC folder
   // install (WP-C3), and both must draw. It takes the window from IUISystem::GetNativeWindow and draws the overlays
   // with IUISystem::DrawOverlays(its IOverlayRenderer) on its own render thread.
+  rex::log::Flush();  // every line up to here is on disk before the first graphics call of this start
   if (mcla::native_gfx::nocp::WantNoCommandProcessor() && mcla::gpu::Enabled()) {
     // Two starts in a row that never got going (ended from outside: a crash, a kill) offer the compatibility renderer, once. The watch
     // counts this start as unfinished until the game has presented its frames or closes by itself (renderer_fallback.h StartWatch).
@@ -1331,7 +1375,7 @@ bool LarecompApp::RunBootBuild(rex::kernel::TitleRuntime& title) {
 // The compatibility renderer on a PC with neither Direct3D 12 nor Vulkan stops inside the SDK's start, which ends as a crash
 // report. Asked here, before the SDK makes it: one box that says why, and the game closes normally. The native renderer asks
 // the same at its own refusal (renderer.cpp Startup).
-void LarecompApp::EndIfNoGraphics() {
+void LarecompApp::EndIfNoGraphics() const {
 #if defined(LARECOMP_HAS_GPU) && !defined(__APPLE__)
   namespace support = mcla::gpu::support;
   const auto choice = mcla::gpu::RendererChoiceOf(larecomp::cvar::GetFlagByName("gpu.driver"));

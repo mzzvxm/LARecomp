@@ -1213,4 +1213,114 @@ int HardwareDeviceCount(std::string& name) {
   return hardware;
 }
 
+bool ProbeStart() {
+  if (volkInitialize() != VK_SUCCESS || !vkGetInstanceProcAddr) {
+    return false;
+  }
+  const auto create_instance =
+      reinterpret_cast<PFN_vkCreateInstance>(vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkCreateInstance"));
+  if (!create_instance) {
+    return false;
+  }
+  VkApplicationInfo application = {};
+  application.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+  application.pApplicationName = "larecomp";
+  application.apiVersion = VK_API_VERSION_1_2;
+  VkInstanceCreateInfo info = {};
+  info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+  info.pApplicationInfo = &application;
+  VkInstance instance = VK_NULL_HANDLE;
+  if (create_instance(&info, nullptr, &instance) != VK_SUCCESS || !instance) {
+    return false;
+  }
+  const auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(
+      vkGetInstanceProcAddr(instance, "vkEnumeratePhysicalDevices"));
+  const auto get_properties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(
+      vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceProperties"));
+  const auto get_features = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures>(
+      vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceFeatures"));
+  const auto get_queue_families = reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(
+      vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceQueueFamilyProperties"));
+  const auto create_device = reinterpret_cast<PFN_vkCreateDevice>(
+      vkGetInstanceProcAddr(instance, "vkCreateDevice"));
+  const auto destroy_device = reinterpret_cast<PFN_vkDestroyDevice>(
+      vkGetInstanceProcAddr(instance, "vkDestroyDevice"));
+  const auto destroy_instance = reinterpret_cast<PFN_vkDestroyInstance>(
+      vkGetInstanceProcAddr(instance, "vkDestroyInstance"));
+  const auto destroy_instance_guard = [&] {
+    if (destroy_instance) destroy_instance(instance, nullptr);
+  };
+  if (!enumerate || !get_properties || !get_features || !get_queue_families || !create_device ||
+      !destroy_instance) {
+    destroy_instance_guard();
+    return false;
+  }
+
+  uint32_t count = 0;
+  if (enumerate(instance, &count, nullptr) != VK_SUCCESS || count == 0) {
+    destroy_instance_guard();
+    return false;
+  }
+  std::vector<VkPhysicalDevice> devices(count);
+  if (enumerate(instance, &count, devices.data()) != VK_SUCCESS) {
+    destroy_instance_guard();
+    return false;
+  }
+  constexpr int kTypeScore[] = {0, 3, 4, 2, 1};
+  int chosen = -1;
+  int chosen_score = 0;
+  for (uint32_t i = 0; i < count; ++i) {
+    VkPhysicalDeviceProperties properties = {};
+    get_properties(devices[i], &properties);
+    const uint32_t type = properties.deviceType;
+    if (type < std::size(kTypeScore) && kTypeScore[type] > chosen_score) {
+      chosen = static_cast<int>(i);
+      chosen_score = kTypeScore[type];
+    }
+  }
+  if (chosen < 0) {
+    destroy_instance_guard();
+    return false;
+  }
+  VkPhysicalDeviceFeatures features = {};
+  get_features(devices[static_cast<size_t>(chosen)], &features);
+  uint32_t family_count = 0;
+  get_queue_families(devices[static_cast<size_t>(chosen)], &family_count, nullptr);
+  if (family_count == 0) {
+    destroy_instance_guard();
+    return false;
+  }
+  std::vector<VkQueueFamilyProperties> families(family_count);
+  get_queue_families(devices[static_cast<size_t>(chosen)], &family_count, families.data());
+  uint32_t family = UINT32_MAX;
+  for (uint32_t i = 0; i < family_count; ++i) {
+    if (families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) {
+      family = i;
+      break;
+    }
+  }
+  if (family == UINT32_MAX) {
+    destroy_instance_guard();
+    return false;
+  }
+  const float priority = 1.0f;
+  VkDeviceQueueCreateInfo queue = {};
+  queue.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+  queue.queueFamilyIndex = family;
+  queue.queueCount = 1;
+  queue.pQueuePriorities = &priority;
+  VkDeviceCreateInfo device_info = {};
+  device_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+  device_info.queueCreateInfoCount = 1;
+  device_info.pQueueCreateInfos = &queue;
+  VkDevice device = VK_NULL_HANDLE;
+  const VkResult made =
+      create_device(devices[static_cast<size_t>(chosen)], &device_info, nullptr, &device);
+  if (made == VK_SUCCESS && device) {
+    if (destroy_device) destroy_device(device, nullptr);
+  }
+  destroy_instance_guard();
+  return made == VK_SUCCESS && device != VK_NULL_HANDLE;
+}
+
 }  // namespace mcla::gpu::backend::vulkan

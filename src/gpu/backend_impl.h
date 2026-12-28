@@ -192,6 +192,10 @@ int DeviceIndexFor(const std::string& name);
 // How many Vulkan devices that are not the CPU this PC has, from a throwaway instance; `name` gets the first one's. 0 also
 // without a loader or a driver for it, -1 when the question could not be asked.
 int HardwareDeviceCount(std::string& name);
+// The child preflight's Vulkan check: a throwaway instance, the device enumeration and its properties, and one
+// graphics device made and destroyed. True when all of it worked. A crash in the loader or a layer ends this process
+// before it returns; the parent reads its exit code.
+bool ProbeStart();
 }  // namespace vulkan
 #endif
 
