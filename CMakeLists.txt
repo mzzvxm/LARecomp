@@ -218,6 +218,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/vehicle.cpp
     src/mc_engine/hooks/vehicle_records.cpp
     src/mc_engine/hooks/song_stats.cpp
+    src/mc_engine/hooks/music_passthrough_seek.cpp
     src/mc_engine/hooks/car_damage_texture.cpp
     src/mc_engine/hooks/freed_textures.cpp
     src/mc_engine/hooks/showroom.cpp
@@ -1300,6 +1301,13 @@ add_executable(larecomp_dlc_packages_test EXCLUDE_FROM_ALL
 #   cmake --build <build dir> --target larecomp_archive_split_test, then run <build dir>/larecomp_archive_split_test (exit 0 = passed).
 add_executable(larecomp_archive_split_test EXCLUDE_FROM_ALL
     src/mc_engine/music/archive_split_test.cpp)
+
+# Mid-chunk seek for custom passthrough music waves (src/mc_engine/music/passthrough_seek.h):
+#   cmake --build <build dir> --target larecomp_passthrough_seek_test, then run <build dir>/larecomp_passthrough_seek_test (exit 0 = passed).
+add_executable(larecomp_passthrough_seek_test EXCLUDE_FROM_ALL
+    src/mc_engine/music/passthrough_seek_test.cpp)
+target_compile_features(larecomp_passthrough_seek_test PRIVATE cxx_std_20)
+target_include_directories(larecomp_passthrough_seek_test PRIVATE src)
 
 # What LARecomp does with each option of the command line (src/settings/cli_rules.h: which options the SDK keeps, which setting
 # belongs to a driver that is not loaded this run, what a name nothing knows costs) has a check that needs no game:
