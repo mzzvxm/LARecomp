@@ -69,6 +69,7 @@
 
 #include <rex/ppc/context.h>
 
+#include "car_state_watch.h"
 #include "larecomp_guest.h"
 #include "larecomp_log.h"
 #include "mc_engine/modloader/stock_cars.h"
@@ -520,6 +521,7 @@ void Tick() {
         std::lock_guard<std::mutex> lock(g_state.mutex);
         g_watch.live.Clear();
         ForgetNitro();
+        larecomp::car_state::Forget();
     }
     if (!changed) return;
     std::lock_guard<std::mutex> lock(g_state.mutex);
@@ -665,6 +667,7 @@ extern "C" REX_FUNC(rex_sub_82336128) {
             std::lock_guard<std::mutex> lock(g_state.mutex);
             CheckLive(memory, car);
             CheckNitro(memory, car);
+            larecomp::car_state::Check(memory, car);
         }
     }
     __imp__rex_sub_82336128(ctx, base);
