@@ -1,7 +1,8 @@
 // Finds physics values that were changed in memory behind the game's back, and puts them back (used by stock_physics.cpp).
 //
-// A copy of a loaded physics file is kept outside of the game's memory, taken when it is loaded. The game does not write to
-// the file after that, so a value that differs was written by something else. There are no limits and no guesses:
+// Two copies are kept outside of the game's memory: one of a loaded physics file, taken when it is loaded, and one of the
+// values the car being driven runs on, taken each time the game has worked them out of the file. Between those moments the
+// game does not touch these values, so one that differs was written by something else. There are no limits and no guesses:
 // a value is either the one that was put there or it is not.
 //
 // No game code in here: stock_physics_rules_test.cpp runs it on made up files and on the real ones.
@@ -14,6 +15,42 @@
 #include "stock_physics_rules.h"
 
 namespace larecomp::stock_physics {
+
+// The live car has the objects of a file at slots of its own.
+inline constexpr uint16_t kLiveInput = 88;
+inline constexpr uint16_t kLiveSim = 92;
+inline constexpr uint16_t kLiveGyro = 96;
+
+// Values of the live car that the game itself changes after it worked them out:
+//   Mass          sub_8232B150 adds to it for as long as an ability lasts
+//   CenterOfMass  sub_82363210 fits it to the ride height
+//   wheels        sub_8236BC20 takes radius, width and suspension offset from the car's config; sub_82336128 writes the
+//                 steering limit every frame; sub_823454E8 has suspension values of its own for cars with hydraulics
+// What the game reads of them comes from the file or the config, and those are looked after.
+inline bool GameMovesLive(const Place& place) {
+    if (place.first != kLiveSim) return false;
+    if (place.second == 0) return place.at == 112 || (place.at >= 48 && place.at < 60);
+    if (place.second != 136 && place.second != 140) return false;
+    for (const uint16_t at : {4, 8, 40, 76, 80, 88, 92, 100})
+        if (place.at == at) return true;
+    return false;
+}
+
+// Calls visit(Place, name) for the values of a live car that only change when the game works them out again.
+template <class Visit>
+void ForEachLiveValue(Visit&& visit) {
+    const auto object = [&](uint16_t first, uint16_t second, std::span<const Field> fields) {
+        for (const Field& field : fields)
+            for (uint16_t i = 0; i < field.count; ++i) {
+                const Place place{first, second, static_cast<uint16_t>(field.at + i * field.size), field.size};
+                if (!GameMovesLive(place)) visit(place, field.name);
+            }
+    };
+    object(kLiveInput, 0, kInput);
+    object(kLiveSim, 0, kSim);
+    for (const Part& part : kSimParts) object(kLiveSim, part.slot, part.fields);
+    object(kLiveGyro, 0, kGyro);
+}
 
 // Calls visit(Place, name) for every value of a file, with the filled in ones and the upgrade table. `counts` says how
 // many upgrade records there are of each kind.
@@ -43,12 +80,20 @@ public:
         }
         Take(image, type, [this](auto&& visit) { ForEachFileValue(counts_, visit); });
     }
+    template <class Image>
+    void TakeLive(const Image& image, uint32_t car) {
+        Take(image, car, [](auto&& visit) { ForEachLiveValue(visit); });
+    }
 
     // Puts back what differs, and calls changed(name, place, found, kept) for each. Returns how many there were. With
     // `write` off it only looks.
     template <class Image, class Changed>
     uint32_t RestoreFile(const Image& image, uint32_t type, bool write, Changed&& changed) const {
         return Restore(image, type, write, changed, [this](auto&& visit) { ForEachFileValue(counts_, visit); });
+    }
+    template <class Image, class Changed>
+    uint32_t RestoreLive(const Image& image, uint32_t car, bool write, Changed&& changed) const {
+        return Restore(image, car, write, changed, [](auto&& visit) { ForEachLiveValue(visit); });
     }
 
 private:
