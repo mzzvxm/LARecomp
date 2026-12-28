@@ -119,6 +119,7 @@ bool g_session = false;
 // The choice of online version (online_speak_live.h): the servers it was asked about, and whether it answers.
 std::vector<std::string> g_version_asked;
 bool g_version_ready = true;
+bool g_cancel_on_answer = false;
 int g_version_forgotten = 0;
 
 }  // namespace
@@ -128,6 +129,10 @@ int applied_versions = 0;
 void ApplyVersion() { ++applied_versions; }
 bool PrepareVersion(const std::string& server, uint64_t) {
     g_version_asked.push_back(server);
+    if (g_version_ready && g_cancel_on_answer) {
+        g_cancel_on_answer = false;
+        SystemLinkOnlineRequest(false);
+    }
     return g_version_ready;
 }
 void ForgetVersion() { ++g_version_forgotten; }
@@ -530,17 +535,18 @@ void TheVersionIsChosenFirst() {
     Start(true);
     g_version_asked.clear();
     g_version_ready = false;
+    const auto before = larecomp::online::applied_versions;
     Answers("next.example", 0, "192.0.2.8");
     SystemLinkRelayRequest("next.example:31000");
     Run(300);
     Check(asked("next.example:31000") && g_resets == 0 && g_client.address == "192.0.2.1" &&
               g_settings["mcla_online_server"] == kOld,
           "version: a change of server waits for the new one's range");
-    const auto before = larecomp::online::applied_versions;
-    SystemLinkOnlineRequest(false);
+    Check(larecomp::online::applied_versions == before, "version: no choice while waiting");
+    g_cancel_on_answer = true;
     g_version_ready = true;
     Settle();
-    Check(larecomp::online::applied_versions == before, "version: cancelled move publishes nothing");
+    Check(!g_cancel_on_answer && larecomp::online::applied_versions == before, "version: cancelled move publishes nothing");
     Start(true);
     Answers("next.example", 0, "192.0.2.8");
     SystemLinkRelayRequest("next.example:31000");
