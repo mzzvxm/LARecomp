@@ -8,6 +8,7 @@
 // online_chat_* settings). A click on a name mentions or mutes that player, until
 // the game is closed. What is said is never written to disk.
 
+#include <cstdint>
 #include <string>
 
 namespace rex::ui {
@@ -31,6 +32,6 @@ void ChatNote(std::string text);
 
 // Tells the room about this player's own car (chat::kCarNotice goes in front). Sent with the chat switched off too: it is
 // for the others. Any thread.
-void ChatCarNotice(const std::string& text);
+bool ChatCarNotice(const std::string& text, uint32_t room);
 
 }  // namespace larecomp

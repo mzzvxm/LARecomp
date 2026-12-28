@@ -668,9 +668,12 @@ bool LoadGltf(const std::filesystem::path& path, Mesh& out, std::string& error) 
                 if (buffer_index < 0 || static_cast<size_t>(buffer_index) >= gltf.buffers.size())
                     continue;
                 const std::vector<uint8_t>& buffer = gltf.buffers[static_cast<size_t>(buffer_index)];
-                const size_t offset = static_cast<size_t>(view->IntField("byteOffset", 0));
-                const size_t length = static_cast<size_t>(view->IntField("byteLength", 0));
-                if (offset + length > buffer.size()) continue;
+                const Json* start = view->Find("byteOffset");
+                const int base = start ? start->Int() : 0;
+                const int bytes = view->IntField("byteLength");
+                if (base < 0 || bytes < 0) continue;
+                const size_t offset = base, length = bytes;
+                if (offset > buffer.size() || length > buffer.size() - offset) continue;
                 out.images[i].assign(buffer.begin() + offset, buffer.begin() + offset + length);
                 continue;
             }

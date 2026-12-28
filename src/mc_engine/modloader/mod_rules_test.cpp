@@ -343,6 +343,17 @@ void VertexColours() {
     Check(loaded && mesh.vertices.size() == 3 && mesh.vertices[0].lit == 0,
           "glTF: a colour nobody asked for is not written");
 
+    const auto image = [&](const std::string& span) {
+        auto result = LoadColoured(std::vector<float>(12, 1), 4, loaded, R"(}],"accessors")",
+            R"(},{"buffer":0,)" + span + R"(}],"images":[{"bufferView":2}],"accessors")");
+        return loaded && result.images.size() == 1 ? result.images[0].size() : size_t(-1);
+    };
+    Check(image(R"("byteOffset":80,"byteLength":4)") == 4, "embedded image at buffer end");
+    Check(image(R"("byteOffset":80,"byteLength":5)") == 0, "embedded image past buffer");
+    Check(image(R"("byteOffset":1e30,"byteLength":4)") == 0, "embedded image offset must fit");
+    Check(image(R"("byteOffset":-5,"byteLength":4)") == 0, "negative embedded image offset");
+    Check(image(R"("byteLength":-1)") == 0, "negative embedded image length");
+
     const auto missing = [&](const std::string& field, const std::string& replacement) {
         const auto result = LoadColoured(std::vector<float>(12, 1), 4, loaded, field, replacement);
         return loaded && result.vertices.size() == 3 && result.vertices[0].lit == -1;
