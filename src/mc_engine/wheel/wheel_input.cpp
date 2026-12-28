@@ -101,6 +101,7 @@ struct Profile {
     bool invert_brake = false;
     bool combined_pedals = false;  // one axis, centred: throttle one way, brake the other
     std::array<uint16_t, kMaxButtons> button{};
+    std::array<bool, kMaxButtons> button_written{};  // given by button.N in the profile, not just the generic layout
     bool hat_dpad = true;
     // Optional per-model calibration. Unset values are measured: a pedal's rest is read when the wheel
     // is opened, its full travel is the far end of the axis (or what auto-range has seen).
@@ -380,7 +381,10 @@ void ApplyKey(Profile& p, const std::string& key, const std::string& val) {
     }
     else if (key.rfind("button.", 0) == 0) {
         const int n = std::atoi(key.c_str() + 7);
-        if (n >= 0 && n < kMaxButtons) p.button[size_t(n)] = ButtonByName(val);
+        if (n >= 0 && n < kMaxButtons) {
+            p.button[size_t(n)] = ButtonByName(val);
+            p.button_written[size_t(n)] = true;
+        }
     }
 }
 
@@ -414,6 +418,13 @@ Profile LoadProfile(uint16_t vid, uint16_t pid) {
     for (const auto& kv : exact_keys) p.has_steering = p.has_steering || kv.first == "steer_axis";
     if (!exact_keys.empty()) p.origin = "wheel_profiles.ini [" + want + "]";
     else if (!def_keys.empty()) p.origin = "wheel_profiles.ini [default]";
+    // A wheel button named as an H-shifter gear is only a gear: the generic layout's meaning for it
+    // (Back, Start, A, B, X, Y, LB or RB) goes. A meaning the player wrote with button.N, in their
+    // model's section or in [default], stays.
+    for (int g = 0; g < 8; ++g) {
+        const int b = p.gear_button[size_t(g)];
+        if (b >= 0 && b < kMaxButtons && !p.button_written[size_t(b)]) p.button[size_t(b)] = 0;
+    }
     return p;
 }
 
