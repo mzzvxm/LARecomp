@@ -22,6 +22,8 @@ void ChangePackfileSlots(Change change) {
 
 }  // namespace larecomp::archive
 
+#include "archive_read.h"
+
 namespace larecomp::readretry {
 
 inline constexpr uint32_t kReadFailedFlag = 0x8286073C;
@@ -43,6 +45,7 @@ uint32_t RetryDocument(uint32_t& stream, Close close, Reopen reopen, Parse parse
 // Runs one of the game's reads. True when the flag was set by the time it returned, and has been cleared.
 template <typename Read>
 bool ReadAndRelease(uint8_t& flag, Read&& read) {
+    archive::ForegroundRead active;
     read();
     if (flag == 0) return false;
     flag = 0;

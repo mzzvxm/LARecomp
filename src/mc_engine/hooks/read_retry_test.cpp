@@ -7,8 +7,18 @@
 #include <cstdio>
 #include <future>
 #include <thread>
+#include <system_error>
 
 #include "mc_engine/hooks/read_retry.h"
+
+bool MCLA_UseGameArchive();
+
+static int requests = 0;
+std::filesystem::path larecomp::archive::GameArchive() {
+    if (++requests == 1) throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
+    return {};
+}
+larecomp::memline::Reading larecomp::memline::Read() { return {}; }
 
 namespace {
 
@@ -67,6 +77,58 @@ void CheckPackfileSlots(bool guarded) {
           guarded ? "closing the first file leaves the second readable" : "overlapping opens can lose a file");
 }
 
+void CheckArchive() {
+    using namespace larecomp;
+    using namespace larecomp::archive;
+    Check(MCLA_UseGameArchive(), "failed read-ahead setup still skips the disc cache");
+    Check(MCLA_UseGameArchive() && MCLA_UseGameArchive() && requests == 2,
+          "a retry starts one reader and every mount keeps the game archive");
+
+    constexpr uint64_t gib = 1ull << 30;
+    memline::Reading ram;
+    Check(!HasRoom(ram, gib), "unknown free memory");
+    ram.ram_available = 4 * gib;
+    Check(HasRoom(ram, 2 * gib) && !HasRoom(ram, 2 * gib + 1), "leave room for the city to load");
+    ram.group_limit = 4 * gib;
+    Check(!HasRoom(ram, gib), "container use unknown");
+    ram.group_used = 4 * gib + 1;
+    Check(!HasRoom(ram, gib), "over the container limit");
+    ram.group_used = 2 * gib;
+    Check(!HasRoom(ram, gib), "container tighter than host");
+    ram.group_used = 0;
+
+    bool stop = false;
+    int pauses = 0;
+    uint64_t total = 0;
+    auto run = [&](bool slow, uint64_t size) {
+        Warm(slow, size, [&] { return ram; }, [&] { return stop; },
+             [&] { ++pauses; stop = true; }, [&](unsigned n) { total += n; return true; });
+    };
+    run(false, gib);
+    Check(!total, "no extra reads on an SSD");
+    uint8_t flag = 0;
+    readretry::ReadAndRelease(flag, [&] {
+        readretry::ReadAndRelease(flag, [&] { Check(readers == 2, "both foreground reads count"); });
+        run(true, kBlock);
+    });
+    Check(pauses == 1 && !total && readers == 0, "wait for the last reader and allow shutdown while waiting");
+    run(true, kBlock);
+    Check(!total, "shutdown before the first read");
+    stop = false;
+    run(true, 2 * kBlock + 17);
+    Check(total == 2 * kBlock + 17, "read through the short last block exactly once");
+    int calls = 0;
+    Warm(true, gib, [&] { return ram; }, [] { return false; }, [] {}, [&](unsigned) { ++calls; return false; });
+    Check(calls == 1, "no retries after a failed background read");
+    total = 0;
+    Warm(true, gib, [&] { return ram; }, [] { return false; }, [] {}, [&](unsigned n) {
+        total += n;
+        ram.ram_available = gib;
+        return true;
+    });
+    Check(total == (16u << 20), "stop at the next memory check if another program needs the space");
+}
+
 }  // namespace
 
 int main() {
@@ -93,6 +155,7 @@ int main() {
           && closed == 1 && opened == 3 && !missing, "a failed reopen leaves no dangling stream");
     CheckPackfileSlots(false);
     CheckPackfileSlots(true);
+    CheckArchive();
     using larecomp::readretry::ReadAndRelease;
 
     uint8_t flag = 0;

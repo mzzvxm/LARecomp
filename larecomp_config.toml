@@ -27045,6 +27045,14 @@ address = 0x82354A1C
 name = "Hook_TireOffsetWheels"
 registers = ["r31"]
 
+# Skip the disc cache manager and continue with the original archive list.
+# With no manager, fiPackfile opens the game device directly (0x821CD80C).
+# Returning failure from the manager instead would pick the low-audio list.
+[[midasm_hook]]
+address = 0x822C47AC
+name = "MCLA_UseGameArchive"
+jump_address_on_true = 0x822C4804
+
 # ── Modloader archive list — src/mc_engine/modloader/
 #
 # sub_822C4630 is the packfile mounter. It picks the ';'-separated archive list

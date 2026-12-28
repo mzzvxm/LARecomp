@@ -15,6 +15,7 @@
 #include <rex/kernel/object/kernel_thread.h>
 #include <rex/kernel/object/object_table.h>
 #include <rex/kernel/title_runtime.h>
+#include <rex/kernel/title_paths.h>
 #include <rex/filesystem/file.h>
 
 #include "larecomp_guest.h"
@@ -198,6 +199,14 @@ extern "C" REX_FUNC(rex_sub_821CCEA0) {
 
 extern "C" REX_FUNC(rex_sub_821CD298) {
     larecomp::archive::ChangePackfileSlots([&] { __imp__rex_sub_821CD298(ctx, base); });
+}
+
+std::filesystem::path larecomp::archive::GameArchive() {
+    auto* runtime = REX_RUNTIME();
+    if (!runtime) return {};
+    const auto root = runtime->GetTitlePaths().game_root.Get();
+    if (root.empty()) return {};
+    return root / "xarchive_cache.rpf";
 }
 
 namespace {
