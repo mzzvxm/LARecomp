@@ -392,7 +392,7 @@ static void Votes(uint16_t port) {
         "more than half passes it and the target is told to leave");
   Check(!a.Told(vk::Reason::kVotedOut), "nobody else is");
 
-  g_test_now_offset_ms.fetch_add(5500);
+  Until(all, room, [&] { return false; }, 5500);
   Until(all, room, [&] { return false; }, 600);
   for (Game* g : all) g->heard.clear(), g->notices.clear();
   Until(all, room, [&] { return false; }, 700);
@@ -610,6 +610,15 @@ int main() {
   Check(!probe.CanVote(10), "version two has no votes");
   probe.registered_version = 3;
   Check(probe.CanVote(99) && !probe.CanVote(100), "a capability expires");
+  GameLink edge;
+  edge.Answer(3000, 2999);
+  edge.Answer(4000, 3000);
+  Check(edge.first_ms == 3000, "continuous traffic keeps its age");
+  edge.Answer(5000, 3000);
+  Check(edge.first_ms == 5000, "a gap in either direction restarts the clock");
+  std::unordered_map<uint64_t, GameLink> edges{{LinkKey(2,3), edge}, {LinkKey(1,2), edge}, {LinkKey(1,3), edge}};
+  DropEdges(edges, 2);
+  Check(edges.size() == 1 && edges.count(LinkKey(1,3)), "leaving clears both directions only for that player");
   Votes(port);
   Together(port);
   OldGames(port);

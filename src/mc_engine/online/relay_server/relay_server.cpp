@@ -780,6 +780,19 @@ uint64_t LinkKey(uint32_t a, uint32_t b) {
   return a < b ? (static_cast<uint64_t>(a) << 32) | b : (static_cast<uint64_t>(b) << 32) | a;
 }
 
+struct GameLink {
+  int64_t first_ms = 0, last_ms = 0;
+  void Answer(int64_t now, int64_t previous) {
+    if (!last_ms || now - last_ms > LinkTtlMs() || now - previous > LinkTtlMs()) first_ms = now;
+    last_ms = now;
+  }
+};
+
+template<class Map>
+void DropEdges(Map& edges, uint32_t vip) {
+  std::erase_if(edges, [vip](const auto& kv) { return uint32_t(kv.first >> 32) == vip || uint32_t(kv.first) == vip; });
+}
+
 // Allocator state, persisted so a relay restart keeps counting from where it
 // stopped instead of handing out vips that running games still hold.
 std::string g_state_path;
@@ -3412,10 +3425,7 @@ int main(int argc, char** argv) {
   std::unordered_map<uint32_t, int> peers_by_ip;       // network-order ip -> live peers
   // Game-data links (unicast off the discovery port), undirected:
   // key = LinkKey(vip a, vip b). Rooms are built from these.
-  struct Link {
-    int64_t first_ms = 0, last_ms = 0;  // packets, without a gap of LinkTtlMs() between them
-  };
-  std::unordered_map<uint64_t, Link> links;
+  std::unordered_map<uint64_t, GameLink> links;
   // Host <-> finder pairs that may reach each other with in-game broadcasts
   // after a LAN search answer: sender vip -> neighbour vip -> expiry (ms).
   std::unordered_map<uint32_t, std::unordered_map<uint32_t, int64_t>> lan_reach;
@@ -3691,6 +3701,13 @@ int main(int argc, char** argv) {
     Peer& p = it->second;
     LogInfo("peer %s gt=\"%s\" %s\n", VipStr(p.virtual_ip).c_str(),
             Safe(p.info.gamertag).c_str(), why);
+    DropEdges(links, p.virtual_ip);
+    DropEdges(dir_seen, p.virtual_ip);
+    DropEdges(flow_edges, p.virtual_ip);
+    for (auto* reach : {&lan_reach, &bcast_reach}) {
+      reach->erase(p.virtual_ip);
+      for (auto& entry : *reach) entry.second.erase(p.virtual_ip);
+    }
     remove_room_member(&p);
     host_peers.erase(p.virtual_ip);
     auto a = addr_to_sid.find(KeyOf(p.addr));
@@ -4174,7 +4191,8 @@ int main(int argc, char** argv) {
     for (auto it = links.begin(); it != links.end();) {
       const uint32_t a = static_cast<uint32_t>(it->first >> 32);
       const uint32_t b = static_cast<uint32_t>(it->first & 0xFFFFFFFFu);
-      if (now - it->second.last_ms > LinkTtlMs() || !parent.count(a) || !parent.count(b)) {
+      const auto both = (std::min)(last_sent(a, b), last_sent(b, a));
+      if (!both || now - both > LinkTtlMs() || !parent.count(a) || !parent.count(b)) {
         it = links.erase(it);
         continue;
       }
@@ -4184,7 +4202,7 @@ int main(int argc, char** argv) {
         if (ra != rb) tree[(std::max)(ra, rb)] = (std::min)(ra, rb);
       };
       join(parent);
-      if ((std::min)(last_sent(a, b), last_sent(b, a)) - it->second.first_ms >= TogetherMs()) join(together);
+      if (both - it->second.first_ms >= TogetherMs()) join(together);
       ++it;
     }
     for (auto& kv : peers) {
@@ -6050,13 +6068,16 @@ int main(int argc, char** argv) {
                 // linked (one room) only once traffic flows both ways. Until
                 // then the receiver's room broadcasts still reach the sender,
                 // so the sender can follow the join, but not the other way.
+                auto& previous = dir_seen[(uint64_t(sender.virtual_ip) << 32) | dst.virtual_ip];
+                const auto key = LinkKey(sender.virtual_ip, dst.virtual_ip);
                 if (answered) {
-                  links.try_emplace(LinkKey(sender.virtual_ip, dst.virtual_ip), Link{now, now}).first->second.last_ms = now;
+                  links[key].Answer(now, previous);
                   merge_rooms(sender.room, dst.room);
                 } else {
+                  links.erase(key);
                   bcast_reach[dst.virtual_ip][sender.virtual_ip] = now + LanReachMs();
                 }
-                dir_seen[(static_cast<uint64_t>(sender.virtual_ip) << 32) | dst.virtual_ip] = now;
+                previous = now;
                 flow_edges[(static_cast<uint64_t>(sender.virtual_ip) << 32) | dst.virtual_ip] = now;
               }
             }
