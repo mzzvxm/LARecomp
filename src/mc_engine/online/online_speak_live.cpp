@@ -24,8 +24,10 @@ constexpr int kQueryMs = 400;
 
 struct Asking {
     std::mutex mutex;
-    std::string server;  // the one being asked, empty when none
-    bool answered = false;
+    online_version::VersionLookup lookup;
+    std::string host;
+    uint16_t port = 0;
+    online_version::Range ready;
     Clock::time_point until{};
 };
 // The asking thread may outlive the statics.
@@ -55,44 +57,46 @@ void ChooseVersion(const std::string& host, uint16_t port, const online_version:
                           server);
 }
 
-bool ChooseVersion(const std::string& setting) {
+bool PrepareVersion(const std::string& setting, uint64_t request) {
+    Asking& asking = TheAsking();
     std::string host;
     uint16_t port = 0;
     relay_info::ServerFromSetting(setting, host, port);
-    online_version::Range range;
-    if (relay_info::LookupCachedRange(host, port, &range)) {
-        ChooseVersion(host, port, range);
-        return true;
-    }
     const std::string server = host + ":" + std::to_string(port);
-    Asking& asking = TheAsking();
-    std::unique_lock<std::mutex> lock(asking.mutex);
-    if (asking.server == server) {
-        if (!asking.answered && Clock::now() < asking.until) return false;
-        const bool answered = asking.answered;
-        asking.server.clear();
-        lock.unlock();
-        if (!answered) ChooseVersion(host, port, {});
-        return true;
+    std::lock_guard<std::mutex> lock(asking.mutex);
+    auto& lookup = asking.lookup;
+    online_version::Range range;
+    if (!relay_info::LookupCachedRange(host, port, &range)) {
+        if (lookup.server != server || lookup.request != request) {
+            const auto ticket = lookup.Begin(request, server);
+            asking.until = Clock::now() + kAskFor;
+            std::thread([host, port, ticket, &asking] {
+                const auto answer = relay_info::QueryRange(host, port, kQueryMs);
+                std::lock_guard<std::mutex> held(asking.mutex);
+                asking.lookup.Complete(ticket, answer);
+            }).detach();
+            return false;
+        }
+        if (!lookup.answer && Clock::now() < asking.until) return false;
+        range = lookup.answer.value_or(online_version::Range{});
     }
-    asking.server = server;
-    asking.answered = false;
-    asking.until = Clock::now() + kAskFor;
-    std::thread([host, port, server, &asking] {
-        const online_version::Range answer = relay_info::CachedQueryRange(host, port, kQueryMs);
-        std::lock_guard<std::mutex> held(asking.mutex);
-        if (asking.server != server) return;
-        ChooseVersion(host, port, answer);
-        asking.answered = true;
-    }).detach();
-    return false;
+    lookup.Begin(0, {});
+    asking.host = host;
+    asking.port = port;
+    asking.ready = range;
+    return true;
+}
+
+void ApplyVersion() {
+    const Asking& asking = TheAsking();
+    ChooseVersion(asking.host, asking.port, asking.ready);
 }
 
 void ForgetVersion() {
     {
         Asking& asking = TheAsking();
         std::lock_guard<std::mutex> lock(asking.mutex);
-        asking.server.clear();
+        asking.lookup.Begin(0, {});
     }
     Choice().Forget();
 }

@@ -21,6 +21,8 @@ enum LinkRequest : int {
 };
 
 std::atomic<int> g_link_request{kLinkNone};
+std::atomic<uint64_t> g_version_request{1};
+bool g_refresh_version = false;  // network thread
 // Net updates seen (Hook_NetLinkWhileUp) and the count when the last request
 // came in. A switch on is taken two updates later: the wait for the server
 // freezes the game in that update, and the menu's CONNECTING frame has to be
@@ -191,6 +193,7 @@ bool SystemLinkRelayRequest(const std::string& address, bool for_now) {
     larecomp::online::EndServerNameWait();
     // Before the request is queued: the change callback queues a plain switch on.
     if (!was_online) larecomp::cvar::SetFlagByName(kOnlineCvar, "true");
+    ++g_version_request;
     g_request_update.store(g_net_updates.load());
     g_link_request.store(kLinkRelay);
     LARECOMP_APP_INFO("[online] server {} requested: the network resets on the next update", address);
@@ -215,6 +218,7 @@ void SystemLinkOnlineRequest(bool on) {
     // also how that becomes known if the overlay changed the cvar first.
     int unknown = -1;
     g_link_applied.compare_exchange_strong(unknown, on ? 0 : 1);
+    ++g_version_request;
     g_request_update.store(g_net_updates.load());
     g_link_request.store(on ? kLinkOnline : kLinkOffline);
     LARECOMP_APP_INFO("[online] switch {} requested: the network resets on the next update",
@@ -257,12 +261,19 @@ void Hook_NetLinkWhileUp(PPCRegister& r3) {
         g_relay_settle.store(0);
         JudgeRelay();
     }
+    const auto request = g_version_request.load();
     int req = g_link_request.load();
     // A server that did not tell its range at first, one changed from F4, or one that takes nothing older since
     // it was asked. Nothing changes while the choice stands.
-    if (req == kLinkNone && g_relay_settle.load() == 0 && update % kVersionLookUpdates == 0 && OnlineLive() &&
-        !SystemLinkSessionUp())
-        larecomp::online::ChooseVersion(larecomp::cvar::GetFlagByName(kServerCvar));
+    if (req != kLinkNone || SystemLinkSessionUp()) g_refresh_version = false;
+    if (req == kLinkNone && g_relay_settle.load() == 0 && (g_refresh_version || update % kVersionLookUpdates == 0) &&
+        OnlineLive() && !SystemLinkSessionUp()) {
+        const auto server = larecomp::cvar::GetFlagByName(kServerCvar);
+        g_refresh_version = !larecomp::online::PrepareVersion(server, request);
+        if (!g_refresh_version && g_version_request.load() == request && g_link_request.load() == kLinkNone &&
+            server == larecomp::cvar::GetFlagByName(kServerCvar))
+            larecomp::online::ApplyVersion();
+    }
     if (req == kLinkRelay) {
         // As for a switch on: the menu's frame first, the wait for the server after.
         if (update - g_request_update.load() < 2) return;
@@ -282,8 +293,9 @@ void Hook_NetLinkWhileUp(PPCRegister& r3) {
             return;
         }
         // Which version the new server is spoken to with, before the client can say anything to it.
-        if (!larecomp::online::ChooseVersion(next)) return;
-        if (!g_link_request.compare_exchange_strong(req, kLinkRelayFlip)) return;
+        if (!larecomp::online::PrepareVersion(next, request)) return;
+        if (request != g_version_request.load() || !g_link_request.compare_exchange_strong(req, kLinkRelayFlip)) return;
+        larecomp::online::ApplyVersion();
         if (!OnlineLive()) SetOnlineCvar(true);
         r3.u64 = 0;
         LARECOMP_APP_INFO("[online] network reset (server): sockets close now");
@@ -317,7 +329,9 @@ void Hook_NetLinkWhileUp(PPCRegister& r3) {
             return;
         case larecomp::online::ServerNames::Step::kGo: break;
         }
-        if (!larecomp::online::ChooseVersion(larecomp::cvar::GetFlagByName(kServerCvar))) return;
+        const auto server = larecomp::cvar::GetFlagByName(kServerCvar);
+        if (!larecomp::online::PrepareVersion(server, request) || request != g_version_request.load() ||
+            server != larecomp::cvar::GetFlagByName(kServerCvar)) return;
     }
     // Taken with a compare: a newer request from the overlay's thread stays
     // queued for the next update instead of being dropped.
@@ -325,6 +339,7 @@ void Hook_NetLinkWhileUp(PPCRegister& r3) {
             req, done ? kLinkNone : (on ? kLinkNone : kLinkOfflineFlip)))
         return;
     if (done) return;
+    if (on) larecomp::online::ApplyVersion();
 
     g_picked_for = 0;
     // A server that never answered gets no goodbye: switching its client on again would only wait for it again.

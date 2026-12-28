@@ -9,9 +9,9 @@ namespace larecomp::online {
 // Only a relay requiring the current version can run votes.
 bool VotesEnabled();
 
-// Asks for the range of the server setting `server` ("host" or "host:port") and makes the choice from it. False
-// while the server is being asked: call again. Never waits.
-bool ChooseVersion(const std::string& server);
+// On the network tick, prepare a choice and apply it only after taking the request.
+bool PrepareVersion(const std::string& server, uint64_t request);
+void ApplyVersion();
 
 // The same with a range the caller has in hand.
 void ChooseVersion(const std::string& host, uint16_t port, const online_version::Range& range);

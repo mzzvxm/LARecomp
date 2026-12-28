@@ -124,7 +124,9 @@ int g_version_forgotten = 0;
 }  // namespace
 
 namespace larecomp::online {
-bool ChooseVersion(const std::string& server) {
+int applied_versions = 0;
+void ApplyVersion() { ++applied_versions; }
+bool PrepareVersion(const std::string& server, uint64_t) {
     g_version_asked.push_back(server);
     return g_version_ready;
 }
@@ -534,7 +536,14 @@ void TheVersionIsChosenFirst() {
     Check(asked("next.example:31000") && g_resets == 0 && g_client.address == "192.0.2.1" &&
               g_settings["mcla_online_server"] == kOld,
           "version: a change of server waits for the new one's range");
+    const auto before = larecomp::online::applied_versions;
+    SystemLinkOnlineRequest(false);
     g_version_ready = true;
+    Settle();
+    Check(larecomp::online::applied_versions == before, "version: cancelled move publishes nothing");
+    Start(true);
+    Answers("next.example", 0, "192.0.2.8");
+    SystemLinkRelayRequest("next.example:31000");
     Settle();
     Check(g_client.address == "192.0.2.8", "version: and goes on once it is known");
 

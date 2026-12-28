@@ -79,6 +79,15 @@ int main() {
           "2 until the server takes nothing older than 3; 2 to a server that does not say");
 
     {
+        VersionLookup lookup;
+        const auto delayed = lookup.Begin(1, "a:1");
+        lookup.Begin(0, {});  // cached B
+        lookup.Complete(delayed, {2, 2, true});
+        Check(!lookup.answer, "a delayed answer cannot replace a cache hit");
+        const auto again = lookup.Begin(3, "a:1");
+        lookup.Complete(again, {3, 3, true});
+        lookup.Complete(delayed, {2, 2, true});
+        Check(lookup.answer && Spoken(*lookup.answer) == 3, "return to A accepts only the new result");
         VersionChoice choice;
         Check(choice.Version() == 2, "no server asked yet: the shared version");
         Check(choice.Take("a:1", Range{2, 2, true}, false) && choice.Version() == 2, "a first answer is a choice");

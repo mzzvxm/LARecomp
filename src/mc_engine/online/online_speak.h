@@ -3,11 +3,29 @@
 // side is online_speak_live.h.
 #include <atomic>
 #include <mutex>
+#include <optional>
 #include <string>
 
 #include "online_version.h"
 
 namespace larecomp::online_version {
+
+// The network thread owns the lookup. A worker may only return the result of its own query.
+struct VersionLookup {
+    uint64_t ticket = 0, request = 0;
+    std::string server;
+    std::optional<Range> answer;
+
+    uint64_t Begin(uint64_t id, const std::string& destination) {
+        request = id;
+        server = destination;
+        answer.reset();
+        return ++ticket;
+    }
+    void Complete(uint64_t query, Range range) {
+        if (query == ticket) answer = range;
+    }
+};
 
 class VersionChoice {
 public:
