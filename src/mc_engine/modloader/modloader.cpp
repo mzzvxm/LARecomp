@@ -7247,7 +7247,11 @@ void BuildModArchivesEnabled() {
         std::string key = file.archive_path;
         std::transform(key.begin(), key.end(), key.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (std::find(taken_paths.begin(), taken_paths.end(), key) != taken_paths.end()) {
+        const auto taken = std::find(taken_paths.begin(), taken_paths.end(), key);
+        if (taken != taken_paths.end()) {
+            // What the rim shop built over this very file is already in.
+            if (taken_sources[static_cast<size_t>(taken - taken_paths.begin())] == file.source)
+                continue;
             LARECOMP_APP_ERROR("[mods] {}/files/{}: already shipped by another mod, skipped",
                                file.mod_name, file.archive_path);
             continue;
