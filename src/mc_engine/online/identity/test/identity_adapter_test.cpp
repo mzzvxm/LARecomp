@@ -1014,6 +1014,29 @@ void Client(const fs::path& tmp) {
               "and the warning goes");
     }
 
+    // The player's word on whether the website may move the nick. There is no website here yet, so nothing to say.
+    {
+        const auto site = [](idn::SiteMoves want) {
+            return WaitFor([want] { return idn::GetStatus().check == idn::Check::kVerified && idn::GetStatus().site == want; }, 15000);
+        };
+        Check(idn::GetStatus().site == idn::SiteMoves::kUnknown, "a master whose website moves no nicks");
+        Spit(tmp / "master" / "identity_site.pub", idn::ToHex(rival.pub, 32));
+        idn::CheckNow();
+        Check(site(idn::SiteMoves::kOpen), "the player may allow the website");
+        idn::RequestSiteMoves(true);
+        Check(site(idn::SiteMoves::kAllowed), "allowed");
+        std::map<std::string, std::string> mine;
+        idn::ParseFields(RivalCall(master.port(), "claim", "Tester", idn::Keys(), ""), mine);
+        CheckEq(mine["site"], "allowed", "the master has it");
+        idn::CheckNow();
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        Check(site(idn::SiteMoves::kAllowed), "the next pass knows it too");
+        idn::RequestSiteMoves(false);
+        Check(site(idn::SiteMoves::kOpen), "taken back");
+        idn::RequestSiteMoves(true);
+        Check(site(idn::SiteMoves::kAllowed), "allowed again");
+    }
+
     // Cancel with nothing to cancel.
     idn::RequestCancelTransfer();
     Check(WaitFor([] { return LogHas("cancel transfer of \"Tester\": nothing_pending"); }, 15000), "cancel with nothing pending is answered nothing_pending");
@@ -1039,6 +1062,7 @@ void Client(const fs::path& tmp) {
         idn::CheckNow();
         Check(WaitFor([] { return idn::GetStatus().check == idn::Check::kTaken; }, 15000), "a lost nick is noticed");
         Check(!idn::GetStatus().incoming_until && !idn::CurrentNameNotice().empty(), "and shown as taken");
+        Check(idn::GetStatus().site == idn::SiteMoves::kUnknown, "with nothing to allow for a nick that is not ours");
     }
 
     // A relay that does not answer; then online off.

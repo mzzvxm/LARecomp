@@ -52,6 +52,9 @@ void RequestRecover(const std::string& code);
 // master answers with a new code (PendingRecoveryCode).
 void RequestCancelTransfer();
 
+// Tells the master whether the website may move our nick to a new PC. GetStatus().site has what it then says.
+void RequestSiteMoves(bool allow);
+
 // The plain sentence shown for a recover or cancel reply that failed; the raw
 // master status stays in the game log.
 std::string TransferFailureDetail(const std::string& action, const std::string& status);

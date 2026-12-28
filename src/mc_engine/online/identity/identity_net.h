@@ -29,6 +29,13 @@ enum class Check {
     kFailed,         // anything else; see detail
 };
 
+// Whether the website may move the nick to a new PC, as the master last said.
+enum class SiteMoves {
+    kUnknown,  // not asked yet, or a master whose website moves no nicks
+    kOpen,     // not allowed: the player may allow it by linking the name
+    kAllowed,  // our key said it may
+};
+
 struct Status {
     Check check = Check::kOff;
     std::string detail;       // human-readable, for the window
@@ -39,6 +46,7 @@ struct Status {
     // Someone used our recovery code: the nick moves to them at this unix time
     // unless we cancel. 0 = nothing pending.
     int64_t incoming_until = 0;
+    SiteMoves site = SiteMoves::kUnknown;
     uint64_t generation = 0;  // bumps whenever anything above changes
     // The master's own word for its last answer in this pass ("ok", "taken", "rate_limited", "bad_clock", "down", ...);
     // empty when the pass did not ask the master.
@@ -116,7 +124,10 @@ enum class Look {
 };
 Look LookAgain(Status& s, const CycleInput& in, const CycleOutput& at, TicketHooks& hooks);
 
-// One signed request to the master (op "claim", "recover" or "cancel"; `code` for recover). The reply's fields, or
+// What a master's reply to the nick's owner says about the website.
+SiteMoves SiteMovesFrom(const Fields& reply);
+
+// One signed request to the master (op "claim", "recover", "cancel", "site-allow" or "site-forbid"; `code` for recover). The reply's fields, or
 // status=down with error=<reason> when the master could not be reached.
 // The time signed is this PC's. A master that refuses it as bad_clock sends its own, and the request is signed once
 // more with that one. A time later than this PC's by more than the master's window is taken from an official name

@@ -50,6 +50,7 @@ bool g_admission_lost = false;
 bool g_admission_confirmed = false;
 std::string& g_recover_code = larecomp::Leak<std::string>();
 bool g_cancel = false;
+int g_site_moves = 0;  // 1: allow them, -1: forbid them
 // What the last cycle talked to, for recover/cancel outside a cycle.
 std::string& g_master_host = larecomp::Leak<std::string>();
 uint16_t g_master_port = 0;
@@ -98,6 +99,7 @@ std::chrono::seconds Cycle(Status& s, LookTimer& look) {
         g_master_port = out.master_port;
         std::memcpy(g_master_key, out.master_key, 32);
     }
+    if (s.check == Check::kTaken || s.check == Check::kClaimPending) s.site = SiteMoves::kUnknown;  // not our nick
     if (s.check != Check::kVerified) return next;
     if (!s.master_status.empty()) {
         look.Asked(Clock::now(), true);  // the pass itself needed a new ticket
@@ -119,6 +121,7 @@ std::chrono::seconds Cycle(Status& s, LookTimer& look) {
 void HandleRequests(Status& s) {
     std::string code;
     bool cancel;
+    int site_moves;
     std::string mhost;
     uint16_t mport;
     {
@@ -126,10 +129,20 @@ void HandleRequests(Status& s) {
         code.swap(g_recover_code);
         cancel = g_cancel;
         g_cancel = false;
+        site_moves = g_site_moves;
+        g_site_moves = 0;
         mhost = g_master_host;
         mport = g_master_port;
     }
-    if (!KeyStored() || mhost.empty() || (code.empty() && !cancel)) return;
+    if (!KeyStored() || mhost.empty()) return;
+    if (site_moves) {
+        const std::string op = site_moves > 0 ? "site-allow" : "site-forbid";
+        const Fields f = net::MasterCall(mhost, mport, op, Nick(), Keys(), "", net::Options{});
+        const std::string st = f.count("status") ? f.at("status") : "";
+        // Without an answer nothing changes: the next answer of the website asks for it again.
+        if (st == "ok") s.site = net::SiteMovesFrom(f);
+        LARECOMP_APP_INFO("[identity] {} \"{}\": {}", op, Nick(), st);
+    }
     if (!code.empty()) {
         const Fields f = net::MasterCall(mhost, mport, "recover", Nick(), Keys(), code, net::Options{});
         const std::string st = f.count("status") ? f.at("status") : "";
@@ -184,20 +197,22 @@ void Worker() {
             g_cv.wait_until(lk, (std::min)(schedule.Next(), Clock::now() + std::chrono::seconds(2)),
                             [serving] {
                                 return g_kick || g_admission_lost ||
-                                       (serving && (!g_recover_code.empty() || g_cancel));
+                                       (serving && (!g_recover_code.empty() || g_cancel || g_site_moves));
                             });
         }
         SaveUnsaved();
         const bool online = OnlineOn();
         bool kick;
         bool requests;
+        bool transfer;
         bool lost;
         bool confirmed;
         {
             std::lock_guard<std::mutex> lk(g_mtx);
             kick = g_kick;
             g_kick = false;
-            requests = !g_recover_code.empty() || g_cancel;
+            transfer = !g_recover_code.empty() || g_cancel;
+            requests = transfer || g_site_moves;
             lost = g_admission_lost;
             confirmed = g_admission_confirmed;
             g_admission_lost = g_admission_confirmed = false;
@@ -223,17 +238,18 @@ void Worker() {
         if (requests) {
             HandleRequests(s);
             Publish(s);
-            kick = true;
+            if (transfer) kick = true;
         }
         if (online != last_online || server != last_server) schedule.Reset();
         if (kick || server != last_server) look.Reset();
         if (confirmed) schedule.Confirmed();
         if (lost) schedule.Lost(Clock::now(), std::uniform_real_distribution<double>(0.0, 1.0)(random));
         if (!kick && online == last_online && server == last_server && !schedule.Due(Clock::now())) continue;
-        last_online = online;
-        last_server = server;
         Status fresh;
         fresh.incoming_until = s.incoming_until;
+        if (server == last_server) fresh.site = s.site;  // another server may have another master
+        last_online = online;
+        last_server = server;
         fresh.check = Check::kWorking;
         fresh.detail = "checking the nick with the server...";
         fresh.relay = s.relay;
@@ -310,6 +326,12 @@ void RequestRecover(const std::string& code) {
 void RequestCancelTransfer() {
     std::lock_guard<std::mutex> lk(g_mtx);
     g_cancel = true;
+    g_cv.notify_all();
+}
+
+void RequestSiteMoves(bool allow) {
+    std::lock_guard<std::mutex> lk(g_mtx);
+    g_site_moves = allow ? 1 : -1;
     g_cv.notify_all();
 }
 

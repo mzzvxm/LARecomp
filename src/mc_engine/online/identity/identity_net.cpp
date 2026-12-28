@@ -181,6 +181,7 @@ bool TakeTicket(Status& s, const Fields& f, const uint8_t (&master_key)[32], Tic
     // What is not a plausible code (a megabyte, control characters) is not kept: it would go into the key file and onto the screen.
     if (f.count("recovery") && PlausibleRecoveryCode(f.at("recovery"))) hooks.SetRecoveryCode(f.at("recovery"));
     s.incoming_until = Number(f, "transfer_pending_until");
+    s.site = SiteMovesFrom(f);
     if (f.count("transferred")) hooks.Note("\"" + TicketNick(ticket) + "\" is ours now (recovered)");
     return true;
 }
@@ -191,6 +192,11 @@ std::string VerifiedText(const Status& s) {
 }
 
 }  // namespace
+
+SiteMoves SiteMovesFrom(const Fields& f) {
+    const std::string site = f.count("site") ? f.at("site") : "";
+    return site == "allowed" ? SiteMoves::kAllowed : site == "open" ? SiteMoves::kOpen : SiteMoves::kUnknown;
+}
 
 Fields MasterCall(const std::string& host, uint16_t port, const std::string& op, const std::string& nick,
                   const KeyPair& keys, const std::string& code, const Options& opt) {
