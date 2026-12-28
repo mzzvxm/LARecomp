@@ -148,11 +148,13 @@ void KeepAwakeFromMouse(uint8_t* base, uint32_t control) {
 }
 }  // namespace
 extern "C" REX_FUNC(rex_sub_822A2988) {
-    const bool on = mc::steering_trace::gate.Enabled(); const uint32_t control = on ? ctx.r3.u32 : 0;
+    // The guest call may leave anything in r3, so keep the control pointer it was given before the call.
+    const uint32_t control_arg = ctx.r3.u32;
+    const bool on = mc::steering_trace::gate.Enabled(); const uint32_t control = on ? control_arg : 0;
     if (on) mc::steering_trace::ControlBegin(base, control);
-    mc::pad_response::ControlScope response(base, ctx.r3.u32);  // STEERING and TRIGGER RESPONSE act inside this update only
+    mc::pad_response::ControlScope response(base, control_arg);  // STEERING and TRIGGER RESPONSE act inside this update only
     __imp__rex_sub_822A2988(ctx, base);
-    KeepAwakeFromMouse(base, ctx.r3.u32);
+    KeepAwakeFromMouse(base, control_arg);
     if (on) mc::steering_trace::ControlEnd(base, control);
 }
 extern "C" REX_FUNC(rex_sub_822A1EA8) {

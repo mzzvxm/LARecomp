@@ -1249,7 +1249,12 @@ void TestIdleWakeWiring() {
           trace.find("larecomp::guest::Call<uint32_t>(__imp__rex_sub_822A3998, players, 0u)") != std::string::npos);
     CHECK(trace.find("ReadGuestU32(base, player + kControlOffset)") != std::string::npos &&
           trace.find("WriteGuestF32(base, control + kIdleTimer, 0.0f)") != std::string::npos &&
-          trace.find("KeepAwakeFromMouse(base, ctx.r3.u32)") != std::string::npos);
+          trace.find("KeepAwakeFromMouse(base, ctx.r3.u32)") == std::string::npos);
+    const size_t control_arg = trace.find("const uint32_t control_arg = ctx.r3.u32;");
+    const size_t call = trace.find("__imp__rex_sub_822A2988(ctx, base);");
+    const size_t keep_awake = trace.find("KeepAwakeFromMouse(base, control_arg);");
+    CHECK(control_arg != std::string::npos && call != std::string::npos && keep_awake != std::string::npos &&
+          control_arg < call && call < keep_awake);
     CHECK(look.find("void NoteLookWake() {") != std::string::npos && look.find("bool LookWakeFresh() {") != std::string::npos && look.find("g_look_wake_ns.store") != std::string::npos);
 }
 
