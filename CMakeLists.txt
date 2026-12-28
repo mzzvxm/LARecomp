@@ -2269,6 +2269,17 @@ else()
         src/mc_engine/modloader/xcompress.cpp
         "${LARECOMP_MSPACK_DIR}/lzxd.c")
     target_include_directories(larecomp_rsc5_placement_test PRIVATE src/mc_engine/modloader)
+    # The memory a wheel gives back (rsc5_compact.h): larecomp_rsc5_compact_test, exit 0 = passed.
+    add_executable(larecomp_rsc5_compact_test EXCLUDE_FROM_ALL
+        src/mc_engine/modloader/rsc5_compact_test.cpp
+        src/mc_engine/modloader/rsc5_compact.cpp
+        src/mc_engine/modloader/rsc5.cpp
+        src/mc_engine/modloader/lzx_encode.cpp
+        src/mc_engine/modloader/objmesh.cpp
+        src/mc_engine/modloader/texture.cpp
+        src/mc_engine/modloader/xcompress.cpp
+        "${LARECOMP_MSPACK_DIR}/lzxd.c")
+    target_include_directories(larecomp_rsc5_compact_test PRIVATE src/mc_engine/modloader)
     # The initial guest mount hook and the archive-origin count, with guest memory simulated.
     add_executable(larecomp_archive_mount_entry_test EXCLUDE_FROM_ALL
         src/mc_engine/modloader/archive_mount_entry_test.cpp
