@@ -311,6 +311,7 @@ static void Together(uint16_t port) {
     j.Play(h.vip), h.Play(j.vip);
     Until(all, room, [&] { return false; }, 60);
   }
+  j.Say("failed join");
   const int64_t until = NowMs() + 2200;
   int64_t next = 0;
   Until(all, room, [&] {
@@ -330,7 +331,28 @@ static void Together(uint16_t port) {
   Check(Until(all, three, [&] { j.AskList(); return j.listed[h.vip] == 3; }, 8000), "once it stays it is counted");
   h.Say("welcome");
   Check(Until(all, three, [&] { return j.Got("welcome"); }), "and hears the room");
+  Check(!h.Got("failed join"), "a later join cannot deliver a line from the first attempt");
   g_test_together_ms.store(0);
+}
+
+static void Greetings(uint16_t port) {
+  g_test_together_ms.store(kTogetherMs);
+  g_test_link_ttl_ms.store(kLinkTtlMs);
+  Game host(port, 0x501, "Host", 81, 81), guest(port, 0x502, "Guest", 82, 82);
+  const Games room{&host, &guest};
+  Check(Join(host) && Join(guest), "two players join for chat");
+  Until(room, room, [] { return false; }, 400);
+  guest.Say("hello");
+  host.Say("welcome");
+  Until(room, room, [] { return false; }, 7600);
+  guest.Say("[car guard] notice");
+  Until(room, room, [] { return false; }, 500);
+  Check(guest.Got("hello") && guest.Got("notice") && host.Got("welcome"), "immediate echoes");
+  Check(!host.Got("hello") && !guest.Got("welcome") && !host.Got("notice"), "early lines wait");
+  Check(Until(room, room, [&] { return host.Got("hello") && guest.Got("welcome") && host.Got("notice"); }, 5000),
+        "the ten-second room receives both greetings and the automatic notice");
+  g_test_together_ms.store(0);
+  g_test_link_ttl_ms.store(1500);
 }
 
 static void Votes(uint16_t port) {
@@ -666,6 +688,7 @@ int main(int argc, char** argv) {
   } else {
     Votes(port);
     Together(port);
+    Greetings(port);
     OldGames(port);
     Owner(port, root / "data");
   }
