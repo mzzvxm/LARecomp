@@ -4,6 +4,13 @@ The online relay, master server and Rate My Ride server are standalone
 programs. They do not need the game, the SDK, the GPU or the game data; only
 a C++23 compiler and CMake are needed.
 
+The relay keeps its bans in `relay_bans.txt` in its data directory. The Bans page of its admin panel adds and lifts them, or you can stop the relay and edit the file, one ban per line:
+
+- `203.0.113.7` blocks an address until you remove the line.
+- `player <key> <address> <time> <name>` blocks a player. The key is the online identity and stays blocked at any address, until you remove the line. The address is blocked too, but only for a week, since other people may share it: `<time>` is when that ends, in seconds since 1970. A player without a proven identity has `-` for a key, and the whole ban ends with the week.
+
+Kicks are not saved. They end when their time is up, or when the relay restarts.
+
 ## Build
 
 From the repository root:

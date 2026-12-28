@@ -50,6 +50,7 @@
 #include "../protocol/identity_protocol.h"
 #include "friends_service.h"
 #include "relay_link.h"
+#include "vote_kick.h"
 #include "relay_dashboard.h"
 #include "../protocol/browser_protocol.h"
 #include "../online_version.h"
@@ -58,9 +59,11 @@
 #include "../socket_safety.h"
 #include "../durable_file.h"
 #include "../log_address.h"
+#include "../log_writer.h"
 #include "relay_admin_key.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cctype>
@@ -68,11 +71,14 @@
 #include <csignal>
 #include <condition_variable>
 #include <cstdio>
+#include <sstream>
+#include <charconv>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -82,6 +88,7 @@
 #include <cstdarg>
 #include <ctime>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <random>
 #include <set>
@@ -193,6 +200,13 @@ struct Proof {
 // How long a game-data link keeps two peers in the same room after its last
 // packet. Players in one session trade keepalives far more often than this.
 constexpr int64_t kLinkTtlMs = 20000;
+// Two players are together for a vote to kick once they have traded game data for
+// this long. A game that only looks at a room, or tries to join it, does so for less.
+constexpr int64_t kSettledMs = 30000;
+// The room list counts a player, and the room's chat reaches one, once both sides
+// have gone on trading game data this long after they first did. A join that the
+// host turns down is over well before that.
+constexpr int64_t kTogetherMs = 10000;
 // A host counts as live if it answered a LAN search this recently, or has
 // players in its room. A game that already left its session keeps advertising
 // itself as host, so this is what tells a real session from a stale one.
@@ -219,6 +233,8 @@ std::atomic<int64_t> g_test_last_recompute_ms{0};
 std::atomic<int64_t> g_test_recompute_ms{kRoomRecomputeMs};
 std::atomic<int64_t> g_test_host_grace_ms{kHostGraceMs};
 std::atomic<int64_t> g_test_link_ttl_ms{kLinkTtlMs};
+std::atomic<int64_t> g_test_settled_ms{kSettledMs};
+std::atomic<int64_t> g_test_together_ms{kTogetherMs};
 std::atomic<int64_t> g_test_lan_reach_ms{kLanReachMs};
 std::atomic<int64_t> g_test_session_timeout_ms{static_cast<int64_t>(kSessionTimeoutSec) * 1000};
 std::atomic<int64_t> g_test_kick_cooldown_ms{kKickCooldownMs};
@@ -308,6 +324,62 @@ constexpr int64_t kIncumbentFreshMs = 7000;
 constexpr int64_t kReplacedMemoryMs = 60000;   // a replaced game may come back and undo it
 constexpr int64_t kContestedMs = 300000;       // after that, only its session id is taken there
 constexpr int kQueriesPerPeerPerSec = 10;
+
+// The host list is one datagram. Games up to 1.0.3 receive into 1489 bytes, so
+// three rooms (1232 bytes) is the most they can take.
+constexpr size_t kRoomListMaxBytes = 1232;
+constexpr int kRoomListMax = static_cast<int>((kRoomListMaxBytes - sizeof(ListMsg)) / sizeof(SessionInfo));
+static_assert(kRoomListMax == 3, "the host list holds three rooms");
+
+// How long a picked room stays first in a player's host lists.
+constexpr int64_t kTargetHintMs = 60000;
+
+// Which rooms go in one player's host list. A room with company and a place
+// left gets a player into a game soonest, a player alone is next, and a full
+// room can't be joined.
+enum RoomTier { kRoomActive = 0, kRoomAlone = 1, kRoomFull = 2, kRoomTiers = 3 };
+// Every this many lists, one place goes to a player alone even when active
+// rooms could fill them all.
+constexpr uint32_t kRoomListAloneEvery = 3;
+
+// Scatters a number, so that the turns below have no period a caller can fall into step with.
+inline uint32_t ScatterTurn(uint32_t x) {
+  x = (x ^ (x >> 16)) * 0x85EBCA6Bu;
+  x = (x ^ (x >> 13)) * 0xC2B2AE35u;
+  return x ^ (x >> 16);
+}
+
+// Appends up to `count` of `rooms`, starting further along at each turn.
+template <class T>
+void TakeInTurn(const std::vector<T>& rooms, size_t count, uint32_t turn, std::vector<T>& out) {
+  const size_t n = rooms.size();
+  count = (std::min)(count, n);
+  if (!count) return;
+  // A step of `count` shows other rooms on the next search, and when they all
+  // fit, a step of one changes which is first. Each round through
+  // the rooms starts somewhere else, so a caller that asks only every few turns
+  // (a game may ask for the list for more than its search) still sees them all.
+  const size_t step = count < n ? count : 1;
+  const uint32_t round = static_cast<uint32_t>(n / std::gcd(n, step));
+  const size_t start = (static_cast<size_t>(turn % round) * step + ScatterTurn(turn / round)) % n;
+  for (size_t i = 0; i < count; ++i) out.push_back(rooms[(start + i) % n]);
+}
+
+// The list, best first: up to `places` rooms of the three tiers. `turn` counts
+// the lists this player has been sent.
+template <class T>
+std::vector<T> PickRooms(const std::array<std::vector<T>, kRoomTiers>& tiers, size_t places,
+                         uint32_t turn) {
+  std::vector<T> out;
+  const uint32_t block = turn / kRoomListAloneEvery;  // one kept place in each
+  const bool keep_one = places > 1 && tiers[kRoomActive].size() >= places &&
+                        !tiers[kRoomAlone].empty() &&
+                        turn % kRoomListAloneEvery == ScatterTurn(block) % kRoomListAloneEvery;
+  TakeInTurn(tiers[kRoomActive], places - (keep_one ? 1 : 0), turn, out);
+  TakeInTurn(tiers[kRoomAlone], places - out.size(), keep_one ? block : turn, out);
+  TakeInTurn(tiers[kRoomFull], places - out.size(), turn, out);
+  return out;
+}
 constexpr size_t kMaxSeenFlows = 2048;
 constexpr int64_t kBudgetLogMs = 5000;
 
@@ -343,6 +415,20 @@ int64_t LinkTtlMs() {
   return g_test_link_ttl_ms.load(std::memory_order_relaxed);
 #else
   return kLinkTtlMs;
+#endif
+}
+int64_t SettledMs() {
+#ifdef LARECOMP_RELAY_TESTING
+  return g_test_settled_ms.load(std::memory_order_relaxed);
+#else
+  return kSettledMs;
+#endif
+}
+int64_t TogetherMs() {
+#ifdef LARECOMP_RELAY_TESTING
+  return g_test_together_ms.load(std::memory_order_relaxed);
+#else
+  return kTogetherMs;
 #endif
 }
 int64_t LanReachMs() {
@@ -455,6 +541,7 @@ struct Peer {
   uint64_t sid = 0;         // the client's session id: this peer's identity
   uint32_t virtual_ip = 0;  // assigned identity (host order)
   uint32_t room = 0;        // lowest vip among the peers it trades game data with
+  uint32_t together = 0;    // the same from links that have lasted TogetherMs() only
   SessionInfo info{};       // last registered session (is_host says if advertised)
   int64_t last_seen_ms = 0;
   int64_t connect_ms = 0;   // first seen (for the "connected for" column)
@@ -476,6 +563,9 @@ struct Peer {
   int64_t last_hb_ms = 0;   // last accepted register / heartbeat carrying this sid
   int64_t query_sec = 0;    // host-list answers in the current second
   int query_n = 0;
+  uint32_t list_turn = 0;    // host lists sent: moves this player on through the rooms
+  bool list_seeded = false;  // list_turn has its starting point
+  int64_t hinted_join = -1;  // number of the friends join that last picked a room
   // Relayed traffic per class (TrafficClass): budgets, and the packets offered
   // in the current second and the busiest second since connect.
   Bucket budget[kClassCount];
@@ -488,8 +578,22 @@ struct Peer {
   // this player's lines, and the lines waiting to be acknowledged by it.
   larecomp::chat::Intake chat_in;
   larecomp::chat::Outbox<ChatLine> chat_out;
+  struct EarlyLine {
+    uint64_t sender;
+    int64_t linked_at;
+    ChatLine line;
+  };
+  std::vector<EarlyLine> early;
   bool chat_seeded = false;
+  int64_t chat_hold_ms = 0;  // nothing is sent before this: spreads a line to many players
   Bucket friends_budget;  // friends messages (protocol/friends_protocol.h)
+  Bucket roster_budget, start_budget;
+  uint32_t vote_room = 0;
+  Bucket vote_budget;     // votes to kick (protocol/vote_protocol.h)
+  uint32_t registered_version = 0;
+  int64_t votes_until = 0;
+  bool CanVote(int64_t now) const { return registered_version >= 3 && now < votes_until; }
+  int64_t kept_out_told_ms = 0;  // last time it was told a room keeps it out
 };
 
 // A register / heartbeat from an address that has not echoed a ping yet.
@@ -588,8 +692,6 @@ int64_t ProcessId() {
 }
 
 void LogInfo(const char* fmt, ...) {
-  static std::mutex mutex;
-  std::lock_guard<std::mutex> lock(mutex);
   const std::time_t t = std::time(nullptr);
   std::tm local{};
 #if defined(_WIN32)
@@ -618,7 +720,7 @@ void LogInfo(const char* fmt, ...) {
     line.append(big.data(), static_cast<size_t>(want));
   }
   va_end(again);
-  std::fwrite(line.data(), 1, line.size(), stdout);
+  larecomp::online::WriteLog(line);
 }
 
 void LogAdminAction(bool ban, const std::string& ip) {
@@ -684,6 +786,19 @@ bool VipAllocatable(uint32_t v) {
 
 uint64_t LinkKey(uint32_t a, uint32_t b) {
   return a < b ? (static_cast<uint64_t>(a) << 32) | b : (static_cast<uint64_t>(b) << 32) | a;
+}
+
+struct GameLink {
+  int64_t first_ms = 0, last_ms = 0;
+  void Answer(int64_t now, int64_t previous) {
+    if (!last_ms || now - last_ms > LinkTtlMs() || now - previous > LinkTtlMs()) first_ms = now;
+    last_ms = now;
+  }
+};
+
+template<class Map>
+void DropEdges(Map& edges, uint32_t vip) {
+  std::erase_if(edges, [vip](const auto& kv) { return uint32_t(kv.first >> 32) == vip || uint32_t(kv.first) == vip; });
 }
 
 // Allocator state, persisted so a relay restart keeps counting from where it
@@ -903,11 +1018,60 @@ std::string Ipv4NetToText(uint32_t net_ip) {
   return b;
 }
 
-// One IPv4 address per line; blank lines, # comments and unreadable lines are
-// ignored with a warning. Missing file = no bans yet.
-bool LoadBansFile(const std::string& path, std::unordered_set<uint32_t>& banned) {
+// Seconds since 1970, for what has to outlast a restart.
+int64_t WallSec() {
+#ifdef LARECOMP_RELAY_TESTING
+  return static_cast<int64_t>(std::time(nullptr)) + g_test_now_offset_ms.load(std::memory_order_relaxed) / 1000;
+#else
+  return static_cast<int64_t>(std::time(nullptr));
+#endif
+}
+
+// A player the owner banned: the identity key, for good and at any address, and
+// the address they had, which a new identity would come back from. Others may share
+// that address or get it later, so its part ends. Without a proven identity there
+// is only the address.
+constexpr int64_t kBanAddressSec = 7 * 24 * 3600;
+struct PlayerBan {
+  uint32_t id = 0;  // for the panel, new at every start
+  bool has_key = false;
+  larecomp::friends::Id key{};
+  uint32_t ip_net = 0;
+  int64_t ip_until = 0;  // WallSec()
+  std::string nick;
+
+  int64_t AddressLeftMs() const { return std::max<int64_t>(0, ip_until - WallSec()) * 1000; }
+  bool Over() const { return !has_key && !AddressLeftMs(); }
+};
+
+// "player <64 hex digits, or - for none> <ip> <end of the address part> <nick>"
+bool ParsePlayerBan(const std::string& text, PlayerBan& out) {
+  std::istringstream in(text);
+  std::string word, key, ip;
+  if (!(in >> word >> key >> ip >> out.ip_until) || word != "player") return false;
+  out.has_key = key != "-";
+  if (out.has_key && key.size() != out.key.size() * 2) return false;
+  for (size_t i = 0; out.has_key && i < out.key.size(); ++i) {
+    unsigned byte = 0;
+    const char* at = key.data() + i * 2;
+    const auto parsed = std::from_chars(at, at + 2, byte, 16);
+    if (parsed.ec != std::errc() || parsed.ptr != at + 2) return false;
+    out.key[i] = static_cast<uint8_t>(byte);
+  }
+  uint32_t host = 0;
+  if (!larecomp::online::bind_detail::ParseDottedQuad(ip, &host)) return false;
+  out.ip_net = htonl(host);
+  std::getline(in >> std::ws, out.nick);
+  return true;
+}
+
+// One IPv4 address or one player per line; blank lines, # comments and unreadable
+// lines are ignored with a warning. Missing file = no bans yet.
+bool LoadBansFile(const std::string& path, std::unordered_set<uint32_t>& banned,
+                  std::vector<PlayerBan>* players = nullptr) {
   namespace bd = larecomp::online::bind_detail;
   banned.clear();
+  if (players) players->clear();
   std::error_code ec;
   const bool exists = std::filesystem::exists(path, ec);
   if (ec) return false;
@@ -921,8 +1085,11 @@ bool LoadBansFile(const std::string& path, std::unordered_set<uint32_t>& banned)
     const std::string text(bd::Trim(line));
     if (text.empty() || text[0] == '#') continue;
     uint32_t host = 0;
+    PlayerBan player;
     if (bd::ParseDottedQuad(text, &host))
       banned.insert(htonl(host));
+    else if (players && ParsePlayerBan(text, player))
+      players->push_back(std::move(player));
     else
       ++bad;
   }
@@ -931,13 +1098,24 @@ bool LoadBansFile(const std::string& path, std::unordered_set<uint32_t>& banned)
   return true;
 }
 
-bool SaveBansFile(const std::string& path, const std::unordered_set<uint32_t>& banned) {
+bool SaveBansFile(const std::string& path, const std::unordered_set<uint32_t>& banned,
+                  const std::vector<PlayerBan>& players = {}) {
   std::vector<std::string> ips;
   ips.reserve(banned.size());
   for (uint32_t ip : banned) ips.push_back(Ipv4NetToText(ip));
   std::sort(ips.begin(), ips.end());
   std::string text;
   for (const auto& ip : ips) text += ip + "\n";
+  for (const PlayerBan& p : players) {
+    text += "player ";
+    if (!p.has_key) text += "-";
+    for (size_t i = 0; p.has_key && i < p.key.size(); ++i) {
+      char hex[3];
+      std::snprintf(hex, sizeof(hex), "%02x", p.key[i]);
+      text += hex;
+    }
+    text += " " + Ipv4NetToText(p.ip_net) + " " + std::to_string(p.ip_until) + " " + p.nick + "\n";
+  }
   return larecomp::online::DurableWrite(path, text);
 }
 
@@ -979,10 +1157,48 @@ SafeStr<N> Safe(const char (&raw)[N]) {
 // drains. It never touches the peer map directly, so the hot relay path stays
 // lock-free.
 // ---------------------------------------------------------------------------
-struct AdminCmd {
-  int type;         // 0 = kick (drop + short cooldown), 1 = ban (block ip), 2 = unban
-  uint32_t ip_net;  // target ip, network byte order
+// What a server line was queued for: players, and how many of them are in a session (the game shows
+// chat only there).
+struct SayResult {
+  int players = 0;
+  int in_sessions = 0;
 };
+constexpr int kKickMinutesDefault = 5;
+constexpr int kKickMinutesMax = 7 * 24 * 60;
+
+struct AdminCmd {
+  int type;         // 0 = kick (drop + short cooldown), 1 = ban (block ip), 2 = unban, 3 = say
+  uint32_t ip_net;  // target ip, network byte order
+  std::string text;  // say: the line, already checked
+  uint32_t room = 0;  // say: the room, or 0 for every room
+  std::shared_ptr<std::promise<SayResult>> said;  // say: the answer for the panel
+  // One player instead of an address: 4 = kick for `minutes`, 5 = ban, both of
+  // the session `sid`; 6 = lift the kick or ban numbered `id`.
+  uint64_t sid = 0;
+  int minutes = 0;
+  uint32_t id = 0;
+};
+
+// The line a drain sends. The players stay connected and are served until they leave.
+constexpr const char* kRestartLine = "This server is going to restart. You can keep playing for now.";
+
+// The same line to the same place within this long is a second press, not a second message.
+constexpr int64_t kSayRepeatMs = 5000;
+struct RecentSay {
+  std::string text;
+  uint32_t room;
+  int64_t at_ms;
+};
+
+// A server line goes to this many players at a time, then waits this long.
+constexpr int kSayBatch = 32;
+constexpr int64_t kSayEveryMs = 20;
+#ifdef LARECOMP_RELAY_TESTING
+std::atomic<int64_t> g_test_say_every_ms{kSayEveryMs};
+int64_t SayEveryMs() { return g_test_say_every_ms.load(); }
+#else
+int64_t SayEveryMs() { return kSayEveryMs; }
+#endif
 
 template <typename Remove>
 void ApplyAdminCommand(const AdminCmd& cm, int64_t now, std::unordered_map<uint64_t, Peer>& peers,
@@ -2382,6 +2598,8 @@ std::string BuildStatusJson() {
   j += ",\"link\":\"" + std::string(kLinkText[g_status_link.load()]) + "\"";
   j += ",\"draining\":";
   j += g_drain_active.load() ? "true" : "false";
+  // For the installer: this relay can be drained without its players losing their proofs.
+  j += ",\"drain_keeps_proofs\":true";
   j += ",\"search_routing\":\"";
   j += SearchRoutingName(static_cast<SearchRouting>(g_search_routing_mode.load()));
   j += "\"";
@@ -2476,7 +2694,9 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
   LogInfo("admin dashboard: http://127.0.0.1:%u/ (key file: %srelay_admin.key)\n", port, g_dir.c_str());
   LogInfo("mods (public): http://127.0.0.1:%u%s\n", port, larecomp::browser::kModManifestPath);
 
-  http::Connections connections([port](socket_t c, uint32_t peer_ip, http::Deadline read_deadline,
+  std::mutex say_mtx;
+  std::vector<RecentSay> said_lately;  // under say_mtx
+  http::Connections connections([port, &say_mtx, &said_lately](socket_t c, uint32_t peer_ip, http::Deadline read_deadline,
                                    const http::Connections::Lease& lease) -> bool {
     // The headers were read ahead by the connection pool's own thread, so a
     // silent socket never holds one of the workers.
@@ -2592,7 +2812,7 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
         return false;
       }
       const bool change = path == "/drain" || path == "/api/kick" || path == "/api/ban" ||
-                          path == "/api/unban" || path == "/api/name";
+                          path == "/api/unban" || path == "/api/name" || path == "/api/say";
       if (method != (change ? "POST" : "GET")) {
         reply("405 Method Not Allowed", "text/plain", "method not allowed");
         return false;
@@ -2630,7 +2850,33 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
     } else if (path == "/api/kick" || path == "/api/ban" || path == "/api/unban") {
       in_addr ia{};
       std::string ips = QueryParam(query, "ip");
-      if (inet_pton(AF_INET, ips.c_str(), &ia) == 1) {
+      // One player: kick / ban by session (sid=, min=), unban by number (id=).
+      const std::string who = QueryParam(query, path == "/api/unban" ? "id" : "sid");
+      if (!who.empty()) {
+        const std::string min = QueryParam(query, "min");
+        AdminCmd cmd{};
+        int minutes = kKickMinutesDefault;
+        uint64_t number = 0;
+        auto parse = [](const std::string& text, auto& out, int base) {
+          const auto got = std::from_chars(text.data(), text.data() + text.size(), out, base);
+          return got.ec == std::errc() && got.ptr == text.data() + text.size();
+        };
+        const bool unban = path == "/api/unban";
+        if (!parse(who, number, unban ? 10 : 16) || (unban && number > 0xFFFFFFFFu) ||
+            (!min.empty() && (!parse(min, minutes, 10) || minutes < 1 || minutes > kKickMinutesMax))) {
+          reply("400 Bad Request", "text/plain", "bad player or time");
+          return false;
+        }
+        cmd.type = path == "/api/kick" ? 4 : unban ? 6 : 5;
+        cmd.sid = unban ? 0 : number;
+        cmd.id = unban ? static_cast<uint32_t>(number) : 0;
+        cmd.minutes = minutes;
+        {
+          std::lock_guard<std::mutex> lk(g_mtx);
+          g_cmds.push_back(cmd);
+        }
+        reply("200 OK", "application/json", "{\"ok\":true}");
+      } else if (inet_pton(AF_INET, ips.c_str(), &ia) == 1) {
         AdminCmd cmd;
         cmd.type = path == "/api/kick" ? 0 : (path == "/api/ban" ? 1 : 2);
         cmd.ip_net = ia.s_addr;
@@ -2641,6 +2887,46 @@ void HttpServer(uint16_t port, uint32_t relay_bind_net, size_t per_ip) {
         reply("200 OK", "application/json", "{\"ok\":true}");
       } else {
         reply("400 Bad Request", "text/plain", "bad ip");
+      }
+    } else if (path == "/api/say") {
+      AdminCmd cmd{3, 0};
+      cmd.text = UrlDecode(QueryParam(query, "text"));
+      const std::string room = QueryParam(query, "room");
+      in_addr ia{};
+      if (!larecomp::chat::ValidText(cmd.text)) {
+        reply("400 Bad Request", "text/plain", "text must be 1 to 240 bytes of UTF-8 on one line");
+      } else if (!room.empty() && (inet_pton(AF_INET, room.c_str(), &ia) != 1 || !ia.s_addr)) {
+        reply("400 Bad Request", "text/plain", "bad room");
+      } else {
+        cmd.room = ntohl(ia.s_addr);
+        {
+          std::lock_guard<std::mutex> lk(say_mtx);
+          const int64_t now = NowMs();
+          std::erase_if(said_lately, [&](const RecentSay& s) { return now - s.at_ms >= kSayRepeatMs; });
+          for (const RecentSay& s : said_lately) {
+            if (s.room == cmd.room && s.text == cmd.text) {
+              reply("409 Conflict", "text/plain",
+                    "That message was just sent there. Wait a few seconds to send it again.");
+              return false;
+            }
+          }
+          said_lately.push_back({cmd.text, cmd.room, now});
+        }
+        cmd.said = std::make_shared<std::promise<SayResult>>();
+        std::future<SayResult> answer = cmd.said->get_future();
+        {
+          std::lock_guard<std::mutex> lk(g_mtx);
+          g_cmds.push_back(std::move(cmd));
+        }
+        if (answer.wait_for(std::chrono::seconds(2)) == std::future_status::ready) {
+          const SayResult r = answer.get();
+          reply("200 OK", "application/json",
+                "{\"ok\":true,\"players\":" + std::to_string(r.players) +
+                    ",\"in_sessions\":" + std::to_string(r.in_sessions) + "}");
+        } else {
+          // Still queued for the main loop, so it may yet be sent.
+          reply("503 Service Unavailable", "text/plain", "No answer yet. The message may still go out.");
+        }
       }
     } else if (path == "/api/name") {
       if (SaveName(UrlDecode(QueryParam(query, "name")))) {
@@ -2808,6 +3094,7 @@ void AnnounceLoop(uint16_t relay_port, uint32_t relay_bind_net,
 
 int main(int argc, char** argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
+  larecomp::online::LogWriterScope log_writer;
 
   // Host config -- set it in server.toml in the data directory (see server.toml.example)
   // or as command-line args:  larecomp_relay_server [--bind <ip>] [--port <n>] [--data-dir <dir>]
@@ -3147,8 +3434,8 @@ int main(int argc, char** argv) {
   std::unordered_map<uint32_t, uint64_t> vip_to_sid;   // virtual ip -> session id
   std::unordered_map<uint32_t, int> peers_by_ip;       // network-order ip -> live peers
   // Game-data links (unicast off the discovery port), undirected:
-  // key = LinkKey(vip a, vip b), value = last packet (ms). Rooms are built from these.
-  std::unordered_map<uint64_t, int64_t> links;
+  // key = LinkKey(vip a, vip b). Rooms are built from these.
+  std::unordered_map<uint64_t, GameLink> links;
   // Host <-> finder pairs that may reach each other with in-game broadcasts
   // after a LAN search answer: sender vip -> neighbour vip -> expiry (ms).
   std::unordered_map<uint32_t, std::unordered_map<uint32_t, int64_t>> lan_reach;
@@ -3208,6 +3495,8 @@ int main(int argc, char** argv) {
 #endif
   std::unordered_set<uint64_t> seen_flows;             // FLOW-DIAG: unique (src,dst,port) logged once
   int64_t last_sweep = NowMs();
+  bool bans_changed = false;
+  int64_t bans_save_ms = 0;  // no try before this, after one that failed
   uint64_t rx_packets = 0, relayed = 0, send_fails = 0;
   uint64_t bytes_in = 0, bytes_out = 0;  // relayed payload bytes, whole run
   uint64_t drops_unknown_src = 0, drops_unknown_dst = 0;
@@ -3247,9 +3536,27 @@ int main(int argc, char** argv) {
   // pushes commands into g_cmds; we drain them here.
   std::unordered_set<uint32_t> banned_ips;           // network-order IPs, blocked
   std::unordered_map<uint32_t, int64_t> kick_until;  // ip -> cooldown end (ms)
-  if (!LoadBansFile(BansPath(), banned_ips))
+  std::vector<PlayerBan> player_bans;
+  if (!LoadBansFile(BansPath(), banned_ips, &player_bans))
     LogInfo("WARNING cannot read relay bans file %s\n", BansPath().c_str());
-  if (!banned_ips.empty()) LogInfo("bans: %zu loaded from %s\n", banned_ips.size(), BansPath().c_str());
+  if (!banned_ips.empty() || !player_bans.empty())
+    LogInfo("bans: %zu loaded from %s\n", banned_ips.size() + player_bans.size(), BansPath().c_str());
+  // Players the owner sent away for a while.
+  struct PlayerKick {
+    uint32_t id = 0;
+    larecomp::vote::Who who;
+    int64_t until_ms = 0;
+    std::string nick;  // as typed, for the panel
+  };
+  std::vector<PlayerKick> player_kicks;
+  // A game shows a notice once per number, so a new run must not repeat them.
+  uint32_t next_notice_id = static_cast<uint32_t>(std::time(nullptr));
+  for (PlayerBan& ban : player_bans) ban.id = ++next_notice_id;
+  const uint32_t address_notice_id = ++next_notice_id;
+  // The votes to kick of every room (vote_kick.h).
+  larecomp::vote::Book votes;
+  votes.Seed(static_cast<uint32_t>(std::time(nullptr)));
+  std::unordered_map<uint32_t, int64_t> voted_out_next;  // kick id -> next notice to its target
   // Observed game-traffic edges for the topology graph: key=(src_vip<<32|dst_vip),
   // value=last_seen_ms. Discovery (port 1001) is excluded -- only real per-peer
   // game data, so the graph shows star (bug) vs full mesh (ok).
@@ -3278,6 +3585,9 @@ int main(int argc, char** argv) {
   // Relay budgets, copied from the identity config whenever it is (re)loaded.
   int lim_class[kClassCount] = {};
   SearchRouting search_routing = SearchRouting::kAll;
+  std::unordered_map<uint32_t, std::vector<uint64_t>> vote_members;
+  int64_t vote_refresh_due = 0;
+  bool votes_enabled = false;
   bool accepts_version_one = false;
   size_t version_one_peers = 0;
   auto small_rooms = [&] { return accepts_version_one || version_one_peers != 0; };
@@ -3286,6 +3596,11 @@ int main(int argc, char** argv) {
   };
   auto read_limits = [&]() {
     std::lock_guard<std::mutex> lk(g_ident_mtx);
+    votes_enabled = g_ident.online_version_min >= 3;
+    if (!votes_enabled) {
+      votes.CancelBallots();
+      for (auto& entry : peers) entry.second.votes_until = 0;
+    }
     accepts_version_one = g_ident.online_version_min <= 1;
     lim_class[kClassAll] = g_ident.limit_peer_pps;
     lim_class[kClassDiscovery] = g_ident.limit_discovery_pps;
@@ -3398,6 +3713,16 @@ int main(int argc, char** argv) {
     Peer& p = it->second;
     LogInfo("peer %s gt=\"%s\" %s\n", VipStr(p.virtual_ip).c_str(),
             Safe(p.info.gamertag).c_str(), why);
+    for (auto& entry : peers)
+      std::erase_if(entry.second.early, [sid](const auto& line) { return line.sender == sid; });
+    vote_refresh_due = 0;
+    DropEdges(links, p.virtual_ip);
+    DropEdges(dir_seen, p.virtual_ip);
+    DropEdges(flow_edges, p.virtual_ip);
+    for (auto* reach : {&lan_reach, &bcast_reach}) {
+      reach->erase(p.virtual_ip);
+      for (auto& entry : *reach) entry.second.erase(p.virtual_ip);
+    }
     remove_room_member(&p);
     host_peers.erase(p.virtual_ip);
     auto a = addr_to_sid.find(KeyOf(p.addr));
@@ -3439,6 +3764,7 @@ int main(int argc, char** argv) {
   // Stores a register's session in its peer, as every accepted register does.
   auto store_session = [&](Peer& p, const SessionInfo& s, const sockaddr_in& src, int64_t now) {
     const bool was_host = p.info.is_host != 0;
+    if (SessionOnlineVersion(s) != p.registered_version) p.votes_until = 0;
     p.info = s;
     p.info.host_ip = src.sin_addr.s_addr;
     p.info.virtual_ip = p.virtual_ip;
@@ -3595,8 +3921,10 @@ int main(int argc, char** argv) {
       if (!p.virtual_ip) return nullptr;
       LogInfo("new peer %s  vip=%s\n", AddrStr(src).c_str(), VipStr(p.virtual_ip).c_str());
     }
-    p.version_one = SessionOnlineVersion(s) == 1;
+    p.registered_version = SessionOnlineVersion(s);
+    p.version_one = p.registered_version == 1;
     p.room = p.virtual_ip;
+    p.together = p.virtual_ip;
     auto inserted = peers.emplace(sid, p);
     if (!inserted.second) return &inserted.first->second;
     bool vip_added = false, addr_added = false, ip_added = false, room_added = false;
@@ -3659,12 +3987,78 @@ int main(int argc, char** argv) {
     return false;
   };
 
+  auto tell = [&](const auto& body, const sockaddr_in& dst) {
+    uint8_t out[sizeof(MsgHeader) + sizeof(body)];
+    MsgHeader h{};
+    h.magic = kMagic;
+    h.version = kProtocolVersion;
+    h.type = larecomp::vote::kFromRelay;
+    std::memcpy(out, &h, sizeof(h));
+    std::memcpy(out + sizeof(h), &body, sizeof(body));
+    send_to(out, static_cast<int>(sizeof(out)), dst);
+  };
+  auto notice = [&](larecomp::vote::Reason reason, uint32_t id, int64_t left_ms, const sockaddr_in& dst) {
+    larecomp::vote::NoticeTell body;
+    body.id = id;
+    body.reason = static_cast<uint8_t>(reason);
+    body.left_sec = left_ms > 0 ? static_cast<uint32_t>((left_ms + 999) / 1000) : 0;
+    tell(body, dst);
+  };
+
+  auto who_of = [&](const sockaddr_in& src, const SessionInfo& s, uint64_t sid, int64_t now) {
+    namespace ident = larecomp::identity;
+    larecomp::vote::Who who;
+    who.sid = sid;
+    who.ip = src.sin_addr.s_addr;
+    who.nick = ident::NormalizeNick(ident::NickFromField(s.gamertag, sizeof(s.gamertag)));
+    const std::pair<uint32_t, std::string> at{who.ip, who.nick};
+    const auto ad = admitted.find(at);
+    const auto key = proven.find(at);
+    if (ad != admitted.end() && ad->second >= now && key != proven.end()) {
+      who.has_key = true;
+      std::copy(key->second.id.begin(), key->second.id.end(), who.key.begin());
+    }
+    return who;
+  };
+
+  // Sent away by the owner: true, and the player is told why.
+  auto shut_out = [&](const larecomp::vote::Who& who, const sockaddr_in& src, int64_t now) {
+    const PlayerBan* by_address = nullptr;
+    for (const PlayerBan& ban : player_bans) {
+      if (ban.has_key && who.has_key && std::equal(who.key.begin(), who.key.end(), ban.key.begin())) {
+        notice(larecomp::vote::Reason::kRelayBan, ban.id, 0, src);
+        return true;
+      }
+      if (ban.ip_net == who.ip && ban.AddressLeftMs() &&
+          (!by_address || ban.ip_until > by_address->ip_until))
+        by_address = &ban;
+    }
+    if (by_address) {
+      notice(larecomp::vote::Reason::kRelayBan, by_address->id, by_address->AddressLeftMs(), src);
+      return true;
+    }
+    for (const PlayerKick& kick : player_kicks) {
+      if (now >= kick.until_ms || !larecomp::vote::SamePerson(kick.who, who)) continue;
+      notice(larecomp::vote::Reason::kRelayKick, kick.id, kick.until_ms - now, src);
+      return true;
+    }
+    return false;
+  };
+
   // The accepted register / heartbeat: nick check, then identify(), store the
   // session and ack. `proven` = the address just echoed a ping for it, and
   // that client is waiting for an ack.
   auto accept_register = [&](const sockaddr_in& src, const SessionInfo& s, bool is_register,
                              bool proven) {
     if (!version_allowed(src, s, NowMs())) return;
+    if (!player_bans.empty() || !player_kicks.empty()) {
+      if (shut_out(who_of(src, s, s.session_id, NowMs()), src, NowMs())) {
+        const auto known = peers.find(s.session_id);
+        if (known != peers.end() && KeyOf(known->second.addr) == KeyOf(src))
+          remove_peer(known->first, "sent away by admin");
+        return;
+      }
+    }
     bool enforce;
     int grace_sec;
     {
@@ -3715,6 +4109,7 @@ int main(int argc, char** argv) {
     if (!pp) return;
     Peer& p = *pp;
     store_session(p, s, src, now);
+    if (votes.HasKicks()) votes.Seen(who_of(src, s, p.sid, now));
     if (is_register) {
       LogInfo("REGISTER vip=%s gt=\"%s\" \"%s\" port=%u host=%u %u/%u\n",
               VipStr(p.virtual_ip).c_str(), Safe(p.info.gamertag).c_str(),
@@ -3791,34 +4186,56 @@ int main(int argc, char** argv) {
     std::unordered_map<uint32_t, uint32_t> parent;
     parent.reserve(peers.size() * 2 + 1);
     for (const auto& kv : peers) parent[kv.second.virtual_ip] = kv.second.virtual_ip;
-    auto root = [&](uint32_t x) {
+    auto find_root = [](std::unordered_map<uint32_t, uint32_t>& tree, uint32_t x) {
       uint32_t r = x;
-      while (parent[r] != r) r = parent[r];
-      while (parent[x] != r) {
-        uint32_t next = parent[x];
-        parent[x] = r;
+      while (tree[r] != r) r = tree[r];
+      while (tree[x] != r) {
+        uint32_t next = tree[x];
+        tree[x] = r;
         x = next;
       }
       return r;
     };
+    auto root = [&](uint32_t x) { return find_root(parent, x); };
+    // The same again over the links both sides have kept up for TogetherMs().
+    std::unordered_map<uint32_t, uint32_t> together = parent;
+    auto settled = parent;
+    vote_refresh_due = INT64_MAX;
+    auto last_sent = [&](uint32_t from, uint32_t to) {
+      const auto at = dir_seen.find((static_cast<uint64_t>(from) << 32) | to);
+      return at == dir_seen.end() ? int64_t{0} : at->second;
+    };
     for (auto it = links.begin(); it != links.end();) {
       const uint32_t a = static_cast<uint32_t>(it->first >> 32);
       const uint32_t b = static_cast<uint32_t>(it->first & 0xFFFFFFFFu);
-      if (now - it->second > LinkTtlMs() || !parent.count(a) || !parent.count(b)) {
+      const auto both = (std::min)(last_sent(a, b), last_sent(b, a));
+      if (!both || now - both > LinkTtlMs() || !parent.count(a) || !parent.count(b)) {
         it = links.erase(it);
         continue;
       }
-      uint32_t ra = root(a), rb = root(b);
-      if (ra != rb) {
-        // Hang the larger root under the smaller, so every root is its component's minimum.
-        if (ra < rb)
-          parent[rb] = ra;
-        else
-          parent[ra] = rb;
+      // Hang the larger root under the smaller, so every root is its component's minimum.
+      auto join = [&](std::unordered_map<uint32_t, uint32_t>& tree) {
+        const uint32_t ra = find_root(tree, a), rb = find_root(tree, b);
+        if (ra != rb) tree[(std::max)(ra, rb)] = (std::min)(ra, rb);
+      };
+      join(parent);
+      if (votes_enabled && both - it->second.first_ms >= SettledMs() &&
+          peers.at(vip_to_sid.at(a)).registered_version >= 3 &&
+          peers.at(vip_to_sid.at(b)).registered_version >= 3) {
+        join(settled);
+        vote_refresh_due = (std::min)(vote_refresh_due, both + LinkTtlMs());
       }
+      if (both - it->second.first_ms >= TogetherMs()) join(together);
       ++it;
     }
-    for (auto& kv : peers) kv.second.room = root(kv.second.virtual_ip);
+    vote_members.clear();
+    for (auto& kv : peers) {
+      Peer& p = kv.second;
+      p.vote_room = find_root(settled, p.virtual_ip);
+      if (votes_enabled && p.registered_version >= 3) vote_members[p.vote_room].push_back(p.sid);
+      kv.second.room = root(kv.second.virtual_ip);
+      kv.second.together = find_root(together, kv.second.virtual_ip);
+    }
     room_members.clear();
     for (auto& kv : peers) room_members[kv.second.room].push_back(&kv.second);
     host_peers.clear();
@@ -3898,15 +4315,30 @@ int main(int argc, char** argv) {
   // How many peers each room holds, read from room_members (kept current by
   // every join, leave and merge) instead of counting all peers per query.
   auto room_sizes = [&]() { return RoomSizes{&room_members}; };
+  // Whether two players of one room have been in it long enough to be counted
+  // and to hear each other (kTogetherMs). One is always together with oneself.
+  auto are_together = [&](const Peer& a, const Peer& b) {
+    return &a == &b || (a.room == b.room && (TogetherMs() <= 0 || a.together == b.together));
+  };
+  // The players a room list gives for `host`'s room.
+  auto players_with = [&](const Peer& host) {
+    const auto at = room_members.find(host.room);
+    if (at == room_members.end()) return 1;
+    int count = 0;
+    for (const Peer* member : at->second) count += are_together(host, *member) ? 1 : 0;
+    return (std::max)(count, 1);
+  };
+  uint32_t list_seed = 0;  // players new to the host list start at different rooms
 
   // A game packet can join two whole rooms. Check before forwarding it,
   // including the first packet of a join and any temporary broadcast reach.
   auto can_link = [&](const Peer& a, const Peer& b) {
+    if (votes.HasKicks() && votes.Between(a.sid, b.sid)) return false;
     if (!small_rooms() || a.room == b.room) return true;
     return room_sizes().find(a.room)->second + room_sizes().find(b.room)->second <= 16;
   };
 
-  // Lobby chat. Text is forwarded and dropped: never logged, never stored.
+  // Lobby chat. A player's text is forwarded and dropped: never logged, never stored.
   auto chat_header = [&](void* out, uint8_t type) {
     auto* h = static_cast<MsgHeader*>(out);
     h->magic = kMagic;
@@ -3915,6 +4347,7 @@ int main(int argc, char** argv) {
   };
 
   auto chat_tick = [&](Peer& p, int64_t now) {
+    if (now < p.chat_hold_ms) return;
     p.chat_out.Tick(now, [&](uint32_t id, const ChatLine& line) {
       uint8_t out[sizeof(MsgHeader) + sizeof(larecomp::chat::DeliverBody) + larecomp::chat::kTextMax];
       chat_header(out, larecomp::chat::kChatDeliver);
@@ -3926,6 +4359,222 @@ int main(int argc, char** argv) {
       std::memcpy(out + sizeof(MsgHeader) + sizeof(body), line.text.data(), line.text.size());
       send_to(out, static_cast<int>(sizeof(MsgHeader) + sizeof(body) + line.text.size()), p.addr);
     });
+  };
+
+  // False when that player's queue is full: it misses the line.
+  auto chat_queue = [&](Peer& p, const ChatLine& line, int64_t now) {
+    if (!p.chat_seeded) {
+      p.chat_out.Seed(static_cast<uint32_t>(now));
+      p.chat_seeded = true;
+    }
+    return p.chat_out.Push(line);
+  };
+
+  auto linked_since = [&](const Peer& a, const Peer& b, int64_t now) -> int64_t {
+    auto edge = links.find(LinkKey(a.virtual_ip, b.virtual_ip));
+    if (edge == links.end()) return 0;
+    for (uint64_t key : {(uint64_t(a.virtual_ip) << 32) | b.virtual_ip, (uint64_t(b.virtual_ip) << 32) | a.virtual_ip}) {
+      auto it = dir_seen.find(key);
+      if (it == dir_seen.end() || now - it->second > LinkTtlMs()) return 0;
+    }
+    return edge->second.first_ms;
+  };
+  auto deliver_early = [&](int64_t now) {
+    for (auto& [sid, receiver] : peers) {
+      if (receiver.early.empty()) continue;
+      std::erase_if(receiver.early, [&](const Peer::EarlyLine& pending) {
+        auto it = peers.find(pending.sender);
+        if (it == peers.end() || linked_since(it->second, receiver, now) != pending.linked_at) return true;
+        if (!are_together(it->second, receiver)) return false;
+        return chat_queue(receiver, pending.line, now);
+      });
+      chat_tick(receiver, now);
+    }
+  };
+
+  // Votes to kick (vote_kick.h).
+  auto vote_players = [&](const Peer* one, int64_t now) {
+    std::vector<larecomp::vote::Player> out;
+    for (const auto& [room, members] : vote_members) {
+      if (one && one->vote_room != room) continue;
+      for (uint64_t sid : members) {
+        const auto& p = peers.at(sid);
+        out.push_back({who_of(p.addr, p.info, sid, now), p.virtual_ip, room,
+                       Safe(p.info.gamertag).c_str(), p.CanVote(now)});
+      }
+    }
+    return out;
+  };
+
+  // A game without votes knows nothing of the notices, but it has the chat.
+  auto say_to = [&](uint64_t sid, const std::string& text, int64_t now) {
+    const auto it = peers.find(sid);
+    if (it == peers.end() || it->second.CanVote(now)) return;
+    ChatLine line;
+    std::memcpy(line.name, larecomp::chat::kServerName.data(), larecomp::chat::kServerName.size());
+    line.text = text;
+    if (chat_queue(it->second, line, now)) chat_tick(it->second, now);
+  };
+  auto minutes_text = [](int64_t left_ms) {
+    const int64_t minutes = std::max<int64_t>(1, (left_ms + 59'999) / 60'000);
+    return std::to_string(minutes) + (minutes == 1 ? " minute" : " minutes");
+  };
+
+  auto push_vote = [&](larecomp::vote::Vote& v, const std::unordered_map<uint64_t, uint32_t>& room_of, int64_t now) {
+    if (now < v.next_push_ms) return;
+    v.next_push_ms = now + (v.phase == larecomp::vote::Phase::kOpen ? 1000 : 400);
+    larecomp::vote::VoteTell body;
+    body.vote = v.id;
+    body.phase = static_cast<uint8_t>(v.phase);
+    body.yes = static_cast<uint8_t>(v.Count(1));
+    body.no = static_cast<uint8_t>(v.Count(-1));
+    body.needed = static_cast<uint8_t>(v.Needed());
+    body.eligible = static_cast<uint8_t>(v.voters.size());
+    body.left_ms = static_cast<uint16_t>(std::clamp<int64_t>(v.ends_ms - now, 0, 65535));
+    larecomp::vote::SetName(body.target, v.target.name);
+    larecomp::vote::SetName(body.caller, v.caller.name);
+    for (const auto& [sid, p] : peers) {
+      const auto at = room_of.find(sid);
+      if (!p.CanVote(now) || at == room_of.end() || at->second != v.room) continue;
+      body.role = static_cast<uint8_t>(v.RoleOf(sid));
+      tell(body, p.addr);
+    }
+  };
+
+  // Drops whatever ties two players that a kick now keeps apart.
+  auto cut_links = [&] {
+    auto apart = [&](uint32_t a, uint32_t b) {
+      const auto sa = vip_to_sid.find(a), sb = vip_to_sid.find(b);
+      return sa != vip_to_sid.end() && sb != vip_to_sid.end() && votes.Between(sa->second, sb->second);
+    };
+    auto apart_key = [&](const auto& kv) {
+      return apart(static_cast<uint32_t>(kv.first >> 32), static_cast<uint32_t>(kv.first & 0xFFFFFFFFu));
+    };
+    std::erase_if(links, apart_key);
+    std::erase_if(dir_seen, apart_key);
+    for (auto* reach : {&lan_reach, &bcast_reach})
+      for (auto& [from, to] : *reach) {
+        const uint32_t vip = from;
+        std::erase_if(to, [&](const auto& kv) { return apart(vip, kv.first); });
+      }
+  };
+
+  auto vote_tick = [&](int64_t now) {
+    namespace vk = larecomp::vote;
+    if (votes.Idle()) return;
+    const auto players = vote_players(nullptr, now);
+    std::unordered_map<uint64_t, uint32_t> room_of;
+    for (const vk::Player& p : players) room_of[p.who.sid] = p.room;
+    const auto events = votes.Tick(players, now);
+    for (vk::Vote& v : votes.votes()) {
+      if (std::find(events.decided.begin(), events.decided.end(), v.id) != events.decided.end()) {
+        LogInfo("VOTE %u room=%s kick gt=\"%s\" called by gt=\"%s\": %s, %d yes %d no of %zu\n", v.id,
+                VipStr(v.room).c_str(), v.target.name.c_str(), v.caller.name.c_str(),
+                v.phase == vk::Phase::kPassed ? "PASSED" : "failed", v.Count(1), v.Count(-1), v.voters.size());
+        for (const vk::RoomKick& k : votes.kicks())
+          if (k.id == v.id)
+            say_to(v.target.who.sid, "The room voted to kick you. You can come back in " + minutes_text(k.until_ms - now) + ".", now);
+      }
+      push_vote(v, room_of, now);
+    }
+    for (const vk::RoomKick& k : votes.kicks()) {
+      // Leave now: said for as long as the kicked game is still in that room.
+      if (now >= k.from_ms + 3000) continue;
+      auto& next = voted_out_next[k.id];
+      if (now < next) continue;
+      next = now + 1000;
+      for (const uint64_t sid : k.targets) {
+        const auto it = peers.find(sid);
+        if (it != peers.end() && k.room && (room_of[sid] == k.room || k.active))
+          notice(k.active ? vk::Reason::kKeptOut : vk::Reason::kVotedOut, k.id, k.until_ms - now, it->second.addr);
+      }
+    }
+    std::erase_if(voted_out_next, [&](const auto& n) { return now > n.second + 10000; });
+    if (!events.active.empty()) {
+      cut_links();
+      recompute_rooms(now);
+    }
+  };
+
+  auto vote_message = [&](const uint8_t* body, size_t len, const sockaddr_in& src) {
+    namespace vk = larecomp::vote;
+    Peer* sp = peer_by_addr(src);  // only an address that echoed a ping
+    if (!votes_enabled || !sp || sp->registered_version < 3 || SessionOnlineVersion(sp->info) < 3 ||
+        !vk::ValidRequest(body, len)) return;
+    const int64_t now = NowMs();
+    const bool here = body[0] == uint8_t(vk::Ask::kHere);
+    if (!here && (!sp->CanVote(now) || now > vote_refresh_due || !sp->vote_room)) return;
+    if (!sp->vote_budget.Take(10, now)) return;
+    if (here) sp->votes_until = now + 3 * vk::kHereEveryMs;
+    switch (static_cast<vk::Ask>(body[0])) {
+      case vk::Ask::kRoster: {
+        if (!sp->roster_budget.Take(4, now)) return;
+        vk::RosterAsk ask;
+        if (!vk::Read(body, len, ask)) return;
+        uint8_t out[sizeof(MsgHeader) + vk::kRosterBytesMax] = {};
+        MsgHeader h{};
+        h.magic = kMagic;
+        h.version = kProtocolVersion;
+        h.type = vk::kFromRelay;
+        vk::RosterHead head;
+        size_t at = sizeof(h) + sizeof(head);
+        const auto group = vote_members.find(sp->vote_room);
+        if (group == vote_members.end()) return;
+        for (uint64_t sid : group->second) {
+          const Peer& p = peers.at(sid);
+          if (head.count >= vk::kRosterMax) break;
+          vk::RosterEntry e{};
+          e.vip = p.virtual_ip;
+          vk::SetName(e.name, Safe(p.info.gamertag).c_str());
+          e.flags = (p.info.is_host ? vk::kRosterHost : 0) | (sid == sp->sid ? vk::kRosterYou : 0);
+          std::memcpy(out + at, &e, sizeof(e));
+          at += sizeof(e);
+          ++head.count;
+        }
+        std::memcpy(out, &h, sizeof(h));
+        std::memcpy(out + sizeof(h), &head, sizeof(head));
+        send_to(out, static_cast<int>(at), src);
+        return;
+      }
+      case vk::Ask::kStart: {
+        if (!sp->start_budget.Take(2, now)) return;
+        vk::StartAsk ask;
+        if (!vk::Read(body, len, ask)) return;
+        const size_t before = votes.votes().size();
+        const auto room = vote_players(sp, now);
+        const auto started = votes.Start(who_of(sp->addr, sp->info, sp->sid, now), ask.target_vip, room, now);
+        vk::AnswerTell answer;
+        answer.nonce = ask.nonce;
+        answer.answer = static_cast<uint8_t>(started.answer);
+        answer.wait_sec = static_cast<uint16_t>(std::min<int64_t>((started.wait_ms + 999) / 1000, 65535));
+        tell(answer, src);
+        if (votes.votes().size() > before) {
+          const vk::Vote& v = votes.votes().back();
+          LogInfo("VOTE %u room=%s kick gt=\"%s\" called by gt=\"%s\"\n", v.id, VipStr(v.room).c_str(),
+                  v.target.name.c_str(), v.caller.name.c_str());
+          say_to(v.target.who.sid, v.caller.name + " called a vote to kick you from this room.", now);
+        }
+        return;
+      }
+      case vk::Ask::kCast: {
+        vk::CastAsk ask;
+        if (!vk::Read(body, len, ask)) return;
+        votes.Cast(sp->sid, ask.vote, ask.yes != 0, now);
+        return;
+      }
+      case vk::Ask::kHere:
+        return;
+    }
+  };
+
+  // A player a room keeps out tried to reach it.
+  auto tell_kept_out = [&](uint64_t a, uint64_t b, int64_t now) {
+    uint64_t sid = 0;
+    const auto* kick = votes.Between(a, b, &sid);
+    const auto it = peers.find(sid);
+    if (!kick || it == peers.end() || now - it->second.kept_out_told_ms < 5000) return;
+    it->second.kept_out_told_ms = now;
+    notice(larecomp::vote::Reason::kKeptOut, kick->id, kick->until_ms - now, it->second.addr);
   };
 
   // Friends (friends_service.h). Who a peer is comes from the nick check: the
@@ -4180,6 +4829,21 @@ int main(int argc, char** argv) {
     if (friends.Action(id, body, len, friends_online(now), now, answer)) reply(nf::kReply, &answer, sizeof(answer));
   };
 
+  // A friends join answered with a room: the game then looks for that room in its host list, which holds only
+  // a few, so it goes first. Once for each join, so that an answer sent again does not undo a later pick.
+  auto hint_join = [&](Peer& p, uint8_t kind, const void* data, size_t size) {
+    namespace nf = larecomp::friends;
+    if (kind != nf::kReply || size != sizeof(nf::ReplyBody)) return;
+    nf::ReplyBody answer;
+    std::memcpy(&answer, data, sizeof(answer));
+    if (answer.op != static_cast<uint8_t>(nf::Op::kJoin) || !answer.ok || !answer.host_vip ||
+        p.hinted_join == static_cast<int64_t>(answer.seq))
+      return;
+    p.hinted_join = answer.seq;
+    if (target_hints.size() > 4096) target_hints.clear();
+    target_hints[p.addr.sin_addr.s_addr] = {answer.host_vip, NowMs() + kTargetHintMs};
+  };
+
   auto friends_message = [&](uint8_t type, const uint8_t* body, size_t len, const sockaddr_in& src) {
     namespace nf = larecomp::friends;
     Peer* sp = peer_by_addr(src);  // only an address that echoed a ping
@@ -4187,6 +4851,7 @@ int main(int argc, char** argv) {
     const int64_t now = NowMs();
     if (len > nf::kBodyMax || !sp->friends_budget.Take(20, now)) return;
     auto reply = [&](uint8_t kind, const void* data, size_t size) {
+      hint_join(*sp, kind, data, size);
       std::vector<uint8_t> out(sizeof(MsgHeader) + size);
       auto* h = reinterpret_cast<MsgHeader*>(out.data());
       h->magic = kMagic;
@@ -4355,9 +5020,10 @@ int main(int argc, char** argv) {
       // Only to a player here, still the one who wrote.
       const auto at = link_players.find(id);
       if (at == link_players.end()) return;
-      const Peer* p = peer_by_addr(at->second.addr);
+      Peer* p = peer_by_addr(at->second.addr);
       larecomp::friends::Id still{};
       if (!p || !friend_id(*p, now, still) || still != id) return;
+      hint_join(*p, type, what, len);
       std::vector<uint8_t> out(sizeof(MsgHeader) + len);
       auto* h = reinterpret_cast<MsgHeader*>(out.data());
       h->magic = kMagic;
@@ -4463,17 +5129,17 @@ int main(int argc, char** argv) {
     // The sender is named here, from what it registered with, never by the line.
     ChatLine line;
     const std::string_view tag(sp->info.gamertag, strnlen(sp->info.gamertag, sizeof(sp->info.gamertag)));
-    const std::string_view name = larecomp::chat::ValidName(tag) ? tag : std::string_view("Player");
+    const bool usable = larecomp::chat::ValidName(tag) && !larecomp::chat::ReadsAsServer(tag);
+    const std::string_view name = usable ? tag : std::string_view("Player");
     std::memcpy(line.name, name.data(), name.size());
     line.text.assign(text);
-    const uint32_t room = sp->room;
     for (auto& [sid, pr] : peers) {
-      if (pr.room != room) continue;
-      if (!pr.chat_seeded) {
-        pr.chat_out.Seed(static_cast<uint32_t>(now));
-        pr.chat_seeded = true;
+      if (!are_together(*sp, pr)) {
+        if (pr.early.size() < larecomp::chat::kQueueMax)
+          if (const auto since = linked_since(*sp, pr, now)) pr.early.push_back({sp->sid, since, line});
+        continue;
       }
-      pr.chat_out.Push(line);  // full queue: that player misses the line
+      chat_queue(pr, line, now);
       chat_tick(pr, now);
     }
   };
@@ -4488,6 +5154,34 @@ int main(int argc, char** argv) {
     auto it = sizes.find(p.room);
     if (it != sizes.end() && it->second >= 2) return "active";
     return "idle";
+  };
+
+  // A line under the server's own name, for every player of a room (0: of all rooms). It is queued at
+  // once; the first sends go out kSayBatch at a time, so a full server is not one burst of datagrams.
+  int64_t say_until = 0;  // while batches are waiting, the loop wakes sooner
+  auto say = [&](const std::string& text, uint32_t room, int64_t now) {
+    ChatLine line;
+    std::memcpy(line.name, larecomp::chat::kServerName.data(), larecomp::chat::kServerName.size());
+    line.text = text;
+    SayResult result;
+    const auto sizes = room_sizes();
+    for (auto& [sid, pr] : peers) {
+      if (room && pr.room != room) continue;
+      if (!chat_queue(pr, line, now)) continue;
+      const int64_t hold = now + result.players / kSayBatch * SayEveryMs();
+      pr.chat_hold_ms = hold;
+      say_until = (std::max)(say_until, hold);
+      ++result.players;
+      const auto at = sizes.find(pr.room);
+      if ((at != sizes.end() && at->second >= 2) || std::strcmp(host_state(pr, now, sizes), "active") == 0)
+        ++result.in_sessions;
+      chat_tick(pr, now);
+    }
+    char to[64] = "all";
+    if (room) std::snprintf(to, sizeof(to), "%s", VipStr(room).c_str());
+    LogInfo("say: room=%s players=%d in_sessions=%d text=\"%s\"\n", to, result.players, result.in_sessions,
+            text.c_str());
+    return result;
   };
 
   bool drain_started = false;
@@ -4522,6 +5216,7 @@ int main(int argc, char** argv) {
       }
       drain_deadline = NowMs() + static_cast<int64_t>(max_sec) * 1000;
       LogInfo("drain: no longer announcing; serving %zu peer(s), max %d s\n", peers.size(), max_sec);
+      say(kRestartLine, 0, NowMs());
     }
     poll_vip_blocks(NowMs());
     // Block until a packet arrives (instant wake -> no fixed poll latency) or a
@@ -4537,7 +5232,8 @@ int main(int argc, char** argv) {
     }
     timeval tv;
     tv.tv_sec = 0;
-    tv.tv_usec = rx_count ? 0 : 250000;  // 250 ms; none while packets still wait here
+    // 250 ms; none while packets still wait here
+    tv.tv_usec = rx_count ? 0 : (NowMs() <= say_until + SayEveryMs() ? 10000 : 250000);
     int sel = select(static_cast<int>(widest) + 1, &rfds, nullptr, nullptr, &tv);
 
     if ((sel > 0 && FD_ISSET(sock, &rfds)) || rx_count) {
@@ -4565,10 +5261,26 @@ int main(int argc, char** argv) {
         // Admin enforcement: drop anything from a banned or freshly-kicked IP.
         {
           uint32_t sip = src.sin_addr.s_addr;
-          if (banned_ips.count(sip)) continue;
+          // Told why, in answer to its register only (larger than the notice).
+          auto refuse = [&](larecomp::vote::Reason reason, int64_t left_ms) {
+            if (n < static_cast<int>(sizeof(RegisterMsg))) return;
+            const auto* h = reinterpret_cast<const MsgHeader*>(rbuf);
+            const auto type = static_cast<MsgType>(h->type);
+            if (h->magic == kMagic && h->version == kProtocolVersion &&
+                (type == MsgType::kRegister || type == MsgType::kHeartbeat))
+              notice(reason, address_notice_id, left_ms, src);
+          };
+          if (banned_ips.count(sip)) {
+            refuse(larecomp::vote::Reason::kRelayBan, 0);
+            continue;
+          }
           auto kc = kick_until.find(sip);
           if (kc != kick_until.end()) {
-            if (NowMs() < kc->second) continue;
+            const int64_t left = kc->second - NowMs();
+            if (left > 0) {
+              refuse(larecomp::vote::Reason::kRelayKick, left);
+              continue;
+            }
             kick_until.erase(kc);
           }
         }
@@ -4755,8 +5467,7 @@ int main(int argc, char** argv) {
               br::Room& r = a.rooms[a.count++];
               r.host_vip = h.virtual_ip;
               r.host_rtt_ms = h.rtt_ms < 0 ? 0xFFFF : static_cast<uint16_t>(h.rtt_ms > 0xFFFE ? 0xFFFE : h.rtt_ms);
-              auto it = sizes.find(h.room);
-              const int cur = it == sizes.end() ? 1 : it->second;
+              const int cur = players_with(h);
               r.cur_players = static_cast<uint8_t>(cur > 255 ? 255 : cur);
               r.max_players = room_limit(h.info.max_players);
               r.flags = order[i].first ? br::kRoomActive : 0;
@@ -4826,7 +5537,7 @@ int main(int argc, char** argv) {
               IpToStr(sip, ip, sizeof(ip));
               LogInfo("target hint from %s: %s\n", larecomp::online::LogAddress(ip, g_log_full_addresses.load()).c_str(), VipStr(a.host_vip).c_str());
             }
-            th = {a.host_vip, NowMs() + 60000};
+            th = {a.host_vip, NowMs() + kTargetHintMs};
           }
           a.hdr.type = br::kTargetHint;
           send_to(&a, static_cast<int>(sizeof(a)), src);
@@ -4892,6 +5603,11 @@ int main(int argc, char** argv) {
         if (hdr->type == larecomp::friends::kSync || hdr->type == larecomp::friends::kAction ||
             hdr->type == larecomp::friends::kProfileGet || hdr->type == larecomp::friends::kProfile) {
           friends_message(hdr->type, rbuf + sizeof(MsgHeader), static_cast<size_t>(n) - sizeof(MsgHeader), src);
+          continue;
+        }
+
+        if (hdr->type == larecomp::vote::kFromGame) {
+          vote_message(rbuf + sizeof(MsgHeader), static_cast<size_t>(n) - sizeof(MsgHeader), src);
           continue;
         }
 
@@ -4998,9 +5714,7 @@ int main(int argc, char** argv) {
             // Host list in ONE datagram (cap so it never fragments). Lobby
             // browse only -- not the game-data path, and not what System Link
             // uses to find games (that is the LAN broadcast on port 1001).
-            constexpr int kMaxList =
-                static_cast<int>((1200 - sizeof(ListMsg)) / sizeof(SessionInfo));
-            uint8_t out[sizeof(ListMsg) + kMaxList * sizeof(SessionInfo)];
+            uint8_t out[sizeof(ListMsg) + kRoomListMax * sizeof(SessionInfo)];
             auto* lm = reinterpret_cast<ListMsg*>(out);
             lm->hdr.magic = kMagic;
             lm->hdr.version = kProtocolVersion;
@@ -5018,16 +5732,14 @@ int main(int argc, char** argv) {
               if (++requester->query_n > kQueriesPerPeerPerSec) break;
             }
             const uint64_t self = requester->sid;
-            const auto sizes = room_sizes();
             int count = 0;
             auto add = [&](const Peer& pr) {
-              // Advertise the REAL current player count = peers in this host's
-              // room (the client only knows its own tally).
+              // Advertise the REAL current player count = the peers in this host's
+              // room that have stayed (the client only knows its own tally).
               SessionInfo si = pr.info;
               StripReservedSessionProps(si);
               si.max_players = room_limit(si.max_players);
-              auto it = sizes.find(pr.room);
-              int cur = it == sizes.end() ? 1 : it->second;
+              const int cur = players_with(pr);
               si.cur_players = static_cast<uint8_t>(cur > 255 ? 255 : cur);
               si.host_ip = 0;  // players' real IPs are not handed out (the client never uses it)
               std::memcpy(out + sizeof(ListMsg) + count * sizeof(SessionInfo), &si,
@@ -5035,7 +5747,7 @@ int main(int argc, char** argv) {
               ++count;
             };
             // The host the browser on this IP picked goes first: the list only
-            // holds kMaxList hosts, so with more it might never show up.
+            // holds kRoomListMax hosts, so with more it might not show up.
             bool has_hint = false;
             uint64_t hinted = 0;
             auto th = target_hints.find(src.sin_addr.s_addr);
@@ -5052,6 +5764,7 @@ int main(int argc, char** argv) {
                 }
               }
             }
+            std::array<std::vector<const Peer*>, kRoomTiers> tiers;
             for (auto& [sid, pr] : peers) {
               if (!pr.info.is_host)
                 continue;
@@ -5059,10 +5772,23 @@ int main(int argc, char** argv) {
                 continue;  // never return the requester's own session to itself
               if (has_hint && sid == hinted)
                 continue;  // already first
-              if (count >= kMaxList)
-                break;
-              add(pr);
+              const int cur = players_with(pr);
+              const int limit = room_limit(pr.info.max_players);
+              tiers[limit && cur >= limit ? kRoomFull : cur > 1 ? kRoomActive : kRoomAlone]
+                  .push_back(&pr);
             }
+            // A turn only means something over an order that stays the same.
+            for (auto& tier : tiers)
+              std::sort(tier.begin(), tier.end(), [](const Peer* a, const Peer* b) {
+                return a->virtual_ip < b->virtual_ip;
+              });
+            if (!requester->list_seeded) {
+              requester->list_seeded = true;
+              requester->list_turn = list_seed++;
+            }
+            for (const Peer* pr : PickRooms(tiers, static_cast<size_t>(kRoomListMax - count),
+                                            requester->list_turn++))
+              add(*pr);
             lm->count = static_cast<uint16_t>(count);
             send_to(out, static_cast<int>(sizeof(ListMsg) + count * sizeof(SessionInfo)), src);
             break;
@@ -5125,6 +5851,10 @@ int main(int argc, char** argv) {
               auto pit = vit == vip_to_sid.end() ? peers.end() : peers.find(vit->second);
               if (pit != peers.end()) {
                 dstp = &pit->second;
+                if (votes.HasKicks() && votes.Between(sender.sid, dstp->sid)) {
+                  tell_kept_out(sender.sid, dstp->sid, now);
+                  break;
+                }
                 if (!discovery && !can_link(sender, *dstp)) break;
                 auto ds = dir_seen.find((static_cast<uint64_t>(dstp->virtual_ip) << 32) |
                                         sender.virtual_ip);
@@ -5252,6 +5982,9 @@ int main(int argc, char** argv) {
                       if (now < expiry) add_reach_peer(other_vip);
                   }
                 }
+                if (votes.HasKicks())
+                  std::erase_if(broadcast_targets,
+                                [&](const Peer* pr) { return votes.Between(sender.sid, pr->sid) != nullptr; });
                 const uint32_t copies =
                     static_cast<uint32_t>(broadcast_targets.empty() ? 1 : broadcast_targets.size());
                 if (copies > 1 &&
@@ -5367,13 +6100,16 @@ int main(int argc, char** argv) {
                 // linked (one room) only once traffic flows both ways. Until
                 // then the receiver's room broadcasts still reach the sender,
                 // so the sender can follow the join, but not the other way.
+                auto& previous = dir_seen[(uint64_t(sender.virtual_ip) << 32) | dst.virtual_ip];
+                const auto key = LinkKey(sender.virtual_ip, dst.virtual_ip);
                 if (answered) {
-                  links[LinkKey(sender.virtual_ip, dst.virtual_ip)] = now;
+                  links[key].Answer(now, previous);
                   merge_rooms(sender.room, dst.room);
                 } else {
+                  links.erase(key);
                   bcast_reach[dst.virtual_ip][sender.virtual_ip] = now + LanReachMs();
                 }
-                dir_seen[(static_cast<uint64_t>(sender.virtual_ip) << 32) | dst.virtual_ip] = now;
+                previous = now;
                 flow_edges[(static_cast<uint64_t>(sender.virtual_ip) << 32) | dst.virtual_ip] = now;
               }
             }
@@ -5402,19 +6138,66 @@ int main(int argc, char** argv) {
         std::lock_guard<std::mutex> lk(g_mtx);
         cmds.swap(g_cmds);
       }
-      bool bans_changed = false;
       for (const auto& cm : cmds) {
-        ApplyAdminCommand(cm, now, peers, banned_ips, kick_until, remove_peer);
-        if (cm.type == 1 || cm.type == 2) bans_changed = true;
+        if (cm.type == 3) {
+          cm.said->set_value(say(cm.text, cm.room, now));
+          continue;
+        }
+        if (cm.type <= 2) {
+          ApplyAdminCommand(cm, now, peers, banned_ips, kick_until, remove_peer);
+          if (cm.type == 1 || cm.type == 2) bans_changed = true;
+          continue;
+        }
+        if (cm.type == 6) {
+          bans_changed |= std::erase_if(player_bans, [&](const PlayerBan& b) { return b.id == cm.id; }) != 0;
+          std::erase_if(player_kicks, [&](const PlayerKick& k) { return k.id == cm.id; });
+          continue;
+        }
+        const auto it = peers.find(cm.sid);
+        if (it == peers.end()) continue;
+        const Peer& p = it->second;
+        const auto who = who_of(p.addr, p.info, p.sid, now);
+        if (cm.type == 5) {
+          PlayerBan ban;
+          ban.id = ++next_notice_id;
+          ban.has_key = who.has_key;
+          std::copy(who.key.begin(), who.key.end(), ban.key.begin());
+          ban.ip_net = who.ip;
+          ban.ip_until = WallSec() + kBanAddressSec;
+          ban.nick = Safe(p.info.gamertag).c_str();
+          player_bans.push_back(std::move(ban));
+          bans_changed = true;
+        } else {
+          player_kicks.push_back({++next_notice_id, who, now + int64_t(cm.minutes) * 60'000, Safe(p.info.gamertag).c_str()});
+        }
+        LogAdminAction(cm.type == 5, Ipv4NetToText(who.ip));
       }
-      if (bans_changed && !SaveBansFile(BansPath(), banned_ips))
-        LogInfo("ERROR cannot save relay bans file %s\n", BansPath().c_str());
+      std::erase_if(player_kicks, [&](const PlayerKick& k) { return now >= k.until_ms; });
+      bans_changed |= std::erase_if(player_bans, [](const PlayerBan& b) { return b.Over(); }) != 0;
+      // Whoever is connected and was just sent away, or has just proved to be
+      // somebody who was, goes now and not at the next heartbeat.
+      if ((!cmds.empty() || now - last_sweep >= 1000) &&
+          (!player_bans.empty() || !player_kicks.empty() || !cmds.empty())) {
+        std::vector<uint64_t> gone;
+        for (const auto& [sid, p] : peers)
+          if (banned_ips.count(p.addr.sin_addr.s_addr) || shut_out(who_of(p.addr, p.info, sid, now), p.addr, now))
+            gone.push_back(sid);
+        for (const uint64_t sid : gone) remove_peer(sid, "sent away by admin");
+      }
+      if (bans_changed && now >= bans_save_ms) {
+        // On Windows a program reading the file is enough to refuse the write.
+        bans_changed = !SaveBansFile(BansPath(), banned_ips, player_bans);
+        bans_save_ms = bans_changed ? now + 1000 : 0;
+        if (bans_changed) LogInfo("ERROR cannot save relay bans file %s, trying again\n", BansPath().c_str());
+      }
     }
 
     // Rooms follow the game traffic; refresh a few times a second.
     if (now - last_rooms >= RecomputeMs()) {
       last_rooms = now;
       recompute_rooms(now);
+      vote_tick(now);
+      deliver_early(now);
     }
 
     // Periodic cumulative shadow summary at a bounded rate (aggregate counts
@@ -5579,6 +6362,19 @@ int main(int argc, char** argv) {
             f = false;
           }
         }
+        j += "],\"sent_away\":[";
+        {
+          bool f = true;
+          auto add = [&](uint32_t id, const std::string& nick, uint32_t ip, int64_t left_ms, int64_t address_ms) {
+            j += f ? "{" : ",{";
+            f = false;
+            j += "\"id\":" + std::to_string(id) + ",\"nick\":\"" + JsonEscape(nick.c_str()) + "\",\"ip\":\"" +
+                 Ipv4NetToText(ip) + "\",\"left_ms\":" + std::to_string(left_ms) + ",\"address_ms\":" +
+                 std::to_string(address_ms) + "}";
+          };
+          for (const PlayerBan& b : player_bans) add(b.id, b.nick, b.ip_net, -1, b.AddressLeftMs());
+          for (const PlayerKick& k : player_kicks) add(k.id, k.nick, k.who.ip, std::max<int64_t>(0, k.until_ms - now), 0);
+        }
         j += "],\"list\":[";
         bool first = true;
         for (const auto& kv : peers) {
@@ -5597,6 +6393,8 @@ int main(int argc, char** argv) {
           j += ",\"gamertag\":\"" + JsonEscape(Safe(pr.info.gamertag).c_str()) + "\"";
           j += ",\"name\":\"" + JsonEscape(Safe(pr.info.name).c_str()) + "\"";
           j += ",\"xuid\":\"" + std::string(xb) + "\"";
+          j += ",\"verified\":";
+          j += who_of(pr.addr, pr.info, pr.sid, now).has_key ? "true" : "false";
           j += ",\"is_host\":" + std::string(pr.info.is_host ? "true" : "false");
           j += ",\"host_state\":\"" + std::string(host_state(pr, now, sizes)) + "\"";
           j += ",\"lan_reply_age_ms\":" +
@@ -5693,6 +6491,10 @@ int main(int argc, char** argv) {
           ++it;
       }
       for (auto it = admitted.begin(); it != admitted.end();) {
+        // A draining relay gets no new proofs: a game sends each from a new
+        // socket, which the public port now takes to the other relay. Its
+        // players keep what they had when the drain began.
+        if (drain_started && it->second >= now) it->second = now + larecomp::identity::kAdmitSec * 1000;
         if (it->second < now) {
           proven.erase(it->first);
           it = admitted.erase(it);
@@ -5790,6 +6592,7 @@ int main(int argc, char** argv) {
   LARECOMP_CLOSESOCK(sock);
   return 3;
 #else
+  larecomp::online::FlushLog(std::chrono::seconds(1));
   std::fflush(nullptr);
   std::_Exit(0);
 #endif

@@ -22,7 +22,9 @@
 #include <rex/ui/ui_system.h>
 
 #include "overlay_input_core.h"
+#include "overlay_support.h"
 #include "mc_engine/input/input_state.h"
+#include "mc_engine/input/prompt_pictures.h"
 
 namespace fs = std::filesystem;
 
@@ -581,8 +583,56 @@ float BadgeWidth(const char* key) {
   return std::strlen(key) == 1 ? g_panel.footer_px + 4.0f : (ink.z - ink.x) + 14.0f;
 }
 
+static_assert(kPadA == int(larecomp::prompts::Slot::A) && kPadB == int(larecomp::prompts::Slot::B) && kPadY == int(larecomp::prompts::Slot::Y) &&
+              kPadRB == int(larecomp::prompts::Slot::RB) && kPadDpad == int(larecomp::prompts::Slot::Dpad));
+
+struct PadPicture {
+  ImGuiContext* context = nullptr;
+  uint32_t version = 0;
+  float aspect = 1.0f;
+  std::unique_ptr<IconTexture> icon;
+};
+struct RetiredPicture {
+  int frame = 0;
+  std::unique_ptr<IconTexture> icon;
+};
+
+// The picture the game's prompts show for a pad button, as a texture of our own. Null with the keyboard in use, or
+// before the game has loaded its pictures. UI thread.
+const PadPicture* PadIcon(int pad) {
+  namespace prompts = larecomp::prompts;
+  if (pad < 0 || pad >= prompts::kSlotCount || larecomp::input::ActiveGlyphFamily() == larecomp::input::GlyphFamily::Keyboard) return nullptr;
+  static auto& cache = larecomp::Leak<std::array<PadPicture, prompts::kSlotCount>>();
+  static auto& retired = larecomp::Leak<std::vector<RetiredPicture>>();
+  const int frame = ImGui::GetFrameCount();
+  // A replaced texture may still be in this frame's draw lists: it is freed a few frames later.
+  std::erase_if(retired, [frame](const RetiredPicture& r) { return frame > r.frame + 2; });
+
+  PadPicture& p = cache[pad];
+  if (p.context != ImGui::GetCurrentContext()) {
+    (void)p.icon.release();  // made under a context that is gone
+    p.context = ImGui::GetCurrentContext();
+    p.version = 0;
+  }
+  prompts::Bitmap picture;
+  if (prompts::Pictures().Take(static_cast<prompts::Slot>(pad), p.version, picture)) {
+    if (p.icon) retired.push_back({frame, std::move(p.icon)});
+    if (!picture.empty()) {
+      p.aspect = float(picture.width) / float(picture.height);
+      p.icon = IconTexture::Create(int(picture.width), int(picture.height), picture.rgba.data());
+    }
+  }
+  return p.icon ? &p : nullptr;
+}
+
+// The height of a button's picture in a footer.
+float PadIconSize() {
+  return g_panel.footer_px + 8.0f;
+}
+
 float PromptWidth(const Prompt& p) {
-  return ImGui::CalcTextSize(p.label).x + 6.0f + BadgeWidth(p.key);
+  const PadPicture* picture = PadIcon(p.pad);
+  return ImGui::CalcTextSize(p.label).x + 6.0f + (picture ? PadIconSize() * picture->aspect : BadgeWidth(p.key));
 }
 
 // "ACCEPT (A)": a light label, then the key on a colored badge -- a circle for
@@ -594,6 +644,13 @@ void DrawPrompt(ImDrawList* draw, ImVec2 pos, const Prompt& p, bool hovered) {
   const float h = g_panel.footer_px + 4.0f;
   const float x = pos.x + label_w + 6.0f;
   const float y = pos.y - 2.0f;
+  if (const PadPicture* picture = PadIcon(p.pad)) {
+    const float size = PadIconSize();
+    const float top = y + (h - size) * 0.5f;
+    draw->AddImage(picture->icon->Ref(), ImVec2(x, top), ImVec2(x + size * picture->aspect, top + size), ImVec2(0.0f, 0.0f),
+                   ImVec2(1.0f, 1.0f), Col(255, 255, 255, static_cast<int>(255 * ImGui::GetStyle().Alpha)));
+    return;
+  }
   const float w = BadgeWidth(p.key);
   const ImU32 fill = (p.key_color & ~IM_COL32_A_MASK) |
                      (static_cast<ImU32>(255 * ImGui::GetStyle().Alpha) << IM_COL32_A_SHIFT);
@@ -610,6 +667,13 @@ void DrawPrompt(ImDrawList* draw, ImVec2 pos, const Prompt& p, bool hovered) {
 }
 
 }  // namespace
+
+bool PadButtonImage(int pad, float size) {
+  const PadPicture* picture = PadIcon(pad);
+  if (!picture) return false;
+  ImGui::Image(picture->icon->Ref(), ImVec2(size * picture->aspect, size));
+  return true;
+}
 
 const char* CloseKeyLabel(const char* dialog) {
   const larecomp::input::GlyphFamily family = larecomp::input::ActiveGlyphFamily();

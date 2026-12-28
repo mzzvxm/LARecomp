@@ -16,6 +16,8 @@
 
 #include "online_common.h"
 #include "system_link.h"
+#include "online_speak_live.h"
+#include "vote_kick/vote_session.h"
 #include "session_address.h"
 #include "room_leader.h"
 #include "join_answer.h"
@@ -551,6 +553,7 @@ void Hook_ClockSessionReady(PPCRegister& r3) {
     static int last = -1;
     int v = static_cast<int>(r3.u64 & 0xFF);
     larecomp::online::room_generation.Ready(v != 0);
+    larecomp::vote_kick::session.Room(v != 0);
     g_session_up.store(v != 0, std::memory_order_relaxed);
     if (v == last) return;
     last = v;

@@ -67,6 +67,7 @@
 #include "mc_engine/input/keyboard_steering_policy.h"
 #include "mc_engine/input/steering_trace.h"
 #include "mc_engine/input/prompt_glyphs.h"
+#include "mc_engine/input/prompt_pictures.h"
 #include "mc_engine/gameplay/air_pitch.h"
 #include "mc_engine/gameplay/wheel_slip.h"
 #include "mc_engine/input/script_keys.h"
@@ -1905,6 +1906,26 @@ void OnInputChanged(void*) { g_prompts_dirty.store(true, std::memory_order_relax
 // Puts the art of the glyph family in use into every glyph bitmap: the originals, the PlayStation set, or key caps. Only called on a change (the device or the family moved, a
 // binding changed, a menu opened or closed with the keyboard in use, a new dictionary), never per frame. Game thread, from the input poll. The cost is the copy of 18 small
 // textures (about 4096 blocks of 16 bytes, a few tens of microseconds) and the GPU's upload of them on the next draw; the log line has the number.
+void PublishPictures(const uint8_t* b, larecomp::prompts::Family family) {
+    using namespace larecomp::prompts;
+    for (const GlyphTarget& g : kGlyphs) {
+        if (g.pslot != P(Slot::B) && g.pslot != P(Slot::Dpad)) continue;
+        const Art art = DecideFor(b, g, family, Context::Menu);
+        Bitmap picture;
+        if (art.kind == ArtKind::Original) {
+            const auto it = g_glyph_tex.find(g.textures[0]);
+            if (it != g_glyph_tex.end()) {
+                picture.width = it->second.width;
+                picture.height = it->second.height;
+                picture.rgba = DecodeBc3GuestSurface(it->second.original, it->second.width, it->second.height);
+            }
+        } else {
+            picture = SourceBitmap(art, g.width, g.height);
+        }
+        Pictures().Put(static_cast<Slot>(g.pslot), picture);
+    }
+}
+
 void RepaintPrompts(uint8_t* b) {
     using namespace larecomp::prompts;
     const auto t0 = std::chrono::steady_clock::now();
@@ -1920,6 +1941,7 @@ void RepaintPrompts(uint8_t* b) {
             if (PaintGlyph(b, tex_name, art)) ++changed;
         if (family == Family::PlayStation) ps_art += std::string(g.label) + "=" + Describe(art) + " ";
     }
+    if (family != Family::Keyboard) PublishPictures(b, family);
     ++g_prompts_repaints;
     const long us = static_cast<long>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
     static const char* const kFamilyName[] = {"Xbox", "PlayStation", "Keyboard"};

@@ -464,8 +464,12 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/server_auto_control.cpp
     src/mc_engine/online/name_resolver_game.cpp
     src/mc_engine/online/server_auto_game.cpp
+    src/mc_engine/online/online_speak_live.cpp
     src/mc_engine/online/online_toast.cpp
     src/mc_engine/online/chat/chat.cpp
+    src/mc_engine/online/vote_kick/vote_kick.cpp
+    src/mc_engine/online/vote_kick/gamer_list_button.cpp
+    src/mc_engine/online/cosmetic_repair.cpp
     src/mc_engine/online/xbox_live.cpp
     src/mc_engine/online/friends/friends.cpp
     src/mc_engine/online/friends/friends_ui.cpp
@@ -720,6 +724,9 @@ add_executable(larecomp_room_leader_test EXCLUDE_FROM_ALL src/mc_engine/online/r
 target_compile_features(larecomp_room_leader_test PRIVATE cxx_std_20)
 add_executable(larecomp_join_answer_test EXCLUDE_FROM_ALL src/mc_engine/online/join_answer_test.cpp)
 target_compile_features(larecomp_join_answer_test PRIVATE cxx_std_20)
+# Votes to kick: who may call one, when it passes, who is kept out (no game, no SDK, no network).
+add_executable(larecomp_vote_kick_test EXCLUDE_FROM_ALL src/mc_engine/online/relay_server/vote_kick_test.cpp)
+target_compile_features(larecomp_vote_kick_test PRIVATE cxx_std_20)
 add_executable(larecomp_chat_protocol_test EXCLUDE_FROM_ALL src/mc_engine/online/chat/chat_protocol_test.cpp)
 target_compile_features(larecomp_chat_protocol_test PRIVATE cxx_std_20)
 # Where the chat box goes on the screen, and its text rules.
@@ -2880,6 +2887,17 @@ else()
         target_link_libraries(larecomp_relay_service_test PRIVATE ws2_32)
     elseif(Threads_FOUND)
         target_link_libraries(larecomp_relay_service_test PRIVATE Threads::Threads)
+    endif()
+
+    add_executable(larecomp_relay_vote_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/relay_server/relay_vote_test.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    target_compile_definitions(larecomp_relay_vote_test PRIVATE LARECOMP_RELAY_TESTING)
+    if(WIN32)
+        target_link_libraries(larecomp_relay_vote_test PRIVATE ws2_32)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_relay_vote_test PRIVATE Threads::Threads)
     endif()
 
     add_executable(larecomp_relay_limits_test EXCLUDE_FROM_ALL

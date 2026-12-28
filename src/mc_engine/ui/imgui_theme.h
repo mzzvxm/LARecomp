@@ -120,12 +120,27 @@ inline constexpr ImU32 kPromptNeutral = IM_COL32(190, 190, 184, 255);
 // The pictogram inside the dashed yellow ring left of a panel title.
 enum class PanelIcon { kNone, kCheck, kAlert, kPause, kInfo, kGamepad, kSave };
 
-// A button hint in a panel's footer bar: "ACCEPT (ENTER)".
+// The controller buttons a hint can show as a picture.
+inline constexpr int kPadNone = -1;
+inline constexpr int kPadA = 0;
+inline constexpr int kPadB = 1;
+inline constexpr int kPadX = 2;
+inline constexpr int kPadY = 3;
+inline constexpr int kPadLB = 4;
+inline constexpr int kPadRB = 5;
+inline constexpr int kPadDpad = 11;
+
+// A button hint in a panel's footer bar: "ACCEPT (ENTER)". With `pad` set, the game's picture of that
+// button stands in place of the key's badge while a controller is in use and the picture is loaded.
 struct Prompt {
   const char* label;
   const char* key;
   ImU32 key_color = kPromptNeutral;
+  int pad = kPadNone;
 };
+
+// Draws the picture of a pad button `size` high as an ImGui item; false, with nothing drawn, when there is none.
+bool PadButtonImage(int pad, float size);
 
 // The word for a dialog's CLOSE prompt, for the glyphs the player is using right now
 // (larecomp::input::ActiveGlyphFamily(): the last device used, a pad's family or the

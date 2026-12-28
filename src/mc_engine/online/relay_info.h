@@ -55,6 +55,8 @@ bool LookupCachedRange(const std::string& host, uint16_t port, online_version::R
 // relay_info_config.cpp, which reads the settings (this file's other functions
 // need nothing but sockets, so larecomp_online_tool builds them too).
 void ConfiguredServer(std::string& host, uint16_t& port);
+// The same reading of any value of the server setting.
+void ServerFromSetting(const std::string& setting, std::string& host, uint16_t& port);
 
 // The sizes of the legacy info answer (type 21) and the icon chunk (type 23) on the wire.
 constexpr size_t kInfoMsgBytes = 73;

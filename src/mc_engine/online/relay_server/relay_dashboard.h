@@ -1,6 +1,6 @@
 // Admin page of the relay: sidebar, overview ring, tables, traffic charts and a details
 // column. Served as-is to the loopback panel; it reads /api/state and calls the kick,
-// ban, unban and name routes. Text from players is only ever set with textContent or
+// ban, unban, name and say routes. Text from players is only ever set with textContent or
 // DOM attributes, never as markup.
 #pragma once
 
@@ -58,6 +58,11 @@ ul.bans{list-style:none;margin:0;padding:0}
 ul.bans li{display:flex;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--ln)}
 ul.bans li:last-child{border-bottom:0}
 @media(max-width:1180px){.ovg{grid-template-columns:minmax(0,1fr)}}
+.say{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.say input{flex:1 1 100%}
+.say select{flex:1;min-width:0;background:var(--s1);border:1px solid var(--ln2);border-radius:6px;padding:3px 6px}
+#sayCount.over{color:var(--bad)}
+.sayhint{font-size:12px;margin-top:-6px;padding-bottom:6px}
 @media(max-width:760px){.trg{grid-template-columns:minmax(0,1fr)}.strip{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 .talk{display:flex;align-items:flex-end;gap:3px;height:120px}
@@ -112,6 +117,10 @@ inline const std::string& Body() {
      <div class="card dark"><div class="hd"><h2>Sessions on the ring</h2><span class="sub" id="ringHint"></span><div class="r leg" id="ringLeg"></div></div>
       <div class="bd" id="topoBox"><svg id="topo" role="group" aria-label="Players grouped by session, with the links between them"></svg></div></div>
      <div class="col">
+      <form class="card flat" id="sayForm"><div class="hd"><h2>Message players</h2><span class="sub">Shown in chat as SERVER</span><span class="r mono dim" id="sayCount">0 / 240</span></div>
+       <div class="bd say"><input type="text" id="sayIn" aria-label="Message" autocomplete="off"><select id="sayTo" aria-label="Send to"><option value="">Everyone</option></select><button type="submit" class="btn pri sm" id="sayGo" disabled>Send</button></div>
+       <div class="dim sayhint">Letters, numbers and simple punctuation only: the game's font has nothing else.</div>
+       <div class="mut" id="sayOut" role="status" aria-live="polite"></div></form>
       <div class="card flat"><div class="hd"><h2>Players</h2><div class="r leg" id="lgPlayers"></div></div><div class="bd" id="cPlayers"></div></div>
       <div class="card flat"><div class="hd"><h2>Recent events</h2><span class="sub" id="evHint"></span></div>
        <div class="bd"><div class="sqs" id="events" role="img" aria-label="Recent joins, leaves and drop bursts, oldest first"></div>
@@ -125,7 +134,7 @@ inline const std::string& Body() {
     <div class="tw" id="tw"><table><thead><tr id="thead"></tr></thead><tbody id="tbody"></tbody></table></div><div id="plEmpty"></div></div></section>
    <section data-view="tr" hidden><div class="trg" id="charts"></div><div class="card flat" style="grid-column:1/-1"><div class="hd"><h2>Throughput per player</h2><span class="sub" id="talkHint"></span><div class="r"><button type="button" class="btn sm" id="tableBtn">View charts as table</button></div></div><div class="bd"><div class="talk" id="talk" role="img" aria-label="Combined in and out rate of each player, busiest first"></div></div></div></section>
    <section data-view="bn" hidden>
-    <div class="card"><div class="hd"><h2>Banned addresses</h2><span class="sub">Blocked until you unban them</span></div><div class="bd" id="banList"></div>
+    <div class="card"><div class="hd"><h2>Banned and kicked</h2><span class="sub">A kick ends by itself. A banned player stays out until you unban them, their address for a week</span></div><div class="bd" id="banList"></div>
      <div class="bd" style="border-top:1px solid var(--ln);display:flex;gap:8px;flex-wrap:wrap;align-items:center"><label for="banIn" class="mut">Ban an address</label><input type="text" id="banIn" placeholder="203.0.113.7" autocomplete="off" inputmode="decimal" style="width:170px"><button type="button" class="btn dng sm" id="banAdd">Ban...</button></div></div>
    </section>
   </div>
@@ -416,8 +425,10 @@ function buildInsp(kind){
   var g1=group('plink','Link',true),rb=E('div','rttbox');insp.svg=V('svg',{viewBox:'0 0 300 70',preserveAspectRatio:'none','aria-label':'Round trip over the last two minutes',role:'img'});rb.appendChild(insp.svg);g1.appendChild(rb);insp.dl.link=E('dl','kv');g1.appendChild(insp.dl.link);
   var g2=group('pid','Identity',true);insp.dl.id=E('dl','kv');g2.appendChild(insp.dl.id);
   var g3=group('pses','Session',false);insp.dl.ses=E('dl','kv');g3.appendChild(insp.dl.ses);
-  var ac=E('div','acts');insp.kick=E('button','btn dng','Kick');insp.ban=E('button','btn dng','Ban address');insp.kick.type=insp.ban.type='button';ac.append(insp.kick,insp.ban);
-  insp.kick.addEventListener('click',function(){var p=selPeer();if(p)confirmAct('kick',p.ip,p.gamertag)});insp.ban.addEventListener('click',function(){var p=selPeer();if(p)confirmAct('ban',p.ip,p.gamertag)});
+  var ac=E('div','acts');insp.kick=E('button','btn dng','Kick');insp.ban=E('button','btn dng','Ban player');insp.kick.type=insp.ban.type='button';
+  insp.min=E('select','btn');insp.min.setAttribute('aria-label','Kick for');[[5,'5 min'],[30,'30 min'],[120,'2 hours'],[1440,'1 day'],[10080,'7 days']].forEach(function(o){var x=E('option','',o[1]);x.value=o[0];insp.min.appendChild(x)});
+  ac.append(insp.kick,insp.min,insp.ban);
+  insp.kick.addEventListener('click',function(){var p=selPeer();if(p)confirmPlayer('kick',p,+insp.min.value,insp.min.selectedOptions[0].textContent)});insp.ban.addEventListener('click',function(){var p=selPeer();if(p)confirmPlayer('ban',p)});
   el.append(g1,g2,g3,ac)}
  else if(kind==='r'){
   var b2=E('div','big');insp.nm=E('div','nm');insp.sub=E('div');b2.append(insp.nm,insp.sub);el.appendChild(b2);
@@ -450,9 +461,9 @@ function renderInsp(){
   kvSync(insp.dl.link,[['Round trip',p.rtt>=0?p.rtt+' ms':'unknown','mono'],['Average, min, max',known.length?avg+', '+Math.min.apply(null,known)+', '+Math.max.apply(null,known)+' ms':'-','mono'],
    ['To relay',bps(m.inB||0)+', '+pps(m.inP||0),'mono'],['From relay',bps(m.outB||0)+', '+pps(m.outP||0),'mono'],['Packets total',num(p.rx_pkts)+' in, '+num(p.tx_pkts)+' out','mono'],['Busiest second',p.peak_pps+' pkt/s','mono'],['Talks to',links+' of '+(S.peers.length-1)+' players']]);
   var same=S.peers.filter(function(o){return o.ip===p.ip}).length;
-  kvSync(insp.dl.id,[['Gamertag',p.gamertag],['XUID',p.xuid,'mono'],['Virtual IP',p.vip,'mono'],['Address',S.showIp?p.ip+':'+p.port:MASK,'mono'],['Same address',same>1?same+' players':'only this player'],['Connected',dur(p.conn_ms)]]);
+  kvSync(insp.dl.id,[['Gamertag',p.gamertag],['XUID',p.xuid,'mono'],['Virtual IP',p.vip,'mono'],['Verified nick',p.verified?'yes':'no'],['Address',S.showIp?p.ip+':'+p.port:MASK,'mono'],['Same address',same>1?same+' players':'only this player'],['Connected',dur(p.conn_ms)]]);
   kvSync(insp.dl.ses,r?[['Name',r.name],['Players',r.n+(r.max?'/'+r.max:'')],['Link',r.txt],['Host',r.host?r.host.gamertag:'-']]:[['Name','Not in a session']]);
-  var ban=(d.banned||[]).indexOf(p.ip)>=0;insp.ban.disabled=ban;T(insp.ban,ban?'Address banned':'Ban address')}
+  }
  else if(kind==='r'){var r2=S.roomInfo.get(S.sel.id);
   T(insp.t,'Session');T(insp.nm,r2.name);insp.sub.className='st';insp.sub.dataset.s=r2.s;T(insp.sub,r2.txt);
   syncMem(r2);
@@ -472,9 +483,11 @@ function syncMem(r){UI.syncList(insp.mem,r.mem.slice().sort(function(a,b){return
 /* ---------- bans and actions ---------- */
 var banSig='';
 function renderBans(){
- var box=$('#banList'),b=(S.d&&S.d.banned)||[],sig=b.join(',')+'|'+S.showIp;if(sig===banSig)return;banSig=sig;box.replaceChildren();
- if(!b.length){var n=E('div','note');n.style.padding='6px 0';n.appendChild(E('p','','No banned addresses.'));box.appendChild(n);return}
- var ul=E('ul','bans');b.forEach(function(ip,i){var li=E('li'),t=E('span','mono',S.showIp?ip:MASK),bt=E('button','btn sm','Unban');bt.type='button';bt.setAttribute('aria-label','Unban address '+(i+1));
+ var box=$('#banList'),b=(S.d&&S.d.banned)||[],w=(S.d&&S.d.sent_away)||[],sig=b.join(',')+'|'+w.map(function(x){return x.id+':'+Math.ceil(x.left_ms/60000)+':'+Math.ceil(x.address_ms/60000)}).join(',')+'|'+S.showIp;if(sig===banSig)return;banSig=sig;box.replaceChildren();
+ if(!b.length&&!w.length){var n=E('div','note');n.style.padding='6px 0';n.appendChild(E('p','','Nobody is banned or kicked.'));box.appendChild(n);return}
+ var ul=E('ul','bans');w.forEach(function(x){var ban=x.left_ms<0,li=E('li'),t=E('span','',x.nick+(ban?', banned'+(x.address_ms>0?', address for another '+dur(x.address_ms):''):', kicked, '+dur(x.left_ms)+' left')+(S.showIp?' ('+x.ip+')':'')),bt=E('button','btn sm',ban?'Unban':'Let back in');bt.type='button';bt.setAttribute('aria-label',(ban?'Unban ':'Let back in ')+x.nick);
+  bt.addEventListener('click',function(){post('unban',{id:x.id},ban?'Player unbanned':'Player may come back')});li.append(t,bt);ul.appendChild(li)});
+ b.forEach(function(ip,i){var li=E('li'),t=E('span','mono',S.showIp?ip:MASK),bt=E('button','btn sm','Unban');bt.type='button';bt.setAttribute('aria-label','Unban address '+(i+1));
   bt.addEventListener('click',function(){doAct('unban',ip,'Address unbanned')});li.append(t,bt);ul.appendChild(li)});box.appendChild(ul)}
 function confirmAct(kind,ip,label){
  var ps=S.peers.filter(function(p){return p.ip===ip}),names=ps.map(function(p){return p.gamertag});
@@ -483,7 +496,44 @@ function confirmAct(kind,ip,label){
    ps.length?['Affects '+ps.length+' connected player'+(ps.length>1?'s':'')+': ',names.slice(0,8).join(', ')+(names.length>8?' and '+(names.length-8)+' more':'')]:'Nobody on that address is connected right now.',
    'Address: '+(S.showIp?ip:MASK)],
   ok:function(){doAct(kind,ip,kind==='ban'?'Address banned':'Kicked')}})}
-function doAct(kind,ip,msg){fetch(api('/api/'+kind,{ip:ip}),{method:'POST',cache:'no-store'}).then(function(r){if(!r.ok)throw r.status;UI.toast(msg);P.soon()}).catch(function(e){UI.toast('The relay refused: '+e,true)})}
+function confirmPlayer(kind,p,min,label){
+ var ban=kind==='ban',same=S.peers.filter(function(o){return o.ip===p.ip&&o!==p}).map(function(o){return o.gamertag}),lines=[ban?'This disconnects the player and keeps them out until you unban them. Their address is blocked too, for a week.':'This disconnects the player and keeps them off this relay for '+label+'.'];
+ if(ban&&!p.verified)lines[0]='This player has no verified identity here, so the ban is on the address only and ends after a week.';
+ if(ban&&same.length)lines.push('On the same address, and out for that week too: '+same.slice(0,8).join(', ')+(same.length>8?' and '+(same.length-8)+' more':''));
+ lines.push('The game shows them why.');
+ UI.confirm({title:(ban?'Ban ':'Kick ')+p.gamertag+'?',yes:ban?'Ban player':'Kick',danger:true,lines:lines,ok:function(){var q={sid:p.sid};if(!ban)q.min=min;post(kind,q,ban?'Player banned':'Player kicked')}})}
+function doAct(kind,ip,msg){post(kind,{ip:ip},msg)}
+function post(kind,q,msg){fetch(api('/api/'+kind,q),{method:'POST',cache:'no-store'}).then(function(r){if(!r.ok)throw r.status;UI.toast(msg);P.soon()}).catch(function(e){UI.toast('The relay refused: '+e,true)})}
+
+/* ---------- message to players ---------- */
+var saySig='',sayBusy=false;
+// everything the game's chat font cannot show (assets/fonts, and the '|' the game adds to it)
+var SAYNOT=/[^\x20-\x7E\u00BF-\u00C3\u00C6\u00C7\u00C9\u00CA\u00CD\u00D1\u00D3-\u00D5\u00D8\u00DA\u00DC\u00E0-\u00E3\u00E6\u00E7\u00E9\u00EA\u00ED\u00F1\u00F3-\u00F5\u00F8\u00FA\u00FC\u2018\u2019\u201C\u201D\u2122]/g;
+function sayClean(e){
+ var i=$('#sayIn');if(!(e&&e.isComposing)){var v=i.value.normalize('NFC'),c=v.replace(SAYNOT,'');
+  if(c!==i.value){var at=v.slice(0,i.selectionStart).replace(SAYNOT,'').length;i.value=c;i.setSelectionRange(at,at)}}
+ sayState()}
+function renderSay(){
+ var list=Array.from(S.roomInfo.values()).filter(function(r){return r.n>1||r.live.length}).sort(function(a,b){return b.n-a.n||(a.id<b.id?-1:1)});
+ var sel=$('#sayTo'),cur=sel.value,items=list.map(function(r){return[r.id,r.name+' ('+r.n+')']});
+ // a chosen session that ended stays chosen: falling back to Everyone would widen the message
+ if(cur&&!items.some(function(i){return i[0]===cur}))items.push([cur,'Ended session']);
+ var sig=JSON.stringify(items);if(sig===saySig)return;saySig=sig;
+ sel.replaceChildren();[['','Everyone']].concat(items).forEach(function(i){var o=E('option','',i[1]);o.value=i[0];sel.appendChild(o)});sel.value=cur}
+function sayState(){
+ var v=$('#sayIn').value.trim(),n=new TextEncoder().encode(v).length,c=$('#sayCount');
+ T(c,n+' / 240');c.classList.toggle('over',n>240);$('#sayGo').disabled=sayBusy||!n||n>240}
+function sendSay(e){
+ e.preventDefault();sayClean();var v=$('#sayIn').value.trim(),out=$('#sayOut');if($('#sayGo').disabled)return;
+ sayBusy=true;sayState();T(out,'Sending...');
+ fetch(api('/api/say',{text:v,room:$('#sayTo').value}),{method:'POST',cache:'no-store'}).then(function(r){
+  // 409 and 503 say for themselves what became of the message; any other refusal means it was not sent.
+  // A 503 with no text is the panel's own, sent before the request was read
+  if(!r.ok)return r.text().then(function(t){T(out,r.status===409||(r.status===503&&t)?t:t?'Not sent: '+t:'Not sent')});
+  return r.json().then(function(j){
+   T(out,'Sent to '+j.players+(j.players===1?' player, ':' players, ')+j.in_sessions+' in a session.'+(j.players>j.in_sessions?' Players in the menus miss it.':''));
+   $('#sayIn').value=''})
+ }).catch(function(){T(out,'No answer yet. The message may still go out.')}).then(function(){sayBusy=false;sayState()})}
 
 /* ---------- table dialog ---------- */
 function openTable(){
@@ -504,7 +554,7 @@ function renderTalk(){
 
 /* ---------- orchestration ---------- */
 function renderAll(){
- renderHeader();renderKpis();drawCharts();drawTopo();renderEvents();renderTalk();renderRooms();renderPlayers();renderInsp();renderBans();
+ renderHeader();renderKpis();drawCharts();drawTopo();renderEvents();renderTalk();renderRooms();renderPlayers();renderInsp();renderBans();renderSay();
  [].forEach.call(document.querySelectorAll('.ipt'),function(ib){A(ib,'aria-pressed',S.showIp);T(ib,S.showIp?'Addresses visible':'Addresses hidden')})}
 function setConn(c){
  S.conn=c;var gate=$('#gate'),bn=$('#banner');
@@ -533,6 +583,7 @@ function wire(){
  $('#banAdd').addEventListener('click',function(){var v=$('#banIn').value.trim();if(!/^\d{1,3}(\.\d{1,3}){3}$/.test(v)){UI.toast('Enter an IPv4 address like 203.0.113.7.',true);$('#banIn').focus();return}confirmAct('ban',v,'this address');$('#banIn').value=''});
  $('#banIn').addEventListener('keydown',function(e){if(e.key==='Enter')$('#banAdd').click()});
  document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!document.querySelector('dialog[open]')&&S.sel&&!/INPUT/.test(document.activeElement.tagName)){S.sel=null;renderAll()}});
+ $('#sayIn').addEventListener('input',sayClean);$('#sayIn').addEventListener('compositionend',function(){sayClean()});$('#sayForm').addEventListener('submit',sendSay);
  $('#renameBtn').addEventListener('click',function(){$('#nameForm').hidden=false;var i=$('#nameIn');i.value=S.d&&S.d.name||'';i.focus();i.select()});
  function endEdit(){$('#nameForm').hidden=true;$('#renameBtn').focus()}
  $('#nameCancel').addEventListener('click',endEdit);

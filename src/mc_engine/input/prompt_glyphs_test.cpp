@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "prompt_glyphs.h"
+#include "prompt_pictures.h"
 #include "../gameplay/air_pitch.h"
 #include "map_mouse_core.h"
 #include "camera_prompt_core.h"
@@ -74,6 +75,26 @@ Art For(Family f, Context c, Slot s, bool bitmaps = true, bool files = true, con
     return Decide(
         f, c, s, ov, [&](const std::string&) { return bitmaps; }, [&](const std::string& stem) { return files && !stem.empty(); },
         [&](std::string_view cvar) { return KeyOfDefaults(cvar, caps); });
+}
+
+void TestPromptPictures() {
+    larecomp::prompts::PromptPictures store;
+    uint32_t version = 0;
+    Bitmap out;
+    CHECK(!store.Take(Slot::A, version, out));
+    Bitmap one = larecomp::prompts::MakeBitmap(2, 2);
+    store.Put(Slot::A, one);
+    CHECK(store.Take(Slot::A, version, out) && version == 1 && out.rgba == one.rgba);
+    CHECK(!store.Take(Slot::A, version, out));
+    store.Put(Slot::A, one);  // the same pixels: nothing moved
+    CHECK(!store.Take(Slot::A, version, out));
+    one.rgba[0] = 9;
+    store.Put(Slot::A, one);
+    CHECK(store.Take(Slot::A, version, out) && version == 2 && out.rgba[0] == 9);
+    store.Put(Slot::A, Bitmap{});
+    CHECK(store.Take(Slot::A, version, out) && out.empty());
+    uint32_t other = 0;
+    CHECK(!store.Take(Slot::B, other, out));
 }
 
 void TestSlotTables() {
@@ -1329,6 +1350,7 @@ void TestStickPressHold() {
 }
 
 int main() {
+    TestPromptPictures();
     TestSlotTables();
     TestCameraPromptPictures();
     TestReplayKeyPictures();

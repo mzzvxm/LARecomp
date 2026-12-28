@@ -136,6 +136,7 @@ void ApplyVinylLayerCaps();
 void TickVinylReadbackWindow();
 // The rows the garage's vinyl screens gain, in the menu's XML.
 bool AmendVinylMenu(std::string& text);
+bool AmendGamerList(std::string& text);    // gamer_list_button.cpp: VOTE TO KICK on the online player list
 bool AmendPhotoDialog(std::string& text);  // photo_still.cpp: EXPORT PHOTO's message box
 bool AmendPaintMenu(std::string& text);    // taillight_color.cpp: the paint shop's TAILLIGHTS row
 bool AmendCarbonMenu(std::string& text);   // carbon_parts.cpp: the paint shop's CARBON FIBER submenu

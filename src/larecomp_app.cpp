@@ -109,6 +109,8 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "mc_engine/online/server_alias.h"
 #include "mc_engine/online/chat/chat.h"
 #include "mc_engine/online/friends/friends.h"
+#include "mc_engine/online/vote_kick/vote_kick.h"
+#include "mc_engine/online/online_speak_live.h"
 #include "mc_engine/online/online_version.h"
 #include "mc_engine/online/server_browser/browser_ui.h"
 #include "mc_engine/online/server_browser/join_server_core.h"
@@ -168,6 +170,13 @@ extern uint8_t* g_guest_mem;
 namespace ls = larecomp::settings;
 
 namespace {
+
+#if defined(LARECOMP_HAS_GPU)
+// F2 is also the "no" of a vote to kick, and then it is only that.
+void TextureDumpKeyPressed() {
+  if (!larecomp::vote_kick::TakesVoteKeys()) mcla::gpu::RequestTextureDump();
+}
+#endif
 
 constexpr rex::CLIAction kActions[] = {
     REX_CLI_ACTION(build_shader_packs, "Builds the shader packs from the game files and exits (the launcher's setup)."),
@@ -942,7 +951,7 @@ void LarecompApp::StartOverlays() {
 #if defined(LARECOMP_HAS_GPU)
   // The keys of the Plume renderer (they do nothing without it): F2 texture dump, F10 raw frame trace, F11 RenderDoc capture.
   if (mcla::native_gfx::nocp::WantNoCommandProcessor() && mcla::gpu::Enabled()) {
-    overlays.push_back({"gpu_texture_dump", {rex::VirtualKey::kF2}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&mcla::gpu::RequestTextureDump>)});
+    overlays.push_back({"gpu_texture_dump", {rex::VirtualKey::kF2}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&TextureDumpKeyPressed>)});
     overlays.push_back({"gpu_trace_next", {rex::VirtualKey::kF10}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&mcla::gpu::RequestFrameTrace>)});
     overlays.push_back({"gpu_renderdoc_capture", {rex::VirtualKey::kF11}, static_cast<Hotkey>(&mcla::ui::MakeHotkey<&mcla::gpu::RequestRenderDocCapture>)});
 #if defined(LARECOMP_DEV_TOOLS)
@@ -956,7 +965,8 @@ void LarecompApp::StartOverlays() {
     LARECOMP_APP_ERROR("[ui] the overlays were not added, so no F-key menu works: {}", added.error().GetDescription());
   }
   // Every session this game registers carries its online version; the relay reads one without it as version 1.
-  rex::xam::SetOnlineVersion(larecomp::online_version::kGame);
+  // Which one depends on the server, and is chosen again for each.
+  larecomp::online::StartVersion();
   larecomp::online::StartNameResolver();  // the online client never waits long for a name server
   larecomp::StartChat(ui);              // the chat box of an online session (draws nothing outside one)
   larecomp::friends::Start();           // the friend list; idle while offline
@@ -1306,6 +1316,7 @@ bool LarecompApp::RunBootBuild(rex::kernel::TitleRuntime& title) {
   larecomp::StartServerBrowser(GetUI(), &GetInput());
   larecomp::StartIdentity(GetUI());
   larecomp::StartFriendsWindow(GetUI());
+  larecomp::vote_kick::StartVoteKick(GetUI());
   larecomp::StartVehicleRename(GetUI());
   larecomp::StartWheelSetupWindow(GetUI());
   InitMapMouse();

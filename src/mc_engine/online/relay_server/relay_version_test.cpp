@@ -1,11 +1,19 @@
 // Raw-wire checks for the relay's online version range, range query and
 // reserved SessionInfo property stripping. No game, no SDK.
+// The host list checks move the relay's clock.
+#ifndef LARECOMP_RELAY_TESTING
+#define LARECOMP_RELAY_TESTING
+#endif
 #define main larecomp_relay_program_main
 #include "relay_server.cpp"
 #undef main
 #include "../test_log_capture.h"
+#include "../online_version.h"
 
 #include <functional>
+#include <memory>
+#include <set>
+#include <vector>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -369,6 +377,258 @@ struct OldInfoMsg {
 #pragma pack(pop)
 static_assert(sizeof(OldInfoMsg) == 73, "old info readers expect 73 bytes");
 
+// The host list: how many rooms, which, in what order, and that each gets a turn.
+
+// The relay as the official servers are set and as they will be: what the game's rule says from the relay's own
+// range answer is taken, and the other version is not.
+static void SpokenVersionChecks(uint16_t port, const fs::path& data_dir, const std::string& base_cfg) {
+  namespace ov = larecomp::online_version;
+  for (const uint32_t at : {2u, 3u}) {
+    const std::string number = std::to_string(at);
+    WriteFile(data_dir / "server.toml",
+              base_cfg + "online_version_min = " + number + "\nonline_version_max = " + number + "\n");
+    Check(WaitRange(port, at, at, 6000), "relay reloads the one-version range");
+    const RangeAnswer answer = AskRange(port, 0x7000u + at);
+    const uint32_t spoken = ov::Spoken(ov::Range{answer.min, answer.max, answer.answered});
+    Check(spoken == at, "the rule speaks the version of a one-version relay");
+    Raw fits(port);
+    SessionInfo ack{};
+    Check(RegisterNew(fits, 0x7100 + at, 1, true, spoken, false, &ack), "and the relay takes it");
+    Raw other(port);
+    SessionInfo os = BaseSession(0x7200 + at, true);
+    SetProps(os, 1, true, at == 2 ? 3u : 2u, false);
+    Check(SendRegister(other, os) && ExpectSilence(other), "the other version gets no answer");
+  }
+}
+
+// PickRooms alone: the order, and no room left out for good, whatever the number
+// of rooms and however many lists the player asks between two looks.
+static void RoomPickChecks() {
+  using Tiers = std::array<std::vector<int>, kRoomTiers>;
+  Check(PickRooms(Tiers{{{2}, {1}, {3}}}, 3, 0) == std::vector<int>({2, 1, 3}),
+        "active, alone, full in that order");
+  Check(PickRooms(Tiers{{{}, {}, {3}}}, 3, 0) == std::vector<int>({3}), "a full room alone is still listed");
+  bool order = true, turns = true;
+  for (int active = 0; active <= 8; ++active) {
+    for (int alone = 0; alone <= 8; ++alone) {
+      for (size_t places = 2; places <= 3; ++places) {
+        Tiers t;
+        for (int i = 0; i < active; ++i) t[kRoomActive].push_back(i);
+        for (int i = 0; i < alone; ++i) t[kRoomAlone].push_back(100 + i);
+        t[kRoomFull] = {200, 201};
+        for (uint32_t turn = 0; turn < 60; ++turn) {
+          const std::vector<int> got = PickRooms(t, places, turn);
+          order = order && got.size() == (std::min)(places, size_t(active + alone + 2));
+          for (size_t i = 0; i < got.size(); ++i)
+            for (size_t k = i + 1; k < got.size(); ++k)
+              order = order && got[i] != got[k] && got[i] / 100 <= got[k] / 100;
+        }
+      }
+    }
+  }
+  Check(order, "every list is as long as it can be, without repeats, best rooms first");
+  for (int n = 1; n <= 40; ++n) {
+    for (size_t places = 2; places <= 3; ++places) {
+      for (uint32_t every = 1; every <= 6; ++every) {
+        for (int tier = 0; tier < kRoomTiers; ++tier) {
+          Tiers t;
+          for (int i = 0; i < n; ++i) t[tier].push_back(i);
+          if (tier == kRoomActive) t[kRoomAlone] = {100, 101};
+          std::set<int> seen;
+          for (uint32_t turn = 0; turn < 3000; turn += every)
+            for (int room : PickRooms(t, places, turn)) seen.insert(room);
+          const bool all = int(seen.size()) == n + (tier == kRoomActive ? 2 : 0);
+          if (!all)
+            std::fprintf(stderr, "  n=%d places=%zu every=%u tier=%d seen=%zu\n", n, places, every, tier, seen.size());
+          turns = turns && all;
+        }
+      }
+    }
+  }
+  Check(turns, "every room gets its turn");
+}
+
+struct RoomList {
+  std::vector<uint32_t> vips;
+  int bytes = 0;
+};
+
+struct Member {
+  std::unique_ptr<Raw> c;
+  uint32_t vip = 0;
+};
+
+static RoomList AskList(Member& player) {
+  Raw& c = *player.c;
+  // The relay answers ten lists a second to one player.
+  g_test_now_offset_ms.fetch_add(1000);
+  uint8_t buf[2048];
+  while (WaitRecv(c.s, buf, sizeof(buf), 0) > 0) {
+  }
+  MsgHeader q{};
+  q.magic = kMagic;
+  q.version = kProtocolVersion;
+  q.type = static_cast<uint8_t>(MsgType::kQuery);
+  RoomList out;
+  Check(Answered(c, [&] { return c.Send(&q, sizeof(q)); },
+                 [&](const uint8_t* got, int len) {
+                   MsgHeader h{};
+                   if (len < int(sizeof(ListMsg))) return false;
+                   std::memcpy(&h, got, sizeof(h));
+                   if (h.type != static_cast<uint8_t>(MsgType::kList)) return false;
+                   ListMsg lm{};
+                   std::memcpy(&lm, got, sizeof(lm));
+                   if (len != int(sizeof(ListMsg) + lm.count * sizeof(SessionInfo))) return false;
+                   out.bytes = len;
+                   for (int i = 0; i < int(lm.count); ++i) {
+                     SessionInfo si{};
+                     std::memcpy(&si, got + sizeof(ListMsg) + size_t(i) * sizeof(SessionInfo), sizeof(si));
+                     out.vips.push_back(si.virtual_ip);
+                   }
+                   return true;
+                 }),
+        "host list answered");
+  return out;
+}
+
+static Member Join(uint16_t port, uint64_t sid, bool host, uint8_t max_players) {
+  Member m;
+  m.c = std::make_unique<Raw>(port);
+  SessionInfo s = BaseSession(sid, host);
+  s.max_players = max_players;
+  SetProps(s, 0, true, 2, false);
+  SessionInfo ack{};
+  Check(SendRegister(*m.c, s) && WaitAck(*m.c, &ack, [&] { return SendRegister(*m.c, s); }), "room list peer registered");
+  m.vip = ack.virtual_ip;
+  return m;
+}
+
+// Game packets both ways put two players in one room.
+static void EnterRoom(const Member& guest, const Member& host) {
+  auto send = [](const Member& from, const Member& to) {
+    uint8_t out[sizeof(RelayMsg) + 4] = {};
+    RelayMsg m{};
+    m.hdr.magic = kMagic;
+    m.hdr.version = kProtocolVersion;
+    m.hdr.type = static_cast<uint8_t>(MsgType::kRelay);
+    m.addr = to.vip;
+    m.src_port = 1000;
+    m.inner_len = 4;
+    std::memcpy(out, &m, sizeof(m));
+    from.c->Send(out, sizeof(out));
+  };
+  send(guest, host);
+  send(host, guest);
+}
+
+static void Pick(Member& player, uint32_t host_vip) {
+  br::TargetHintMsg m{};
+  m.hdr.magic = kMagic;
+  m.hdr.version = kProtocolVersion;
+  m.hdr.type = br::kTargetHint;
+  m.host_vip = host_vip;
+  Check(Answered(*player.c, [&] { return player.c->Send(&m, sizeof(m)); },
+                 [&](const uint8_t* got, int len) {
+                   return len == int(sizeof(m)) && got[8] == br::kTargetHint;
+                 }),
+        "picked room acknowledged");
+}
+
+static void RoomListChecks(uint16_t port) {
+  // Lets the peers of the checks above time out, then keeps time from expiring anyone here.
+  g_test_now_offset_ms.fetch_add(60000);
+  for (int i = 0; i < 300 && StatusInt("peers") != 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  Check(StatusInt("peers") == 0, "earlier peers expired");
+  g_test_session_timeout_ms.store(1000000000);
+  g_test_link_ttl_ms.store(1000000000);
+  g_test_together_ms.store(0);  // a room counts its guests at once here
+
+  Member player = Join(port, 0x7000, false, 8);
+  Member other = Join(port, 0x7001, false, 8);
+  std::vector<Member> rooms;
+  const size_t kFull = 9;  // the room with two places
+  for (size_t n : {1, 2, 3, 4, 40}) {
+    while (rooms.size() < n)
+      rooms.push_back(Join(port, 0x7100 + rooms.size(), true, rooms.size() == kFull ? 2 : 8));
+    std::set<uint32_t> seen, first;
+    std::vector<uint32_t> before;
+    bool sizes = true, fresh = true;
+    for (size_t i = 0; i < 3 * n; ++i) {
+      const RoomList got = AskList(player);
+      sizes = sizes && got.vips.size() == (std::min)(n, size_t(3)) &&
+              got.bytes == int(11 + got.vips.size() * 407) && got.bytes <= 1232;
+      if (got.vips.empty()) break;
+      seen.insert(got.vips.begin(), got.vips.end());
+      first.insert(got.vips[0]);
+      // Two lists in a row share no room, except perhaps where a round ends.
+      if (n >= 40 && i < 20) {
+        for (uint32_t vip : got.vips) fresh = fresh && std::count(before.begin(), before.end(), vip) == 0;
+        AskList(other);  // another player's search does not change this one's turn
+      }
+      before = got.vips;
+    }
+    if (!sizes || !fresh || seen.size() != n || first.size() != n) std::fprintf(stderr, "  with %zu rooms\n", n);
+    Check(sizes, "three rooms at most, never over 1232 bytes");
+    Check(fresh, "searching again shows other rooms");
+    Check(seen.size() == n, "every room is listed in turn");
+    Check(first.size() == n, "every room is first in turn");
+  }
+
+  std::vector<Member> guests;
+  auto fill = [&](size_t room) {
+    guests.push_back(Join(port, 0x7800 + guests.size(), false, 8));
+    EnterRoom(guests.back(), rooms[room]);
+  };
+  auto is = [&](uint32_t vip, std::initializer_list<size_t> of) {
+    for (size_t i : of)
+      if (rooms[i].vip == vip) return true;
+    return false;
+  };
+  fill(30);
+  fill(17);
+  fill(kFull);
+  bool order = true;
+  std::set<uint32_t> third;
+  for (int i = 0; i < 80; ++i) {
+    const RoomList got = AskList(player);
+    order = order && got.vips.size() == 3 && is(got.vips[0], {17, 30}) && is(got.vips[1], {17, 30}) &&
+            !is(got.vips[2], {17, 30, kFull});
+    if (got.vips.size() == 3) third.insert(got.vips[2]);
+  }
+  Check(order, "rooms with company come first, full rooms are not in the way");
+  Check(third.size() == 37, "rooms with one player take turns for the place left");
+
+  Pick(player, rooms[kFull].vip);
+  RoomList got = AskList(player);
+  Check(got.vips.size() == 3 && got.vips[0] == rooms[kFull].vip && is(got.vips[1], {17, 30}) &&
+            is(got.vips[2], {17, 30}) && got.bytes == 1232,
+        "a picked room is first, then the usual order");
+  Pick(player, rooms[30].vip);
+  got = AskList(player);
+  Check(got.vips.size() == 3 && got.vips[0] == rooms[30].vip && got.vips[1] == rooms[17].vip &&
+            !is(got.vips[2], {17, 30, kFull}),
+        "a picked room is listed once");
+  Pick(player, 0);
+
+  fill(2);
+  fill(21);
+  std::set<uint32_t> active, alone;
+  bool mixed = true;
+  for (int i = 0; i < 150; ++i) {
+    got = AskList(player);
+    if (got.vips.size() != 3) {
+      mixed = false;
+      break;
+    }
+    mixed = mixed && is(got.vips[0], {2, 17, 21, 30}) && is(got.vips[1], {2, 17, 21, 30}) &&
+            !is(got.vips[2], {kFull});
+    for (uint32_t vip : got.vips) (is(vip, {2, 17, 21, 30}) ? active : alone).insert(vip);
+  }
+  Check(mixed, "with enough active rooms they keep the first two places");
+  Check(active.size() == 4, "active rooms take turns");
+  Check(alone.size() == 35, "a room with one player is still listed now and then");
+}
+
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
 #ifdef _WIN32
@@ -495,7 +755,7 @@ int main() {
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
     Check(StatusInt("version_refused") == refused_before, "existing peer heartbeat not refused on reload: guard");
     SessionInfo listed{};
-    Check(QueryList(requester, 0x2001, &listed), "existing peer keeps its place on reload: red");
+    Check(QueryList(requester, 0x2001, &listed), "players already there stay until they leave after a minimum change");
     Raw old2(port);
     SessionInfo os = BaseSession(0x4001, true);
     SetProps(os, 1, true, 2, false);
@@ -581,6 +841,12 @@ int main() {
     }
   }
 
+  RoomPickChecks();
+  WriteFile(data_dir / "server.toml", base_cfg + "online_version_min = 2\nonline_version_max = 3\n");
+  Check(WaitRange(port, 2, 3, 6000), "range restored for the host list checks");
+  RoomListChecks(port);
+  SpokenVersionChecks(port, data_dir, base_cfg);
+
   std::raise(SIGTERM);
   for (int i = 0; i < 1000 && relay_rc.load() == -1; ++i)
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -596,7 +862,8 @@ int main() {
     if (log.compare(pos, 20, "online version range") != 0) ++refusals;
     pos += 15;
   }
-  Check(refusals >= 1 && refusals <= 2, "refusal log is bounded under a burst: red");
+  // Two of them may be from the one-version ranges at the end.
+  Check(refusals >= 1 && refusals <= 4, "refusal log is bounded under a burst: red");
   Check(relay_rc.load() == 0, "relay exits 0 on SIGTERM");
   fs::remove_all(root);
   std::printf("relay version: %d failure(s)\n", g_failures);

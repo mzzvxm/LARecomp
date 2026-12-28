@@ -8,7 +8,11 @@
 namespace larecomp::relay_info {
 
 void ConfiguredServer(std::string& host, uint16_t& port) {
-    host = larecomp::cvar::GetFlagByName("mcla_online_server");
+    ServerFromSetting(larecomp::cvar::GetFlagByName("mcla_online_server"), host, port);
+}
+
+void ServerFromSetting(const std::string& setting, std::string& host, uint16_t& port) {
+    host = setting;
     const int cfg = std::atoi(larecomp::cvar::GetFlagByName("mcla_online_port").c_str());
     port = (cfg > 0 && cfg < 65536) ? uint16_t(cfg) : uint16_t(31000);
     if (const size_t colon = host.rfind(':'); colon != std::string::npos) {
