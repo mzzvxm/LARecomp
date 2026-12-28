@@ -147,6 +147,9 @@ constexpr bool kPutBack = true;
 #endif
 constexpr uint32_t kFileCheckEvery = 15;  // updates of the car
 constexpr uint32_t kMostLogged = 40;
+// More than this at once is another car's set of values, or a whole table of cheats. Either way the game works them out
+// again from the file, which is right for whatever car it is.
+constexpr uint32_t kMostWrittenBack = 16;
 
 // Which car a copy of live values is of. The game builds the next car at the address of the last one.
 struct LiveCar {
@@ -296,11 +299,14 @@ void CheckLive(GuestMemory* memory, uint32_t car) {
     if (g_watch.updates++ % kFileCheckEvery == 0) CheckFile(memory, type);
     const GuestImage image{memory};
     if (g_watch.live && g_watch.of == WhichCar(memory, car)) {
-        g_watch.live.RestoreLive(image, car, kPutBack,
+        const auto count = [](const char*, const Place&, uint32_t, uint32_t) {};
+        const uint32_t changed = g_watch.live.RestoreLive(image, car, false, count);
+        if (!changed) return;
+        g_watch.live.RestoreLive(image, car, kPutBack && changed <= kMostWrittenBack,
                                  [](const char* name, const Place& place, uint32_t is, uint32_t kept) {
                                      LogChanged("car", name, place, is, kept);
                                  });
-        return;
+        if (changed <= kMostWrittenBack) return;
     }
     g_watch.live.Clear();
     if (IsGuestPtr(config) && g_state.files.contains(type)) GuestWrite8(memory, car + kCarApplyAgain, 1);
