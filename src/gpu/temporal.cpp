@@ -2037,7 +2037,9 @@ rr::RawModes TemporalSystem::RawModes() {
   modes = denoiser::ScopeVendorClaims(denoiser::ReadOverride(), modes, claims);
   if (f.plan_rr || rr_raw_logged_) {
     const bool ao_raw = modes.RtAo() && (denoiser::ConsumersOn() & rr::ConsumerBit(rr::Consumer::kRtAo)) != 0;
-    if (!rr_raw_logged_ || !(modes == rr_raw_last_)) {
+    // Effects ask before the frame's first main draw too, when the view is not known yet: that answer always differs from the later one, and comparing it wrote two lines a frame.
+    const bool view_known = frame_.samples != 0;
+    if (view_known && (!rr_raw_logged_ || !(modes == rr_raw_last_))) {
       rr_raw_logged_ = true;
       rr_raw_last_ = modes;
       REXLOG_INFO("{} raw modes for Ray Reconstruction (frame {}): {}: {}; {}: {}; {}: {}; {}: {}; {}: {} (logged when it changes)", kPrefix, frame_.frame, rr::RawEffectName(rr::RawEffect::kSsr), rr::RawWhyText(modes.ssr),
