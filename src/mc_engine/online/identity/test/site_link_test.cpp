@@ -124,6 +124,32 @@ void TestLinked() {
     Check(id::ReadSiteLinkAnswer(200, "status=not_available\n").problem.find("yet") != std::string::npos, "a site without recovery");
 }
 
+// When the website may be asked about the name, and what its answers lead to.
+void TestWhenToAsk() {
+    using M = id::SiteMoves;
+    using L = id::SiteLinked;
+    for (const M moves : {M::kUnknown, M::kOpen})
+        for (const bool live : {false, true})
+            Check(id::SiteAskGap(false, live, moves).count() == 0, "never before the player asked for a code");
+    Check(id::SiteAskGap(true, true, M::kOpen) == std::chrono::seconds(30), "often while the code may be typed");
+    Check(id::SiteAskGap(true, false, M::kOpen) == std::chrono::minutes(10), "until it is settled");
+    Check(id::SiteAskGap(true, false, M::kUnknown).count() == 0, "a master whose website moves no names");
+    Check(id::SiteAskGap(false, false, M::kAllowed) == std::chrono::hours(6), "a linked name");
+
+    const auto step = [](bool asked, bool live, M moves, L answer, bool want_asked, int want_moves, const char* what) {
+        const id::SiteStep s = id::AfterSiteAnswer(asked, live, moves, answer);
+        Check(s.asked == want_asked && s.moves == want_moves, what);
+    };
+    step(true, true, M::kOpen, L::kYes, true, 1, "linked: the master is told");
+    step(true, false, M::kAllowed, L::kYes, false, 0, "linked and told: settled");
+    step(true, false, M::kUnknown, L::kYes, true, 0, "linked, and a master with nothing to tell yet");
+    step(true, true, M::kOpen, L::kNo, true, 0, "the code is not typed yet");
+    step(true, false, M::kOpen, L::kNo, false, 0, "the code ran out");
+    step(false, false, M::kAllowed, L::kNo, false, -1, "removed on the website: the master is told");
+    step(true, false, M::kOpen, L::kUnknown, true, 0, "no answer changes nothing");
+    step(false, false, M::kAllowed, L::kUnknown, false, 0, "nor for a linked name");
+}
+
 // The website refuses a request more than ten minutes from its own clock and says its time.
 void TestWrongClock() {
     struct Reply {
@@ -225,6 +251,7 @@ int main(int argc, char** argv) {
     TestBody();
     TestAnswer();
     TestLinked();
+    TestWhenToAsk();
     TestWrongClock();
     TestRequests();
     if (g_failures == 0) std::printf("site_link_test: all checks passed\n");

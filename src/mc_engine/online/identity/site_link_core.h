@@ -15,12 +15,14 @@
 // The site's name is signed, so the request is worth nothing on another site.
 //
 
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <map>
 #include <string>
 
 #include "../protocol/identity_protocol.h"
+#include "identity_net.h"  // SiteMoves
 
 namespace larecomp::identity {
 
@@ -162,6 +164,31 @@ inline SiteLinked ReadSiteLinked(long http, const std::string& body) {
     if (http != 200 || f["status"] != "ok" || f["recover"] != "1") return SiteLinked::kUnknown;
     if (f["linked"] == "1") return SiteLinked::kYes;
     return f["linked"] == "0" ? SiteLinked::kNo : SiteLinked::kUnknown;
+}
+
+// When the game may ask the website about the name at all: never before the player asked for a code on this PC, or
+// allowed the website to move the name (SiteMoves), which only a link does. 0 = not now.
+//   asked      a code was given out and what became of it is not settled
+//   code_live  that code still works, so the player may be typing it right now
+inline std::chrono::seconds SiteAskGap(bool asked, bool code_live, SiteMoves moves) {
+    if (asked && code_live) return std::chrono::seconds(30);
+    if (moves == SiteMoves::kAllowed) return std::chrono::hours(6);
+    if (asked && moves == SiteMoves::kOpen) return std::chrono::minutes(10);
+    return std::chrono::seconds(0);
+}
+
+// What an answer of the website leads to.
+struct SiteStep {
+    bool asked;      // the new value
+    int moves = 0;   // 1: allow the website to move the name, -1: take that back
+};
+inline SiteStep AfterSiteAnswer(bool asked, bool code_live, SiteMoves moves, SiteLinked answer) {
+    if (answer == SiteLinked::kYes) {
+        if (moves == SiteMoves::kAllowed) return {false};
+        return {asked, moves == SiteMoves::kOpen ? 1 : 0};
+    }
+    if (answer == SiteLinked::kNo) return {asked && code_live, moves == SiteMoves::kAllowed ? -1 : 0};
+    return {asked};
 }
 
 }  // namespace larecomp::identity
