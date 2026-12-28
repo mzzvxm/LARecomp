@@ -2478,8 +2478,9 @@ void TestRawSources(const std::string& dir, const std::string& rules, const std:
         "RR-4a: Scene asks TemporalSystem::RawModes for the effect and hands the hit image over after the trigger's passes");
   Check(Has(temporal, "in.hit[0] = rr_hit_[0];") && Has(temporal, "in.hit[1] = rr_hit_[1];") && Has(temporal, "rr_hit_[0] = rr_hit_[1] = nullptr;"), "RR-4a: the guide pass gets this frame's hit images; the frame boundary forgets last frame's");
   const std::string raw_modes = FunctionText(temporal, "rr::RawModes TemporalSystem::RawModes() {");
-  Check(Has(raw_modes, "f.play_view = frame_.samples != 0 && frame_.view == temporal::View::kPlay;") && Has(raw_modes, "rr::RawModesOf(f, rr::RawSwitchOn(") && Has(raw_modes, "if (f.plan_rr || rr_raw_logged_) {"),
-        "RR-4a: RawModes adds the play view to what the boundary knew, takes the two switches, and logs/counts only once the plan has been RR");
+  Check(Has(raw_modes, "f.play_view = frame_.samples != 0 && frame_.view == temporal::View::kPlay;") && Has(raw_modes, "rr::RawModesOf(f, rr::RawSwitchOn(") && Has(raw_modes, "if (f.plan_rr || rr_raw_logged_) {") &&
+            Has(raw_modes, "const bool view_known = frame_.samples != 0;") && Has(raw_modes, "if (view_known && (!rr_raw_logged_ || !(modes == rr_raw_last_))) {"),
+        "RR-4a: RawModes adds the play view to what the boundary knew, takes the two switches, logs/counts only once the plan has been RR, and compares for the log only once the frame's view is known");
   Check(Has(temporal, "frame_.raw.plan_rr = rr_plan_.use_rr && effective_ == Upscaler::kDlss;") && Has(temporal, "if (frame_.raw.plan_rr) {\n    frame_.raw.failed = dlss::GetRayReconstructionFacts().failed;") &&
             Has(temporal, "frame_.raw.context_ready = ready && dlss_ && rr_context_asked_ && dlss_->CompanionReady(rr_request_);") && Has(temporal, "frame_.raw.armed = frame_.armed;"),
         "RR-4a: the boundary's facts (plan RR on DLSS, no failure, the context made, the frame armed) are read only while the plan is RR");
