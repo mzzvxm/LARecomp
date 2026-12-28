@@ -5556,6 +5556,40 @@ bool ReadArchiveText(const Rpf3Reader& archive, std::string_view path, std::stri
 
 namespace rim_shop = larecomp::rim_shop;
 
+// A resource a mod ships, decompressed: an RSC5 file as an archive holds it, that
+// behind a LARC wrapper, or bare segments behind the 16-byte header.
+bool ReadModResource(const std::filesystem::path& path, Rsc5Resource& out, std::string& error) {
+    std::ifstream input(path, std::ios::binary);
+    std::vector<uint8_t> raw{std::istreambuf_iterator<char>(input),
+                             std::istreambuf_iterator<char>()};
+    if (raw.size() > kRsc5HeaderSize && LoadBE32(raw.data()) == kLarcMagic)
+        raw.erase(raw.begin(), raw.begin() + kRsc5HeaderSize);
+    if (raw.size() <= kRsc5HeaderSize || LoadBE32(raw.data()) != kRsc5Magic) {
+        error = "not a resource file";
+        return false;
+    }
+    if (!(LoadBE32(raw.data() + 8) & 0x40000000u)) {
+        out.type = LoadBE32(raw.data() + 4);
+        out.flag = LoadBE32(raw.data() + 8);
+        out.virtual_size = (out.flag & 0x7FFu) << (((out.flag >> 11) & 0xFu) + 8);
+        out.physical_size = ((out.flag >> 15) & 0x7FFu) << (((out.flag >> 26) & 0xFu) + 8);
+        if (raw.size() != kRsc5HeaderSize + size_t(out.virtual_size) + out.physical_size) {
+            error = "its size is not the one its header gives";
+            return false;
+        }
+        out.data.assign(raw.begin() + kRsc5HeaderSize, raw.end());
+        return true;
+    }
+    size_t payload_offset = 0, payload_size = 0;
+    if (!ParseRsc5Header(raw, out, payload_offset, payload_size, error)) return false;
+    const size_t total = static_cast<size_t>(out.virtual_size) + out.physical_size;
+    if (!LzxDecompress(raw.data() + payload_offset, payload_size, out.data, total)) {
+        error = "LZX decompression failed";
+        return false;
+    }
+    return true;
+}
+
 // Gives every brand that has a picture a logo of its own in the garage movie and
 // the number the shop draws it by. The movie is rebuilt from the player's own
 // copy, so a mod carries only its picture. A mod that ships the whole movie
@@ -5602,23 +5636,27 @@ void AddRimShopLogos(const Rpf3Reader& archive, const std::vector<RawFile>& raw_
     }
     if (pictures.empty()) return;
 
-    for (const RawFile& file : raw_files) {
-        if (EqualsNoCase(file.archive_path, path)) {
-            LARECOMP_APP_ERROR("[mods] rim shop: {} ships {}, no logo added to it", file.mod_name,
-                               path);
-            return;
-        }
-    }
+    // The logos go over a mod's own copy of the garage when one ships it.
+    const auto own = std::find_if(raw_files.begin(), raw_files.end(), [&](const RawFile& file) {
+        return EqualsNoCase(file.archive_path, path);
+    });
     Rsc5Resource movie;
     std::vector<uint32_t> frames;
     std::vector<uint8_t> file;
     uint32_t flag = 0;
     std::string error;
-    if (!ExtractTemplate(archive, path, movie, error) ||
-        !AddMovieLogos(movie, pictures, frames, error) ||
+    const bool have_movie = own == raw_files.end() ? ExtractTemplate(archive, path, movie, error)
+                                                   : ReadModResource(own->source, movie, error);
+    if (!have_movie || !AddMovieLogos(movie, pictures, frames, error) ||
         !BuildRsc5File(movie, file, flag, error)) {
-        LARECOMP_APP_ERROR("[mods] rim shop: {}: {}", path, error);
+        LARECOMP_APP_ERROR("[mods] rim shop: {} of {}: {}, no logo added to it", path,
+                           own == raw_files.end() ? "the game" : own->mod_name, error);
         return;
+    }
+    if (own != raw_files.end()) {
+        LARECOMP_APP_INFO("[mods] rim shop: the logos go over the {} of {}", path, own->mod_name);
+        const auto more = RawOrigins(*own);
+        origins.insert(origins.end(), more.begin(), more.end());
     }
     for (size_t i = 0; i < owners.size(); ++i) {
         owners[i]->manufacturer = frames[i];
@@ -5628,7 +5666,7 @@ void AddRimShopLogos(const Rpf3Reader& archive, const std::vector<RawFile>& raw_
     const ModOrigin origin(writer, std::move(origins));
     writer.Add(path, std::move(file), flag, movie.type);
     taken_paths.emplace_back(path);
-    taken_sources.push_back(owners.back()->logo);
+    taken_sources.push_back(own == raw_files.end() ? owners.back()->logo : own->source);
 }
 
 // The tables only mods ship, ui/mc4stringtable_0004..0008, often leave the
