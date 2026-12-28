@@ -110,86 +110,6 @@ inline bool ValidName(std::string_view s) {
     return !s.empty() && s.size() <= kNameMax && ValidUtf8(s);
 }
 
-// Keep the sender in the name field. Only strip the marker from a garage
-// repair in the form produced by TellAboutOurs and Report::Short.
-inline std::string_view CarNoticeBody(std::string_view text) {
-    if (!text.starts_with(kCarNotice)) return {};
-    text.remove_prefix(kCarNotice.size());
-    constexpr std::string_view lead = "rigged ", middle = ", back to street legal (";
-    const auto split = text.find(middle);
-    if (!text.starts_with(lead) || split == text.npos || split <= lead.size() || !text.ends_with(')')) return {};
-    auto details = text.substr(split + middle.size());
-    if (details.empty()) return {};
-    details.remove_suffix(1);
-    const auto repair = [](std::string_view part) {
-        const auto colon = part.find(": ");
-        const auto arrow = part.find(" -> ");
-        if (colon == part.npos || arrow == part.npos || arrow <= colon + 2 || arrow + 4 >= part.size()) return false;
-        const auto label = part.substr(0, colon);
-        const auto before = part.substr(colon + 2, arrow - colon - 2);
-        const auto after = part.substr(arrow + 4);
-        const auto number = [](std::string_view s) {
-            return s.find_first_of("0123456789") != s.npos && s.find_first_not_of("0123456789.+-e%") == s.npos;
-        };
-        if (!number(before) && before != "NaN" && before != "inf" && before != "-inf") return false;
-        if (!number(after) && after != "off" && after != "Gloss") return false;
-        for (auto known : {"engine upgrade", "transmission upgrade", "suspension upgrade", "brake upgrade",
-                           "tire upgrade", "performance boost", "grip", "paint type", "camber", "ride height",
-                           "tire width", "rim size", "tire profile"})
-            if (label == known) return true;
-        return false;
-    };
-    const auto comma = details.find(", ");
-    if (!repair(details.substr(0, comma))) return {};
-    if (comma != details.npos) {
-        details.remove_prefix(comma + 2);
-        const auto more = details.find(" and ");
-        if (!repair(details.substr(0, more))) return {};
-        if (more != details.npos) {
-            details.remove_prefix(more + 5);
-            if (!details.ends_with(" more") || details.size() <= 5) return {};
-            details.remove_suffix(5);
-            if (details.find_first_not_of("0123456789") != details.npos) return {};
-        }
-    }
-    return text;
-}
-
-// One echo per automatic line, even when the line has to be sent again.
-class NoticeEchoes {
-    struct Pending {
-        uint32_t id;
-        std::string sender, text;
-        int64_t until;
-    };
-    std::deque<Pending> pending_;
-
-public:
-    void Sent(uint32_t id, const std::string& sender, const std::string& text, int64_t now) {
-        if (have_last_ && id == last_) return;
-        have_last_ = true;
-        last_ = id;
-        if (pending_.size() >= kQueueMax) pending_.pop_front();
-        pending_.push_back({id, sender, text, now + kQueueMax * kTries * kResendMs});
-    }
-    void Failed() {
-        if (!pending_.empty() && pending_.back().id == last_) pending_.pop_back();
-    }
-    bool Take(const std::string& sender, const std::string& text, int64_t now) {
-        while (!pending_.empty() && pending_.front().until <= now) pending_.pop_front();
-        for (auto it = pending_.begin(); it != pending_.end(); ++it) {
-            if (it->sender != sender || it->text != text) continue;
-            pending_.erase(it);
-            return true;
-        }
-        return false;
-    }
-
-private:
-    bool have_last_ = false;
-    uint32_t last_ = 0;
-};
-
 // One direction of a stop-and-wait line: what is queued, and when the head was
 // last sent. T is the payload.
 template <class T>
@@ -251,6 +171,86 @@ private:
     uint32_t next_id_ = 0;
     int tries_ = 0;
     int64_t due_ = 0;
+};
+
+// Keep the sender in the name field. Only strip the marker from a garage
+// repair in the form produced by TellAboutOurs and Report::Short.
+inline std::string_view CarNoticeBody(std::string_view text) {
+    if (!text.starts_with(kCarNotice)) return {};
+    text.remove_prefix(kCarNotice.size());
+    constexpr std::string_view lead = "rigged ", middle = ", back to street legal (";
+    const auto split = text.find(middle);
+    if (!text.starts_with(lead) || split == text.npos || split <= lead.size() || !text.ends_with(')')) return {};
+    auto details = text.substr(split + middle.size());
+    if (details.empty()) return {};
+    details.remove_suffix(1);
+    const auto repair = [](std::string_view part) {
+        const auto colon = part.find(": ");
+        const auto arrow = part.find(" -> ");
+        if (colon == part.npos || arrow == part.npos || arrow <= colon + 2 || arrow + 4 >= part.size()) return false;
+        const auto label = part.substr(0, colon);
+        const auto before = part.substr(colon + 2, arrow - colon - 2);
+        const auto after = part.substr(arrow + 4);
+        const auto number = [](std::string_view s) {
+            return s.find_first_of("0123456789") != s.npos && s.find_first_not_of("0123456789.+-e%") == s.npos;
+        };
+        if (!number(before) && before != "NaN" && before != "inf" && before != "-inf") return false;
+        if (!number(after) && after != "off" && after != "Gloss") return false;
+        for (auto known : {"engine upgrade", "transmission upgrade", "suspension upgrade", "brake upgrade",
+                           "tire upgrade", "performance boost", "grip", "paint type", "camber", "ride height",
+                           "tire width", "rim size", "tire profile"})
+            if (label == known) return true;
+        return false;
+    };
+    const auto comma = details.find(", ");
+    if (!repair(details.substr(0, comma))) return {};
+    if (comma != details.npos) {
+        details.remove_prefix(comma + 2);
+        const auto more = details.find(" and ");
+        if (!repair(details.substr(0, more))) return {};
+        if (more != details.npos) {
+            details.remove_prefix(more + 5);
+            if (!details.ends_with(" more") || details.size() <= 5) return {};
+            details.remove_suffix(5);
+            if (details.find_first_not_of("0123456789") != details.npos) return {};
+        }
+    }
+    return text;
+}
+
+// One echo per automatic line, even when the line has to be sent again.
+class NoticeEchoes {
+    struct Pending {
+        uint32_t id;
+        std::string sender, text;
+        int64_t until;
+    };
+    std::deque<Pending> pending_;
+
+public:
+    void Sent(uint32_t id, const std::string& sender, const std::string& text, int64_t now) {
+        if (have_last_ && id == last_) return;
+        have_last_ = true;
+        last_ = id;
+        if (pending_.size() >= kQueueMax) pending_.pop_front();
+        pending_.push_back({id, sender, text, now + static_cast<int64_t>(kQueueMax) * kTries * kResendMs});
+    }
+    void Failed() {
+        if (!pending_.empty() && pending_.back().id == last_) pending_.pop_back();
+    }
+    bool Take(const std::string& sender, const std::string& text, int64_t now) {
+        while (!pending_.empty() && pending_.front().until <= now) pending_.pop_front();
+        for (auto it = pending_.begin(); it != pending_.end(); ++it) {
+            if (it->sender != sender || it->text != text) continue;
+            pending_.erase(it);
+            return true;
+        }
+        return false;
+    }
+
+private:
+    bool have_last_ = false;
+    uint32_t last_ = 0;
 };
 
 // The relay's side of one player's incoming lines: the duplicate and rate rules.
