@@ -10,6 +10,8 @@
 //     done  start  live  code  add  see  join  doing  seen,
 //     then one line per player, tabs between: f|s|i|b  id  flags  activity
 //     last_seen  car  nick; and w  code for each friend code still looked for.
+//     A friend who does not share with the website too goes with a name and nothing
+//     else: whether they are online, what they do and their car stay here.
 //   status=ok|old|stopped|not_registered|bad_clock, server_time=, then one line
 //     per change the player made on the website: w  number  verb  target  value.
 //
@@ -97,23 +99,25 @@ inline std::string SiteListText(const List& list, bool live) {
     size_t sent[4] = {};
     constexpr size_t kMost[4] = {kMaxFriends, kMaxPendingOut, 50, kMaxBlocked};
     const auto row = [&](int kind, const Id& id, const std::string& nick, const List::Live* l, bool favorite,
-                         int64_t last_seen) {
+                         int64_t last_seen, bool on_site) {
         if (id == list.self || sent[kind]++ >= kMost[kind]) return;
         const uint16_t flags = l ? l->flags : 0;
         const std::string car = l ? l->car.substr(0, kCarSize - 1) : std::string();
         out << "fsib"[kind] << '\t' << List::Hex(id) << '\t'
-            << (favorite ? 1 : 0) + (flags & kOnline ? 2 : 0) + (flags & kRoomOpen ? 4 : 0) << '\t'
+            << (favorite ? 1 : 0) + (flags & kOnline ? 2 : 0) + (flags & kRoomOpen ? 4 : 0) + (on_site ? 8 : 0) << '\t'
             << (l && (flags & kOnline) ? int(l->activity) : 0) << '\t' << std::max<int64_t>(last_seen, 0) << '\t' << car
             << '\t' << List::Clean(nick.data(), nick.size()) << '\n';
     };
     for (const auto& [id, c] : list.contacts) {
-        const auto l = list.live.find(id);
-        if (c.kind == Kind::kFriend) row(0, id, c.nick, l == list.live.end() ? nullptr : &l->second, c.favorite, c.last_seen);
-        if (c.kind == Kind::kPendingOut) row(1, id, c.nick, nullptr, false, 0);
-        if (c.kind == Kind::kBlocked) row(3, id, c.nick, nullptr, false, 0);
+        const auto l = c.on_site ? list.live.find(id) : list.live.end();
+        if (c.kind == Kind::kFriend)
+            row(0, id, c.nick, l == list.live.end() ? nullptr : &l->second, c.favorite, c.on_site ? c.last_seen : 0,
+                c.on_site);
+        if (c.kind == Kind::kPendingOut) row(1, id, c.nick, nullptr, false, 0, false);
+        if (c.kind == Kind::kBlocked) row(3, id, c.nick, nullptr, false, 0, false);
     }
     for (const auto& [id, l] : list.live)
-        if ((l.flags & kIncoming) && !list.contacts.count(id)) row(2, id, l.nick, nullptr, false, 0);
+        if ((l.flags & kIncoming) && !list.contacts.count(id)) row(2, id, l.nick, nullptr, false, 0, false);
     for (const std::string& c : list.codes) out << "w\t" << c << '\n';
     return out.str();
 }
@@ -242,7 +246,7 @@ class SiteShare {
                 return {};
             }
             list.share_site = false;
-            list.dirty = true;
+            list.dirty = list.sync_now = true;
             state_ = State::kStopped;
             said.push_back("your friends are not shared any more: you stopped it on the website.");
             return {};

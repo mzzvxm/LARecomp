@@ -203,7 +203,7 @@ void Website() {
     std::memcpy(list.self.data(), keys.pub, kIdSize);
     Id bo, cy, di, ed;
     bo.fill(1), cy.fill(2), di.fill(3), ed.fill(4);
-    list.contacts[bo] = {Kind::kFriend, "Bo", true, 1, 1797000000};
+    list.contacts[bo] = {Kind::kFriend, "Bo", true, 1, 1797000000, "", true};
     list.contacts[cy] = {Kind::kBlocked, "Cy", false, 1, 0};
     list.live[bo] = {"Bo", uint16_t(kMutual | kOnline | kRoomOpen), Activity::kRace, "Audi R8"};
     list.live[di] = {"Di", kIncoming, Activity::kUnknown, ""};
@@ -226,7 +226,7 @@ void Website() {
     auto body = tick();
     CHECK(body && !tick());
     CHECK(body->find("\nstart=1\n") != std::string::npos && body->find("\nadd=name\nsee=friends\njoin=friends\ndoing=1\nseen=0\n") != std::string::npos);
-    CHECK(body->find("f\t" + List::Hex(bo) + "\t7\t2\t1797000000\tAudi R8\tBo\n") != std::string::npos);
+    CHECK(body->find("f\t" + List::Hex(bo) + "\t15\t2\t1797000000\tAudi R8\tBo\n") != std::string::npos);
     CHECK(body->find("b\t" + List::Hex(cy)) != std::string::npos && body->find("i\t" + List::Hex(di)) != std::string::npos);
     CHECK(body->find(List::Hex(ed)) == std::string::npos);  // players met are not told
     {
