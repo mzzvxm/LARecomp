@@ -3,6 +3,8 @@
 //   larecomp_site_link_test pubkey       the made-up master's public key, for SITE_MASTER_PUBKEY of a test website
 //   larecomp_site_link_test <address>    asks that website for a code, as the game does (exit 0 = got one)
 //   larecomp_site_link_test <address> recover|status   the same for a recovery, or whether the name is linked
+//   larecomp_site_link_test <address> status <ticket>  with a real master's ticket, in hex, for the made-up player
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -23,6 +25,11 @@ namespace id = larecomp::identity;
 
 int g_failures = 0;
 bool g_verified = true;
+std::atomic<bool> g_asked = false;
+std::atomic<id::SiteMoves> g_moves = id::SiteMoves::kUnknown;
+std::atomic<int> g_told = 0;     // what the master was told: 1 allow, -1 forbid
+id::Ticket g_ticket{};           // a real master's, from the command line
+std::atomic<int> g_tickets = 0;  // times the ticket was read, which every question to the website needs
 
 void Check(bool ok, const std::string& what) {
     if (ok) return;
@@ -150,6 +157,26 @@ void TestWhenToAsk() {
     step(false, false, M::kAllowed, L::kUnknown, false, 0, "nor for a linked name");
 }
 
+// A player who never asked for a code: nothing goes to the website, however long the game runs.
+void TestSilence() {
+    larecomp::cvar::SetFlagByName("online_site", "http://localhost:1");
+    for (const id::SiteMoves moves : {id::SiteMoves::kUnknown, id::SiteMoves::kOpen}) {
+        g_moves = moves;
+        g_tickets = 0;
+        for (int i = 0; i < 50; ++i) id::WatchSiteLink();
+        Check(g_tickets == 0, "silent before a code is asked for");
+    }
+    g_asked = true;
+    id::WatchSiteLink();
+    Check(g_tickets == 1, "asks once a code was given out");
+    for (int i = 0; i < 50; ++i) id::WatchSiteLink();
+    Check(g_tickets == 1, "and not every time");
+    std::this_thread::sleep_for(std::chrono::seconds(3));  // nobody answers at that address
+    Check(g_asked && g_told == 0, "no answer changes nothing");
+    g_asked = false;
+    g_moves = id::SiteMoves::kUnknown;
+}
+
 // The website refuses a request more than ten minutes from its own clock and says its time.
 void TestWrongClock() {
     struct Reply {
@@ -221,9 +248,19 @@ std::string Nick() { return "Test Racer"; }
 bool RestartNeeded() { return false; }
 KeyPair Keys() { return Player(); }
 bool VerifiedTicket(Ticket& out) {
-    out = MadeUpTicket();
+    ++g_tickets;
+    out = g_ticket.body.version ? g_ticket : MadeUpTicket();
     return g_verified;
 }
+Status GetStatus() {
+    Status s;
+    s.check = g_verified ? Check::kVerified : Check::kFailed;
+    s.site = g_moves;
+    return s;
+}
+bool SiteAsked() { return g_asked; }
+void SetSiteAsked(bool asked) { g_asked = asked; }
+void RequestSiteMoves(bool allow) { g_told = allow ? 1 : -1; }
 }  // namespace larecomp::identity
 
 int main(int argc, char** argv) {
@@ -231,13 +268,16 @@ int main(int argc, char** argv) {
         std::printf("%s\n", id::ToHex(Master().pub, 32).c_str());
         return 0;
     }
-    if (argc == 3 && std::strcmp(argv[2], "status") == 0) {
+    if (argc == 4 && !id::FromHex(argv[3], reinterpret_cast<uint8_t*>(&g_ticket), sizeof(g_ticket))) return 1;
+    if ((argc == 3 || argc == 4) && std::strcmp(argv[2], "status") == 0) {
         larecomp::cvar::SetFlagByName("online_site", argv[1]);
-        id::AskSiteLinked(std::chrono::seconds(0));
+        g_asked = true;
+        g_moves = id::SiteMoves::kOpen;
+        id::WatchSiteLink();
         for (int i = 0; i < 100 && id::GetSiteLinked() == id::SiteLinked::kUnknown; ++i)
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         const id::SiteLinked linked = id::GetSiteLinked();
-        std::printf("linked=%s\n", linked == id::SiteLinked::kYes ? "yes" : linked == id::SiteLinked::kNo ? "no" : "unknown");
+        std::printf("told=%d linked=%s\n", g_told.load(), linked == id::SiteLinked::kYes ? "yes" : linked == id::SiteLinked::kNo ? "no" : "unknown");
         return linked == id::SiteLinked::kUnknown ? 1 : 0;
     }
     if (argc == 2 || (argc == 3 && std::strcmp(argv[2], "recover") == 0)) {
@@ -252,6 +292,7 @@ int main(int argc, char** argv) {
     TestAnswer();
     TestLinked();
     TestWhenToAsk();
+    TestSilence();
     TestWrongClock();
     TestRequests();
     if (g_failures == 0) std::printf("site_link_test: all checks passed\n");

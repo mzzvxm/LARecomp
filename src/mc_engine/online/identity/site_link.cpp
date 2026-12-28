@@ -36,14 +36,15 @@ struct State {
     SiteCode kind = SiteCode::kLink;
     SiteLinked linked = SiteLinked::kUnknown;
     bool asking_linked = false;
-    bool asked_linked = false;
-    Clock::time_point linked_at;
+    Clock::time_point linked_at;  // the last question; zero = none yet
     bool working = false;
     std::string code;
     Clock::time_point until;
     std::string problem;
 };
 State& g_state = larecomp::Leak<State>();
+
+bool CodeLive() { return !g_state.code.empty() && Clock::now() < g_state.until; }  // g_state.mtx held
 
 struct Reply {
     long status = 0;  // 0: no answer
@@ -165,6 +166,16 @@ void WorkLinked(const SiteAddress& site, const Ticket& ticket) {
         linked = ReadSiteLinked(reply.status, reply.body);
     } catch (const std::exception&) {
     }
+    bool code_live;
+    {
+        std::lock_guard<std::mutex> lk(g_state.mtx);
+        // Another code was asked for meanwhile: this answer is from before it.
+        code_live = g_state.working || CodeLive();
+    }
+    const bool asked = SiteAsked();
+    const SiteStep step = AfterSiteAnswer(asked, code_live, GetStatus().site, linked);
+    if (step.asked != asked) SetSiteAsked(step.asked);
+    if (step.moves) RequestSiteMoves(step.moves > 0);
     std::lock_guard<std::mutex> lk(g_state.mtx);
     g_state.asking_linked = false;
     if (linked != SiteLinked::kUnknown) g_state.linked = linked;
@@ -178,11 +189,13 @@ void Work(SiteCode kind) {
         answer = SiteLinkAnswer{};
         answer.problem = "The code could not be asked for. Try again.";
     }
+    if (!answer.code.empty()) SetSiteAsked(true);
     std::lock_guard<std::mutex> lk(g_state.mtx);
     g_state.working = false;
     g_state.code = answer.code;
     g_state.until = Clock::now() + std::chrono::seconds(answer.seconds);
     g_state.problem = answer.problem;
+    g_state.linked_at = {};  // ask about the link soon
 }
 
 }  // namespace
@@ -225,17 +238,22 @@ SiteLinked GetSiteLinked() {
     return g_state.linked;
 }
 
-void AskSiteLinked(std::chrono::seconds gap) {
+void WatchSiteLink() {
+    const Status status = GetStatus();
+    if (status.check != Check::kVerified) return;
+    const bool asked = SiteAsked();
+    std::chrono::seconds gap;
     {
         std::lock_guard<std::mutex> lk(g_state.mtx);
-        if (g_state.asking_linked || (g_state.asked_linked && Clock::now() - g_state.linked_at < gap)) return;
+        gap = SiteAskGap(asked, CodeLive(), status.site);
+        if (gap.count() == 0 || g_state.asking_linked || g_state.working) return;
+        if (g_state.linked_at != Clock::time_point{} && Clock::now() - g_state.linked_at < gap) return;
     }
     SiteAddress site;
     Ticket ticket;
     const bool ready = Site(site) && KeyStored() && !RestartNeeded() && VerifiedTicket(ticket);
     std::lock_guard<std::mutex> lk(g_state.mtx);
     if (g_state.asking_linked) return;
-    g_state.asked_linked = true;
     // This is called every frame and the ticket is a file: when there is none, look again in ten seconds.
     g_state.linked_at = ready ? Clock::now() : Clock::now() - gap + std::chrono::seconds(10);
     if (!ready) return;

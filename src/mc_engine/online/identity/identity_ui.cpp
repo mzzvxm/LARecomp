@@ -160,8 +160,7 @@ protected:
     void OnDraw(ImGuiIO& io) override {
         status_ = id::GetStatus();
         code_ = id::PendingRecoveryCode();
-        // Also while the window is up: the last page of the setup needs the answer.
-        if (status_.check == id::Check::kVerified) id::AskSiteLinked(kAskLinkedGap);
+        id::WatchSiteLink();
         AutoOpen();
         if (!g_open.load()) return;
 
@@ -268,9 +267,15 @@ private:
         return after == 0 || int64_t(std::time(nullptr)) >= after;
     }
 
-    // The website says the name is not linked, and the last invitation is old enough.
-    static bool InviteDue() {
-        if (id::GetSiteLinked() != id::SiteLinked::kNo || !id::KeyStored() || id::SiteName().empty()) return false;
+    // The nick server says that the website may move names, and that this one is not linked. The website itself is not
+    // asked: the game does not talk to it before the player links the name.
+    bool CanLink() const {
+        return status_.site == id::SiteMoves::kOpen && !id::SiteAsked() && id::KeyStored() && !id::SiteName().empty();
+    }
+
+    // The same, and the last invitation is old enough.
+    bool InviteDue() const {
+        if (!CanLink()) return false;
         const int64_t after = id::SiteLinkRemindAfter();
         return after != id::kNeverRemind && int64_t(std::time(nullptr)) >= after;
     }
@@ -481,7 +486,7 @@ private:
         Steps(3);
         Heading("You are ready");
         Note("You can change any of this later in My profile in LARecomp Online.");
-        if (id::GetSiteLinked() == id::SiteLinked::kNo && id::KeyStored() && !id::SiteName().empty()) {
+        if (CanLink()) {
             if (InviteDue()) PutInviteOff();  // this is the invitation
             ImGui::TextWrapped("One more thing: link your name to your Discord account, and it can bring the name back "
                                "if you lose this PC.");
@@ -580,10 +585,13 @@ private:
               "lose this PC, that account can bring your name back.").c_str());
         DrawBigNick();
         DrawNickState();
-        // The player may be typing the code, or removing the name, on the website right now.
-        id::AskSiteLinked(std::chrono::seconds(30));
-        if (id::GetSiteLinked() == id::SiteLinked::kYes) {
+        const bool linked = id::GetSiteLinked() == id::SiteLinked::kYes;
+        if (status_.site == id::SiteMoves::kAllowed || (linked && status_.site == id::SiteMoves::kUnknown)) {
             ImGui::TextColored(kGood, "Linked");
+            return;
+        }
+        if (linked) {
+            ImGui::TextColored(kDim, "Linked on the website. Telling the name server...");
             return;
         }
         ImGui::Spacing();
@@ -868,8 +876,6 @@ private:
     bool shown_taken_ = false;
     bool first_frame_ = false;
     double site_checked_ = 0.0;
-    // Asked once each time the game runs, and again after hours of play.
-    static constexpr std::chrono::seconds kAskLinkedGap{6 * 60 * 60};
     static constexpr float kTextSize = 18.0f;
     bool focus_primary_ = false;
     Page page_ = Page::kManage;
