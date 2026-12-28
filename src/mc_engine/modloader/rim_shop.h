@@ -26,6 +26,18 @@
 
 namespace larecomp::rim_shop {
 
+// The movie is copied while adding frames. Bound both the file and the
+// expanded segments before allocating either one. Decode in 64 bits because
+// the resource size fields can describe more than 4 GiB.
+inline constexpr uint64_t kMaxMovieBytes = 64ull << 20;
+inline bool FitsMovie(uint32_t flags) {
+    const auto segment = [](uint32_t bits) {
+        return uint64_t(bits & 0x7FFu) << (((bits >> 11) & 15u) + 8);
+    };
+    const uint64_t header = segment(flags);
+    return header && header + segment(flags >> 15) <= kMaxMovieBytes;
+}
+
 struct Wheel {
     std::string name;
     uint32_t price = 0;

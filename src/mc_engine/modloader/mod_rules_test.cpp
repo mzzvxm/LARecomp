@@ -530,6 +530,11 @@ void OrderedBuilds() {
 }
 
 int main() {
+    using larecomp::rim_shop::FitsMovie;
+    Check(FitsMovie(1u | (2u << 15)) && !FitsMovie(0), "movie needs a virtual segment");
+    Check(!FitsMovie(0x7FFFu) && !FitsMovie(1u | (0x7FFFu << 15)),
+          "movie segments cannot wrap into a small allocation");
+    Check(!FitsMovie((8u << 11) | 1024u | (1u << 15)), "movie size includes both segments");
     PurchaseBits();
     RimShop();
     LogoSize();

@@ -5626,13 +5626,25 @@ namespace rim_shop = larecomp::rim_shop;
 // A resource a mod ships, decompressed: an RSC5 file as an archive holds it, that
 // behind a LARC wrapper, or bare segments behind the 16-byte header.
 bool ReadModResource(const std::filesystem::path& path, Rsc5Resource& out, std::string& error) {
-    std::ifstream input(path, std::ios::binary);
-    std::vector<uint8_t> raw{std::istreambuf_iterator<char>(input),
-                             std::istreambuf_iterator<char>()};
+    std::ifstream input(path, std::ios::binary | std::ios::ate);
+    const std::streamoff size = input.tellg();
+    if (size <= 0 || static_cast<uint64_t>(size) > rim_shop::kMaxMovieBytes) {
+        error = "cannot read garage movie or it exceeds 64 MiB";
+        return false;
+    }
+    std::vector<uint8_t> raw(static_cast<size_t>(size));
+    if (!input.seekg(0).read(reinterpret_cast<char*>(raw.data()), size)) {
+        error = "incomplete garage movie";
+        return false;
+    }
     if (raw.size() > kRsc5HeaderSize && LoadBE32(raw.data()) == kLarcMagic)
         raw.erase(raw.begin(), raw.begin() + kRsc5HeaderSize);
     if (raw.size() <= kRsc5HeaderSize || LoadBE32(raw.data()) != kRsc5Magic) {
         error = "not a resource file";
+        return false;
+    }
+    if (!rim_shop::FitsMovie(LoadBE32(raw.data() + 8))) {
+        error = "empty or oversized garage movie segments";
         return false;
     }
     if (!(LoadBE32(raw.data() + 8) & 0x40000000u)) {
