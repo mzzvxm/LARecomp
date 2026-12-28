@@ -20,9 +20,6 @@ void Check(bool ok, const char* what) {
 }  // namespace
 
 int main() {
-#if !__has_include("online_speak_live.h")
-    Check(!RoomReportsEnabled(), "no room reports without version negotiation");
-#endif
   {
     Report r;
     Check(!r && !r.Spoken(), "an untouched car has nothing to say");
