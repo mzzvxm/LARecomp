@@ -29330,3 +29330,17 @@ registers = ["r28"]
 address = 0x82562854
 name = "Hook_WaterGridRepair"
 registers = ["r30"]
+
+# The streaming queue (src/mc_engine/hooks/stream_queue.cpp). Both of the scheduler's searches for the lowest
+# priority pass over a request that was set aside: one of the car parts and rims the heap has no room for.
+[[midasm_hook]]
+address = 0x821D3E30
+name = "Hook_StreamPassOver"
+registers = ["r28"]
+jump_address_on_true = 0x821D3D84
+
+[[midasm_hook]]
+address = 0x821D3520
+name = "Hook_StreamPassOver"
+registers = ["r30"]
+jump_address_on_true = 0x821D3538

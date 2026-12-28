@@ -254,6 +254,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/small_pool_guard.cpp
     src/mc_engine/hooks/car_pack_guard.cpp
     src/mc_engine/hooks/anim_node_check.cpp
+    src/mc_engine/hooks/stream_queue.cpp
     src/mc_engine/hooks/ui_state_trace.cpp
     src/mc_engine/hooks/ui_transitions.cpp
     src/mc_engine/hooks/photo_album.cpp
