@@ -1,6 +1,7 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 // ===========================================================================
-// The city stays loaded while a car part or a rim waits for memory (the rules and the reason are in stream_queue.h).
+// The city stays loaded while a car part or a rim waits for memory (the rules and the reason are in stream_queue.h). One line a
+// minute says how full the streaming heap is.
 //
 // The scheduler, rage::pgQueueScheduler (*0x8286CE50): +4 the request being read, +12 its priority, +6212 set when a request found no memory (the city
 // takes it as "page a sector out"), +6216 the queue (16 bytes each: request, callback, priority, user data), +6220 its length, +6260 its lock. Every
@@ -32,7 +33,7 @@ namespace {
 
 using mcla::hooks::StreamQueueRules;
 
-constexpr uint32_t kReadingPriority = 12, kNoMemory = 6212, kQueue = 6216, kQueueLength = 6220;
+constexpr uint32_t kReading = 4, kReadingPriority = 12, kNoMemory = 6212, kQueue = 6216, kQueueLength = 6220;
 constexpr uint32_t kQueueCap = 2560;
 constexpr uint32_t kSectorsLoaded = 0x8287C7E4;  // counted again every frame by sub_822D9DE0
 constexpr int kReports = 60;
@@ -43,7 +44,8 @@ std::unordered_map<uint32_t, std::string> g_names;
 
 StreamQueueRules g_rules;
 int g_reports = 0;
-uint64_t g_next_prune = 0;
+uint64_t g_next_status = 0, g_next_prune = 0, g_reading_since = 0;
+uint32_t g_reading = 0;
 
 uint64_t NowMs() {
     using namespace std::chrono;
@@ -75,6 +77,28 @@ std::string HeapState(const uint8_t* base) {
                        uint64_t{units} * unit_kib >> 10, largest);
 }
 
+void Status(const uint8_t* base, uint32_t scheduler, uint64_t now) {
+    const uint32_t reading = ReadGuestU32(base, scheduler + kReading);
+    if (reading != g_reading) {
+        g_reading = reading;
+        g_reading_since = now;
+    }
+    if (now >= g_next_prune) {
+        g_next_prune = now + 1000;
+        g_rules.Prune(now);
+    }
+    if (now < g_next_status) return;
+    const bool first = g_next_status == 0;
+    g_next_status = now + 60'000;
+    if (first) return;
+    std::string line = std::format("[stream] {}; {} city sectors loaded, {} requests wait, {} set aside", HeapState(base),
+                                   ReadGuestU32(base, kSectorsLoaded), ReadU16(base, scheduler + kQueueLength), g_rules.AsideCount());
+    if (reading != 0 && now - g_reading_since > 5000) {
+        line += std::format("; {} has been read for {} s", NameOf(base, reading), (now - g_reading_since) / 1000);
+    }
+    MC_INFO("{}", line);
+}
+
 }  // namespace
 
 // Called when the streamer has opened a file: `handle` is what the request keeps.
@@ -94,10 +118,7 @@ bool Hook_StreamPassOver(PPCRegister& request) {
 void Hook_StreamLowestWaiting(PPCRegister& scheduler, PPCRegister& lowest) {
     const uint8_t* base = larecomp::guest::Membase();
     if (!base) return;
-    if (const uint64_t now = NowMs(); now >= g_next_prune) {
-        g_next_prune = now + 1000;
-        g_rules.Prune(now);
-    }
+    Status(base, scheduler.u32, NowMs());
     if (g_rules.AsideCount() == 0 || !larecomp::settings::stream_set_aside.Get()) return;
     const uint32_t queue = ReadGuestU32(base, scheduler.u32 + kQueue);
     const uint32_t length = std::min(ReadU16(base, scheduler.u32 + kQueueLength), kQueueCap);
