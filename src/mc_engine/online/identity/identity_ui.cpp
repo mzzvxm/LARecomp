@@ -570,9 +570,11 @@ private:
         Heading(("Share friends with " + site).c_str());
         Note(("See your friends at " + site + " and add, accept, remove or block players there. Your name has to be "
               "registered to your account first (Link to " + site + ").").c_str());
-        Note("The website gets your friends and whether they are online, your requests, the players you blocked, your "
-             "friend code and your friend settings. Only you see them there. The list itself stays on this PC, and the "
-             "game says so when the website changes something.");
+        Note("The website gets the names of your friends, your requests, the players you blocked, your friend code and "
+             "your friend settings. Only you see them there. The list itself stays on this PC, and the game says so when "
+             "the website changes something.");
+        Note("Whether a friend is online, what they are doing and their car go there only if that friend turned this on "
+             "too. In the same way, those friends can see yours there.");
         if (view.add_policy == "name")
             Note(("While this is on, players can also ask to be your friend by your name at " + site +
                   ". Friends, Privacy, Who can add me changes that.").c_str());
