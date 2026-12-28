@@ -906,6 +906,7 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 80 && !saved; ++i) {
       std::ifstream in(data_dir / "relay_bans.txt");
       std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      in.close();  // an open file cannot be replaced on Windows
       saved = text.find("192.0.2.7\n") != std::string::npos && text.find("192.0.2.8\n") != std::string::npos;
       if (!saved) std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
@@ -917,6 +918,7 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 80 && !saved; ++i) {
       std::ifstream in(data_dir / "relay_bans.txt");
       std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      in.close();  // an open file cannot be replaced on Windows
       saved = text.find("192.0.2.7\n") == std::string::npos && text.find("192.0.2.8\n") != std::string::npos;
       if (!saved) std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }

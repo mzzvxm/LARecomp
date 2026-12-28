@@ -44,6 +44,33 @@ class OnlineSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, net_sync_trace, false, "Diagnostic: log the distance to the first other player on every update.", rex::kDebugOnly);
 
+  REX_SETTING(bool, online_chat, true, "Text chat with the players of the online session.");
+  REX_SETTING(i32, online_chat_popup_seconds, 8,
+              "How long a new chat line stays on screen with the box closed. 0 = never shown that way.");
+  REX_SETTING(i32, online_chat_popup_lines, 4, "How many chat lines are shown with the box closed.",
+              rex::Range{1, 10});
+  REX_SETTING(i32, online_chat_opacity, 85, "Chat box background, in percent. 0 = text only.",
+              rex::Range{0, 100});
+  REX_SETTING(i32, online_chat_popup_opacity, 50,
+              "Background of the chat lines shown with the box closed, in percent. 0 = text only.",
+              rex::Range{0, 100});
+  REX_SETTING(i32, online_chat_text_size, 100, "Chat text size, in percent.", rex::Range{60, 160});
+  REX_SETTING(bool, online_chat_timestamps, false, "Show the time of each chat line.");
+  REX_SETTING(bool, online_chat_name_colors, true, "A colour of its own for each player's name in the chat.");
+  REX_SETTING(bool, online_chat_close_on_send, false, "Close the chat box after a message is sent.");
+  REX_SETTING(double, online_chat_x, -1.0,
+              "Chat box position, 0 = left edge, 1 = right edge. Set by dragging the box. -1 = default.",
+              rex::Range{-1, 1});
+  REX_SETTING(double, online_chat_y, -1.0,
+              "Chat box position, 0 = top edge, 1 = bottom edge. Set by dragging the box. -1 = default.",
+              rex::Range{-1, 1});
+  REX_SETTING(double, online_chat_width, -1.0,
+              "Chat box width as a share of the screen. Set by dragging the box's edges. -1 = default.",
+              rex::Range{-1, 1});
+  REX_SETTING(double, online_chat_height, -1.0,
+              "Chat box height as a share of the screen. Set by dragging the box's edges. -1 = default.",
+              rex::Range{-1, 1});
+
 };
 
 inline larecomp::StaticImmortal<OnlineSettings> g_online_storage;
@@ -58,5 +85,18 @@ constinit inline auto& net_sync_near_ms = g_online.net_sync_near_ms;
 constinit inline auto& net_sync_priority = g_online.net_sync_priority;
 constinit inline auto& net_sync_trace = g_online.net_sync_trace;
 constinit inline auto& net_max_players = g_online.net_max_players;
+constinit inline auto& online_chat = g_online.online_chat;
+constinit inline auto& online_chat_popup_seconds = g_online.online_chat_popup_seconds;
+constinit inline auto& online_chat_popup_lines = g_online.online_chat_popup_lines;
+constinit inline auto& online_chat_opacity = g_online.online_chat_opacity;
+constinit inline auto& online_chat_popup_opacity = g_online.online_chat_popup_opacity;
+constinit inline auto& online_chat_text_size = g_online.online_chat_text_size;
+constinit inline auto& online_chat_timestamps = g_online.online_chat_timestamps;
+constinit inline auto& online_chat_name_colors = g_online.online_chat_name_colors;
+constinit inline auto& online_chat_close_on_send = g_online.online_chat_close_on_send;
+constinit inline auto& online_chat_x = g_online.online_chat_x;
+constinit inline auto& online_chat_y = g_online.online_chat_y;
+constinit inline auto& online_chat_width = g_online.online_chat_width;
+constinit inline auto& online_chat_height = g_online.online_chat_height;
 
 }  // namespace larecomp::settings

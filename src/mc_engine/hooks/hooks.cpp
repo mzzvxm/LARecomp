@@ -5,6 +5,7 @@
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "mc_engine/online/friends/friends.h"
+#include "mc_engine/online/vote_kick/vote_kick.h"
 #include "settings/larecomp_settings.h"
 #include <atomic>
 #include <string>
@@ -36,6 +37,7 @@
 #include "../mp3custom/mp3custom.h"
 #include "../online/race_props.h"
 #include "../online/car_guard.h"
+#include "../online/stock_physics.h"
 #include "../online/online_tables.h"
 #include "mc_engine/display/ultrawide.h"
 
@@ -160,9 +162,11 @@ void Patch_DeltaTimePre() {
     larecomp::impulse::Tick();  // Xbox triggers: starts the worker that shakes them on wheelspin and lock-up
     larecomp::browser::TickServerBrowserJoin();  // server browser: drive the picked join
     larecomp::friends::GuestTick();             // friends: what the player is doing
+    larecomp::vote_kick::GuestTick();           // votes to kick: leaves the room when told to
     TickModGlows();             // guest scratch for the mods' light glows
     TickModBreakables();        // mods' breakable sector props: knock-over on a hard hit
     TickRaceProps();            // online race props: the watched owner word, if any
+    larecomp::stock_physics::Tick();  // a room or a timed event begins or ends: loaded cars change sides
     larecomp::car_guard::Tick();  // rigged-car notice: shows a queued one, restores the dialog text
     larecomp::online_tables::Tick();  // online_tables.json: the game's stats views + session property names, once (a launcher reads it)
     TickCameraLook();           // cam_freelook: mouse -> gameplay camera lookaround

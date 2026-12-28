@@ -1,0 +1,435 @@
+#ifndef REXGLUE_HAS_XEO3_TARGET
+//
+// Stock physics online.
+//
+// A car's physics are one file, resources/vehicle/<car>/<car>.xct, and its class comes from another place, a list of
+// performance samples by car name. So a file of a fast car under the name of a slow one races in the slow one's class.
+//
+// The file is compared with the one the game ships for that car (modloader/stock_cars.h; a car only a mod brings goes by
+// its donor's) when it is loaded, and the differing values are kept from both. The game's values are the ones in the loaded
+// file while a session is up, or while online is on and the player is in one of the two events that post times to a
+// leaderboard without a session of others: Goal Attack and the tournament. The mod's are everywhere else, the career with
+// online on included. The model, the wheels and the rest of the mod are not touched.
+//
+// In an event the side is picked once, by whether online is on when it begins, and kept to its end: online can be switched
+// at any time (F4). An event begun offline keeps the mods' physics, and its time stays off the leaderboard of the server
+// when online is on by the finish. A restart from the race menu is still the same event.
+//
+// The performance samples are the game's all the time online is on: a room and the tournament look at the car's class before
+// the session or the event is there.
+//
+// Every machine does this to every car it loads, the other players' and the opponents' too. A car is simulated by the
+// machine that drives it, so a build with this taken out is not held back by it.
+//
+//   sub_822AAA18  mcCar's loader: r3 = loader; the car's name is at +8109 of the CarConfig at +60, else +52. The name inside
+//                 the file is the name of the car it was made for, which is not this one's when it was swapped.
+//   sub_82361650  the end of it: r3 = vehicle type (the loaded file), r4 = its name, r5 = its model. Fills in the sizes the
+//                 file leaves at zero.
+//   sub_823618E8  type to live car, between base and mods: r3 = type, r4 = car, f1 = share of the upgrades.
+//   sub_82361988  the same, part by part: r3 = type, r4 = car, r5 = CarConfig.
+//   sub_82336128  mcCar::Update: r3 = car. With the byte at +116 set it goes through the two above again.
+//   sub_8239C698  the performance samples of a car name in r3: name hash, then three of {int mod, float performance,
+//                 float speed}; null for an unrated car.
+//
+// The object at +8 of the one at +700 of *0x8286F1D8 has a byte for each of the two events: +796 Goal Attack, +797 the
+// tournament. They are up from the menu's start until the player leaves the event, not until the finish: Return to Cruise
+// (sub_82665ED0), the garage (sub_82666408), abort (sub_82666230) and the other ways out of the race menu clear them, a
+// restart does not. sub_822D0438 goes by them when it decides at the finish where a time is posted (sub_822CF208,
+// sub_822CF3D8; nothing else gets to the post, sub_8229D2E0). At +800 is the race the last best time is known of, and at
+// +804 that time; a slower one is not posted.
+#include "stock_physics.h"
+
+#include <atomic>
+#include <bit>
+#include <cmath>
+#include <map>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+
+#include <rex/ppc/context.h>
+
+#include "larecomp_guest.h"
+#include "larecomp_log.h"
+#include "mc_engine/modloader/stock_cars.h"
+#include "online_common.h"
+#include "online_enabled.h"
+#include "online_toast.h"
+#include "settings/immortal.h"
+#include "stock_physics_rules.h"
+#include "system_link.h"
+
+REX_EXTERN(__imp__rex_sub_822AAA18);
+REX_EXTERN(__imp__rex_sub_82361650);
+REX_EXTERN(__imp__rex_sub_823618E8);
+REX_EXTERN(__imp__rex_sub_82361988);
+REX_EXTERN(__imp__rex_sub_82336128);
+REX_EXTERN(__imp__rex_sub_8239C698);
+REX_EXTERN(__imp__rex_sub_8229D2E0);
+
+namespace larecomp::stock_physics {
+namespace {
+
+using GuestMemory = rex::kernel::GuestAddressSpace;
+
+constexpr uint32_t kLoaderNextConfig = 60;
+constexpr uint32_t kLoaderConfig = 52;
+constexpr uint32_t kConfigVehicle = 8109;  // char[32]
+constexpr uint32_t kCarConfig = 132;
+constexpr uint32_t kCarApplyAgain = 116;   // byte
+constexpr uint32_t kSamplesAt = 4;
+constexpr uint32_t kVehicleNameMax = 32;
+constexpr uint32_t kCarManager = 0x82874374;  // +8 the local racer, +48 of it the car
+constexpr uint32_t kEventsRoot = 0x8286F1D8;
+constexpr uint32_t kGoalAttack = 796;      // byte
+constexpr uint32_t kTournament = 797;      // byte
+constexpr uint32_t kStatsWorker = 24;      // the object sub_8229D2E0 gets
+constexpr uint32_t kBestTimeRace = 800;
+
+struct GuestImage {
+    GuestMemory* memory;
+    uint8_t* at(uint32_t pointer, uint32_t size) const {
+        return IsGuestPtr(pointer) && IsGuestPtr(pointer + size) ? memory->TranslateVirtual<uint8_t*>(pointer) : nullptr;
+    }
+};
+
+// What is known of a car by name, for the whole run: the mods do not change while the game is up.
+struct Known {
+    std::string name;
+    std::string stock_car;  // whose values the stock side is
+    Plan plan;
+    bool logged = false;    // since the rule came into force
+};
+
+struct Rated {
+    Samples mod, stock;
+    bool stock_in = false;  // which side the object holds
+};
+
+struct State {
+    std::mutex mutex;
+    std::map<std::string, Known> cars;                 // under mutex, as the rest
+    std::unordered_map<uint32_t, Known*> types;        // loaded files that have something to change
+    std::unordered_map<uint32_t, uint32_t> live;       // car -> the epoch its values were taken in
+    std::unordered_map<uint32_t, Rated> samples;       // sample object -> both sides, equal ones included
+};
+State& g_state = larecomp::Leak<State>();
+
+// Whose physics the event being driven has, from its beginning to its end.
+enum class EventSide { kNone, kGame, kMods };
+std::atomic<EventSide> g_event{EventSide::kNone};
+
+std::atomic<bool> g_in_force{false};
+std::atomic<bool> g_online{false};
+std::atomic<uint32_t> g_epoch{1};
+std::atomic<bool> g_any_live{false};
+std::atomic<bool> g_ticked{false};
+
+// The car being loaded on this thread, for sub_82361650 inside sub_822AAA18.
+struct Loading {
+    std::string name;
+    Samples rating;
+};
+thread_local const Loading* t_loading = nullptr;
+
+bool OnlineNow() { return OnlineEnabled() || SystemLinkSessionUp(); }
+
+bool InForceNow() { return SystemLinkSessionUp() || g_event.load() == EventSide::kGame; }
+
+// Until the first frame the switches themselves are asked, so a car loaded before it is right too.
+bool Online() { return g_ticked.load() ? g_online.load() : OnlineNow(); }
+bool InForce() { return g_ticked.load() ? g_in_force.load() : InForceNow(); }
+
+// Whether the car the player drives has physics a mod changed.
+bool PlayerCarModded(GuestMemory* memory) {
+    uint32_t object = GuestRead32(memory, kCarManager);
+    for (const uint32_t next : {8u, 48u}) {
+        if (!IsGuestPtr(object)) return false;
+        object = GuestRead32(memory, object + next);
+    }
+    std::lock_guard<std::mutex> lock(g_state.mutex);
+    return g_state.live.contains(object);
+}
+
+Samples ReadGuestSamples(GuestMemory* memory, uint32_t object) {
+    Samples samples;
+    for (uint32_t i = 0; i < 3; ++i) {
+        const uint32_t from = object + kSamplesAt + 12 * i;
+        samples.at[i] = {static_cast<int32_t>(GuestRead32(memory, from)), AsFloat(GuestRead32(memory, from + 4)),
+                         AsFloat(GuestRead32(memory, from + 8))};
+    }
+    return samples;
+}
+
+void WriteGuestSamples(GuestMemory* memory, uint32_t object, const Samples& samples) {
+    for (uint32_t i = 0; i < 3; ++i) {
+        const uint32_t to = object + kSamplesAt + 12 * i;
+        GuestWrite32(memory, to, static_cast<uint32_t>(samples.at[i].mod));
+        GuestWrite32(memory, to + 4, std::bit_cast<uint32_t>(samples.at[i].performance));
+        GuestWrite32(memory, to + 8, std::bit_cast<uint32_t>(samples.at[i].speed));
+    }
+}
+
+// Puts the side in force into a loaded file. Under the mutex.
+void Enforce(GuestMemory* memory, uint32_t type) {
+    const auto found = g_state.types.find(type);
+    if (found == g_state.types.end()) return;
+    Known& car = *found->second;
+    const bool stock = InForce();
+    const uint32_t lost = Write(GuestImage{memory}, type, car.plan, stock);
+    if (lost) LARECOMP_APP_WARN("[stock-physics] {}: {} value(s) out of reach", car.name, lost);
+    if (stock && !car.logged) {
+        car.logged = true;
+        LARECOMP_APP_INFO("[stock-physics] {}: on the physics of {}", car.name, car.stock_car);
+    }
+}
+
+// First load of a car: finds the game's file for it and what is different. `type` holds the mod's values, and the sizes it
+// left at zero are filled in here. Not under the mutex: it reads archives and calls the game.
+Known Learn(GuestMemory* memory, const Loading& loading, uint32_t type, uint32_t file_name, uint32_t model) {
+    const std::string& name = loading.name;
+    const GuestImage image{memory};
+    const auto finish = [&] {
+        larecomp::guest::Call<uint32_t>(__imp__rex_sub_82361650, type, file_name, model);
+    };
+    Known car{name, {}, {}, false};
+    const Filled raw = ReadFilled(image, type);
+    finish();
+
+    // The game's own file stays as it is, also when it is the one of the cars that have no physics of their own.
+    std::vector<uint8_t> shipped;
+    if (mc::modloader::ReadShippedTune(name, shipped)) {
+        const FileImage own{shipped};
+        const Plan plan = Compare(image, type, own, own.root());
+        if (!plan && !plan.missing && raw == ReadFilled(own, own.root())) return car;
+    }
+
+    const bool motorcycle = ReadFloat(image, type, kMassAt) < kBikeMassBelow;
+    mc::modloader::StockTune stock;
+    if (!mc::modloader::FindStockTune(name, loading.rating, motorcycle, stock)) {
+        LARECOMP_APP_WARN("[stock-physics] {}: no physics of the game's to compare with", name);
+        return car;
+    }
+    car.stock_car = stock.car;
+
+    const FileImage file{stock.data};
+    car.plan = Compare(image, type, file, file.root());
+    const Filled stock_raw = ReadFilled(file, file.root());
+    if (raw != stock_raw) {
+        const Filled mod_filled = ReadFilled(image, type);
+        WriteFilled(image, type, stock_raw);
+        finish();
+        AddFilled(car.plan, mod_filled, ReadFilled(image, type));
+        WriteFilled(image, type, mod_filled);
+    }
+    if (car.plan)
+        LARECOMP_APP_INFO("[stock-physics] {}: {} value(s) differ from {}'s ({:.0f} hp, top gear {:.0f} mph; the game's "
+                          "{:.0f} hp, {:.0f} mph)", name, car.plan.changes.size(), stock.car,
+                          ReadFloat(image, type, kPowerAt), ReadFloat(image, type, kTopGearAt),
+                          ReadFloat(file, file.root(), kPowerAt), ReadFloat(file, file.root(), kTopGearAt));
+    if (car.plan.missing)
+        LARECOMP_APP_WARN("[stock-physics] {}: {} value(s) the game's file has are not in this one", name,
+                          car.plan.missing);
+    return car;
+}
+
+// Same levels with the same numbers, in any order. The game reads the numbers its own way, so not to the last bit.
+bool SameSamples(const Samples& a, const Samples& b) {
+    for (const Sample& sample : a.at) {
+        const Sample* other = b.find(sample.mod);
+        if (!other || std::fabs(other->performance - sample.performance) > 1e-4f ||
+            std::fabs(other->speed - sample.speed) > 1e-4f)
+            return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+void Tick() {
+    g_online.store(OnlineNow());
+    if (!InTimedEvent())
+        g_event.store(EventSide::kNone);
+    else if (g_event.load() == EventSide::kNone)
+        g_event.store(OnlineEnabled() ? EventSide::kGame : EventSide::kMods);
+    const bool stock = InForceNow();
+    const bool changed = g_in_force.exchange(stock) != stock;
+    g_ticked.store(true);
+    if (!changed) return;
+    std::lock_guard<std::mutex> lock(g_state.mutex);
+    ++g_epoch;
+    for (auto& [name, car] : g_state.cars) car.logged = false;
+    if (!g_state.types.empty())
+        LARECOMP_APP_INFO("[stock-physics] {} loaded car(s) go to {} physics", g_state.types.size(),
+                          stock ? "the game's" : "the mods'");
+}
+
+bool InTimedEvent() {
+    auto* memory = larecomp::guest::AddressSpace();
+    if (!memory) return false;
+    uint32_t object = GuestRead32(memory, kEventsRoot);
+    for (const uint32_t next : {700u, 8u}) {
+        if (!IsGuestPtr(object)) return false;
+        object = GuestRead32(memory, object + next);
+    }
+    if (!IsGuestPtr(object)) return false;
+    const uint8_t* bytes = memory->TranslateVirtual<uint8_t*>(object);
+    return bytes[kGoalAttack] || bytes[kTournament];
+}
+
+bool Modded(const std::string& vehicle) {
+    std::lock_guard<std::mutex> lock(g_state.mutex);
+    const auto found = g_state.cars.find(vehicle);
+    return found != g_state.cars.end() && found->second.plan;
+}
+
+}  // namespace larecomp::stock_physics
+
+using namespace larecomp::stock_physics;
+
+extern "C" REX_FUNC(rex_sub_822AAA18) {
+    const uint32_t loader = ctx.r3.u32;
+    auto* memory = larecomp::guest::AddressSpace();
+    Loading loading;
+    if (memory && IsGuestPtr(loader)) {
+        uint32_t config = GuestRead32(memory, loader + kLoaderNextConfig);
+        if (!config) config = GuestRead32(memory, loader + kLoaderConfig);
+        if (IsGuestPtr(config)) loading.name = LowerName(GuestCStr(memory, config + kConfigVehicle, kVehicleNameMax));
+        bool known = loading.name.empty();
+        if (!known) {
+            std::lock_guard<std::mutex> lock(g_state.mutex);
+            known = g_state.cars.contains(loading.name);
+        }
+        if (!known) {
+            const uint32_t samples =
+                larecomp::guest::Call<uint32_t>(__imp__rex_sub_8239C698, config + kConfigVehicle);
+            if (IsGuestPtr(samples)) loading.rating = ReadGuestSamples(memory, samples);
+        }
+    }
+    const Loading* outer = t_loading;
+    t_loading = &loading;
+    __imp__rex_sub_822AAA18(ctx, base);
+    t_loading = outer;
+}
+
+extern "C" REX_FUNC(rex_sub_82361650) {
+    const uint32_t type = ctx.r3.u32, file_name = ctx.r4.u32, model = ctx.r5.u32;
+    auto* memory = larecomp::guest::AddressSpace();
+    if (!memory || !IsGuestPtr(type) || !t_loading || t_loading->name.empty()) {
+        __imp__rex_sub_82361650(ctx, base);
+        return;
+    }
+    const auto known = [&]() -> Known* {
+        const auto found = g_state.cars.find(t_loading->name);
+        return found == g_state.cars.end() ? nullptr : &found->second;
+    };
+    std::unique_lock<std::mutex> lock(g_state.mutex);
+    Known* car = known();
+    lock.unlock();
+    if (car) {
+        __imp__rex_sub_82361650(ctx, base);
+        lock.lock();
+    } else {
+        Known learned = Learn(memory, *t_loading, type, file_name, model);
+        lock.lock();
+        car = &g_state.cars.try_emplace(t_loading->name, std::move(learned)).first->second;
+    }
+    if (car->plan) {
+        g_state.types[type] = car;
+        Enforce(memory, type);
+    } else {
+        g_state.types.erase(type);  // the address may have been another car's
+    }
+}
+
+extern "C" REX_FUNC(rex_sub_823618E8) {
+    const uint32_t type = ctx.r3.u32, car = ctx.r4.u32;
+    if (auto* memory = larecomp::guest::AddressSpace()) {
+        std::lock_guard<std::mutex> lock(g_state.mutex);
+        if (g_state.types.contains(type)) {
+            Enforce(memory, type);
+            g_state.live[car] = g_epoch.load();
+        } else if (!g_state.live.empty()) {
+            g_state.live.erase(car);
+        }
+        g_any_live.store(!g_state.live.empty());
+    }
+    __imp__rex_sub_823618E8(ctx, base);
+}
+
+extern "C" REX_FUNC(rex_sub_82361988) {
+    const uint32_t type = ctx.r3.u32;
+    if (auto* memory = larecomp::guest::AddressSpace()) {
+        std::lock_guard<std::mutex> lock(g_state.mutex);
+        Enforce(memory, type);
+    }
+    __imp__rex_sub_82361988(ctx, base);
+}
+
+extern "C" REX_FUNC(rex_sub_82336128) {
+    const uint32_t car = ctx.r3.u32;
+    if (g_any_live.load(std::memory_order_relaxed)) {
+        std::lock_guard<std::mutex> lock(g_state.mutex);
+        const auto found = g_state.live.find(car);
+        if (found != g_state.live.end() && found->second != g_epoch.load()) {
+            auto* memory = larecomp::guest::AddressSpace();
+            if (memory && IsGuestPtr(GuestRead32(memory, car + kCarConfig)))
+                GuestWrite8(memory, car + kCarApplyAgain, 1);
+        }
+    }
+    __imp__rex_sub_82336128(ctx, base);
+}
+
+// Posts a time: r3 = the stats worker in the object with the event bytes.
+extern "C" REX_FUNC(rex_sub_8229D2E0) {
+    auto* memory = larecomp::guest::AddressSpace();
+    if (!memory || g_event.load() != EventSide::kMods || !PlayerCarModded(memory)) {
+        __imp__rex_sub_8229D2E0(ctx, base);
+        return;
+    }
+    // The best time known is this one now. The next finish asks the leaderboard again, so that a run on the game's physics
+    // is not measured against it.
+    GuestWrite32(memory, ctx.r3.u32 - kStatsWorker + kBestTimeRace, 0xFFFFFFFFu);
+    if (!larecomp::OnlineEnabled()) {
+        __imp__rex_sub_8229D2E0(ctx, base);
+        return;
+    }
+    LARECOMP_APP_INFO("[stock-physics] time not posted: the event began offline, on the mods' physics");
+    larecomp::OnlineToastNotice("Time not posted: this event began offline on modded physics.");
+    ctx.r3.u64 = 0;
+}
+
+extern "C" REX_FUNC(rex_sub_8239C698) {
+    const uint32_t name = ctx.r3.u32;
+    __imp__rex_sub_8239C698(ctx, base);
+    const uint32_t object = ctx.r3.u32;
+    auto* memory = larecomp::guest::AddressSpace();
+    if (!memory || !IsGuestPtr(object) || !IsGuestPtr(name)) return;
+    std::lock_guard<std::mutex> lock(g_state.mutex);
+    auto found = g_state.samples.find(object);
+    if (found == g_state.samples.end()) {
+        Rated rated;
+        rated.mod = rated.stock = ReadGuestSamples(memory, object);
+        const std::string car = LowerName(GuestCStr(memory, name, kVehicleNameMax));
+        Samples stock;
+        if (mc::modloader::FindStockSamples(car, stock) && stock.complete() && !SameSamples(rated.mod, stock)) {
+            rated.stock = stock;
+            LARECOMP_APP_INFO("[stock-physics] {}: a mod changed its class rating; online it has the game's", car);
+        }
+        found = g_state.samples.emplace(object, rated).first;
+    }
+    Rated& rated = found->second;
+    const bool online = Online();
+    if (rated.stock_in == online || rated.mod == rated.stock) return;
+    rated.stock_in = online;
+    WriteGuestSamples(memory, object, online ? rated.stock : rated.mod);
+}
+
+#else  // REXGLUE_HAS_XEO3_TARGET
+#include "stock_physics.h"
+namespace larecomp::stock_physics {
+void Tick() {}
+bool Modded(const std::string&) { return false; }
+bool InTimedEvent() { return false; }
+}  // namespace larecomp::stock_physics
+#endif

@@ -89,9 +89,13 @@
 // check only spares the player their own crashes and tells them why; offline the
 // save is the player's own business and is left exactly as it is.
 //
-// Another player's car is told about in the chat box, with the player's name, once
-// in a room session: a message box has to be answered, and they are racing. Only
-// values that take a save editor are told about (car_guard_rules.h).
+// Another player's car is told about in the chat box, with the player's name: a
+// message box has to be answered, and they are racing. The owner's game says so
+// itself as well, about a garage car it fixed, because what it sends is already
+// clean and nobody else can see it: a line of the player's own over the relay,
+// which every game shows as a note. A car whose physics a mod changed is not one
+// of those: only its driver is told, once a run, that the change does not count
+// everywhere (stock_physics.cpp).
 //
 // The owner is told through one of the game's own message boxes,
 // "UnsupportedGamerChars" (tune/ui/net/dialog.sc.xml: title msg_ol_warning,
@@ -99,8 +103,8 @@
 // listed under the warning ("rim size: 92 -> 28"). A garage car's notice waits
 // until that car is the one being driven: fixing the 15th car of the garage says
 // nothing to a player who drives the car they just bought. The box waits for the
-// garage, the pause menu or (outside a room) the road, and never opens while a
-// race or a timed event runs. Its description entry points at our text while it
+// garage, the pause menu or the road, and never opens in a room, a race or
+// a timed event. Its description entry points at our text while it
 // is up and back at the game's after.
 //
 // Broken vinyl layers and the mod value are fixed the same way but never told as
@@ -115,18 +119,22 @@
 #include "settings/immortal.h"
 #include "online_common.h"
 #include "remote_players.h"
+#include "stock_physics.h"
 #include "system_link.h"
 #include "mc_engine/online/chat/chat.h"
+#include "online_enabled.h"
 #include "mc_engine/hooks/owned_cars.h"
 #include "mc_engine/keyboard_native.h"  // which screen is up
 
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -259,6 +267,7 @@ std::atomic<bool> g_garage_unchecked{false};
 
 std::mutex g_mutex;
 std::vector<Pending>& g_garage = larecomp::Leak<std::vector<Pending>>();      // under g_mutex
+std::vector<Pending>& g_fixed = larecomp::Leak<std::vector<Pending>>();  // under g_mutex: every garage car fixed, told or not
 
 // Game thread: what the car being imported had wrong, for the call that asked for it.
 thread_local Report* g_importing = nullptr;  // a Rate My Ride import may run beside the net update
@@ -464,6 +473,11 @@ std::string CarName(GuestMemory* mem, uint32_t cfg) {
   return name;
 }
 
+std::string Lower(std::string s) {
+  for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s;
+}
+
 std::string CarNameOr(GuestMemory* mem, uint32_t cfg) {
   const std::string name = CarName(mem, cfg);
   return name.empty() ? std::string("car") : name;
@@ -627,6 +641,18 @@ uint32_t OwnedSlots(GuestMemory* mem) {
   return count <= 0 ? 0 : (static_cast<uint32_t>(count) < cap ? static_cast<uint32_t>(count) : cap);
 }
 
+// The CarConfig of the garage car being driven when a mod changed its physics, once a run for each car; else 0.
+uint32_t TakeModdedCar(GuestMemory* mem) {
+  static std::set<std::string>& told = larecomp::Leak<std::set<std::string>>();  // vehicle names
+  if (!larecomp::OnlineEnabled() && !SystemLinkSessionUp()) return 0;
+  const uint32_t cur = GuestRead32(mem, kCurrentSlot);
+  if (cur >= OwnedSlots(mem)) return 0;
+  const uint32_t cfg = owned_cars::CarAddress(cur);
+  if (!IsGuestPtr(cfg)) return 0;
+  const std::string vehicle = Lower(GuestCStr(mem, cfg + kCarVehicleName, 32));
+  return larecomp::stock_physics::Modded(vehicle) && told.insert(vehicle).second ? cfg : 0;
+}
+
 // The report of the garage car being driven, if it has one; taken out of the
 // list. Reports whose car is gone from the garage are dropped.
 bool TakeCurrentCarReport(GuestMemory* mem, Pending& out) {
@@ -682,19 +708,8 @@ void CheckGarageIfOnline(GuestMemory* mem) {
     found.push_back(std::move(p));
   }
   std::lock_guard<std::mutex> lock(g_mutex);
+  g_fixed = found;
   g_garage = std::move(found);
-}
-
-// Goal Attack or a tournament event is running: two flags of the object *(*(*0x8286F1D8 + 700) + 8).
-bool InTimedEvent(GuestMemory* mem) {
-  uint32_t object = GuestRead32(mem, 0x8286F1D8);
-  for (const uint32_t next : {700u, 8u}) {
-    if (!IsGuestPtr(object)) return false;
-    object = GuestRead32(mem, object + next);
-  }
-  if (!IsGuestPtr(object)) return false;
-  const uint8_t* bytes = mem->TranslateVirtual<const uint8_t*>(object);
-  return bytes[796] || bytes[797];
 }
 
 // The room's chat lines so far (game thread).
@@ -723,6 +738,50 @@ bool Racing(GuestMemory* mem) {
   return IsGuestPtr(race) && *mem->TranslateVirtual<const uint8_t*>(race + 3764) != 0;
 }
 
+// Tells the room what this game fixed of the car being driven, once per car, and again when players joined
+// since. A few seconds after the last one came, so that their game is there to hear it.
+void TellAboutOurs(GuestMemory* mem) {
+  static std::vector<std::string>& said = larecomp::Leak<std::vector<std::string>>();
+  static int said_to = 0, players = 0;
+  static Clock::time_point said_at{}, joined_at{};
+  const int now_players = SystemLinkSessionUp() && RoomReportsEnabled() ? larecomp::online::RemotePlayers() : 0;
+  const auto now = Clock::now();
+  if (now_players > players) joined_at = now;
+  players = now_players;
+  if (!players) {
+    said.clear();
+    said_to = 0;
+    return;
+  }
+  if (players < said_to) said_to = players;
+  if (now - joined_at < std::chrono::seconds(8)) return;
+
+  const uint32_t slot = GuestRead32(mem, kCurrentSlot);
+  if (slot >= OwnedSlots(mem)) return;
+  const uint32_t cfg = owned_cars::CarAddress(slot);
+  if (!IsGuestPtr(cfg)) return;
+  const std::string car = CarNameOr(mem, cfg);
+  std::vector<std::string> say;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    for (const Pending& fixed : g_fixed) {
+      if (!fixed.report.Spoken() || !SameCar(mem, cfg, fixed)) continue;
+      say.push_back("rigged " + car + ", back to street legal (" + fixed.report.Short() + ")");
+      break;
+    }
+  }
+  if (say == said) {
+    if (players <= said_to || now - said_at < std::chrono::seconds(60)) return;
+  }
+  said = say;
+  said_to = players;
+  said_at = now;
+  for (const std::string& text : say) {
+    LARECOMP_APP_INFO("[car-guard] telling the room: {}", text);
+    larecomp::ChatCarNotice(text);
+  }
+}
+
 }  // namespace
 
 void AfterSaveLoad(uint8_t* /*base*/) {
@@ -732,6 +791,7 @@ void AfterSaveLoad(uint8_t* /*base*/) {
     // A save read again replaces what the last one found.
     std::lock_guard<std::mutex> lock(g_mutex);
     g_garage.clear();
+    g_fixed.clear();
   }
   g_garage_unchecked.store(true);
   CheckGarageIfOnline(mem);
@@ -747,7 +807,8 @@ void Tick() {
   if (!mem) return;
   CheckGarageIfOnline(mem);  // online switched on after the save was read
   const bool in_room = SystemLinkSessionUp();
-  Said().Session(in_room, NowMs());
+  Said().Session(in_room, NowMs(), larecomp::online::room_generation.Current());
+  TellAboutOurs(mem);
   if (g_show.active) {
     const bool up = OpenMessageBoxes(mem) != 0;
     if (up && !g_show.seen) {
@@ -765,7 +826,7 @@ void Tick() {
     }
     return;
   }
-  // In the garage or the pause menu, or on the road outside a room, for a few seconds, so the message box does not
+  // In the garage or the pause menu, or on the road, outside a room, for a few seconds, so the message box does not
   // open into a screen that is going away (car_guard_rules.h).
   Moment moment;
   moment.garage = larecomp::keyboard::GarageScreenUp();
@@ -773,7 +834,7 @@ void Tick() {
   moment.road = !larecomp::keyboard::MenuScreenUp();
   moment.box_up = OpenMessageBoxes(mem) != 0;
   moment.racing = Racing(mem);
-  moment.timed_event = InTimedEvent(mem);
+  moment.timed_event = larecomp::stock_physics::InTimedEvent();
   moment.in_room = in_room;
   if (!OwnBoxMayOpen(moment)) {
     ready = false;
@@ -800,6 +861,12 @@ void Tick() {
         g_garage.push_back(std::move(p));
       }
     }
+    return;
+  }
+  if (const uint32_t cfg = TakeModdedCar(mem)) {
+    // Fits kCachedTextMax with the longest name (33).
+    Show(mem, "Sneaky! Your " + CarNameOr(mem, cfg) +
+                  " runs stock physics in rooms, Goal Attack and tournaments. Elsewhere, your way.", Report{});
   }
 }
 

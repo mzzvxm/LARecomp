@@ -1,5 +1,7 @@
 // Host check of the pure online version header (online_version.h).
 // Build larecomp_online_version_test and run it; exit 0 = passed.
+#include "online_speak.h"
+#include "vote_kick/vote_session.h"
 #include "online_version.h"
 
 #include <cstdio>
@@ -22,7 +24,7 @@ struct P {
 }  // namespace
 
 int main() {
-    Check(kBaseline == 1 && kGame == 2, "baseline is 1, the game sends 2");
+    Check(kBaseline == 1 && kGame == 3, "baseline is 1, the game sends 3");
     Check(EffectiveVersion(0) == kBaseline && EffectiveVersion(7) == 7, "missing number counts as baseline");
     const Range unknown{};
     Check(!unknown.known && Compare(1, unknown) == Fit::kUnknown && IsCompatible(Fit::kUnknown),
@@ -71,6 +73,63 @@ int main() {
     uint16_t big = 42;
     StripReservedProps(too_many, &big);
     Check(big == 40, "a count above 40 is clamped to the protocol's 40 props");
+    // What is said to a server: this version only where the server takes nothing older.
+    Check(kShared == 2 && Spoken(unknown) == 2 && Spoken(Range{1, 1, true}) == 2 && Spoken(Range{2, 2, true}) == 2 &&
+              Spoken(Range{2, 0xFFFFFFFFu, true}) == 2 && Spoken(Range{2, 3, true}) == 2 &&
+              Spoken(Range{3, 3, true}) == 3 && Spoken(Range{4, 5, true}) == 3 && Spoken(Range{3, 9, false}) == 2,
+          "2 until the server takes nothing older than 3; 2 to a server that does not say");
+
+    {
+        larecomp::vote_kick::Session rooms;
+        larecomp::vote_kick::RoomAction leave, call;
+        auto previous = rooms.Generation();
+        rooms.ConnectionChanged();
+        Check(!rooms.Current() && rooms.Generation() != previous, "server notices outside a room belong to one connection");
+        rooms.Room(true);
+        auto id = rooms.Current();
+        leave.Queue(id, 3);
+        call.Queue(id, 77);
+        rooms.Room(true);
+        Check(rooms.Current() == id && call.Take(id) == 77 && !call.Take(id), "one action per request");
+        rooms.Room(false);
+        Check(!rooms.Current(), "no active ballot outside a room");
+        rooms.Room(true);
+        Check(rooms.Current() != id && !leave.Take(rooms.Current()), "a quick rejoin drops a queued leave");
+        call.Queue(rooms.Current(), 88);
+        rooms.ConnectionChanged();
+        Check(!call.Take(rooms.Current()), "a reconnect drops a queued vote");
+        VersionLookup lookup;
+        const auto delayed = lookup.Begin(1, "a:1");
+        lookup.Begin(0, {});  // cached B
+        lookup.Complete(delayed, {2, 2, true});
+        Check(!lookup.answer, "a delayed answer cannot replace a cache hit");
+        const auto again = lookup.Begin(3, "a:1");
+        lookup.Complete(again, {3, 3, true});
+        lookup.Complete(delayed, {2, 2, true});
+        Check(lookup.answer && Spoken(*lookup.answer) == 3, "return to A accepts only the new result");
+        VersionChoice choice;
+        Check(choice.Version() == 2, "no server asked yet: the shared version");
+        Check(choice.Take("a:1", Range{2, 2, true}, false) && choice.Version() == 2, "a first answer is a choice");
+        Check(!choice.Take("a:1", Range{2, 2, true}, false) && !choice.Take("a:1", Range{}, false),
+              "the same answer, or none, changes nothing");
+        Check(!choice.Take("a:1", Range{2, 3, true}, false) && choice.Version() == 2,
+              "a server that still takes 2 keeps the choice");
+        Check(!choice.Take("b:1", Range{3, 3, true}, true) && choice.Version() == 2, "nothing changes in a session");
+        Check(choice.Take("b:1", Range{3, 3, true}, false) && choice.Version() == 3, "another server chooses again");
+        Check(choice.Take("a:1", Range{2, 2, true}, false) && choice.Version() == 2, "and back, without a restart");
+        Check(choice.Take("a:1", Range{3, 3, true}, false) && choice.Version() == 3,
+              "a server that no longer takes 2 is spoken to with 3");
+        Check(choice.VotesEnabled(), "votes on a server requiring the current version");
+        Check(!choice.Take("a:1", Range{2, 3, true}, true) && choice.VotesEnabled(), "no change mid-session");
+        Check(choice.Take("a:1", Range{2, 3, true}, false) && choice.Version() == 2 && !choice.VotesEnabled(),
+              "back to 2 without votes when the same server allows older games again");
+        choice.Forget();
+        Check(choice.Version() == 2, "a switch off forgets the choice");
+        Check(choice.Take("c:1", Range{}, false) && choice.Version() == 2, "a server that does not say: 2");
+        Check(choice.Take("c:1", Range{3, 3, true}, false) && choice.Version() == 3, "a late answer counts");
+        Check(!choice.Take("c:1", Range{}, false) && choice.Version() == 3, "a lost answer after it does not");
+    }
+
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

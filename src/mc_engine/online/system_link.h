@@ -5,8 +5,33 @@
 // (pause_menu.cpp) are the callers. The server browser moves a running game to another relay here too.
 //
 
+#include <atomic>
 #include <cstdint>
 #include <string>
+
+namespace larecomp::online {
+
+// A brief loss of the session flag alone does not make a new room. Remember a
+// new peer session until the game confirms it, even while the UI is loading.
+class RoomGeneration {
+ public:
+  void Creating(uint32_t flags, bool up) {
+    if (!up && (flags & 0x20)) pending_ = true;
+  }
+  void Ready(bool up) {
+    if (up && pending_.exchange(false)) ++number_;
+  }
+  void ServerChanged() { ++number_; }
+  uint32_t Current() const { return number_.load(); }
+
+ private:
+  std::atomic<bool> pending_{false};
+  std::atomic<uint32_t> number_{0};
+};
+
+inline RoomGeneration room_generation;
+
+}  // namespace larecomp::online
 
 // Queues a switch; the game's next net update carries it out. Lock-free, so
 // it can be called from the cvar change callback, which runs with the cvar

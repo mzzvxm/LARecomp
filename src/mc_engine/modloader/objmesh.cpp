@@ -324,7 +324,9 @@ Mesh ClusterMesh(const Mesh& mesh, int resolution) {
         auto [it, inserted] = cells.emplace(key, Accumulator{});
         if (inserted) {
             it->second.index = static_cast<uint32_t>(out.vertices.size());
-            out.vertices.push_back(MeshVertex{});
+            // Position, normal and UV are averaged below; the zone and the colour
+            // are the first vertex's.
+            out.vertices.push_back(vertex);
             // Weights are not averaged: blending influences of vertices that
             // merely landed in the same cell invents attachments that were
             // never authored. The first one in wins.
@@ -355,6 +357,7 @@ Mesh ClusterMesh(const Mesh& mesh, int resolution) {
             vertex.ny = cluster.ny / length;
             vertex.nz = cluster.nz / length;
         } else {
+            vertex.nx = vertex.nz = 0.0f;
             vertex.ny = 1.0f;
         }
     }

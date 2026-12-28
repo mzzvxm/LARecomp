@@ -295,6 +295,112 @@ void BadVertices() {
           "mesh: the parts still hold their own vertices");
 }
 
+// A .glb of one triangle with the colours given, `components` floats a vertex.
+mc::modloader::Mesh LoadColoured(const std::vector<float>& colours, int components, bool& loaded,
+                                 const std::string& field = {}, const std::string& replacement = {}) {
+    const float corners[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    std::string binary(reinterpret_cast<const char*>(corners), sizeof(corners));
+    binary.append(reinterpret_cast<const char*>(colours.data()), colours.size() * 4);
+    const std::string type = components == 4 ? "VEC4" : "VEC3";
+    std::string json =
+        R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":)" + std::to_string(binary.size()) +
+        R"(}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"
+        R"({"buffer":0,"byteOffset":36,"byteLength":)" + std::to_string(colours.size() * 4) +
+        R"(}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},)"
+        R"({"bufferView":1,"componentType":5126,"count":3,"type":")" + type +
+        R"("}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"COLOR_0":1}}]}],)"
+        R"("nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0})";
+    if (!field.empty()) json.replace(json.rfind(field), field.size(), replacement);
+    while (json.size() % 4) json += ' ';
+    std::string file = "glTF";
+    const auto word = [&](uint32_t value) { file.append(reinterpret_cast<const char*>(&value), 4); };
+    word(2);
+    word(static_cast<uint32_t>(12 + 8 + json.size() + 8 + binary.size()));
+    word(static_cast<uint32_t>(json.size()));
+    word(0x4E4F534A);
+    file += json;
+    word(static_cast<uint32_t>(binary.size()));
+    word(0x004E4942);
+    file += binary;
+
+    const auto path = std::filesystem::temp_directory_path() / "larecomp_mod_rules_test_colour.glb";
+    std::ofstream(path, std::ios::binary).write(file.data(), static_cast<std::streamsize>(file.size()));
+    mc::modloader::Mesh mesh;
+    std::string error;
+    loaded = mc::modloader::LoadGltf(path, mesh, error);
+    std::filesystem::remove(path);
+    return mesh;
+}
+
+void VertexColours() {
+    bool loaded = false;
+    auto mesh = LoadColoured({1, 0, 0, 1, 0, 1, 0, 0.5f, 2, -1, 1, 0}, 4, loaded);
+    Check(loaded && mesh.vertices.size() == 3 && mesh.vertices[0].colour == 0xFFFF0000 &&
+              mesh.vertices[1].colour == 0x8000FF00,
+          "glTF: a vertex colour comes in the game's order");
+    Check(loaded && mesh.vertices.size() == 3 && mesh.vertices[2].colour == 0x00FF00FF,
+          "glTF: a colour out of range is clamped");
+    Check(loaded && mesh.vertices.size() == 3 && mesh.vertices[0].lit == 0,
+          "glTF: a colour nobody asked for is not written");
+
+    const auto missing = [&](const std::string& field, const std::string& replacement) {
+        const auto result = LoadColoured(std::vector<float>(12, 1), 4, loaded, field, replacement);
+        return loaded && result.vertices.size() == 3 && result.vertices[0].lit == -1;
+    };
+    Check(missing(R"("count":3)", R"("count":-1)"), "glTF: negative colour count");
+    Check(missing(R"("count":3)", R"("count":1e30)"), "glTF: unrepresentable count");
+    Check(missing(R"("byteOffset":36)", R"("byteOffset":-1)"), "glTF: negative view offset");
+    Check(missing(R"("count":3)", R"("count":3,"byteOffset":-4)"), "glTF: negative accessor offset");
+    Check(missing(R"("byteOffset":36)", R"("byteOffset":37)"), "glTF: past the buffer end");
+    Check(missing(R"("byteLength":48)", R"("byteLength":48,"byteStride":-1)"), "glTF: negative stride");
+    Check(missing(R"("byteLength":48)", R"("byteLength":48,"byteStride":2147483647)"), "glTF: stride past buffer");
+    const auto safe = [&](const std::string& view, size_t floats = 12) {
+        const auto result = LoadColoured(std::vector<float>(floats, 1), 4, loaded,
+                                         ",\"byteLength\":" + std::to_string(floats * 4), view);
+        return loaded && result.vertices.size() == 3 && result.vertices.back().colour == 0xFFFFFFFF;
+    };
+    Check(safe(R"(,"byteStride":256)", 132), "glTF: wide stride");
+    Check(safe(R"(,"byteStride":18)", 13), "glTF: unaligned stride");
+    Check(safe(R"(,"byteStride":4)"), "glTF: overlapping but readable colours");
+    Check(safe(R"(,"byteStride":0)"), "glTF: zero stride uses packed elements");
+    Check(safe(R"(,"byteLength":44)"), "glTF: short view inside buffer");
+    Check(safe(R"(,"byteLength":0)"), "glTF: zero view length");
+    Check(safe(""), "glTF: missing view length");
+    mesh = LoadColoured({NAN, 0, 0, 1, 0, INFINITY, 0, 1, 1, 0, 0, 1}, 4, loaded);
+    Check(loaded && mesh.vertices.size() == 3 && mesh.vertices[0].lit == -1 &&
+              mesh.vertices[1].lit == -1 && mesh.vertices[2].lit == 0, "glTF: skip non-finite colours");
+
+    mesh = LoadColoured({1, 0, 0, 0, 1, 0, 0, 0, 1}, 3, loaded);
+    Check(loaded && mesh.vertices.size() == 3 && mesh.vertices[0].lit == -1,
+          "glTF: a colour without alpha is left out");
+}
+
+void SimplifiedMesh() {
+    // A flat 21 x 21 grid, all of it in one zone and one colour.
+    mc::modloader::Mesh mesh;
+    for (uint32_t y = 0; y < 21; ++y) {
+        for (uint32_t x = 0; x < 21; ++x) {
+            mc::modloader::MeshVertex vertex;
+            vertex.px = static_cast<float>(x);
+            vertex.pz = static_cast<float>(y);
+            vertex.zone = 7;
+            vertex.lit = 1;
+            vertex.colour = 0x40302010;
+            mesh.vertices.push_back(vertex);
+            if (x == 20 || y == 20) continue;
+            const uint32_t at = y * 21 + x;
+            mesh.indices.insert(mesh.indices.end(), {at, at + 1, at + 21, at + 1, at + 22, at + 21});
+        }
+    }
+    const bool fits = mc::modloader::SimplifyMeshToFit(mesh, 100, 600);
+    Check(fits && mesh.vertices.size() <= 100 && !mesh.indices.empty(), "simplify: the grid fits");
+    Check(std::all_of(mesh.vertices.begin(), mesh.vertices.end(),
+                      [](const mc::modloader::MeshVertex& v) {
+                          return v.zone == 7 && v.lit == 1 && v.colour == 0x40302010;
+                      }),
+          "simplify: zone and colour are kept");
+}
+
 void PurchaseBits() {
     Check(rules::HasPurchaseBit(149, 150), "bought: the last wheel with a bit");
     Check(!rules::HasPurchaseBit(150, 150) && !rules::HasPurchaseBit(400, 150),
@@ -418,6 +524,8 @@ int main() {
     LogoSize();
     BadVertices();
     BadIndices();
+    VertexColours();
+    SimplifiedMesh();
     GtrTune();
     RepeatedNames();
     CatalogNames();

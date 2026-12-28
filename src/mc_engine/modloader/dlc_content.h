@@ -35,6 +35,9 @@ class DlcContent {
     // Resources are left out: nothing merges them.
     std::vector<Version> Versions(std::string_view path) const;
 
+    // The resource at `path`, packed as the archive holds it, of the first package that has it.
+    bool ReadResource(std::string_view path, std::vector<uint8_t>& out) const;
+
     // Whether any package has a file, resource or not, at `path`.
     bool Has(std::string_view path) const;
 

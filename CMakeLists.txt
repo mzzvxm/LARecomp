@@ -436,6 +436,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/modloader/content_merge.cpp
     src/mc_engine/modloader/gtr_lists.cpp
     src/mc_engine/modloader/gtr_restore.cpp
+    src/mc_engine/modloader/stock_cars.cpp
     src/mc_engine/modloader/dlc_content.cpp
     src/mc_engine/modloader/archive_mount.cpp
     src/mc_engine/modloader/archive_build.cpp
@@ -463,8 +464,12 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/server_auto_control.cpp
     src/mc_engine/online/name_resolver_game.cpp
     src/mc_engine/online/server_auto_game.cpp
+    src/mc_engine/online/online_speak_live.cpp
     src/mc_engine/online/online_toast.cpp
     src/mc_engine/online/chat/chat.cpp
+    src/mc_engine/online/vote_kick/vote_kick.cpp
+    src/mc_engine/online/vote_kick/gamer_list_button.cpp
+    src/mc_engine/online/cosmetic_repair.cpp
     src/mc_engine/online/xbox_live.cpp
     src/mc_engine/online/friends/friends.cpp
     src/mc_engine/online/friends/friends_ui.cpp
@@ -476,6 +481,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/car_guard.cpp
     src/mc_engine/online/remote_players.cpp
     src/mc_engine/gameplay/own_hardtop.cpp
+    src/mc_engine/online/stock_physics.cpp
     src/mc_engine/online/session_limits.cpp
     src/mc_engine/online/max_players.cpp
     src/mc_engine/online/net_sweep.cpp
@@ -718,8 +724,14 @@ add_executable(larecomp_room_leader_test EXCLUDE_FROM_ALL src/mc_engine/online/r
 target_compile_features(larecomp_room_leader_test PRIVATE cxx_std_20)
 add_executable(larecomp_join_answer_test EXCLUDE_FROM_ALL src/mc_engine/online/join_answer_test.cpp)
 target_compile_features(larecomp_join_answer_test PRIVATE cxx_std_20)
+# Votes to kick: who may call one, when it passes, who is kept out (no game, no SDK, no network).
+add_executable(larecomp_vote_kick_test EXCLUDE_FROM_ALL src/mc_engine/online/relay_server/vote_kick_test.cpp)
+target_compile_features(larecomp_vote_kick_test PRIVATE cxx_std_20)
 add_executable(larecomp_chat_protocol_test EXCLUDE_FROM_ALL src/mc_engine/online/chat/chat_protocol_test.cpp)
 target_compile_features(larecomp_chat_protocol_test PRIVATE cxx_std_20)
+# Where the chat box goes on the screen, and its text rules.
+add_executable(larecomp_chat_layout_test EXCLUDE_FROM_ALL src/mc_engine/online/chat/chat_layout_test.cpp)
+target_compile_features(larecomp_chat_layout_test PRIVATE cxx_std_20)
 add_executable(larecomp_hud_track_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/hud_track_test.cpp
     src/mc_engine/cinematic/hud_track.cpp)
@@ -856,6 +868,12 @@ add_executable(larecomp_gtr_lists_test EXCLUDE_FROM_ALL
     src/mc_engine/modloader/gtr_lists.cpp)
 target_include_directories(larecomp_gtr_lists_test PRIVATE src/mc_engine/modloader)
 target_compile_features(larecomp_gtr_lists_test PRIVATE cxx_std_23)
+# The physics a car has online (src/mc_engine/online/stock_physics_rules.h: which values of its file are put back to the game's, and back again) have a check that needs no game:
+#   cmake --build <build dir> --target larecomp_stock_physics_rules_test, then run <build dir>/larecomp_stock_physics_rules_test [folder of unpacked .xct files] (exit 0 = passed).
+add_executable(larecomp_stock_physics_rules_test EXCLUDE_FROM_ALL
+    src/mc_engine/online/stock_physics_rules_test.cpp)
+target_include_directories(larecomp_stock_physics_rules_test PRIVATE src/mc_engine/online)
+target_compile_features(larecomp_stock_physics_rules_test PRIVATE cxx_std_23)
 # The loader's table of states (src/mc_engine/hooks/statechart_table.h: moved to a larger block when the next state's pointer would not fit) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_statechart_table_test, then run <build dir>/larecomp_statechart_table_test (exit 0 = passed).
 add_executable(larecomp_statechart_table_test EXCLUDE_FROM_ALL
@@ -2872,6 +2890,17 @@ else()
         target_link_libraries(larecomp_relay_service_test PRIVATE ws2_32)
     elseif(Threads_FOUND)
         target_link_libraries(larecomp_relay_service_test PRIVATE Threads::Threads)
+    endif()
+
+    add_executable(larecomp_relay_vote_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/relay_server/relay_vote_test.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    target_compile_definitions(larecomp_relay_vote_test PRIVATE LARECOMP_RELAY_TESTING)
+    if(WIN32)
+        target_link_libraries(larecomp_relay_vote_test PRIVATE ws2_32)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp_relay_vote_test PRIVATE Threads::Threads)
     endif()
 
     add_executable(larecomp_relay_limits_test EXCLUDE_FROM_ALL

@@ -1,6 +1,7 @@
 // The rows online play adds to the SYSTEM LINK and XBOX LIVE menus (system_link_rows.h).
 #include "system_link_rows.h"
 #include "../online/name_resolver_game.h"
+#include "../online/online_speak_live.h"
 #include "../online/online_switch_check.h"
 #include "../online/server_alias.h"
 #include "../online/server_alias_game.h"
@@ -13,6 +14,8 @@
 #include <vector>
 namespace {
 int g_checks = 0, g_failed = 0;
+// A server that takes only games newer than this one.
+constexpr larecomp::online_version::Range kTooNew{larecomp::online_version::kGame + 1, larecomp::online_version::kGame + 1, true};
 void Check(bool ok, const char* what) {
     ++g_checks;
     if (!ok) std::printf("FAIL: %s\n", what), ++g_failed;
@@ -56,6 +59,11 @@ bool AwaitServerAddress(const std::string& host, std::string* number) {
     awaited.push_back(host);
     *number = ServerNames::IsNumber(host) ? host : name_address;
     return !number->empty();
+}
+// The boot's choice of online version (online_speak_live.h).
+std::vector<std::string> chosen;
+void ChooseVersion(const std::string& host, uint16_t port, const online_version::Range& range) {
+    chosen.push_back(host + ":" + std::to_string(port) + " " + std::to_string(range.min));
 }
 }  // namespace larecomp::online
 namespace larecomp::server_auto {
@@ -188,7 +196,7 @@ int main() {
     larecomp::toast_notices.clear();
     cvar::flag = "true";
     toml = "";
-    larecomp::relay_info::range = {3, 4, true};
+    larecomp::relay_info::range = kTooNew;
     larecomp::relay_info::cached = true;
     g_online_boot = -1;
     InitOnlineSettings();
@@ -212,7 +220,7 @@ int main() {
               requests.empty() && deferred.empty(),
           "F4 cold-cache callback starts the check without a request");
 
-    larecomp::relay_info::range = {3, 4, true};
+    larecomp::relay_info::range = kTooNew;
     larecomp::relay_info::cached = true;
     refused_called = false;
     requests.clear();
@@ -245,8 +253,11 @@ int main() {
     cvar::flag = "true";
     names::name_address = "192.0.2.7";
     names::awaited.clear();
+    names::chosen.clear();
     g_online_boot = -1;
     InitOnlineSettings();
+    Check(names::chosen == std::vector<std::string>{"relay.example:31000 2"},
+          "boot chooses the online version from the server's range, under the server's shown name");
     Check(g_online_boot == 1 && names::awaited == std::vector<std::string>{"relay.example"} &&
               larecomp::relay_info::queried_host == "192.0.2.7",
           "boot waits for the name and queries its address");

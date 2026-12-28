@@ -19,7 +19,7 @@ inline constexpr const char* VersionFailureReason(Fit fit) {
 }
 
 inline constexpr const char* VersionFailureReason(const Range& range) {
-    return VersionFailureReason(Compare(kGame, range));
+    return VersionFailureReason(Compare(Spoken(range), range));
 }
 
 struct PreflightResult {
@@ -34,7 +34,7 @@ inline constexpr PreflightResult PreflightForFit(Fit fit) {
 }
 
 inline constexpr PreflightResult PreflightForRange(const Range& range) {
-    return PreflightForFit(Compare(kGame, range));
+    return PreflightForFit(Compare(Spoken(range), range));
 }
 
 // Runs a range lookup and returns the refusal. Use on worker threads or at

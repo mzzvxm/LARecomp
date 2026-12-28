@@ -134,7 +134,7 @@ inline const std::string& Body() {
     <div class="tw" id="tw"><table><thead><tr id="thead"></tr></thead><tbody id="tbody"></tbody></table></div><div id="plEmpty"></div></div></section>
    <section data-view="tr" hidden><div class="trg" id="charts"></div><div class="card flat" style="grid-column:1/-1"><div class="hd"><h2>Throughput per player</h2><span class="sub" id="talkHint"></span><div class="r"><button type="button" class="btn sm" id="tableBtn">View charts as table</button></div></div><div class="bd"><div class="talk" id="talk" role="img" aria-label="Combined in and out rate of each player, busiest first"></div></div></div></section>
    <section data-view="bn" hidden>
-    <div class="card"><div class="hd"><h2>Banned addresses</h2><span class="sub">Blocked until you unban them</span></div><div class="bd" id="banList"></div>
+    <div class="card"><div class="hd"><h2>Banned and kicked</h2><span class="sub">A kick ends by itself. A banned player stays out until you unban them, their address for a week</span></div><div class="bd" id="banList"></div>
      <div class="bd" style="border-top:1px solid var(--ln);display:flex;gap:8px;flex-wrap:wrap;align-items:center"><label for="banIn" class="mut">Ban an address</label><input type="text" id="banIn" placeholder="203.0.113.7" autocomplete="off" inputmode="decimal" style="width:170px"><button type="button" class="btn dng sm" id="banAdd">Ban...</button></div></div>
    </section>
   </div>
@@ -425,8 +425,10 @@ function buildInsp(kind){
   var g1=group('plink','Link',true),rb=E('div','rttbox');insp.svg=V('svg',{viewBox:'0 0 300 70',preserveAspectRatio:'none','aria-label':'Round trip over the last two minutes',role:'img'});rb.appendChild(insp.svg);g1.appendChild(rb);insp.dl.link=E('dl','kv');g1.appendChild(insp.dl.link);
   var g2=group('pid','Identity',true);insp.dl.id=E('dl','kv');g2.appendChild(insp.dl.id);
   var g3=group('pses','Session',false);insp.dl.ses=E('dl','kv');g3.appendChild(insp.dl.ses);
-  var ac=E('div','acts');insp.kick=E('button','btn dng','Kick');insp.ban=E('button','btn dng','Ban address');insp.kick.type=insp.ban.type='button';ac.append(insp.kick,insp.ban);
-  insp.kick.addEventListener('click',function(){var p=selPeer();if(p)confirmAct('kick',p.ip,p.gamertag)});insp.ban.addEventListener('click',function(){var p=selPeer();if(p)confirmAct('ban',p.ip,p.gamertag)});
+  var ac=E('div','acts');insp.kick=E('button','btn dng','Kick');insp.ban=E('button','btn dng','Ban player');insp.kick.type=insp.ban.type='button';
+  insp.min=E('select','btn');insp.min.setAttribute('aria-label','Kick for');[[5,'5 min'],[30,'30 min'],[120,'2 hours'],[1440,'1 day'],[10080,'7 days']].forEach(function(o){var x=E('option','',o[1]);x.value=o[0];insp.min.appendChild(x)});
+  ac.append(insp.kick,insp.min,insp.ban);
+  insp.kick.addEventListener('click',function(){var p=selPeer();if(p)confirmPlayer('kick',p,+insp.min.value,insp.min.selectedOptions[0].textContent)});insp.ban.addEventListener('click',function(){var p=selPeer();if(p)confirmPlayer('ban',p)});
   el.append(g1,g2,g3,ac)}
  else if(kind==='r'){
   var b2=E('div','big');insp.nm=E('div','nm');insp.sub=E('div');b2.append(insp.nm,insp.sub);el.appendChild(b2);
@@ -459,9 +461,9 @@ function renderInsp(){
   kvSync(insp.dl.link,[['Round trip',p.rtt>=0?p.rtt+' ms':'unknown','mono'],['Average, min, max',known.length?avg+', '+Math.min.apply(null,known)+', '+Math.max.apply(null,known)+' ms':'-','mono'],
    ['To relay',bps(m.inB||0)+', '+pps(m.inP||0),'mono'],['From relay',bps(m.outB||0)+', '+pps(m.outP||0),'mono'],['Packets total',num(p.rx_pkts)+' in, '+num(p.tx_pkts)+' out','mono'],['Busiest second',p.peak_pps+' pkt/s','mono'],['Talks to',links+' of '+(S.peers.length-1)+' players']]);
   var same=S.peers.filter(function(o){return o.ip===p.ip}).length;
-  kvSync(insp.dl.id,[['Gamertag',p.gamertag],['XUID',p.xuid,'mono'],['Virtual IP',p.vip,'mono'],['Address',S.showIp?p.ip+':'+p.port:MASK,'mono'],['Same address',same>1?same+' players':'only this player'],['Connected',dur(p.conn_ms)]]);
+  kvSync(insp.dl.id,[['Gamertag',p.gamertag],['XUID',p.xuid,'mono'],['Virtual IP',p.vip,'mono'],['Verified nick',p.verified?'yes':'no'],['Address',S.showIp?p.ip+':'+p.port:MASK,'mono'],['Same address',same>1?same+' players':'only this player'],['Connected',dur(p.conn_ms)]]);
   kvSync(insp.dl.ses,r?[['Name',r.name],['Players',r.n+(r.max?'/'+r.max:'')],['Link',r.txt],['Host',r.host?r.host.gamertag:'-']]:[['Name','Not in a session']]);
-  var ban=(d.banned||[]).indexOf(p.ip)>=0;insp.ban.disabled=ban;T(insp.ban,ban?'Address banned':'Ban address')}
+  }
  else if(kind==='r'){var r2=S.roomInfo.get(S.sel.id);
   T(insp.t,'Session');T(insp.nm,r2.name);insp.sub.className='st';insp.sub.dataset.s=r2.s;T(insp.sub,r2.txt);
   syncMem(r2);
@@ -481,9 +483,11 @@ function syncMem(r){UI.syncList(insp.mem,r.mem.slice().sort(function(a,b){return
 /* ---------- bans and actions ---------- */
 var banSig='';
 function renderBans(){
- var box=$('#banList'),b=(S.d&&S.d.banned)||[],sig=b.join(',')+'|'+S.showIp;if(sig===banSig)return;banSig=sig;box.replaceChildren();
- if(!b.length){var n=E('div','note');n.style.padding='6px 0';n.appendChild(E('p','','No banned addresses.'));box.appendChild(n);return}
- var ul=E('ul','bans');b.forEach(function(ip,i){var li=E('li'),t=E('span','mono',S.showIp?ip:MASK),bt=E('button','btn sm','Unban');bt.type='button';bt.setAttribute('aria-label','Unban address '+(i+1));
+ var box=$('#banList'),b=(S.d&&S.d.banned)||[],w=(S.d&&S.d.sent_away)||[],sig=b.join(',')+'|'+w.map(function(x){return x.id+':'+Math.ceil(x.left_ms/60000)+':'+Math.ceil(x.address_ms/60000)}).join(',')+'|'+S.showIp;if(sig===banSig)return;banSig=sig;box.replaceChildren();
+ if(!b.length&&!w.length){var n=E('div','note');n.style.padding='6px 0';n.appendChild(E('p','','Nobody is banned or kicked.'));box.appendChild(n);return}
+ var ul=E('ul','bans');w.forEach(function(x){var ban=x.left_ms<0,li=E('li'),t=E('span','',x.nick+(ban?', banned'+(x.address_ms>0?', address for another '+dur(x.address_ms):''):', kicked, '+dur(x.left_ms)+' left')+(S.showIp?' ('+x.ip+')':'')),bt=E('button','btn sm',ban?'Unban':'Let back in');bt.type='button';bt.setAttribute('aria-label',(ban?'Unban ':'Let back in ')+x.nick);
+  bt.addEventListener('click',function(){post('unban',{id:x.id},ban?'Player unbanned':'Player may come back')});li.append(t,bt);ul.appendChild(li)});
+ b.forEach(function(ip,i){var li=E('li'),t=E('span','mono',S.showIp?ip:MASK),bt=E('button','btn sm','Unban');bt.type='button';bt.setAttribute('aria-label','Unban address '+(i+1));
   bt.addEventListener('click',function(){doAct('unban',ip,'Address unbanned')});li.append(t,bt);ul.appendChild(li)});box.appendChild(ul)}
 function confirmAct(kind,ip,label){
  var ps=S.peers.filter(function(p){return p.ip===ip}),names=ps.map(function(p){return p.gamertag});
@@ -492,7 +496,14 @@ function confirmAct(kind,ip,label){
    ps.length?['Affects '+ps.length+' connected player'+(ps.length>1?'s':'')+': ',names.slice(0,8).join(', ')+(names.length>8?' and '+(names.length-8)+' more':'')]:'Nobody on that address is connected right now.',
    'Address: '+(S.showIp?ip:MASK)],
   ok:function(){doAct(kind,ip,kind==='ban'?'Address banned':'Kicked')}})}
-function doAct(kind,ip,msg){fetch(api('/api/'+kind,{ip:ip}),{method:'POST',cache:'no-store'}).then(function(r){if(!r.ok)throw r.status;UI.toast(msg);P.soon()}).catch(function(e){UI.toast('The relay refused: '+e,true)})}
+function confirmPlayer(kind,p,min,label){
+ var ban=kind==='ban',same=S.peers.filter(function(o){return o.ip===p.ip&&o!==p}).map(function(o){return o.gamertag}),lines=[ban?'This disconnects the player and keeps them out until you unban them. Their address is blocked too, for a week.':'This disconnects the player and keeps them off this relay for '+label+'.'];
+ if(ban&&!p.verified)lines[0]='This player has no verified identity here, so the ban is on the address only and ends after a week.';
+ if(ban&&same.length)lines.push('On the same address, and out for that week too: '+same.slice(0,8).join(', ')+(same.length>8?' and '+(same.length-8)+' more':''));
+ lines.push('The game shows them why.');
+ UI.confirm({title:(ban?'Ban ':'Kick ')+p.gamertag+'?',yes:ban?'Ban player':'Kick',danger:true,lines:lines,ok:function(){var q={sid:p.sid};if(!ban)q.min=min;post(kind,q,ban?'Player banned':'Player kicked')}})}
+function doAct(kind,ip,msg){post(kind,{ip:ip},msg)}
+function post(kind,q,msg){fetch(api('/api/'+kind,q),{method:'POST',cache:'no-store'}).then(function(r){if(!r.ok)throw r.status;UI.toast(msg);P.soon()}).catch(function(e){UI.toast('The relay refused: '+e,true)})}
 
 /* ---------- message to players ---------- */
 var saySig='',sayBusy=false;

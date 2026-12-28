@@ -10,8 +10,14 @@
 #include <vector>
 
 #include "protocol/chat_protocol.h"
+#include "online_speak_live.h"
 
 namespace larecomp::car_guard {
+
+// Automatic reports and votes both need a relay that requires version 3.
+inline bool RoomReportsEnabled() {
+  return online::VotesEnabled();
+}
 
 // Another player's name as it may go into a chat line and the log: a valid chat name as it is, anything else cut to its
 // printable ASCII. Never longer than a chat name.
@@ -81,21 +87,27 @@ inline std::string VinylNotice(const std::string& car) {
 class RoomLines {
  public:
   // True the first time this player's car comes up.
-  bool Take(const std::string& player, const std::string& car) {
+  bool Take(const std::string& player, const std::string& car, bool enabled = true) {
+    if (!enabled) return false;
     if (said_.size() > 512) said_.clear();
     return said_.insert(player + '\n' + car).second;
   }
   // Told now and then whether a session is up. The flag drops for a moment between screens, so the list goes only
   // after it stayed down.
-  void Session(bool up, int64_t now_ms) {
+  bool Session(bool up, int64_t now_ms, uint32_t generation = 0) {
+    const bool changed = generation != generation_;
+    generation_ = generation;
+    if (changed) said_.clear();
     if (up) {
       seen_ms_ = now_ms;
     } else if (now_ms - seen_ms_ > kGoneMs) {
       said_.clear();
     }
+    return changed;
   }
 
  private:
+  uint32_t generation_ = 0;
   static constexpr int64_t kGoneMs = 10000;
   std::set<std::string> said_;
   int64_t seen_ms_ = 0;
@@ -112,11 +124,10 @@ struct Moment {
   bool in_room = false;      // an online session is up
 };
 
-// A message box has to be answered, so it never opens while a clock runs, and never over the road of an online room.
+// A message box has to be answered, so it never opens while a clock runs, or in an online room.
 constexpr bool OwnBoxMayOpen(const Moment& m) {
-  if (m.box_up || m.racing || m.timed_event) return false;
-  if (m.garage || m.pause_menu) return true;
-  return m.road && !m.in_room;
+  if (m.in_room || m.box_up || m.racing || m.timed_event) return false;
+  return m.garage || m.pause_menu || m.road;
 }
 
 }  // namespace larecomp::car_guard

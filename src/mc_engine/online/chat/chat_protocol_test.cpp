@@ -79,6 +79,21 @@ int main() {
     bool gave_up = false;
     for (int i = 1; i <= kTries; ++i) gave_up |= out.Tick(1401 + i * kResendMs, send);
     CHECK(gave_up && out.size() == 0 && sends == 2 + kTries);
+    Outbox<std::string> mixed;
+    mixed.Push("typed");
+    mixed.Push("notice");
+    mixed.Push("typed");
+    mixed.Tick(0, send);
+    const auto typed = [](const std::string& text) { return text == "typed"; };
+    mixed.DropIf(typed);
+    CHECK(mixed.size() == 1);
+    mixed.Tick(1, send);
+    CHECK(last == 2);
+    mixed.Push("typed");
+    mixed.DropIf(typed);
+    mixed.Ack(2);
+    CHECK(mixed.size() == 0);
+
     Outbox<std::string> full;
     for (size_t i = 0; i < kQueueMax; ++i) CHECK(full.Push("x"));
     CHECK(!full.Push("x"));
@@ -94,6 +109,33 @@ int main() {
     CHECK(in.Take(5, "e", 1005) == Intake::Result::kTooFast);
     CHECK(in.Take(5, "e", 1000 + kRefillMs) == Intake::Result::kForward);
     CHECK(in.Take(6, "\n", 2000) == Intake::Result::kBad);
+
+    const std::string body = "rigged GT-R, back to street legal (grip: 125% -> 100%)";
+    const std::string notice = std::string(kCarNotice) + body;
+    CHECK(ValidText(notice));
+    NoticeEchoes echoes;
+    echoes.Sent(1, "Ana", notice, 0);
+    CHECK(!echoes.Take("Bob", notice, 1));
+    CHECK(!echoes.Take("Ana", "other", 2));
+    CHECK(echoes.Take("Ana", notice, 3));
+    echoes.Sent(1, "Ana", notice, 400);
+    CHECK(!echoes.Take("Ana", notice, 401));
+    echoes.Sent(2, "Ana", notice, 500);
+    CHECK(echoes.Take("Ana", notice, 501));
+    CHECK(!echoes.Take("Bob", notice, 502));
+    echoes.Sent(3, "Ana", notice, 600);
+    echoes.Failed();
+    CHECK(!echoes.Take("Ana", notice, 601));
+    echoes.Sent(4, "Ana", notice, 700);
+    CHECK(!echoes.Take("Ana", notice, 60700));
+    CHECK(CarNoticeBody(notice) == body);
+    CHECK(CarNoticeBody(notice.substr(0, notice.size() - 1) + ", paint type: 9 -> Gloss and 2 more)").size());
+    CHECK(CarNoticeBody("hello").empty());
+    CHECK(CarNoticeBody(" " + notice).empty());
+    CHECK(CarNoticeBody(kCarNotice).empty());
+    CHECK(CarNoticeBody(std::string(kCarNotice) + "hello").empty());
+    CHECK(CarNoticeBody(std::string(kCarNotice) + "rigged GT-R, back to street legal (hello)").empty());
+    CHECK(CarNoticeBody(notice + " extra").empty());
 
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

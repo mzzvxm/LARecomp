@@ -131,6 +131,8 @@ you copy them. Some only appear once you've used the thing they're for.
   Relay         server.toml, relay_state.txt, relay_admin.key, relay_bans.txt,
                 relay_name.txt, relay_icon.png, the mods folder, and your key
                 file if you linked two relays
+                (relay_bans.txt holds the bans: a banned player is out for good,
+                and their address for a week)
   Rate My Ride  the rmr_data folder, with all the rides, photos and times
   Server list   identity_master.key, identity.sqlite3 (the gamertags),
                 master_admin.key, master_hidden_relays.txt

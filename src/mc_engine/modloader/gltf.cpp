@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <vector>
 
@@ -33,7 +34,9 @@ struct Json {
         return index < items.size() ? &items[index] : nullptr;
     }
     int Int(int fallback = -1) const {
-        return kind == Kind::kNumber ? static_cast<int>(number) : fallback;
+        if (kind != Kind::kNumber || !std::isfinite(number) || std::trunc(number) != number ||
+            number < std::numeric_limits<int>::min() || number > std::numeric_limits<int>::max()) return fallback;
+        return static_cast<int>(number);
     }
     float Real(float fallback = 0.0f) const {
         return kind == Kind::kNumber ? static_cast<float>(number) : fallback;
@@ -230,7 +233,9 @@ bool Gltf::AccessorLayout(int index, const uint8_t*& data, size_t& count, size_t
     const size_t element = ComponentSize(component_type);
     if (!components || !element) return false;
 
-    count = static_cast<size_t>(accessor->IntField("count", 0));
+    const int entries = accessor->IntField("count");
+    if (entries <= 0) return false;
+    count = static_cast<size_t>(entries);
     const Json* flag = accessor->Find("normalized");
     normalized = flag && flag->kind == Json::Kind::kBool && flag->boolean;
 
@@ -244,15 +249,22 @@ bool Gltf::AccessorLayout(int index, const uint8_t*& data, size_t& count, size_t
     if (buffer_index < 0 || static_cast<size_t>(buffer_index) >= buffers.size()) return false;
     const std::vector<uint8_t>& buffer = buffers[static_cast<size_t>(buffer_index)];
 
-    const size_t view_offset = static_cast<size_t>(view->IntField("byteOffset", 0));
-    const size_t accessor_offset = static_cast<size_t>(accessor->IntField("byteOffset", 0));
-    stride = static_cast<size_t>(view->IntField("byteStride", 0));
-    if (stride == 0) stride = element * components;
-
+    const auto offset = [](const Json* object) {
+        const auto* value = object->Find("byteOffset");
+        return value ? value->Int(-1) : 0;
+    };
+    const int base = offset(view), relative = offset(accessor);
+    const auto* step = view->Find("byteStride");
+    const size_t width = element * components;
+    const int bytes = step ? step->Int(-1) : 0;
+    if (base < 0 || relative < 0 || bytes < 0) return false;
+    // Some exporters understate or omit the view length. Bound reads by the backing buffer.
+    const size_t view_offset = base, accessor_offset = relative;
+    if (view_offset > buffer.size() || accessor_offset > buffer.size() - view_offset) return false;
+    stride = bytes ? static_cast<size_t>(bytes) : width;
+    const size_t available = buffer.size() - view_offset - accessor_offset;
+    if (width > available || count - 1 > (available - width) / stride) return false;
     const size_t start = view_offset + accessor_offset;
-    if (start + (count ? (count - 1) * stride + element * components : 0) > buffer.size()) {
-        return false;
-    }
     data = buffer.data() + start;
     return true;
 }
@@ -266,6 +278,7 @@ bool Gltf::ReadAccessor(int index, std::vector<float>& out, size_t& components) 
         return false;
     }
 
+    if (count > out.max_size() / components) return false;
     out.assign(count * components, 0.0f);
     for (size_t i = 0; i < count; ++i) {
         const uint8_t* row = data + i * stride;
@@ -316,6 +329,7 @@ bool Gltf::ReadAccessorInts(int index, std::vector<uint32_t>& out, size_t& compo
         return false;
     }
 
+    if (count > out.max_size() / components) return false;
     out.assign(count * components, 0);
     for (size_t i = 0; i < count; ++i) {
         const uint8_t* row = data + i * stride;
@@ -777,7 +791,7 @@ bool LoadGltf(const std::filesystem::path& path, Mesh& out, std::string& error) 
         const Json* attributes = primitive->Find("attributes");
         if (!attributes) continue;
 
-        std::vector<float> positions, normals, uvs, weights;
+        std::vector<float> positions, normals, uvs, weights, colours;
         std::vector<uint32_t> joints, indices;
         size_t components = 0;
 
@@ -796,6 +810,10 @@ bool LoadGltf(const std::filesystem::path& path, Mesh& out, std::string& error) 
         if (const int accessor = attributes->IntField("TEXCOORD_0", -1); accessor >= 0) {
             gltf.ReadAccessor(accessor, uvs, components);
             if (components != 2) uvs.clear();
+        }
+        if (const int accessor = attributes->IntField("COLOR_0", -1); accessor >= 0) {
+            gltf.ReadAccessor(accessor, colours, components);
+            if (components != 4) colours.clear();
         }
         if (const int accessor = attributes->IntField("JOINTS_0", -1); accessor >= 0) {
             gltf.ReadAccessorInts(accessor, joints, components);
@@ -824,6 +842,16 @@ bool LoadGltf(const std::filesystem::path& path, Mesh& out, std::string& error) 
             if (uvs.size() >= (i + 1) * 2) {
                 vertex.u = uvs[i * 2 + 0];
                 vertex.v = uvs[i * 2 + 1];
+            }
+            if (colours.size() >= (i + 1) * 4 &&
+                std::all_of(colours.begin() + i * 4, colours.begin() + (i + 1) * 4,
+                            [](float value) { return std::isfinite(value); })) {
+                auto byte = [&](size_t c) {
+                    const float value = std::clamp(colours[i * 4 + c], 0.0f, 1.0f);
+                    return static_cast<uint32_t>(value * 255.0f + 0.5f);
+                };
+                vertex.colour = (byte(3) << 24) | (byte(0) << 16) | (byte(1) << 8) | byte(2);
+                vertex.lit = 0;
             }
             if (reference.placed) {
                 TransformPoint(reference.world, vertex.px, vertex.py, vertex.pz);

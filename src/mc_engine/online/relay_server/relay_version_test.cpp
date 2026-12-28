@@ -757,7 +757,7 @@ int main() {
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
     Check(StatusInt("version_refused") == refused_before, "existing peer heartbeat not refused on reload: guard");
     SessionInfo listed{};
-    Check(QueryList(requester, 0x2001, &listed), "existing peer keeps its place on reload: red");
+    Check(QueryList(requester, 0x2001, &listed), "players already there stay until they leave after a minimum change");
     Raw old2(port);
     SessionInfo os = BaseSession(0x4001, true);
     SetProps(os, 1, true, 2, false);
@@ -849,6 +849,30 @@ int main() {
   RoomListChecks(port);
   CountChecks(port);
 
+  namespace ov = larecomp::online_version;
+  for (const uint32_t minimum : {2u, 3u}) {
+    WriteFile(data_dir / "server.toml", base_cfg + "online_version_min = " + std::to_string(minimum) + "\nonline_version_max = 3\n");
+    Check(WaitRange(port, minimum, 3, 6000), "the relay publishes the configured minimum");
+    const auto answer = AskRange(port, 0x9100 + minimum);
+    const ov::Range range{answer.min, answer.max, answer.answered};
+    Raw old(port);
+    if (minimum == 2) {
+      SessionInfo ack{};
+      Check(ov::Compare(2, range) == ov::Fit::kFits && RegisterNew(old, 0x9200, 1, true, 2, false, &ack),
+            "a released game can register while version 2 is accepted");
+    } else {
+      const auto fit = ov::Compare(2, range);
+      Check(fit == ov::Fit::kTooOld && std::string(ov::Message(fit)) == ov::kTooOldText,
+            "a released game sees the update message from the new range");
+      SessionInfo session = BaseSession(0x9201, true);
+      SetProps(session, 1, true, 2, false);
+      Check(SendRegister(old, session) && ExpectSilence(old), "the relay refuses a fresh version 2 registration");
+      Raw current(port);
+      SessionInfo ack{};
+      Check(RegisterNew(current, 0x9202, 1, true, 3, false, &ack), "version 3 can still register");
+    }
+  }
+
   std::raise(SIGTERM);
   for (int i = 0; i < 1000 && relay_rc.load() == -1; ++i)
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -864,7 +888,7 @@ int main() {
     if (log.compare(pos, 20, "online version range") != 0) ++refusals;
     pos += 15;
   }
-  Check(refusals >= 1 && refusals <= 2, "refusal log is bounded under a burst: red");
+  Check(refusals >= 1 && refusals <= 3, "refusal log is bounded under a burst: red");
   Check(relay_rc.load() == 0, "relay exits 0 on SIGTERM");
   fs::remove_all(root);
   std::printf("relay version: %d failure(s)\n", g_failures);
