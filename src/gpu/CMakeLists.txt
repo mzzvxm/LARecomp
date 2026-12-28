@@ -201,6 +201,10 @@ add_library(larecomp_gpu OBJECT
     vulkan_pipeline_cache.cpp
     watch.cpp
 )
+
+if(WIN32)
+    target_sources(larecomp_gpu PRIVATE vulkan_start.cpp)
+endif()
 # The occlusion's reach round vehicles and its slice sum, with the C++ twin of its main pass (ao_halo.h) likewise:
 #   cmake --build <dir> --target larecomp_ao_halo_test, then run src/gpu/larecomp_ao_halo_test <src/gpu dir> (exit 0 = passed).
 add_executable(larecomp_ao_halo_test EXCLUDE_FROM_ALL ao_halo_test.cpp)

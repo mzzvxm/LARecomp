@@ -8,6 +8,7 @@
 
 #include "backend_impl.h"
 #include "present_rules.h"
+#include "vulkan_start_guard.h"
 
 // The active backend's version of `call`. With one backend in the build there
 // is nothing to choose.
@@ -139,6 +140,15 @@ int XeniaAdapterIndex(bool vulkan, const std::string& preferred_adapter) {
   return gpu.found ? gpu.index : -1;
 #else
   return -1;
+#endif
+}
+
+bool RunVulkanStartProbeChild() {
+#if defined(LARECOMP_GPU_HAS_VULKAN)
+  SelectBackend(Backend::kVulkan);
+  return backend::vulkan::ProbeStart();
+#else
+  return true;
 #endif
 }
 
