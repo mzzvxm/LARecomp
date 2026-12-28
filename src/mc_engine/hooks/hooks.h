@@ -3,6 +3,7 @@
 void InitHooks();
 void StopFreezeWatchdog();
 
+#include <string_view>
 #include <rex/ppc/context.h>
 void SteeringFeedbackSave(PPCRegister& r31);
 void SteeringFeedbackEncoded(PPCRegister& r31);
@@ -159,6 +160,21 @@ void MCLA_TuneFieldProbe(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCR
 // One instruction after pgStreamer::Open returns inside sub_821E2940: r1+0x60
 // is the resolved path and r3 the handle, -1 when the file was not found.
 void MCLA_StreamOpenResult(const PPCRegister& r1, PPCRegister& r3);
+
+// The streaming queue (stream_queue.cpp): requests set aside while the heap has no room for them, and the name of
+// each file the streamer opened, for the log.
+void Hook_StreamAllocated(PPCRegister& owner, PPCRegister& table, PPCRegister& result);
+bool Hook_StreamPublish(PPCRegister& scheduler);
+bool Hook_StreamTakePressure(PPCRegister& scheduler, PPCRegister& value, PPCRegister& city);
+void Hook_StreamPriority(PPCRegister& scheduler, PPCRegister& request, PPCRegister& raw);
+void Hook_StreamLastCandidate(PPCRegister& index);
+void InitStreamQueue();
+void TickStreamQueue();
+void Hook_StreamForget(PPCRegister& scheduler, PPCRegister& request);
+void Hook_StreamReopen(PPCRegister& request);
+bool Hook_StreamPassOver(PPCRegister& scheduler, PPCRegister& request);
+void Hook_StreamLowestWaiting(PPCRegister& scheduler, PPCRegister& lowest);
+void StreamQueueNoteFile(uint32_t handle, std::string_view path);
 
 // RAGE's fatal error (sub_821BD618), which spins forever and prints nothing.
 // r3 is the format, r4 the first argument.

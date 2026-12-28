@@ -29355,3 +29355,86 @@ registers = ["r3", "r24"]
 address = 0x82562854
 name = "Hook_WaterGridRepair"
 registers = ["r30"]
+
+# Allocation result before read submission. Publish at the original store,
+# and exchange the byte where the city used to copy and clear it.
+[[midasm_hook]]
+address = 0x821E5EC4
+name = "Hook_StreamAllocated"
+registers = ["r28", "r30", "r3"]
+
+[[midasm_hook]]
+address = 0x821E28C8
+name = "Hook_StreamPublish"
+registers = ["r11"]
+jump_address_on_true = 0x821E28CC
+
+[[midasm_hook]]
+address = 0x822D7A04
+name = "Hook_StreamTakePressure"
+registers = ["r11", "r10", "r31"]
+jump_address_on_true = 0x822D7A10
+
+[[midasm_hook]]
+address = 0x822D5D28
+name = "Hook_StreamLastCandidate"
+registers = ["r11"]
+
+# The raw priority before the file distance adjustment.
+[[midasm_hook]]
+address = 0x821D38A0
+name = "Hook_StreamPriority"
+registers = ["r31", "r30", "f31"]
+
+# Forget the old request at insertion, cancellation and removal, before a slot is overwritten.
+[[midasm_hook]]
+address = 0x821D3884
+name = "Hook_StreamForget"
+registers = ["r31", "r30"]
+
+[[midasm_hook]]
+address = 0x821D37B4
+name = "Hook_StreamForget"
+registers = ["r31", "r29"]
+
+[[midasm_hook]]
+address = 0x821D3988
+name = "Hook_StreamForget"
+registers = ["r31", "r30"]
+
+[[midasm_hook]]
+address = 0x821D3D44
+name = "Hook_StreamForget"
+registers = ["r31", "r28"]
+
+[[midasm_hook]]
+address = 0x821D3CA4
+name = "Hook_StreamForget"
+registers = ["r31", "r28"]
+
+# pgStreamable::Open replaces the handle, even if it happens to have the same value.
+[[midasm_hook]]
+address = 0x821E29C8
+name = "Hook_StreamReopen"
+registers = ["r31"]
+
+# The streaming queue (src/mc_engine/hooks/stream_queue.cpp). Both of the scheduler's searches for the lowest
+# priority pass over a request that was set aside: one of the car parts and rims the heap has no room for.
+[[midasm_hook]]
+address = 0x821D3E30
+name = "Hook_StreamPassOver"
+registers = ["r31", "r28"]
+jump_address_on_true = 0x821D3D84
+
+[[midasm_hook]]
+address = 0x821D3520
+name = "Hook_StreamPassOver"
+registers = ["r31", "r30"]
+jump_address_on_true = 0x821D3538
+
+# The end of sub_821D33B0 (the lowest priority that waits), its lock still held: the answer the city's sectors
+# are held back by leaves the requests set aside out.
+[[midasm_hook]]
+address = 0x821D3494
+name = "Hook_StreamLowestWaiting"
+registers = ["r31", "f31"]

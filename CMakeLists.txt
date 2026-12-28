@@ -256,6 +256,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/small_pool_guard.cpp
     src/mc_engine/hooks/car_pack_guard.cpp
     src/mc_engine/hooks/anim_node_check.cpp
+    src/mc_engine/hooks/stream_queue.cpp
     src/mc_engine/hooks/ui_state_trace.cpp
     src/mc_engine/hooks/ui_transitions.cpp
     src/mc_engine/hooks/photo_album.cpp
@@ -434,6 +435,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/modloader/gltf.cpp
     src/mc_engine/modloader/rsc5.cpp
     src/mc_engine/modloader/placement_repair.cpp
+    src/mc_engine/modloader/rsc5_compact.cpp
     src/mc_engine/modloader/texture.cpp
     src/mc_engine/modloader/content_merge.cpp
     src/mc_engine/modloader/gtr_lists.cpp
@@ -914,6 +916,11 @@ target_compile_features(larecomp_police_sound_guard_test PRIVATE cxx_std_20)
 add_executable(larecomp_anim_node_check_test EXCLUDE_FROM_ALL src/mc_engine/hooks/anim_node_check_test.cpp)
 target_include_directories(larecomp_anim_node_check_test PRIVATE src/mc_engine/hooks)
 target_compile_features(larecomp_anim_node_check_test PRIVATE cxx_std_23)
+# Which streaming requests are set aside while the streaming heap is full (src/mc_engine/hooks/stream_queue.h), without the game:
+#   cmake --build <build dir> --target larecomp_stream_queue_test, then run <build dir>/larecomp_stream_queue_test (exit 0 = passed).
+add_executable(larecomp_stream_queue_test EXCLUDE_FROM_ALL src/mc_engine/hooks/stream_queue_test.cpp)
+target_include_directories(larecomp_stream_queue_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_stream_queue_test PRIVATE cxx_std_20)
 # The native versions of the game's helper functions (hooks/host_helpers.h) against reference models, on random inputs (exit 0 = passed):
 #   cmake --build <build dir> --target larecomp_host_helpers_test, then run <build dir>/larecomp_host_helpers_test.
 # With the game's recompiled functions as the oracle (tools/host_helpers_extract.py writes hh_originals.inc from a generated folder; that file is the
@@ -2304,6 +2311,17 @@ else()
         src/mc_engine/modloader/xcompress.cpp
         "${LARECOMP_MSPACK_DIR}/lzxd.c")
     target_include_directories(larecomp_rsc5_placement_test PRIVATE src/mc_engine/modloader)
+    # The memory a wheel gives back (rsc5_compact.h): larecomp_rsc5_compact_test, exit 0 = passed.
+    add_executable(larecomp_rsc5_compact_test EXCLUDE_FROM_ALL
+        src/mc_engine/modloader/rsc5_compact_test.cpp
+        src/mc_engine/modloader/rsc5_compact.cpp
+        src/mc_engine/modloader/rsc5.cpp
+        src/mc_engine/modloader/lzx_encode.cpp
+        src/mc_engine/modloader/objmesh.cpp
+        src/mc_engine/modloader/texture.cpp
+        src/mc_engine/modloader/xcompress.cpp
+        "${LARECOMP_MSPACK_DIR}/lzxd.c")
+    target_include_directories(larecomp_rsc5_compact_test PRIVATE src/mc_engine/modloader)
     # The initial guest mount hook and the archive-origin count, with guest memory simulated.
     add_executable(larecomp_archive_mount_entry_test EXCLUDE_FROM_ALL
         src/mc_engine/modloader/archive_mount_entry_test.cpp

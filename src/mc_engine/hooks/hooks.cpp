@@ -45,6 +45,7 @@
 void MCLA_DiscErrorBypass() {}
 
 void InitHooks() {
+    InitStreamQueue();
     // Builds xarchive_mods.rpf from models/*.obj. Must run before guest code
     // reaches sub_822C4630 and mounts the archives.
     mc::modloader::Init();
@@ -146,6 +147,7 @@ void InitHooks() {
 // here is the per-frame housekeeping.
 void Patch_DeltaTimePre() {
     const mc::guest_timing::Scope timing(mc::guest_timing::Section::kHousekeeping);
+    TickStreamQueue();
     TickVinylReadbackWindow();  // runs every frame regardless of real_frame_delta
     TickGlobalReadback();       // closes the vinyl / photo readback window once both are done
     TickVinylShapeCapture();    // hands-free shape-catalog sweep, if requested

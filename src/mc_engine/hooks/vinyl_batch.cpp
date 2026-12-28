@@ -188,7 +188,7 @@ Prefetch& g_pf = larecomp::Leak<Prefetch>();  // never destroyed (exit audit)
 
 bool StreamerAllocFailed(const uint8_t* base) {
     const uint32_t streamer = ReadGuestU32(base, kStreamer);
-    return IsGuestPtr(streamer) && ReadGuestU8(base, streamer + 6212) != 0;
+    return IsGuestPtr(streamer) && std::atomic_ref<const uint8_t>(base[streamer + 6212]).load() != 0;
 }
 
 void DropOne(uint8_t* base, uint32_t lib, uint16_t shape) {

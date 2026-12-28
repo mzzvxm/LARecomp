@@ -5,6 +5,7 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "discord_rpc/discord_rpc.h"
 
+#include <atomic>
 #include <bit>
 #include <cstdint>
 #include <cstdio>
@@ -402,7 +403,7 @@ std::string RaceProgressText(const RaceInfo& info) {
 
 // Current meaningful activity + last district, so a district change (while
 // driving) can rebuild the presence without re-reading the state object.
-LarecompDiscordState g_activity = LarecompDiscordState::Unknown;
+std::atomic<LarecompDiscordState> g_activity{LarecompDiscordState::Unknown};
 int g_district = -1;
 char g_race_details[128] = {};
 

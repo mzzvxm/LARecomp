@@ -8688,6 +8688,20 @@
   ],
   "pp_depth": 0
  },
+ "stream_set_aside": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Performance",
+  "help": "\"Keep the city loading while a car part or a rim waits for memory that is not free. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [
+   "// A part that never fits is passed over, instead of holding every city sector back until the whole city is its coarse model",
+   "// (mc_engine/hooks/stream_queue.h). Off is the game's own queue."
+  ],
+  "pp_depth": 0
+ },
  "lod_city_scale": {
   "type": "f64",
   "default": "0.0",
@@ -10759,6 +10773,18 @@
   "default": "false",
   "category": "MCLA/Mods",
   "help": "\"For mod authors. Load a file the mod loader would leave out because the game cannot take it: a broken picture dictionary, a picture with the wrong texture name inside, a compressed resource with an XCompress marker that cannot be repaired, or a resource whose segment sizes the game cannot place (a part left unmapped, or more pieces than its table holds) and that cannot be fixed. Expect a crash, a hang or a black picture; the point is to reproduce one. The log and a pop-up still name the file.\"",
+  "traits": [
+   "rex::kRequiresRestart",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "model_mods_compact_wheels": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Mods",
+  "help": "\"Load a mod's wheel in the memory it uses instead of all it asks for, which leaves more for the city.\"",
   "traits": [
    "rex::kRequiresRestart",
    "rex::kDebugOnly"
