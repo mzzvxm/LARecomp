@@ -1,5 +1,6 @@
 // Check of stock_physics_rules.h, no game needed. Two made up physics files go through the comparison and back; with a
 // folder of the player's own unpacked files as the argument (<folder>/<car>/<car>.xct), every one of those does too.
+#include "car_state_rules.h"
 #include "physics_watch.h"
 #include "stock_physics_rules.h"
 
@@ -243,6 +244,18 @@ void CheckNitro() {
     Check(watch.Settle({4, 4, 0.0f, false}, 4).count == 2, "what was taken away comes back");
 }
 
+void CheckCarState() {
+    using namespace larecomp::car_state;
+    DamageWatch damage;
+    damage.Given({30.0f, 30.0f});
+    Check(damage.Settle({0.0f, 30.0f}) == Damage{30.0f, 30.0f}, "damage set to zero is not put back");
+    Check(damage.Settle({0.0f, 0.0f}) == Damage{30.0f, 30.0f}, "damage set to zero in both is not put back");
+    Check(damage.Settle({std::nanf(""), 30.0f}) == Damage{30.0f, 30.0f}, "damage that is no number stays");
+    Check(damage.Settle({45.0f, 50.0f}) == Damage{45.0f, 50.0f}, "more damage is taken away");
+    damage.Given({0.0f, 0.0f});
+    Check(damage.Settle({0.0f, 0.0f}) == Damage{}, "a repair is undone");
+}
+
 void CheckSamples() {
     std::map<std::string, Samples> cars;
     ReadSamples("sample\r\n{\r\n\tname VP_One\r\n\tmod 0\r\n\tperformance 0.31\r\n\tspeed 0.24\r\n}\r\n"
@@ -301,6 +314,7 @@ int main(int argc, char** argv) {
     CheckMadeUp();
     CheckWatch();
     CheckNitro();
+    CheckCarState();
     CheckSamples();
     if (argc > 1) Check(CheckFolder(argv[1]) > 0, "no physics file in the folder");
     std::printf("%d check(s), %d failure(s)\n", g_checks, g_failures);
