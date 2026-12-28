@@ -1,5 +1,5 @@
-// What the damage and the ability charges of the car being driven have to be, with what is in memory now (used by
-// car_state_watch.cpp).
+// What the damage, the ability charges and the motion of the car being driven have to be, with what is in memory now (used
+// by car_state_watch.cpp).
 //
 // As with the nitro in physics_watch.h: the game changes these in few places, all known. Between those places a value that
 // moved the way that helps the driver was written by something else.
@@ -8,6 +8,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 
 namespace larecomp::car_state {
@@ -42,6 +43,19 @@ public:
 
 private:
     int32_t kept_ = 0;
+};
+
+// The bits of the velocity and the momentum of a body, x y z each. Nothing but the game's places changes them.
+using Motion = std::array<uint32_t, 6>;
+
+class MotionWatch {
+public:
+    void Given(const Motion& now) { kept_ = now; }
+    const Motion& kept() const { return kept_; }
+    bool Same(const Motion& now) const { return now == kept_; }
+
+private:
+    Motion kept_{};
 };
 
 }  // namespace larecomp::car_state

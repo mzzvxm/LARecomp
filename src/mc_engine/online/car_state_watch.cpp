@@ -17,10 +17,18 @@
 //   sub_82242848  the script's, r3 = car
 // sub_82338160 empties them, and sub_82336128 puts them back after it when the car is only righted. sub_82338E00, r3 = ability,
 // is the use of one.
+//
+// Speed, the collider at +128 of the object at +8 of the car, of the kind with the vtable 0x82081554: +272 velocity, +304
+// momentum, vectors. Changed in its own methods alone, r3 = collider:
+//   sub_8259CAA8  constructor        sub_8259BC48  reset
+//   sub_8259C108  set velocity       sub_8259C138  set momentum
+//   sub_8259C178  velocity out of the momentum; the ones that change the momentum call it
+//   sub_8259D100  impulses           sub_8259EC10  impulses of a collision
 #include "car_state_watch.h"
 
 #include <atomic>
 #include <bit>
+#include <cmath>
 #include <mutex>
 #include <string>
 #include <unordered_set>
@@ -42,18 +50,30 @@ REX_EXTERN(__imp__rex_sub_822AC168);
 REX_EXTERN(__imp__rex_sub_82338B68);
 REX_EXTERN(__imp__rex_sub_82338E00);
 REX_EXTERN(__imp__sub_82242848);
+REX_EXTERN(__imp__rex_sub_8259CAA8);
+REX_EXTERN(__imp__rex_sub_8259BC48);
+REX_EXTERN(__imp__rex_sub_8259C108);
+REX_EXTERN(__imp__rex_sub_8259C138);
+REX_EXTERN(__imp__rex_sub_8259C178);
+REX_EXTERN(__imp__rex_sub_8259D100);
+REX_EXTERN(__imp__rex_sub_8259EC10);
 
 namespace larecomp::car_state {
 namespace {
 
 using GuestMemory = rex::kernel::GuestAddressSpace;
 
+constexpr uint32_t kCarVehicle = 8;
 constexpr uint32_t kCarDamage = 20;
 constexpr uint32_t kCarAbility = 72;
 constexpr uint32_t kDamageShown = 36;
 constexpr uint32_t kDamageNext = 40;
 constexpr uint32_t kAbilityCharges = 8;
 constexpr uint32_t kAbilityFill = 16;
+constexpr uint32_t kVehicleCollider = 128;
+constexpr uint32_t kVelocity = 272;
+constexpr uint32_t kMomentum = 304;
+constexpr uint32_t kColliderVtable = 0x82081554;
 
 // Off only in a build made to find out what the game itself writes: differences are logged and left alone.
 #ifdef LARECOMP_PHYSICS_WATCH_LOG_ONLY
@@ -65,9 +85,10 @@ constexpr bool kPutBack = true;
 struct Watch {
     std::mutex mutex;
     // Guest addresses, 0 for not looked after. Read without the mutex, to pass by the other cars'.
-    std::atomic<uint32_t> damage_at{0}, ability_at{0};
+    std::atomic<uint32_t> damage_at{0}, ability_at{0}, collider_at{0};
     DamageWatch damage;
     ChargeWatch charges;
+    MotionWatch motion;
     std::unordered_set<std::string> seen;
 };
 Watch& g_watch = larecomp::Leak<Watch>();
@@ -83,6 +104,15 @@ float ReadFloat(GuestMemory* memory, uint32_t at) { return std::bit_cast<float>(
 
 Damage ReadDamage(GuestMemory* memory, uint32_t object) {
     return {ReadFloat(memory, object + kDamageShown), ReadFloat(memory, object + kDamageNext)};
+}
+
+Motion ReadMotion(GuestMemory* memory, uint32_t object) {
+    Motion motion;
+    for (uint32_t i = 0; i < 3; ++i) {
+        motion[i] = GuestRead32(memory, object + kVelocity + 4 * i);
+        motion[3 + i] = GuestRead32(memory, object + kMomentum + 4 * i);
+    }
+    return motion;
 }
 
 // All under the mutex.
@@ -108,6 +138,23 @@ void SettleCharges(GuestMemory* memory, uint32_t object) {
     GuestWrite32(memory, object + kAbilityCharges, static_cast<uint32_t>(kept));
 }
 
+void SettleMotion(GuestMemory* memory, uint32_t object) {
+    const Motion now = ReadMotion(memory, object);
+    if (g_watch.motion.Same(now)) return;
+    const Motion kept = g_watch.motion.kept();
+    const auto length = [](const Motion& motion) {
+        const float x = std::bit_cast<float>(motion[0]), y = std::bit_cast<float>(motion[1]),
+                    z = std::bit_cast<float>(motion[2]);
+        return std::sqrt(x * x + y * y + z * z);
+    };
+    LogOnce("speed", length(now), length(kept));
+    if (!kPutBack) return g_watch.motion.Given(now);
+    for (uint32_t i = 0; i < 3; ++i) {
+        GuestWrite32(memory, object + kVelocity + 4 * i, kept[i]);
+        GuestWrite32(memory, object + kMomentum + 4 * i, kept[3 + i]);
+    }
+}
+
 // Around a place of the game that lowers the damage. `object` is whose, or 0 where that is not at hand.
 template <class Original>
 void AroundDamage(uint32_t object, Original&& original) {
@@ -123,12 +170,33 @@ void AroundDamage(uint32_t object, Original&& original) {
     if (g_watch.damage_at.load() == watched) g_watch.damage.Given(ReadDamage(memory, watched));
 }
 
+// Around a method of the collider. They call each other, and what is there halfway is nobody else's doing.
+thread_local bool t_in_motion = false;
+template <class Original>
+void AroundMotion(uint32_t object, Original&& original) {
+    if (object != g_watch.collider_at.load(std::memory_order_relaxed) || !object || t_in_motion) return original();
+    auto* memory = larecomp::guest::AddressSpace();
+    if (!memory) return original();
+    {
+        std::lock_guard<std::mutex> lock(g_watch.mutex);
+        SettleMotion(memory, object);
+    }
+    t_in_motion = true;
+    original();
+    t_in_motion = false;
+    std::lock_guard<std::mutex> lock(g_watch.mutex);
+    if (g_watch.collider_at.load() == object) g_watch.motion.Given(ReadMotion(memory, object));
+}
+
 }  // namespace
 
 void Check(GuestMemory* memory, uint32_t car) {
+    const uint32_t vehicle = GuestRead32(memory, car + kCarVehicle);
     uint32_t damage = GuestRead32(memory, car + kCarDamage), ability = GuestRead32(memory, car + kCarAbility);
+    uint32_t collider = IsGuestPtr(vehicle) ? GuestRead32(memory, vehicle + kVehicleCollider) : 0;
     if (!IsGuestPtr(damage)) damage = 0;
     if (!IsGuestPtr(ability)) ability = 0;
+    if (!IsGuestPtr(collider) || GuestRead32(memory, collider) != kColliderVtable) collider = 0;
 
     std::lock_guard<std::mutex> lock(g_watch.mutex);
     if (g_watch.damage_at.exchange(damage) != damage) {
@@ -141,12 +209,18 @@ void Check(GuestMemory* memory, uint32_t car) {
     } else if (ability) {
         SettleCharges(memory, ability);
     }
+    if (g_watch.collider_at.exchange(collider) != collider) {
+        if (collider) g_watch.motion.Given(ReadMotion(memory, collider));
+    } else if (collider) {
+        SettleMotion(memory, collider);
+    }
 }
 
 void Forget() {
     std::lock_guard<std::mutex> lock(g_watch.mutex);
     g_watch.damage_at.store(0);
     g_watch.ability_at.store(0);
+    g_watch.collider_at.store(0);
 }
 
 }  // namespace larecomp::car_state
@@ -210,6 +284,31 @@ extern "C" REX_FUNC(sub_82242848) {
     SettleCharges(memory, watched);
     __imp__sub_82242848(ctx, base);
     g_watch.charges.Given(static_cast<int32_t>(GuestRead32(memory, watched + kAbilityCharges)));
+}
+
+// A new collider at the address of the last one starts anew.
+extern "C" REX_FUNC(rex_sub_8259CAA8) {
+    uint32_t object = ctx.r3.u32;
+    if (object) g_watch.collider_at.compare_exchange_strong(object, 0);
+    __imp__rex_sub_8259CAA8(ctx, base);
+}
+extern "C" REX_FUNC(rex_sub_8259BC48) {
+    AroundMotion(ctx.r3.u32, [&] { __imp__rex_sub_8259BC48(ctx, base); });
+}
+extern "C" REX_FUNC(rex_sub_8259C108) {
+    AroundMotion(ctx.r3.u32, [&] { __imp__rex_sub_8259C108(ctx, base); });
+}
+extern "C" REX_FUNC(rex_sub_8259C138) {
+    AroundMotion(ctx.r3.u32, [&] { __imp__rex_sub_8259C138(ctx, base); });
+}
+extern "C" REX_FUNC(rex_sub_8259C178) {
+    AroundMotion(ctx.r3.u32, [&] { __imp__rex_sub_8259C178(ctx, base); });
+}
+extern "C" REX_FUNC(rex_sub_8259D100) {
+    AroundMotion(ctx.r3.u32, [&] { __imp__rex_sub_8259D100(ctx, base); });
+}
+extern "C" REX_FUNC(rex_sub_8259EC10) {
+    AroundMotion(ctx.r3.u32, [&] { __imp__rex_sub_8259EC10(ctx, base); });
 }
 
 #else  // REXGLUE_HAS_XEO3_TARGET
