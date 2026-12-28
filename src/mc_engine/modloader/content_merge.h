@@ -61,6 +61,11 @@ bool MergeVehicleList(const Bytes* stock, const Bytes& under, const Bytes& over,
 // the list does not parse.
 bool VehicleNames(const Bytes& list, std::vector<std::string>& names, std::string& error);
 
+// `in` without the vehicles in `names` (lowercased). The game does not check for
+// repeats: a car in two of its lists is in the showroom twice.
+bool RemoveVehicles(const Bytes& in, const std::set<std::string>& names, Bytes& out,
+                    std::string& error);
+
 // The number in vehicle<NNNN>.lst, 0 for vehicle.lst, -1 for any other path.
 // The game reads 0 to 8.
 int VehicleListNumber(const std::string& archive_path);

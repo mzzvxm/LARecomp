@@ -407,6 +407,15 @@ bool VehicleNames(const Bytes& list, std::vector<std::string>& names, std::strin
     return true;
 }
 
+bool RemoveVehicles(const Bytes& in, const std::set<std::string>& names, Bytes& out,
+                    std::string& error) {
+    std::vector<VehicleBlock> blocks;
+    if (!ParseVehicleList(in, blocks, error)) return false;
+    std::erase_if(blocks, [&](const VehicleBlock& b) { return b.vehicle && names.contains(b.name); });
+    out = WriteVehicleList(blocks);
+    return true;
+}
+
 int VehicleListNumber(const std::string& archive_path) {
     constexpr std::string_view kPrefix = "tune/vehicle/vehicle", kSuffix = ".lst";
     const std::string path = Lower(archive_path);
