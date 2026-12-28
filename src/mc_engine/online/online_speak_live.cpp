@@ -87,6 +87,7 @@ bool PrepareVersion(const std::string& setting, uint64_t request) {
 
 void ApplyVersion() {
     const Asking& asking = TheAsking();
+    Choice().Forget();
     ChooseVersion(asking.host, asking.port, asking.ready);
 }
 
