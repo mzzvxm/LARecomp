@@ -10,7 +10,8 @@
 //     both connected, neither blocking the other;
 //   - a refusal looks like a success (invite) or gives no reason (join);
 //   - limits are per identity key, so reconnecting does not reset them;
-//   - who takes requests by friend code only hears of nobody who did not give it.
+//   - who takes requests by friend code only hears of nobody who did not give it;
+//   - who shares with the website is told only to friends who do too.
 //
 
 #include <algorithm>
@@ -147,6 +148,7 @@ class Service {
                     flags |= kMutual | kOnline;
                     if (other.show_presence) shows = &other;
                     if (other.show_last_seen) flags |= kShowLastSeen;
+                    if (p.on_site && other.on_site) flags |= kOnSite;
                     // Across two relays only a game that says it can move there hears of a session.
                     const bool elsewhere = m.relay != me->relay;
                     if (elsewhere && p.across) flags |= kElsewhere;
@@ -402,6 +404,7 @@ class Service {
         bool show_presence = true;
         bool across = false;  // can move to the other relay to join
         bool code_only = false;
+        bool on_site = false;
         uint8_t activity = 0;
         char car[kCarSize] = {};
         std::set<Id> friends, blocked;
@@ -514,6 +517,7 @@ class Service {
         p.show_presence = !(head.flags & kSyncHidePresence);
         p.across = (head.flags & kSyncAcross) != 0;
         p.code_only = (head.flags & kSyncCodeOnly) != 0;
+        p.on_site = (head.flags & kSyncOnSite) != 0;
         p.activity = head.activity;
         std::memcpy(p.car, head.car, kCarSize);
         Of(id, now).last_sync = head.seq;
