@@ -275,6 +275,19 @@ static void SameAddress() {
     b.Tick(room, 5000);
     Check(b.Between(4, 1) && b.Between(4, 3) && !b.Between(2, 1) && !b.Between(3, 1), "one address, one player out");
 
+    Book shared;
+    shared.Start(room.front().who, 4, room, 0);
+    shared.Cast(2, shared.votes().front().id, true, 0);
+    auto online = room;
+    online.push_back(Make(5, 5));
+    online.back().who.ip = 7;
+    shared.Tick(online, 0);
+    online.push_back(Make(6, 6));
+    online.back().who.ip = 7;
+    shared.Tick(online, 5000);
+    Check(!shared.Between(5, 1) && shared.Between(6, 1) && shared.Between(4, 1),
+          "spare players who were already online");
+
     // One person with two games has one vote.
     Book c;
     auto twin = Room(1, 5);
