@@ -425,10 +425,18 @@ static void Votes(uint16_t port) {
   a.heard.clear();
   d.Play(0, kDiscoveryPort);
   x.Play(0, kDiscoveryPort);
-  Until(all, {}, [&] { return a.heard.count(x.vip) != 0; });
+  const Games remaining{&a, &b, &c};
+  Until(all, remaining, [&] { return a.heard.count(x.vip) != 0; });
   if (g_own_addresses)
     Check(a.heard.count(x.vip) && !a.heard.count(d.vip), "nor does its search for rooms reach them");
-  Check(Until(all, {&d, &x, &y}, [&] { d.AskRoster(); return d.roster.size() == 3; }), "another room takes it in");
+  // Keep the first room playing while the other one settles.
+  Check(Until(all, {&d, &x, &y}, [&] {
+    for (Game* from : remaining)
+      for (Game* to : remaining)
+        if (from != to) from->Play(to->vip);
+    d.AskRoster();
+    return d.roster.size() == 3;
+  }), "another room takes it in");
 
   // The same person with a new game and another address.
   Game again(port, 0xD2, "Dan", 4, 24);
