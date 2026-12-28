@@ -49,6 +49,8 @@ Bytes BuildStringTable(const std::vector<std::pair<std::string, std::u16string>>
 // the one of `under` with the same name and mod.
 bool MergeSampleList(const Bytes& under, const Bytes& over, Bytes& out, std::string& error);
 
+inline constexpr size_t kMaxVehicleListBytes = 1024 * 1024;
+
 // Union of two vehicle lists (tune/vehicle/vehicle[000N].lst), blocks of
 // "Manufacturer { ... }" and "Vehicle { ... }". A block of `over` replaces the
 // one of `under` with the same name, except where it only repeats the one of

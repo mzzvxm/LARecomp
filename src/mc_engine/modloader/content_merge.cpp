@@ -315,8 +315,16 @@ struct VehicleBlock {
 };
 
 bool ParseVehicleList(const Bytes& data, std::vector<VehicleBlock>& out, std::string& error) {
+    if (data.size() > kMaxVehicleListBytes) {
+        error = "vehicle list exceeds 1 MiB";
+        return false;
+    }
     constexpr const char* kSpace = " \t\r\n";
     std::string text(data.begin(), data.end());
+    if (text.find_first_not_of('\0', text.find('\0')) != std::string::npos) {
+        error = "text after a null byte";
+        return false;
+    }
     text.resize(std::min(text.size(), text.find('\0')));
     if (text.starts_with("\xEF\xBB\xBF")) text.erase(0, 3);
     out.clear();
@@ -358,6 +366,10 @@ bool ParseVehicleList(const Bytes& data, std::vector<VehicleBlock>& out, std::st
             error = "a block with no name";
             return false;
         }
+        if (out.size() >= 4096) {
+            error = "too many vehicle list blocks";
+            return false;
+        }
         out.push_back(std::move(block));
         if (close == std::string::npos) return true;
         at = close + 1;
@@ -380,21 +392,26 @@ bool MergeVehicleList(const Bytes* stock, const Bytes& under, const Bytes& over,
     if ((stock && !ParseVehicleList(*stock, shipped, error)) ||
         !ParseVehicleList(under, below, error) || !ParseVehicleList(over, above, error))
         return false;
-    const auto find = [](std::vector<VehicleBlock>& in, const VehicleBlock& block) {
-        return std::find_if(in.begin(), in.end(), [&](const VehicleBlock& b) {
-            return b.vehicle == block.vehicle && b.name == block.name;
-        });
-    };
-    for (VehicleBlock& block : above) {
-        const auto same = find(below, block);
-        if (same == below.end()) {
-            below.push_back(std::move(block));
-            continue;
+    using Key = std::pair<bool, std::string>;
+    std::map<Key, size_t> index;
+    std::map<Key, std::string> originals;
+    for (auto& block : shipped)
+        originals.emplace(Key{block.vehicle, block.name}, std::move(block.words));
+    std::vector<VehicleBlock> merged;
+    for (auto* layer : {&below, &above}) {
+        for (auto& block : *layer) {
+            const Key key{block.vehicle, block.name};
+            const auto [it, added] = index.emplace(key, merged.size());
+            if (added) {
+                merged.push_back(std::move(block));
+            } else if (layer == &above) {
+                const auto original = originals.find(key);
+                if (original == originals.end() || original->second != block.words)
+                    merged[it->second] = std::move(block);
+            }
         }
-        const auto original = find(shipped, block);
-        if (original == shipped.end() || original->words != block.words) *same = std::move(block);
     }
-    out = WriteVehicleList(below);
+    out = WriteVehicleList(merged);
     return true;
 }
 

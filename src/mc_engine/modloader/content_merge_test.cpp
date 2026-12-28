@@ -371,6 +371,15 @@ int main(int argc, char** argv) {
         using Names = std::vector<std::string>;
         const std::string maker = "Manufacturer\n{\n\tName\tZender\n}\n";
 
+        Check(!merge::VehicleNames(bytes("Vehicle { Name a }" + std::string(1024 * 1024, ' ')),
+                                   names, error), "vehicles: refuse oversized lists");
+        Check(!merge::VehicleNames(bytes(std::string("Vehicle { Name a }") + char(0) + car("vp_b", 1)), names, error),
+              "vehicles: do not silently truncate a list");
+        Check(merge::MergeVehicleList(nullptr, bytes(car("vp_a", 1) + car("vp_a", 2)), {},
+                                      out, error) &&
+                  merge::VehicleNames(out, names, error) && names == Names{"vp_a"},
+              "vehicles: repeats in the lower list");
+
         // Two mods on one list: both cars, and the maker the second brought is
         // ahead of every vehicle.
         Check(merge::MergeVehicleList(nullptr, bytes(maker + car("vp_b", 2)), bytes(car("vp_a", 1)),
