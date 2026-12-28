@@ -140,13 +140,18 @@ bool InForceNow() { return SystemLinkSessionUp() || g_event.load() == EventSide:
 bool Online() { return g_ticked.load() ? g_online.load() : OnlineNow(); }
 bool InForce() { return g_ticked.load() ? g_in_force.load() : InForceNow(); }
 
-// Whether the car the player drives has physics a mod changed.
-bool PlayerCarModded(GuestMemory* memory) {
+uint32_t PlayerCar(GuestMemory* memory) {
     uint32_t object = GuestRead32(memory, kCarManager);
     for (const uint32_t next : {8u, 48u}) {
-        if (!IsGuestPtr(object)) return false;
+        if (!IsGuestPtr(object)) return 0;
         object = GuestRead32(memory, object + next);
     }
+    return IsGuestPtr(object) ? object : 0;
+}
+
+// Whether the car the player drives has physics a mod changed.
+bool PlayerCarModded(GuestMemory* memory) {
+    const uint32_t object = PlayerCar(memory);
     std::lock_guard<std::mutex> lock(g_state.mutex);
     return g_state.live.contains(object);
 }
