@@ -7,6 +7,7 @@
 // hook here runs with that lock held. A request (pgStreamable): +4 the file's handle, +8 its size and state bits.
 // ===========================================================================
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 
@@ -15,6 +16,7 @@
 
 #include "hooks.h"
 #include "hooks_internal.h"
+#include "larecomp_guest.h"
 #include "mc_engine/hooks/stream_queue.h"
 #include "settings/larecomp_settings.h"
 
@@ -24,14 +26,18 @@ namespace {
 
 using mcla::hooks::StreamQueueRules;
 
-constexpr uint32_t kReadingPriority = 12, kNoMemory = 6212;
+constexpr uint32_t kReadingPriority = 12, kNoMemory = 6212, kQueue = 6216, kQueueLength = 6220;
+constexpr uint32_t kQueueCap = 2560;
 
 StreamQueueRules g_rules;
+uint64_t g_next_prune = 0;
 
 uint64_t NowMs() {
     using namespace std::chrono;
     return static_cast<uint64_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
 }
+
+uint32_t ReadU16(const uint8_t* base, uint32_t address) { return uint32_t(base[address]) << 8 | base[address + 1]; }
 
 }  // namespace
 
@@ -39,6 +45,26 @@ uint64_t NowMs() {
 bool Hook_StreamPassOver(PPCRegister& request) {
     if (!larecomp::settings::stream_set_aside.Get()) return false;
     return g_rules.PassOver(request.u32, NowMs());
+}
+
+// sub_821D33B0 at 0x821D3494: the lowest priority that waits, which holds the city's sectors back while it is under 1000.
+void Hook_StreamLowestWaiting(PPCRegister& scheduler, PPCRegister& lowest) {
+    const uint8_t* base = larecomp::guest::Membase();
+    if (!base) return;
+    if (const uint64_t now = NowMs(); now >= g_next_prune) {
+        g_next_prune = now + 1000;
+        g_rules.Prune(now);
+    }
+    if (g_rules.AsideCount() == 0 || !larecomp::settings::stream_set_aside.Get()) return;
+    const uint32_t queue = ReadGuestU32(base, scheduler.u32 + kQueue);
+    const uint32_t length = std::min(ReadU16(base, scheduler.u32 + kQueueLength), kQueueCap);
+    float low = 10000.0f;  // the game's value for an empty queue
+    for (uint32_t i = 0; i < length; ++i) {
+        const uint32_t entry = queue + 16 * i;
+        const float priority = ReadGuestF32(base, entry + 8);
+        if (priority < low && !g_rules.Aside(ReadGuestU32(base, entry))) low = priority;
+    }
+    lowest.f64 = low;
 }
 
 // pgStreamer's start of a request (r3 = the scheduler, r4 = the request): r3 comes back 0 when there was no memory for it.
@@ -64,4 +90,5 @@ extern "C" REX_FUNC(rex_sub_821E25B0) {
 #include <rex/ppc/context.h>
 
 bool Hook_StreamPassOver(PPCRegister& request) { return false; }
+void Hook_StreamLowestWaiting(PPCRegister& scheduler, PPCRegister& lowest) {}
 #endif  // REXGLUE_HAS_XEO3_TARGET

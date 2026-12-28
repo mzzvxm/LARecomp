@@ -162,6 +162,7 @@ void MCLA_StreamOpenResult(const PPCRegister& r1, PPCRegister& r3);
 
 // The streaming queue (stream_queue.cpp): requests set aside while the heap has no room for them.
 bool Hook_StreamPassOver(PPCRegister& request);
+void Hook_StreamLowestWaiting(PPCRegister& scheduler, PPCRegister& lowest);
 
 // RAGE's fatal error (sub_821BD618), which spins forever and prints nothing.
 // r3 is the format, r4 the first argument.
