@@ -274,6 +274,10 @@ class PerformanceSettings final : public rex::SettingOwner {
   REX_SETTING(bool, vsync_fast_poll, true, "Drive the SDK's gpu_vsync_fast_poll. With vsync off the guest vblank interval is 1 ms, so "
     "fast poll keeps the GPU VSync worker spinning a whole core. Off restores the 1 ms sleep.", rex::kDebugOnly, rex::kRequiresRestart);
 
+  // A part that never fits is passed over, instead of holding every city sector back until the whole city is its coarse model
+  // (mc_engine/hooks/stream_queue.h). Off is the game's own queue.
+  REX_SETTING(bool, stream_set_aside, true, "Keep the city loading while a car part or a rim waits for memory that is not free. Live.", rex::kDebugOnly);
+
 };
 
 inline larecomp::StaticImmortal<PerformanceSettings> g_performance_storage;
@@ -320,5 +324,6 @@ constinit inline auto& thread_qos = g_performance.thread_qos;
 constinit inline auto& traffic_density_scale = g_performance.traffic_density_scale;
 constinit inline auto& traffic_unspawn_dist = g_performance.traffic_unspawn_dist;
 constinit inline auto& vsync_fast_poll = g_performance.vsync_fast_poll;
+constinit inline auto& stream_set_aside = g_performance.stream_set_aside;
 
 }  // namespace larecomp::settings

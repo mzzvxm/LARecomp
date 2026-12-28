@@ -8677,6 +8677,20 @@
   ],
   "pp_depth": 0
  },
+ "stream_set_aside": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Performance",
+  "help": "\"Keep the city loading while a car part or a rim waits for memory that is not free. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [
+   "// A part that never fits is passed over, instead of holding every city sector back until the whole city is its coarse model",
+   "// (mc_engine/hooks/stream_queue.h). Off is the game's own queue."
+  ],
+  "pp_depth": 0
+ },
  "lod_city_scale": {
   "type": "f64",
   "default": "0.0",
