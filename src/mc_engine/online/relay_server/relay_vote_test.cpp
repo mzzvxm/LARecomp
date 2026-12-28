@@ -85,7 +85,7 @@ struct Game {
     m.session.max_players = 16;
     m.session.is_host = host;
     m.session.prop_count = 1;
-    m.session.props[0] = {0x1C415256u, larecomp::online_version::kGame};
+    m.session.props[0] = {0x1C415256u, 3u};
     std::snprintf(m.session.gamertag, sizeof(m.session.gamertag), "%s", nick.c_str());
     Send(m, static_cast<uint8_t>(first ? MsgType::kRegister : MsgType::kHeartbeat));
     const vk::HereAsk here;
@@ -559,7 +559,7 @@ int main() {
   fs::create_directories(root / "data");
   {
     std::ofstream cfg(root / "data" / "server.toml", std::ios::binary);
-    cfg << "name = \"Vote Test Relay\"\nidentity_master_key = \"" << ident::ToHex(Keys(200).pub, 32) << "\"\n";
+    cfg << "online_version_min = 3\nname = \"Vote Test Relay\"\nidentity_master_key = \"" << ident::ToHex(Keys(200).pub, 32) << "\"\n";
   }
   // The clock is moved forward to pass the waits; nobody times out meanwhile.
   g_test_session_timeout_ms.store(int64_t(1) << 40);
@@ -596,6 +596,20 @@ int main() {
   std::thread relay([&] { larecomp_relay_program_main(static_cast<int>(args.size()), args.data()); });
   for (int i = 0; i < 200 && !g_http_bound; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
   Check(g_http_bound, "the relay starts");
+  for (auto [kind, size] : {std::pair{vk::Ask::kHere, sizeof(vk::HereAsk)}, {vk::Ask::kRoster, sizeof(vk::RosterAsk)},
+                            {vk::Ask::kStart, sizeof(vk::StartAsk)}, {vk::Ask::kCast, sizeof(vk::CastAsk)}}) {
+    uint8_t data[16] = {uint8_t(kind)};
+    Check(vk::ValidRequest(data, size) && !vk::ValidRequest(data, size-1) && !vk::ValidRequest(data, size+1),
+          "each request has exactly one size");
+  }
+  uint8_t bad[6] = {uint8_t(vk::Ask::kCast),0,0,0,0,2};
+  Check(!vk::ValidRequest(bad, 6) && !vk::ValidRequest(bad+1, 1), "only defined requests and choices");
+  Peer probe{};
+  probe.votes_until = 100;
+  probe.registered_version = 2;
+  Check(!probe.CanVote(10), "version two has no votes");
+  probe.registered_version = 3;
+  Check(probe.CanVote(99) && !probe.CanVote(100), "a capability expires");
   Votes(port);
   Together(port);
   OldGames(port);

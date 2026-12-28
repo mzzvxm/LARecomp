@@ -109,6 +109,17 @@ struct RoomKick {
     }
 };
 
+inline bool ValidRequest(const uint8_t* body, size_t len) {
+    if (!len) return false;
+    switch (static_cast<Ask>(body[0])) {
+        case Ask::kHere: return len == sizeof(HereAsk);
+        case Ask::kRoster: return len == sizeof(RosterAsk);
+        case Ask::kStart: return len == sizeof(StartAsk);
+        case Ask::kCast: return len == sizeof(CastAsk) && body[sizeof(CastAsk) - 1] <= 1;
+    }
+    return false;
+}
+
 class Book {
 public:
     explicit Book(Times times = {}) : times_(times) {}
@@ -260,6 +271,7 @@ public:
         return nullptr;
     }
 
+    void CancelBallots() { votes_.clear(); }
     bool Idle() const { return votes_.empty() && kicks_.empty() && waits_.empty(); }
     bool HasKicks() const { return !kicks_.empty(); }
     std::vector<Vote>& votes() { return votes_; }
