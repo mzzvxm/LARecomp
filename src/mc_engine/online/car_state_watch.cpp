@@ -24,6 +24,10 @@
 //   sub_8259C108  set velocity       sub_8259C138  set momentum
 //   sub_8259C178  velocity out of the momentum; the ones that change the momentum call it
 //   sub_8259D100  impulses           sub_8259EC10  impulses of a collision
+//
+// The game's cheats, bytes: 0x8288E5B0 unlimited nitro, B1 unlimited ability, B2 any ability, B4 no police, B6 no charges.
+// sub_82387B38 clears them when a room or the tournament is entered and nothing sets them from there on. 0x8288E5A7, no damage,
+// is one of them too, but scripts and the garage also use it, so it is held at what the game last made it.
 #include "car_state_watch.h"
 
 #include <atomic>
@@ -57,6 +61,15 @@ REX_EXTERN(__imp__rex_sub_8259C138);
 REX_EXTERN(__imp__rex_sub_8259C178);
 REX_EXTERN(__imp__rex_sub_8259D100);
 REX_EXTERN(__imp__rex_sub_8259EC10);
+REX_EXTERN(__imp__sub_82215478);
+REX_EXTERN(__imp__sub_82215498);
+REX_EXTERN(__imp__rex_sub_82254ED0);
+REX_EXTERN(__imp__rex_sub_82387B38);
+REX_EXTERN(__imp__rex_sub_82388340);
+REX_EXTERN(__imp__rex_sub_8264B2B0);
+REX_EXTERN(__imp__sub_8269C240);
+REX_EXTERN(__imp__rex_sub_8269F8C0);
+REX_EXTERN(__imp__rex_sub_826A6330);
 
 namespace larecomp::car_state {
 namespace {
@@ -74,6 +87,16 @@ constexpr uint32_t kVehicleCollider = 128;
 constexpr uint32_t kVelocity = 272;
 constexpr uint32_t kMomentum = 304;
 constexpr uint32_t kColliderVtable = 0x82081554;
+constexpr uint32_t kNoDamage = 0x8288E5A7;
+
+struct Cheat {
+    uint32_t at;
+    const char* name;
+};
+constexpr Cheat kCheats[] = {
+    {0x8288E5B0, "unlimited nitro"}, {0x8288E5B1, "unlimited ability"}, {0x8288E5B2, "any ability"},
+    {0x8288E5B4, "no police"},       {0x8288E5B6, "no charges"},
+};
 
 // Off only in a build made to find out what the game itself writes: differences are logged and left alone.
 #ifdef LARECOMP_PHYSICS_WATCH_LOG_ONLY
@@ -92,6 +115,7 @@ struct Watch {
     std::unordered_set<std::string> seen;
 };
 Watch& g_watch = larecomp::Leak<Watch>();
+std::atomic<uint8_t> g_no_damage{0};  // what the game last made kNoDamage
 
 // Each kind once per run: a value held by another program would fill the log. Under the mutex.
 void LogOnce(const char* what, float found, float kept) {
@@ -101,6 +125,7 @@ void LogOnce(const char* what, float found, float kept) {
 }
 
 float ReadFloat(GuestMemory* memory, uint32_t at) { return std::bit_cast<float>(GuestRead32(memory, at)); }
+uint8_t ReadByte(GuestMemory* memory, uint32_t at) { return *memory->TranslateVirtual<const uint8_t*>(at); }
 
 Damage ReadDamage(GuestMemory* memory, uint32_t object) {
     return {ReadFloat(memory, object + kDamageShown), ReadFloat(memory, object + kDamageNext)};
@@ -155,6 +180,17 @@ void SettleMotion(GuestMemory* memory, uint32_t object) {
     }
 }
 
+void SettleCheats(GuestMemory* memory) {
+    const auto hold = [&](uint32_t at, uint8_t kept, const char* name) {
+        const uint8_t now = ReadByte(memory, at);
+        if (now == kept) return;
+        LogOnce(name, now, kept);
+        if (kPutBack) GuestWrite8(memory, at, kept);
+    };
+    for (const Cheat& cheat : kCheats) hold(cheat.at, 0, cheat.name);
+    hold(kNoDamage, g_no_damage.load(), "no damage");
+}
+
 // Around a place of the game that lowers the damage. `object` is whose, or 0 where that is not at hand.
 template <class Original>
 void AroundDamage(uint32_t object, Original&& original) {
@@ -188,6 +224,11 @@ void AroundMotion(uint32_t object, Original&& original) {
     if (g_watch.collider_at.load() == object) g_watch.motion.Given(ReadMotion(memory, object));
 }
 
+// After a place of the game that sets kNoDamage.
+void TakeNoDamage() {
+    if (auto* memory = larecomp::guest::AddressSpace()) g_no_damage.store(ReadByte(memory, kNoDamage));
+}
+
 }  // namespace
 
 void Check(GuestMemory* memory, uint32_t car) {
@@ -199,6 +240,7 @@ void Check(GuestMemory* memory, uint32_t car) {
     if (!IsGuestPtr(collider) || GuestRead32(memory, collider) != kColliderVtable) collider = 0;
 
     std::lock_guard<std::mutex> lock(g_watch.mutex);
+    SettleCheats(memory);
     if (g_watch.damage_at.exchange(damage) != damage) {
         if (damage) g_watch.damage.Given(ReadDamage(memory, damage));
     } else if (damage) {
@@ -270,6 +312,7 @@ extern "C" REX_FUNC(rex_sub_82338E00) {
     if (object && object == g_watch.ability_at.load(std::memory_order_relaxed)) {
         if (auto* memory = larecomp::guest::AddressSpace()) {
             std::lock_guard<std::mutex> lock(g_watch.mutex);
+            SettleCheats(memory);
             SettleCharges(memory, object);
         }
     }
@@ -310,6 +353,23 @@ extern "C" REX_FUNC(rex_sub_8259D100) {
 extern "C" REX_FUNC(rex_sub_8259EC10) {
     AroundMotion(ctx.r3.u32, [&] { __imp__rex_sub_8259EC10(ctx, base); });
 }
+
+// The places that set or clear kNoDamage.
+#define LARECOMP_SETS_NO_DAMAGE(name)      \
+    extern "C" REX_FUNC(name) {            \
+        __imp__##name(ctx, base);          \
+        TakeNoDamage();                    \
+    }
+LARECOMP_SETS_NO_DAMAGE(sub_82215478)
+LARECOMP_SETS_NO_DAMAGE(sub_82215498)
+LARECOMP_SETS_NO_DAMAGE(rex_sub_82254ED0)
+LARECOMP_SETS_NO_DAMAGE(rex_sub_82387B38)
+LARECOMP_SETS_NO_DAMAGE(rex_sub_82388340)
+LARECOMP_SETS_NO_DAMAGE(rex_sub_8264B2B0)
+LARECOMP_SETS_NO_DAMAGE(sub_8269C240)
+LARECOMP_SETS_NO_DAMAGE(rex_sub_8269F8C0)
+LARECOMP_SETS_NO_DAMAGE(rex_sub_826A6330)
+#undef LARECOMP_SETS_NO_DAMAGE
 
 #else  // REXGLUE_HAS_XEO3_TARGET
 #include "car_state_watch.h"

@@ -47,7 +47,8 @@
 // sub_82345988, r3 = nitro, is the button, and sub_82345A80, r3 = nitro, the running one going on.
 //
 // The game's own unlimited nitro cheat is the byte at 0x8288E5B0. sub_82387B38 clears it when a room or the tournament is
-// entered, and nothing looks after it from there on, so it is held at zero while the game's values are in force.
+// entered, and nothing looks after it from there on, so it is held at zero while the game's values are in force. The other
+// cheats, and the damage, the ability and the speed of the car, are in car_state_watch.cpp.
 //
 // The object at +8 of the one at +700 of *0x8286F1D8 has a byte for each of the two events: +796 Goal Attack, +797 the
 // tournament. They are up from the menu's start until the player leaves the event, not until the finish: Return to Cruise
