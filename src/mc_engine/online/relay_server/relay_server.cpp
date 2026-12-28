@@ -578,6 +578,12 @@ struct Peer {
   // this player's lines, and the lines waiting to be acknowledged by it.
   larecomp::chat::Intake chat_in;
   larecomp::chat::Outbox<ChatLine> chat_out;
+  struct EarlyLine {
+    uint64_t sender;
+    int64_t linked_at;
+    ChatLine line;
+  };
+  std::vector<EarlyLine> early;
   bool chat_seeded = false;
   int64_t chat_hold_ms = 0;  // nothing is sent before this: spreads a line to many players
   Bucket friends_budget;  // friends messages (protocol/friends_protocol.h)
@@ -3707,6 +3713,8 @@ int main(int argc, char** argv) {
     Peer& p = it->second;
     LogInfo("peer %s gt=\"%s\" %s\n", VipStr(p.virtual_ip).c_str(),
             Safe(p.info.gamertag).c_str(), why);
+    for (auto& entry : peers)
+      std::erase_if(entry.second.early, [sid](const auto& line) { return line.sender == sid; });
     vote_refresh_due = 0;
     DropEdges(links, p.virtual_ip);
     DropEdges(dir_seen, p.virtual_ip);
@@ -4360,6 +4368,28 @@ int main(int argc, char** argv) {
       p.chat_seeded = true;
     }
     return p.chat_out.Push(line);
+  };
+
+  auto linked_since = [&](const Peer& a, const Peer& b, int64_t now) -> int64_t {
+    auto edge = links.find(LinkKey(a.virtual_ip, b.virtual_ip));
+    if (edge == links.end()) return 0;
+    for (uint64_t key : {(uint64_t(a.virtual_ip) << 32) | b.virtual_ip, (uint64_t(b.virtual_ip) << 32) | a.virtual_ip}) {
+      auto it = dir_seen.find(key);
+      if (it == dir_seen.end() || now - it->second > LinkTtlMs()) return 0;
+    }
+    return edge->second.first_ms;
+  };
+  auto deliver_early = [&](int64_t now) {
+    for (auto& [sid, receiver] : peers) {
+      if (receiver.early.empty()) continue;
+      std::erase_if(receiver.early, [&](const Peer::EarlyLine& pending) {
+        auto it = peers.find(pending.sender);
+        if (it == peers.end() || linked_since(it->second, receiver, now) != pending.linked_at) return true;
+        if (!are_together(it->second, receiver)) return false;
+        return chat_queue(receiver, pending.line, now);
+      });
+      chat_tick(receiver, now);
+    }
   };
 
   // Votes to kick (vote_kick.h).
@@ -5104,7 +5134,11 @@ int main(int argc, char** argv) {
     std::memcpy(line.name, name.data(), name.size());
     line.text.assign(text);
     for (auto& [sid, pr] : peers) {
-      if (!are_together(*sp, pr)) continue;
+      if (!are_together(*sp, pr)) {
+        if (pr.early.size() < larecomp::chat::kQueueMax)
+          if (const auto since = linked_since(*sp, pr, now)) pr.early.push_back({sp->sid, since, line});
+        continue;
+      }
       chat_queue(pr, line, now);
       chat_tick(pr, now);
     }
@@ -6163,6 +6197,7 @@ int main(int argc, char** argv) {
       last_rooms = now;
       recompute_rooms(now);
       vote_tick(now);
+      deliver_early(now);
     }
 
     // Periodic cumulative shadow summary at a bounded rate (aggregate counts
