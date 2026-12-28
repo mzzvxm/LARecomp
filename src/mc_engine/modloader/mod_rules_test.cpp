@@ -351,9 +351,21 @@ void VertexColours() {
     Check(missing(R"("count":3)", R"("count":1e30)"), "glTF: unrepresentable count");
     Check(missing(R"("byteOffset":36)", R"("byteOffset":-1)"), "glTF: negative view offset");
     Check(missing(R"("count":3)", R"("count":3,"byteOffset":-4)"), "glTF: negative accessor offset");
-    Check(missing(R"("byteLength":48)", R"("byteLength":44)"), "glTF: short view");
+    Check(missing(R"("byteOffset":36)", R"("byteOffset":37)"), "glTF: past the buffer end");
     Check(missing(R"("byteLength":48)", R"("byteLength":48,"byteStride":-1)"), "glTF: negative stride");
-    Check(missing(R"("byteLength":48)", R"("byteLength":48,"byteStride":4)"), "glTF: overlapping colours");
+    Check(missing(R"("byteLength":48)", R"("byteLength":48,"byteStride":2147483647)"), "glTF: stride past buffer");
+    const auto safe = [&](const std::string& view, size_t floats = 12) {
+        const auto result = LoadColoured(std::vector<float>(floats, 1), 4, loaded,
+                                         ",\"byteLength\":" + std::to_string(floats * 4), view);
+        return loaded && result.vertices.size() == 3 && result.vertices.back().colour == 0xFFFFFFFF;
+    };
+    Check(safe(R"(,"byteStride":256)", 132), "glTF: wide stride");
+    Check(safe(R"(,"byteStride":18)", 13), "glTF: unaligned stride");
+    Check(safe(R"(,"byteStride":4)"), "glTF: overlapping but readable colours");
+    Check(safe(R"(,"byteStride":0)"), "glTF: zero stride uses packed elements");
+    Check(safe(R"(,"byteLength":44)"), "glTF: short view inside buffer");
+    Check(safe(R"(,"byteLength":0)"), "glTF: zero view length");
+    Check(safe(""), "glTF: missing view length");
     mesh = LoadColoured({NAN, 0, 0, 1, 0, INFINITY, 0, 1, 1, 0, 0, 1}, 4, loaded);
     Check(loaded && mesh.vertices.size() == 3 && mesh.vertices[0].lit == -1 &&
               mesh.vertices[1].lit == -1 && mesh.vertices[2].lit == 0, "glTF: skip non-finite colours");

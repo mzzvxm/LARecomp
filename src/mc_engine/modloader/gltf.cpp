@@ -253,17 +253,16 @@ bool Gltf::AccessorLayout(int index, const uint8_t*& data, size_t& count, size_t
         const auto* value = object->Find("byteOffset");
         return value ? value->Int(-1) : 0;
     };
-    const int base = offset(view), relative = offset(accessor), length = view->IntField("byteLength");
+    const int base = offset(view), relative = offset(accessor);
     const auto* step = view->Find("byteStride");
     const size_t width = element * components;
-    const int bytes = step ? step->Int(-1) : static_cast<int>(width);
-    if (base < 0 || relative < 0 || length <= 0 || bytes <= 0 || static_cast<size_t>(bytes) < width ||
-        (step && (bytes > 252 || bytes % 4))) return false;
-    const size_t view_offset = base, view_size = length, accessor_offset = relative;
-    if (view_offset > buffer.size() || view_size > buffer.size() - view_offset || accessor_offset > view_size)
-        return false;
-    stride = static_cast<size_t>(bytes);
-    const size_t available = view_size - accessor_offset;
+    const int bytes = step ? step->Int(-1) : 0;
+    if (base < 0 || relative < 0 || bytes < 0) return false;
+    // Some exporters understate or omit the view length. Bound reads by the backing buffer.
+    const size_t view_offset = base, accessor_offset = relative;
+    if (view_offset > buffer.size() || accessor_offset > buffer.size() - view_offset) return false;
+    stride = bytes ? static_cast<size_t>(bytes) : width;
+    const size_t available = buffer.size() - view_offset - accessor_offset;
     if (width > available || count - 1 > (available - width) / stride) return false;
     const size_t start = view_offset + accessor_offset;
     data = buffer.data() + start;
@@ -279,6 +278,7 @@ bool Gltf::ReadAccessor(int index, std::vector<float>& out, size_t& components) 
         return false;
     }
 
+    if (count > out.max_size() / components) return false;
     out.assign(count * components, 0.0f);
     for (size_t i = 0; i < count; ++i) {
         const uint8_t* row = data + i * stride;
@@ -329,6 +329,7 @@ bool Gltf::ReadAccessorInts(int index, std::vector<uint32_t>& out, size_t& compo
         return false;
     }
 
+    if (count > out.max_size() / components) return false;
     out.assign(count * components, 0);
     for (size_t i = 0; i < count; ++i) {
         const uint8_t* row = data + i * stride;
