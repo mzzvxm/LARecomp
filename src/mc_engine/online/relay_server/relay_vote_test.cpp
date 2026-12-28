@@ -548,7 +548,48 @@ static void Owner(uint16_t port, const fs::path& data) {
   }
 }
 
-int main() {
+static void OpenRooms(uint16_t port) {
+  std::vector<std::unique_ptr<Game>> games;
+  for (int i = 0; i < 100; ++i) {
+    games.emplace_back(new Game(port, 5000+i, "Driver"+std::to_string(i), 1+i, 1+i));
+    if (!Join(*games.back())) {
+      Check(false, "100 players register");
+      return;
+    }
+  }
+  auto play = [&] {
+    for (int i = 0; i < 100; ++i) {
+      auto& g = games[i];
+      g->Read();
+      auto& host = games[i/25*25];
+      if (g != host) g->Play(host->vip), host->Play(g->vip);
+    }
+  };
+  for (int i = 0; i < 20; ++i) {
+    play();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  int replies = 0;
+  const auto start = NowMs();
+  const auto refresh = g_test_recompute_count.load();
+  for (int round = 0; round < 5; ++round) {
+    for (auto& g : games) {
+      g->roster.clear();
+      g->Beat();
+      g->AskRoster();
+    }
+    for (int i = 0; i < 10; ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      play();
+    }
+    for (auto& g : games) replies += g->roster.size() == 25;
+  }
+  std::fprintf(stderr, "%d/500 complete rosters, %lld ms, %lld refreshes\n", replies,
+               (long long)(NowMs()-start), (long long)(g_test_recompute_count.load()-refresh));
+  Check(replies == 500, "four independent rooms of 25");
+}
+
+int main(int argc, char** argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
 #ifdef _WIN32
   WSADATA wsa;
@@ -619,14 +660,19 @@ int main() {
   std::unordered_map<uint64_t, GameLink> edges{{LinkKey(2,3), edge}, {LinkKey(1,2), edge}, {LinkKey(1,3), edge}};
   DropEdges(edges, 2);
   Check(edges.size() == 1 && edges.count(LinkKey(1,3)), "leaving clears both directions only for that player");
-  Votes(port);
-  Together(port);
-  OldGames(port);
-  Owner(port, root / "data");
+  const bool load = argc == 2 && std::string(argv[1]) == "--load";
+  if (load) {
+    OpenRooms(port);
+  } else {
+    Votes(port);
+    Together(port);
+    OldGames(port);
+    Owner(port, root / "data");
+  }
   g_stop_requested = true;
   relay.join();
   const std::string log = capture.Finish();
-  Check(log.find("PASSED, 2 yes 0 no of 3") != std::string::npos, "the log has the result");
+  if (!load) Check(log.find("PASSED, 2 yes 0 no of 3") != std::string::npos, "the log has the result");
   if (g_failures) std::fputs(log.c_str(), stderr);
   std::error_code ec;
   fs::remove_all(root, ec);
