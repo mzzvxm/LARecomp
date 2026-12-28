@@ -218,6 +218,31 @@ void CheckWatch() {
     std::printf("watch: %d file value(s), %zu live value(s)\n", values, places.size());
 }
 
+void CheckNitro() {
+    NitroWatch watch;
+    Check(watch.object() == 0, "a nitro watch begins with something");
+    const Nitro full{4, 4, 0.0f, false};
+    watch.Begin(1, {99, 4, 0.0f, false}, 4);
+    Check(watch.Settle({99, 4, 0.0f, false}, 4) == full, "more than the car gets is kept at the beginning");
+    Check(watch.Settle({99, 99, 0.0f, false}, 4) == full, "a raised count or refill is kept");
+
+    const Nitro used{3, 4, 1.0f, true};
+    watch.Given(used);
+    Check(watch.Settle({4, 4, 1.0f, true}, 4) == used, "a frozen count is kept");
+    const Nitro half{3, 4, 0.5f, true};
+    Check(watch.Settle(half, 4) == half, "the running nitro does not go on");
+    Check(watch.Settle(used, 4) == half, "a frozen boost is kept");
+    Check(watch.Settle({3, 4, std::nanf(""), true}, 4) == half, "a boost that is no number is kept");
+    const Nitro over{3, 4, 0.0f, false};
+    Check(watch.Settle(over, 4) == over, "the running nitro does not end");
+    Check(watch.Settle({3, 4, 1.0f, true}, 4) == over, "a nitro nobody used runs");
+
+    watch.Given({6, 4, 0.0f, false});
+    Check(watch.Settle({6, 4, 0.0f, false}, 4).count == 6, "a pickup above the start is taken away");
+    Check(watch.Settle({2, 4, 0.0f, false}, 4).count == 2, "the game cannot take nitro away");
+    Check(watch.Settle({4, 4, 0.0f, false}, 4).count == 2, "what was taken away comes back");
+}
+
 void CheckSamples() {
     std::map<std::string, Samples> cars;
     ReadSamples("sample\r\n{\r\n\tname VP_One\r\n\tmod 0\r\n\tperformance 0.31\r\n\tspeed 0.24\r\n}\r\n"
@@ -275,6 +300,7 @@ int CheckFolder(const std::filesystem::path& folder) {
 int main(int argc, char** argv) {
     CheckMadeUp();
     CheckWatch();
+    CheckNitro();
     CheckSamples();
     if (argc > 1) Check(CheckFolder(argv[1]) > 0, "no physics file in the folder");
     std::printf("%d check(s), %d failure(s)\n", g_checks, g_failures);
