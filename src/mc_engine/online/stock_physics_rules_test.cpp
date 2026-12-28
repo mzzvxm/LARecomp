@@ -177,7 +177,36 @@ void CheckWatch() {
     Follow(image, kType, kPowerAt)[0] ^= 1;
     const Bytes changed = file;
     Check(kept.RestoreFile(image, kType, false, nothing) == 1 && file == changed, "looking only writes");
-    std::printf("watch: %d file value(s)\n", values);
+
+    // The live car has its objects at other slots.
+    Bytes car(0x8000);
+    uint32_t next = 0x400;
+    const auto point = [&](uint32_t from) {
+        Store(car.data() + from, 4, kType + next);
+        next += 0x180;
+        return next - 0x180;
+    };
+    point(kLiveInput);
+    point(kLiveGyro);
+    const uint32_t sim = point(kLiveSim);
+    for (const Part& part : kSimParts) point(sim + part.slot);
+    const Bytes clean = car;
+    const FileImage live{car};
+    Snapshot driven;
+    driven.TakeLive(live, kType);
+    places.clear();
+    ForEachLiveValue([&](const Place& place, const char*) { places.push_back(place); });
+    missed = 0;
+    for (const Place& place : places) {
+        Follow(live, kType, place)[place.size - 1] ^= 1;
+        missed += driven.RestoreLive(live, kType, true, nothing) != 1 || car != clean;
+    }
+    Check(places.size() > 200 && missed == 0, "live values that are not put back: " + std::to_string(missed));
+    for (const Place& place : {Place{kLiveSim, 0, 112, 4}, Place{kLiveSim, 136, 40, 4}, Place{kLiveSim, 140, 80, 4}}) {
+        Follow(live, kType, place)[0] ^= 1;
+        Check(driven.RestoreLive(live, kType, true, nothing) == 0, "a value the game moves is watched");
+    }
+    std::printf("watch: %d file value(s), %zu live value(s)\n", values, places.size());
 }
 
 void CheckSamples() {
