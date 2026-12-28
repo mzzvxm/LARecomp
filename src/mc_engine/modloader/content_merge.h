@@ -4,7 +4,8 @@
 // file in both is the content's. The mod archive is moved behind them (see
 // PromoteModArchives), which makes the mod's copy win -- and so that copy has
 // to carry what the content added. These are the merges for the files that can
-// be put together: string tables and the performance sample lists. No game or
+// be put together: string tables, the performance sample lists and the vehicle
+// lists. No game or
 // SDK dependency, so content_merge_test.cpp runs on its own.
 #pragma once
 
@@ -47,6 +48,18 @@ Bytes BuildStringTable(const std::vector<std::pair<std::string, std::u16string>>
 // Union of two "sample { name X mod N ... }" lists: a sample of `over` replaces
 // the one of `under` with the same name and mod.
 bool MergeSampleList(const Bytes& under, const Bytes& over, Bytes& out, std::string& error);
+
+// Union of two vehicle lists (tune/vehicle/vehicle[000N].lst), blocks of
+// "Manufacturer { ... }" and "Vehicle { ... }". A block of `over` replaces the
+// one of `under` with the same name, except where it only repeats the one of
+// `stock`; a null `stock` means the game ships no such list. The manufacturers
+// go first: sub_823971D0 reads them up to the first vehicle and no further.
+bool MergeVehicleList(const Bytes* stock, const Bytes& under, const Bytes& over, Bytes& out,
+                      std::string& error);
+
+// The vehicles a list names, lowercased, in order. False, with `error`, when
+// the list does not parse.
+bool VehicleNames(const Bytes& list, std::vector<std::string>& names, std::string& error);
 
 // A wheel list (tune/vehicle/wheel_models[000N].list) that lost its path to
 // another mod's. The game reads eight of them in order and numbers rims and
