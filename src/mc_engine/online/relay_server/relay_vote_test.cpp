@@ -46,6 +46,7 @@ struct Game {
   ident::KeyPair keys{};
   uint32_t vip = 0;
   bool acked = false;
+  uint32_t version = 3;
   bool old = false;  // from before the votes
   bool host = false;
   std::map<uint32_t, int> listed;  // host vip -> players, from the last room list
@@ -85,7 +86,7 @@ struct Game {
     m.session.max_players = 16;
     m.session.is_host = host;
     m.session.prop_count = 1;
-    m.session.props[0] = {0x1C415256u, 3u};
+    m.session.props[0] = {0x1C415256u, version};
     std::snprintf(m.session.gamertag, sizeof(m.session.gamertag), "%s", nick.c_str());
     Send(m, static_cast<uint8_t>(first ? MsgType::kRegister : MsgType::kHeartbeat));
     const vk::HereAsk here;
@@ -622,7 +623,7 @@ int main(int argc, char** argv) {
   fs::create_directories(root / "data");
   {
     std::ofstream cfg(root / "data" / "server.toml", std::ios::binary);
-    cfg << "online_version_min = 3\nname = \"Vote Test Relay\"\nidentity_master_key = \"" << ident::ToHex(Keys(200).pub, 32) << "\"\n";
+    cfg << "online_version_min = 2\nname = \"Vote Test Relay\"\nidentity_master_key = \"" << ident::ToHex(Keys(200).pub, 32) << "\"\n";
   }
   // The clock is moved forward to pass the waits; nobody times out meanwhile.
   g_test_session_timeout_ms.store(int64_t(1) << 40);
@@ -636,6 +637,7 @@ int main(int argc, char** argv) {
     std::puts("SKIP: the checks that tell players apart by address: needs a second loopback address "
               "(127.0.0.2 cannot be bound on this system)");
 #endif
+  g_identity_reload_ms.store(150);
   TestLogCapture capture(root / "relay.log");
   uint16_t port = 0;
   for (int i = 0; i < 100 && !port; ++i) {
@@ -682,6 +684,31 @@ int main(int argc, char** argv) {
   std::unordered_map<uint64_t, GameLink> edges{{LinkKey(2,3), edge}, {LinkKey(1,2), edge}, {LinkKey(1,3), edge}};
   DropEdges(edges, 2);
   Check(edges.size() == 1 && edges.count(LinkKey(1,3)), "leaving clears both directions only for that player");
+  {
+    Game old(port, 401, "Earlier", 201, 201), current(port, 402, "Current", 202, 202);
+    old.version = 2;
+    Check(Join(old) && Join(current), "both versions register on minimum two");
+    Games pair{&old, &current};
+    auto ask = [&] {
+      old.AskRoster();
+      current.AskRoster();
+      return false;
+    };
+    Until(pair, pair, ask, 1500);
+    current.Start(old.vip, 44);
+    Until(pair, pair, ask, 400);
+    Check(old.heard.count(current.vip) && current.heard.count(old.vip) && old.roster.empty() &&
+          current.roster.empty() && current.answers.empty(), "minimum two carries game data without votes");
+    const auto cfg = root / "data" / "server.toml";
+    auto settings = File(cfg);
+    settings[settings.find("= 2")+2] = '3';
+    std::ofstream(cfg, std::ios::binary) << settings;
+    old.heard.clear();
+    Check(Until(pair, pair, [&] { ask(); return current.roster.size() == 1 && old.heard.count(current.vip); }),
+          "after reload existing players stay until they leave, only version three has a roster");
+    Check(old.roster.empty(), "version two stays outside voting after reload");
+    g_identity_reload_ms.store(5000);
+  }
   const bool load = argc == 2 && std::string(argv[1]) == "--load";
   if (load) {
     OpenRooms(port);
