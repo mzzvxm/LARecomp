@@ -24,6 +24,7 @@
 #include "renderer_choice.h"
 #include "renderer_fallback.h"
 #include "renderer_retry.h"
+#include "vulkan_start.h"
 
 namespace {
 
@@ -126,6 +127,86 @@ void CheckFallbackNotice() {
   static_assert(FallbackNoticeFor(false, true) == FallbackNotice::kBox);
   static_assert(FallbackNoticeFor(true, false) == FallbackNotice::kNone);
   static_assert(FallbackNoticeFor(false, false) == FallbackNotice::kNone);
+}
+
+// The Vulkan start: which starts probe adapters, the AMD layer switch, and what a failed Vulkan check does next.
+void CheckVulkanStart() {
+  using namespace mcla::gpu;
+  using namespace mcla::gpu::vulkan_start;
+
+  // LARecomp's own renderer (the normal start on Direct3D 12 and Vulkan) probes neither adapter at startup.
+  for (const char* driver : {"larecomp", "none", ""}) {
+    for (const bool windows : {true, false}) {
+      const Probes probes = ProbesForDriver(driver, windows);
+      CHECK(!probes.d3d12 && !probes.vulkan);
+    }
+  }
+  // The XENIA renderer probes only the API it will use.
+  CHECK((ProbesForDriver("d3d12", true) == Probes{true, false}));
+  CHECK((ProbesForDriver("d3d12", false) == Probes{true, false}));
+  CHECK((ProbesForDriver("vulkan", true) == Probes{false, true}));
+  CHECK((ProbesForDriver("vulkan", false) == Probes{false, true}));
+  CHECK((ProbesForDriver("any", true) == Probes{true, false}));
+  CHECK((ProbesForDriver("any", false) == Probes{false, true}));
+  CHECK((ProbesForDriver("null", true) == Probes{}));
+  CHECK((ProbesForDriver("nonsense", false) == Probes{}));
+  static_assert(!ProbesForDriver("larecomp", true).vulkan);
+  static_assert(ProbesForDriver("any", true).d3d12 && !ProbesForDriver("any", true).vulkan);
+
+  // The AMD layer switch is set only when the process has no value: a player's explicit value stays.
+  CHECK(NeedsAmdSwitchableLayerDisable(nullptr));
+  CHECK(NeedsAmdSwitchableLayerDisable(""));
+  CHECK(!NeedsAmdSwitchableLayerDisable("0"));
+  CHECK(!NeedsAmdSwitchableLayerDisable("1"));
+  static_assert(NeedsAmdSwitchableLayerDisable(nullptr));
+
+  // How the child check's exit is read: clean success, clean refusal, a crash or abort, a timeout, no check.
+  CHECK(ClassifyProbe(0, false, false) == ProbeStatus::kPassed);
+  CHECK(ClassifyProbe(1, false, false) == ProbeStatus::kFailed);
+  CHECK(ClassifyProbe(static_cast<int>(0xC0000409u), false, false) == ProbeStatus::kCrashed);
+  CHECK(ClassifyProbe(3, false, false) == ProbeStatus::kCrashed);
+  CHECK(ClassifyProbe(0, true, false) == ProbeStatus::kTimedOut);
+  CHECK(ClassifyProbe(0, false, true) == ProbeStatus::kNotStarted);
+  CHECK(ProbeAllowsVulkan(ProbeStatus::kPassed));
+  CHECK(ProbeAllowsVulkan(ProbeStatus::kNotStarted));
+  CHECK(!ProbeAllowsVulkan(ProbeStatus::kFailed));
+  CHECK(!ProbeAllowsVulkan(ProbeStatus::kCrashed));
+  CHECK(!ProbeAllowsVulkan(ProbeStatus::kTimedOut));
+  CHECK(!ProbeFailureReason(ProbeStatus::kCrashed).empty());
+  CHECK(!ProbeFailureReason(ProbeStatus::kFailed).empty());
+  CHECK(ProbeFailureReason(ProbeStatus::kPassed).empty());
+  static_assert(!ProbeAllowsVulkan(ProbeStatus::kCrashed));
+
+  // The check runs only on Windows with Direct3D 12 left as a fallback; everywhere else Vulkan
+  // is opened as before.
+  CHECK(NeedsVulkanStartCheck(true, true));
+  CHECK(!NeedsVulkanStartCheck(true, false));
+  CHECK(!NeedsVulkanStartCheck(false, true));
+  CHECK(!NeedsVulkanStartCheck(false, false));
+  static_assert(NeedsVulkanStartCheck(true, true));
+  static_assert(!NeedsVulkanStartCheck(true, false));
+  static_assert(!NeedsVulkanStartCheck(false, true));
+  static_assert(!NeedsVulkanStartCheck(false, false));
+  static_assert(kProbeTimeoutMs == 10000);
+
+  // A fake of the backend order: a Vulkan check that crashed or failed is skipped and Direct3D 12 opens; a passed
+  // check opens Vulkan; a Direct3D 12 start never asks the Vulkan check; with neither open the refusal box path runs.
+  const auto attempt = [](bool requested_vulkan, ProbeStatus vulkan_check, bool d3d12_works) {
+    const bool order[2] = {requested_vulkan, !requested_vulkan};
+    for (const bool vulkan : order) {
+      if (vulkan && !ProbeAllowsVulkan(vulkan_check)) continue;
+      if (vulkan) return 2;
+      if (d3d12_works) return 1;
+    }
+    return 0;
+  };
+  CHECK(attempt(true, ProbeStatus::kCrashed, true) == 1);
+  CHECK(attempt(true, ProbeStatus::kFailed, true) == 1);
+  CHECK(attempt(true, ProbeStatus::kTimedOut, true) == 1);
+  CHECK(attempt(true, ProbeStatus::kPassed, true) == 2);
+  CHECK(attempt(false, ProbeStatus::kCrashed, true) == 1);
+  CHECK(attempt(true, ProbeStatus::kCrashed, false) == 0);
+  CHECK(attempt(true, ProbeStatus::kPassed, false) == 2);
 }
 
 // The row of the debug menu (RENDERING page): what it shows for a stored gpu.driver, and what stepping it writes.
@@ -728,6 +809,7 @@ void CheckWayBack() {
 int main() {
   CheckChoice();
   CheckFallbackNotice();
+  CheckVulkanStart();
   CheckRowPicks();
   CheckRefusalBox();
   CheckConfigWrite();

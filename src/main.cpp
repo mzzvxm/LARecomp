@@ -8,6 +8,9 @@
 #include "bootprogress/city_pack_rules.h"
 #include "crash_handler.h"
 #include "crash_options.h"
+#if defined(_WIN32) && defined(LARECOMP_HAS_GPU)
+#include "gpu/vulkan_start_guard.h"
+#endif
 #include "settings/larecomp_settings.h"
 #include "settings_ui/action.h"
 
@@ -18,6 +21,13 @@
 #include <cstdint>
 
 #if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 // Direct3D 12 Agility SDK exports.
 // The D3D12 runtime checks these exported symbols in the main executable.
 // 619 corresponds to D3D12Core.dll version 1.619.6.0 shipped in assets/D3D12 (every 1.619.x release keeps 619).
@@ -94,6 +104,12 @@ extern const char kDescribeJson[];  // Generated when CMake writes the install m
 
 // GX: catalog collection runs without creating the title app, its window or the game-running marker.
 static int ReXTitleEntry(const rex::CLIArgList& args) {
+#if defined(_WIN32) && defined(LARECOMP_HAS_GPU)
+    if (args.Has(mcla::gpu::vulkan_start::kChildProbeFlag)) {
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+        return mcla::gpu::RunVulkanStartProbeChild() ? 0 : 1;
+    }
+#endif
     ConfigureWindowlessCrashPolicy(larecomp::crash::HasWindowlessAction(
         [&args](std::string_view name) { return args.Has(name); }));
     if (args.Has("describe")) {

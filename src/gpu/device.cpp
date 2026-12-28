@@ -19,6 +19,7 @@
 #include "temporal_ffx.h"
 #endif
 #include "vulkan_pipeline_cache.h"
+#include "vulkan_start_guard.h"
 #include "windows_floor.h"
 #if defined(LARECOMP_GPU_HAS_VULKAN)
 #include "xess_sr_vulkan.h"
@@ -222,6 +223,29 @@ bool Device::Initialize(const Options& options) {
                    BackendName(options.backend), BackendName(backend));
     }
     SelectBackend(backend);
+#if defined(_WIN32) && defined(LARECOMP_GPU_HAS_VULKAN)
+    if (backend == Backend::kVulkan &&
+        vulkan_start::NeedsVulkanStartCheck(true, kCompiledBackends.d3d12)) {
+      REXLOG_INFO("[gpu] Vulkan start check: starting the check process");
+      const auto started = std::chrono::steady_clock::now();
+      std::string detail;
+      const auto check = ProbeVulkanStartInChild(&detail);
+      const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  std::chrono::steady_clock::now() - started)
+                                  .count();
+      if (check == vulkan_start::ProbeStatus::kPassed) {
+        REXLOG_INFO("[gpu] Vulkan start check passed ({} ms)", elapsed_ms);
+      } else if (vulkan_start::ProbeAllowsVulkan(check)) {
+        REXLOG_WARN("[gpu] Vulkan start check did not run ({}; {} ms); Vulkan is tried as before",
+                    detail, elapsed_ms);
+      } else {
+        REXLOG_ERROR("[gpu] Vulkan start check: {} ({}; {} ms)",
+                     vulkan_start::ProbeFailureReason(check), detail, elapsed_ms);
+        Refuse(std::string(": ") + std::string(vulkan_start::ProbeFailureReason(check)));
+        continue;
+      }
+    }
+#endif
     if (Open(options)) {
       return true;
     }
