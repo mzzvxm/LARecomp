@@ -11,7 +11,10 @@
 #include <chrono>
 #include <cstdint>
 #include <format>
+#include <mutex>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 
 #include <rex/ppc/context.h>
 #include <rex/ppc/recompiled_code.h>
@@ -34,6 +37,10 @@ constexpr uint32_t kQueueCap = 2560;
 constexpr uint32_t kSectorsLoaded = 0x8287C7E4;  // counted again every frame by sub_822D9DE0
 constexpr int kReports = 60;
 
+// The guest's lock covers the scheduler's hooks; this one covers the names, which are noted when a file is opened.
+std::mutex g_names_lock;
+std::unordered_map<uint32_t, std::string> g_names;
+
 StreamQueueRules g_rules;
 int g_reports = 0;
 uint64_t g_next_prune = 0;
@@ -46,7 +53,10 @@ uint64_t NowMs() {
 uint32_t ReadU16(const uint8_t* base, uint32_t address) { return uint32_t(base[address]) << 8 | base[address + 1]; }
 
 std::string NameOf(const uint8_t* base, uint32_t request) {
-    return std::format("file {:08X}", ReadGuestU32(base, request + 4));
+    const uint32_t handle = ReadGuestU32(base, request + 4);
+    std::lock_guard lock(g_names_lock);
+    const auto found = g_names.find(handle);
+    return found != g_names.end() ? found->second : std::format("file {:08X}", handle);
 }
 
 uint32_t KiBOf(const uint8_t* base, uint32_t request) { return (ReadGuestU32(base, request + 8) & 0x07FFFFE0u) >> 10; }
@@ -66,6 +76,13 @@ std::string HeapState(const uint8_t* base) {
 }
 
 }  // namespace
+
+// Called when the streamer has opened a file: `handle` is what the request keeps.
+void StreamQueueNoteFile(uint32_t handle, std::string_view path) {
+    if (handle == 0xFFFFFFFFu || path.empty()) return;
+    std::lock_guard lock(g_names_lock);
+    g_names.insert_or_assign(handle, std::string(path));
+}
 
 // sub_821D3A68 at 0x821D3E30 and sub_821D34B8 at 0x821D3520: the scheduler looks for the lowest priority and is about to weigh this request.
 bool Hook_StreamPassOver(PPCRegister& request) {
