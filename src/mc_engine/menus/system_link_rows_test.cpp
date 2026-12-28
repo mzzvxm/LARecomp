@@ -14,6 +14,8 @@
 #include <vector>
 namespace {
 int g_checks = 0, g_failed = 0;
+// A server that takes only games newer than this one.
+constexpr larecomp::online_version::Range kTooNew{larecomp::online_version::kGame + 1, larecomp::online_version::kGame + 1, true};
 void Check(bool ok, const char* what) {
     ++g_checks;
     if (!ok) std::printf("FAIL: %s\n", what), ++g_failed;
@@ -194,7 +196,7 @@ int main() {
     larecomp::toast_notices.clear();
     cvar::flag = "true";
     toml = "";
-    larecomp::relay_info::range = {3, 4, true};
+    larecomp::relay_info::range = kTooNew;
     larecomp::relay_info::cached = true;
     g_online_boot = -1;
     InitOnlineSettings();
@@ -218,7 +220,7 @@ int main() {
               requests.empty() && deferred.empty(),
           "F4 cold-cache callback starts the check without a request");
 
-    larecomp::relay_info::range = {3, 4, true};
+    larecomp::relay_info::range = kTooNew;
     larecomp::relay_info::cached = true;
     refused_called = false;
     requests.clear();
@@ -254,7 +256,7 @@ int main() {
     names::chosen.clear();
     g_online_boot = -1;
     InitOnlineSettings();
-    Check(names::chosen == std::vector<std::string>{"relay.example:31000 3"},
+    Check(names::chosen == std::vector<std::string>{"relay.example:31000 2"},
           "boot chooses the online version from the server's range, under the server's shown name");
     Check(g_online_boot == 1 && names::awaited == std::vector<std::string>{"relay.example"} &&
               larecomp::relay_info::queried_host == "192.0.2.7",
