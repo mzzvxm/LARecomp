@@ -147,10 +147,14 @@ void TestFiles(const std::filesystem::path& dir) {
     writer.SetOrigin("mod:Fast Wheels");
     CHECK(writer.Add("resources/a/one.xrsc", ours, 0x80000000u, 1));
     writer.SetOrigin("base:xarchive_cache.rpf");  // not a mod's: nothing to name
-    CHECK(writer.Add("resources/a/two.xrsc", theirs, 0x80000000u, 1));
+    CHECK(writer.Add("resources/A/two.xrsc", theirs, 0x80000000u, 1));
     CHECK(writer.Write(dir / "mods.rpf"));
     Rpf3Reader reader;
     CHECK(reader.Open(dir / "mods.rpf"));
+    // Two mods can spell a shared directory differently. Both files must be reachable.
+    Rpf3Entry entry{};
+    CHECK(reader.Find("resources/a/one.xrsc", entry));
+    CHECK(reader.Find("resources/a/two.xrsc", entry));
     const auto mine = larecomp::damaged::FindInFile(dir / "mods.rpf", std::span(ours).subspan(200, 64));
     const auto other = larecomp::damaged::FindInFile(dir / "mods.rpf", std::span(theirs).subspan(200, 64));
     CHECK(mine && other);

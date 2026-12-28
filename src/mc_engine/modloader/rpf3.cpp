@@ -36,6 +36,9 @@ std::vector<std::string> SplitPath(std::string_view path) {
             if (!current.empty()) parts.push_back(current);
             current.clear();
         } else {
+            // Match RageHash. Two spellings of one directory would leave
+            // two entries with the same hash and hide one set of children.
+            if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
             current.push_back(c);
         }
     }
@@ -584,7 +587,7 @@ bool Rpf3Writer::Write(const std::filesystem::path& out_path) const {
 uint64_t Rpf3Writer::Fingerprint() const {
     // Bump when Write lays the archive out differently, so a stamp written by
     // the old layout can never vouch for an archive in the new one.
-    constexpr uint64_t kLayoutVersion = 1;
+    constexpr uint64_t kLayoutVersion = 2;
     uint64_t h = 0xCBF29CE484222325ull;
     auto mix = [&h](const void* data, size_t size) {
         const auto* bytes = static_cast<const uint8_t*>(data);
