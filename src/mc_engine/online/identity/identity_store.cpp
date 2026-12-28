@@ -341,6 +341,18 @@ void SetSiteLinkRemindAfter(int64_t when) {
     SaveLocked();
 }
 
+bool SiteAsked() {
+    std::lock_guard<std::mutex> lk(g_mtx);
+    return g.rec.site_asked;
+}
+
+void SetSiteAsked(bool asked) {
+    std::lock_guard<std::mutex> lk(g_mtx);
+    if (!g.loaded || g.rec.site_asked == asked) return;
+    g.rec.site_asked = asked;
+    SaveLocked();
+}
+
 bool CachedTicket(const uint8_t (&master_key)[32], Ticket& out) {
     std::lock_guard<std::mutex> lk(g_mtx);
     if (!g.loaded) return false;

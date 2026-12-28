@@ -66,6 +66,11 @@ void SetRecoveryCodeRemindAfter(int64_t when);
 int64_t SiteLinkRemindAfter();
 void SetSiteLinkRemindAfter(int64_t when);
 
+// The player got a code from the website on this PC, and the game has yet to hear whether it was used. Until a code
+// is asked for, the game does not talk to the website (site_link.h).
+bool SiteAsked();
+void SetSiteAsked(bool asked);
+
 // Last ticket from the master with this key, per master.
 bool CachedTicket(const uint8_t (&master_key)[32], Ticket& out);
 void StoreTicket(const uint8_t (&master_key)[32], const Ticket& ticket);

@@ -7,7 +7,7 @@
 //
 // On disk (see identity_store.h for why it is outside the save folder):
 //   <dir>/<profile id>.key      "LRIDSTORE1\nseed=<64 hex>\n[rmr=<32 hex>\n][code=<recovery code>\n[code_remind=<n>\n]]
-//                               [site_remind=<n>\n]",
+//                               [site_remind=<n>\n][site_asked=1\n]",
 //                               sealed with DPAPI (this Windows user only); plain text with mode 0600 elsewhere
 //   <dir>/<profile id>.tickets  "<master public key hex>=<ticket hex>" lines; public, never sealed
 //   *.lrid                      a backup: "LRIDBAK1" + Argon2id salt + XChaCha20-Poly1305 nonce, MAC and body
@@ -46,6 +46,7 @@ struct KeyRecord {
     std::string pending_code;  // a recovery code the master handed out, kept until the player confirms it
     int64_t code_remind = 0;   // when the identity window may open by itself again for the code (see identity_store.h)
     int64_t site_remind = 0;   // the same for the invitation to link the name to the website
+    bool site_asked = false;   // the player got a code from the website, and what became of it is not settled yet
 
     KeyRecord() = default;
     KeyRecord(const KeyRecord&) = default;

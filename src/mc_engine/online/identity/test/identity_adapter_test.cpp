@@ -385,6 +385,11 @@ void Ops(const fs::path& tmp) {
     CheckEq(ReadKeyFile(key)["site_remind"], "-1", "never");
     idn::SetSiteLinkRemindAfter(0);
     Check(!ReadKeyFile(key).count("site_remind"), "no line while it is 0");
+    Check(!idn::SiteAsked() && !ReadKeyFile(key).count("site_asked"), "no code asked for");
+    idn::SetSiteAsked(true);
+    CheckEq(ReadKeyFile(key)["site_asked"], "1", "a code asked for is remembered");
+    idn::SetSiteAsked(false);
+    Check(!ReadKeyFile(key).count("site_asked"), "until it is settled");
 
     // Tickets.
     uint8_t master[32];
