@@ -6879,7 +6879,10 @@ Rpf3ResourceGate ResourceGate() {
     return [=](const std::string& path, std::vector<uint8_t>& data, uint32_t& flag, uint32_t resource_type) {
         if (!placement(path, data, flag, resource_type)) return false;
         if (!compact) return true;
-        CompactResourceFile(data, flag, resource_type);
+        const Rsc5Compaction done = CompactResourceFile(data, flag, resource_type);
+        if (!done.reason.empty()) {
+            LARECOMP_APP_WARN("[mods] {}: keeps the memory it asks for, {} KiB: {}", ResourceLabel(path), done.before >> 10, done.reason);
+        }
         return true;
     };
 }
