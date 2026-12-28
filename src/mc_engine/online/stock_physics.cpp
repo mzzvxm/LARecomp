@@ -43,6 +43,7 @@
 // +804 that time; a slower one is not posted.
 #include "stock_physics.h"
 
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <cmath>
@@ -166,6 +167,10 @@ bool InForceNow() { return SystemLinkSessionUp() || g_event.load() == EventSide:
 bool Online() { return g_ticked.load() ? g_online.load() : OnlineNow(); }
 bool InForce() { return g_ticked.load() ? g_in_force.load() : InForceNow(); }
 
+uint8_t GuestRead8(GuestMemory* memory, uint32_t address) {
+    return *memory->TranslateVirtual<const uint8_t*>(address);
+}
+
 uint32_t PlayerCar(GuestMemory* memory) {
     uint32_t object = GuestRead32(memory, kCarManager);
     for (const uint32_t next : {8u, 48u}) {
@@ -232,7 +237,7 @@ void LogChanged(const char* where, const char* name, const Place& place, uint32_
 
 bool Watched(uint32_t car) { return car && car == g_watch.car.load(std::memory_order_relaxed) && InForce(); }
 
-// Under the mutex, as the one after it.
+// Under the mutex, as the two after it.
 void CheckFile(GuestMemory* memory, uint32_t type) {
     const auto found = g_state.files.find(type);
     if (found == g_state.files.end()) return;
@@ -242,9 +247,26 @@ void CheckFile(GuestMemory* memory, uint32_t type) {
                               });
 }
 
+// The levels and factors in the car's config the live values are worked out with. The game never writes others than these
+// (car_guard.cpp has where that comes from, and does the same to a car that comes from a save or from another player).
+void CheckConfig(GuestMemory* memory, uint32_t config) {
+    constexpr uint32_t kLevels = 28, kLevelCount = 13, kOverride = 60, kGrip = 61;
+    const auto check = [&](uint32_t at, uint8_t kept, const char* name) {
+        const uint8_t found = GuestRead8(memory, config + at);
+        if (found == kept) return;
+        LogChanged("config", name, Place{0, 0, static_cast<uint16_t>(at), 1}, found, kept);
+        if (kPutBack) GuestWrite8(memory, config + at, kept);
+    };
+    for (uint32_t i = 0; i < kLevelCount; ++i)
+        check(kLevels + i, std::min<uint8_t>(GuestRead8(memory, config + kLevels + i), 2), "upgrade level");
+    check(kOverride, 0xFF, "performance override");
+    for (uint32_t i = 0; i < 3; ++i) check(kGrip + i, 100, "grip factor");
+}
+
 // Before an update of the driven car. The file may still have the mod's side in, which is nobody's doing.
 void CheckDriven(GuestMemory* memory, uint32_t car) {
-    const uint32_t type = GuestRead32(memory, car + kCarType);
+    const uint32_t config = GuestRead32(memory, car + kCarConfig), type = GuestRead32(memory, car + kCarType);
+    if (IsGuestPtr(config)) CheckConfig(memory, config);
     if (g_watch.updates++ % kFileCheckEvery != 0) return;
     Enforce(memory, type);
     CheckFile(memory, type);
