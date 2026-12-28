@@ -206,6 +206,15 @@ void CheckWatch() {
         Follow(live, kType, place)[0] ^= 1;
         Check(driven.RestoreLive(live, kType, true, nothing) == 0, "a value the game moves is watched");
     }
+    car = clean;
+    Store(Follow(live, kType, kLiveIdleRpm), 4, 0x447A0000);
+    Store(Follow(live, kType, kLiveEngageRpm), 4, 0x45A28000);
+    driven.TakeLive(live, kType);
+    Store(Follow(live, kType, kLiveEngageRpm), 4, 0x447A0000);
+    Check(driven.RestoreLive(live, kType, true, nothing) == 0, "the clutch of a car the game drives is put back");
+    Store(Follow(live, kType, kLiveEngageRpm), 4, 0x447A0001);
+    Check(driven.RestoreLive(live, kType, true, nothing) == 1 && Load(Follow(live, kType, kLiveEngageRpm), 4) == 0x45A28000,
+          "any other clutch value is left");
     std::printf("watch: %d file value(s), %zu live value(s)\n", values, places.size());
 }
 

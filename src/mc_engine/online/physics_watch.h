@@ -36,6 +36,17 @@ inline bool GameMovesLive(const Place& place) {
     return false;
 }
 
+// When the game drives the car itself, as on the way out of a garage, sub_822B97E0 and sub_82745370 have the clutch engage
+// at idle, and sub_82744988 gives it its own value back. That one value is right too.
+inline constexpr Place kLiveIdleRpm{kLiveSim, 144, 8, 4};
+inline constexpr Place kLiveEngageRpm{kLiveSim, 144, 20, 4};
+template <class Image>
+bool GameDrives(const Image& image, uint32_t car, const Place& place, uint32_t found) {
+    if (!(place == kLiveEngageRpm)) return false;
+    const uint8_t* idle = Follow(image, car, kLiveIdleRpm);
+    return idle && Load(idle, 4) == found;
+}
+
 // Calls visit(Place, name) for the values of a live car that only change when the game works them out again.
 template <class Visit>
 void ForEachLiveValue(Visit&& visit) {
@@ -89,11 +100,13 @@ public:
     // `write` off it only looks.
     template <class Image, class Changed>
     uint32_t RestoreFile(const Image& image, uint32_t type, bool write, Changed&& changed) const {
-        return Restore(image, type, write, changed, [this](auto&& visit) { ForEachFileValue(counts_, visit); });
+        return Restore(image, type, write, changed, [this](auto&& visit) { ForEachFileValue(counts_, visit); },
+                       [](const Place&, uint32_t) { return false; });
     }
     template <class Image, class Changed>
     uint32_t RestoreLive(const Image& image, uint32_t car, bool write, Changed&& changed) const {
-        return Restore(image, car, write, changed, [](auto&& visit) { ForEachLiveValue(visit); });
+        return Restore(image, car, write, changed, [](auto&& visit) { ForEachLiveValue(visit); },
+                       [&](const Place& place, uint32_t found) { return GameDrives(image, car, place, found); });
     }
 
 private:
@@ -107,8 +120,9 @@ private:
             words_.push_back(from ? Load(from, place.size) : kAbsent);
         });
     }
-    template <class Image, class Changed, class ForEach>
-    uint32_t Restore(const Image& image, uint32_t object, bool write, Changed& changed, ForEach&& for_each) const {
+    template <class Image, class Changed, class ForEach, class Allowed>
+    uint32_t Restore(const Image& image, uint32_t object, bool write, Changed& changed, ForEach&& for_each,
+                     Allowed&& allowed) const {
         if (words_.empty()) return 0;
         uint32_t count = 0;
         size_t next = 0;
@@ -118,7 +132,7 @@ private:
             uint8_t* at = Follow(image, object, place);
             if (!at) return;
             const uint32_t found = Load(at, place.size);
-            if (found == kept) return;
+            if (found == kept || allowed(place, found)) return;
             ++count;
             changed(name, place, found, static_cast<uint32_t>(kept));
             if (write) Store(at, place.size, static_cast<uint32_t>(kept));
