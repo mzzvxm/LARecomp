@@ -3,6 +3,7 @@
 void InitHooks();
 void StopFreezeWatchdog();
 
+#include <string_view>
 #include <rex/ppc/context.h>
 void SteeringFeedbackSave(PPCRegister& r31);
 void SteeringFeedbackEncoded(PPCRegister& r31);
@@ -162,7 +163,16 @@ void MCLA_StreamOpenResult(const PPCRegister& r1, PPCRegister& r3);
 
 // The streaming queue (stream_queue.cpp): requests set aside while the heap has no room for them, and the name of
 // each file the streamer opened, for the log.
-bool Hook_StreamPassOver(PPCRegister& request);
+void Hook_StreamAllocated(PPCRegister& owner, PPCRegister& table, PPCRegister& result);
+bool Hook_StreamPublish(PPCRegister& scheduler);
+bool Hook_StreamTakePressure(PPCRegister& scheduler, PPCRegister& value, PPCRegister& city);
+void Hook_StreamPriority(PPCRegister& scheduler, PPCRegister& request, PPCRegister& raw);
+void Hook_StreamLastCandidate(PPCRegister& index);
+void InitStreamQueue();
+void TickStreamQueue();
+void Hook_StreamForget(PPCRegister& scheduler, PPCRegister& request);
+void Hook_StreamReopen(PPCRegister& request);
+bool Hook_StreamPassOver(PPCRegister& scheduler, PPCRegister& request);
 void Hook_StreamLowestWaiting(PPCRegister& scheduler, PPCRegister& lowest);
 void StreamQueueNoteFile(uint32_t handle, std::string_view path);
 
