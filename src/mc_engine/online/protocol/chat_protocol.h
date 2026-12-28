@@ -22,6 +22,7 @@
 // is NOT acknowledged, so the resend delivers it once the budget refills.
 //
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -117,6 +118,41 @@ inline std::string CarNoticeNote(std::string_view name, std::string_view text) {
     if (name.empty() || text.find_first_not_of(' ') == std::string_view::npos) return {};
     return std::string(name) + ": " + std::string(text);
 }
+
+// One echo per automatic line, even when the line has to be sent again.
+class NoticeEchoes {
+    struct Pending {
+        uint32_t id;
+        std::string sender, text;
+        int64_t until;
+    };
+    std::deque<Pending> pending_;
+
+public:
+    void Sent(uint32_t id, const std::string& sender, const std::string& text, int64_t now) {
+        if (have_last_ && id == last_) return;
+        have_last_ = true;
+        last_ = id;
+        if (pending_.size() >= kQueueMax) pending_.pop_front();
+        pending_.push_back({id, sender, text, now + kQueueMax * kTries * kResendMs});
+    }
+    void Failed() {
+        if (!pending_.empty() && pending_.back().id == last_) pending_.pop_back();
+    }
+    bool Take(const std::string& sender, const std::string& text, int64_t now) {
+        while (!pending_.empty() && pending_.front().until <= now) pending_.pop_front();
+        for (auto it = pending_.begin(); it != pending_.end(); ++it) {
+            if (it->sender != sender || it->text != text) continue;
+            pending_.erase(it);
+            return true;
+        }
+        return false;
+    }
+
+private:
+    bool have_last_ = false;
+    uint32_t last_ = 0;
+};
 
 // One direction of a stop-and-wait line: what is queued, and when the head was
 // last sent. T is the payload.

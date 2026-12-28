@@ -203,7 +203,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const bool session_gone = now - session_seen_ms_ > kSessionGoneMs;
         if (session_gone) {
             outbox_.Clear();
-            own_notices_.clear();
+            own_notices_ = {};
         }
         if (!enabled || session_gone) Forget();
         Receive(now, enabled && in_session);
@@ -321,36 +321,35 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             while (!in.notes.empty() && now - in.notes.front().at > kNoteWaitMs) in.notes.pop_front();
         }
         for (const uint32_t id : acked) outbox_.Ack(id);
-        for (std::string& text : says) {
-            if (outbox_.Push({text, false})) own_notices_.insert(std::move(text));
-        }
+        for (auto& text : says) outbox_.Push({std::move(text), false});
         if (keep) {
             for (Line& line : notes) AddNote(std::move(line), now);
-            for (Line& line : lines) {
-                if (muted_.count(line.name)) continue;
-                std::string note = chat::CarNoticeNote(line.name, line.text);
-                if (note.empty()) {
-                    Add(std::move(line), now);
-                } else if (const auto own = own_notices_.find(line.text); own != own_notices_.end()) {
-                    own_notices_.erase(own);  // the player has a message box for it, and this would cover it
-                } else if (car_notes_.Take(line.name, note, larecomp::settings::online_car_guard_notice.Get())) {
-                    AddNote({line.at, {}, std::move(note)}, now);
-                }
+        }
+        for (Line& line : lines) {
+            if (own_notices_.Take(line.name, line.text, now)) continue;
+            if (!keep || muted_.count(line.name)) continue;
+            std::string note = chat::CarNoticeNote(line.name, line.text);
+            if (note.empty()) {
+                Add(std::move(line), now);
+            } else if (car_notes_.Take(line.name, note, larecomp::settings::online_car_guard_notice.Get())) {
+                AddNote({line.at, {}, std::move(note)}, now);
             }
         }
         while (!lines_.empty() && now - lines_.front().at > kLineLifeMs) lines_.pop_front();
     }
 
     void Send(int64_t now) {
-        const bool gave_up = outbox_.Tick(now, [this](uint32_t id, const Say& say) {
+        const bool gave_up = outbox_.Tick(now, [this, now](uint32_t id, const Say& say) {
             const std::string& text = say.text;
             sending_typed_ = say.typed;
+            if (!say.typed) own_notices_.Sent(id, identity::Nick(), text, now);
             uint8_t body[sizeof(chat::SendBody) + chat::kTextMax];
             const chat::SendBody head{id, static_cast<uint16_t>(text.size())};
             std::memcpy(body, &head, sizeof(head));
             std::memcpy(body + sizeof(head), text.data(), text.size());
             rex::xam::SendTitleMessage(chat::kChatSend, body, sizeof(head) + text.size());
         });
+        if (gave_up && !sending_typed_) own_notices_.Failed();
         if (gave_up && sending_typed_) Add({now, {}, "Message not delivered. This server may not have chat."}, now);
     }
 
@@ -811,7 +810,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     std::deque<Line> lines_;
     std::set<std::string> muted_;
     car_guard::RoomLines car_notes_;
-    std::multiset<std::string> own_notices_;  // sent, and not back from the relay yet
+    chat::NoticeEchoes own_notices_;
     char draft_[chat::kTextMax + 1] = {};
     bool open_ = false;
     bool focus_ = false;    // give the text field the keyboard

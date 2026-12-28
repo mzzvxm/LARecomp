@@ -76,6 +76,21 @@ int main() {
     // A car notice becomes a note about its sender; nothing else does.
     const std::string notice = std::string(kCarNotice) + "engine swap on a 98 240SX";
     CHECK(ValidText(notice));
+    NoticeEchoes echoes;
+    echoes.Sent(1, "Ana", notice, 0);
+    CHECK(!echoes.Take("Bob", notice, 1));
+    CHECK(!echoes.Take("Ana", "other", 2));
+    CHECK(echoes.Take("Ana", notice, 3));
+    echoes.Sent(1, "Ana", notice, 400);
+    CHECK(!echoes.Take("Ana", notice, 401));
+    echoes.Sent(2, "Ana", notice, 500);
+    CHECK(echoes.Take("Ana", notice, 501));
+    CHECK(!echoes.Take("Bob", notice, 502));
+    echoes.Sent(3, "Ana", notice, 600);
+    echoes.Failed();
+    CHECK(!echoes.Take("Ana", notice, 601));
+    echoes.Sent(4, "Ana", notice, 700);
+    CHECK(!echoes.Take("Ana", notice, 60700));
     CHECK(CarNoticeNote("bot01", notice) == "bot01: engine swap on a 98 240SX");
     CHECK(CarNoticeNote("bot01", "engine swap").empty());
     CHECK(CarNoticeNote("bot01", " " + notice).empty());
