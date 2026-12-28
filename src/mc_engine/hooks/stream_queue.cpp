@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <format>
+#include <string>
 
 #include <rex/ppc/context.h>
 #include <rex/ppc/recompiled_code.h>
@@ -17,6 +19,7 @@
 #include "hooks.h"
 #include "hooks_internal.h"
 #include "larecomp_guest.h"
+#include "mc_engine/core/logging.h"
 #include "mc_engine/hooks/stream_queue.h"
 #include "settings/larecomp_settings.h"
 
@@ -28,8 +31,11 @@ using mcla::hooks::StreamQueueRules;
 
 constexpr uint32_t kReadingPriority = 12, kNoMemory = 6212, kQueue = 6216, kQueueLength = 6220;
 constexpr uint32_t kQueueCap = 2560;
+constexpr uint32_t kSectorsLoaded = 0x8287C7E4;  // counted again every frame by sub_822D9DE0
+constexpr int kReports = 60;
 
 StreamQueueRules g_rules;
+int g_reports = 0;
 uint64_t g_next_prune = 0;
 
 uint64_t NowMs() {
@@ -38,6 +44,26 @@ uint64_t NowMs() {
 }
 
 uint32_t ReadU16(const uint8_t* base, uint32_t address) { return uint32_t(base[address]) << 8 | base[address + 1]; }
+
+std::string NameOf(const uint8_t* base, uint32_t request) {
+    return std::format("file {:08X}", ReadGuestU32(base, request + 4));
+}
+
+uint32_t KiBOf(const uint8_t* base, uint32_t request) { return (ReadGuestU32(base, request + 8) & 0x07FFFFE0u) >> 10; }
+
+// The streaming heap, a buddy allocator (sub_821C0F80, sub_821DE388): +16 the unit, +24 the units it has, +28 the units in use, +128 the number of
+// free blocks of each power of two.
+std::string HeapState(const uint8_t* base) {
+    constexpr uint32_t kHeap = 0x82830B50;
+    const uint32_t unit_kib = ReadGuestU32(base, kHeap + 16) >> 10;
+    const uint32_t units = ReadGuestU32(base, kHeap + 24), used = ReadGuestU32(base, kHeap + 28);
+    uint32_t largest = 0;
+    for (uint32_t order = 0; order < 16; ++order) {
+        if (ReadU16(base, kHeap + 128 + 2 * order) != 0) largest = unit_kib << order;
+    }
+    return std::format("streaming heap {} of {} MiB in use, largest free block {} KiB", uint64_t{used} * unit_kib >> 10,
+                       uint64_t{units} * unit_kib >> 10, largest);
+}
 
 }  // namespace
 
@@ -75,13 +101,21 @@ extern "C" REX_FUNC(rex_sub_821E25B0) {
     const uint64_t now = NowMs();
     if (ctx.r3.u32 != 0) {
         uint64_t waited = 0;
-        g_rules.OnStarted(request, now, waited);
+        if (g_rules.OnStarted(request, now, waited)) {
+            MC_INFO("[stream] {} found its memory after {:.1f} s", NameOf(base, request), double(waited) / 1000.0);
+        }
         return;
     }
     // A sector keeps the game's own rule: the farther ones make room for it.
     if (base[scheduler + kNoMemory] == 0 || ReadGuestF32(base, scheduler + kReadingPriority) >= mcla::hooks::kCityPriority) return;
-    if (g_rules.OnNoMemory(request, now) == StreamQueueRules::Failed::kKeepTrying) return;
+    const StreamQueueRules::Failed failed = g_rules.OnNoMemory(request, now);
+    if (failed == StreamQueueRules::Failed::kKeepTrying) return;
     base[scheduler + kNoMemory] = 0;  // this try was only a look: no sector leaves for it
+    if (failed == StreamQueueRules::Failed::kSetAside && g_rules.Report(request) && g_reports < kReports) {
+        ++g_reports;
+        MC_WARN("[stream] no memory for {} ({} KiB): set aside so that the city goes on loading ({}, {} city sectors loaded)", NameOf(base, request),
+                KiBOf(base, request), HeapState(base), ReadGuestU32(base, kSectorsLoaded));
+    }
 }
 
 #else  // REXGLUE_HAS_XEO3_TARGET
