@@ -101,15 +101,12 @@ static void Newcomer() {
     auto room = Room(1, 4);
     room.push_back(Make(9, 9));
     room.push_back(Make(10, 10));  // plays with 1 for a moment, not with 4
-    const auto linked = [](uint32_t a, uint32_t b) {
-        return (std::min(a, b) == 4 && std::max(a, b) == 9) || (std::min(a, b) == 1 && std::max(a, b) == 10);
-    };
     b.Start(room[0].who, 4, Room(1, 4), 0);
     b.Cast(2, b.votes()[0].id, true, 0);
-    b.Tick(room, 0, linked);
+    b.Tick(room, 0);
     b.Tick(room, 6000);
     Check(!b.Between(4, 10), "whoever only knocked on that room may play with the kicked one");
-    Check(b.Between(4, 9) && b.kicks()[0].members.size() == 3, "whoever just came in is kept apart from the start");
+    Check(!b.Between(4, 9) && b.kicks()[0].members.size() == 3, "an unsettled visitor is outside the voting room");
 }
 
 // The room that kicked breaks up, and its players meet the kicked one elsewhere.
@@ -201,15 +198,17 @@ static void Leaving() {
     c.Start(six[0].who, 6, six, 0);
     c.Cast(2, c.votes()[0].id, true, 1);
     c.Tick(six, 1);
-    Check(c.Tick(Without(six, 6), 2).decided.empty() && c.votes()[0].phase == Phase::kOpen,
-          "the target leaving does not end the vote");
-    Check(c.Tick(Without(Without(six, 6), 5), 3).decided.empty(), "two of four is not more than half");
-    Check(c.Tick(Without(Without(Without(six, 6), 5), 4), 4).decided.size() == 1 && c.kicks().size() == 1,
-          "two of three is");
-    auto back = six;
-    back[5].room = 6;
-    c.Tick(back, 6000);
-    Check(c.Between(6, 1) != nullptr, "and the player who left is still kept out");
+    auto away = six;
+    away[5].room = 8;
+    c.Cast(3, c.votes()[0].id, true, 2);
+    c.Tick(away, 2);
+    Check(c.votes().empty() && c.kicks().empty(), "leaving ends the ballot before a decision");
+    Book merged;
+    auto other = Room(7, 9, 7);
+    merged.Start(six.front().who, 6, six, 0);
+    merged.Start(other.front().who, 9, other, 0);
+    merged.Tick(Room(1, 9), 1);
+    Check(merged.votes().size() == 1 && merged.votes().front().target.vip == 6, "one ballot after a merge");
 }
 
 static void KeepingOut() {
@@ -257,7 +256,7 @@ static void KeepingOut() {
     for (Player& p : split)
         if (p.who.sid == 3) p.room = 3;
     b.Tick(split, 9000);
-    Check(b.Between(3, 4) && b.Between(2, 4), "players apart for a moment are still the room");
+    Check(!b.Between(3, 4) && !b.Between(2, 4), "no guard without a room majority");
     b.Tick(moved, 60'000);
     b.Tick(moved, 15 * 60'000 - 1);
     Check(b.Between(2, 4) && b.Between(3, 4) && b.Between(9, 4), "for fifteen minutes");

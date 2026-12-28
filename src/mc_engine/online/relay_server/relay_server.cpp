@@ -4423,8 +4423,7 @@ int main(int argc, char** argv) {
     const auto players = vote_players(nullptr, now);
     std::unordered_map<uint64_t, uint32_t> room_of;
     for (const vk::Player& p : players) room_of[p.who.sid] = p.room;
-    const auto events =
-        votes.Tick(players, now, [&](uint32_t a, uint32_t b) { return links.count(LinkKey(a, b)) != 0; });
+    const auto events = votes.Tick(players, now);
     for (vk::Vote& v : votes.votes()) {
       if (std::find(events.decided.begin(), events.decided.end(), v.id) != events.decided.end()) {
         LogInfo("VOTE %u room=%s kick gt=\"%s\" called by gt=\"%s\": %s, %d yes %d no of %zu\n", v.id,
