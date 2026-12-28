@@ -37,6 +37,20 @@ int main() {
     CHECK(!room.Select(7, 8) && !room.Ready(7, 8, true, false) && room.lines.size() == 1);
     CHECK(!room.Ready(8, 8, false, true) && room.lines.empty());
 
+    Outbox<std::string> backlog;
+    for (size_t i = 0; i < kQueueMax; ++i) backlog.Push("typed");
+    room.says.push_back("garage");
+    const auto forward = [&](const std::string& text) { return backlog.Push(text); };
+    room.ForwardReports(forward);
+    CHECK(room.says.size() == 1 && backlog.size() == kQueueMax);
+    backlog.Tick(1, [&](uint32_t, const auto&) {});
+    backlog.Ack(1);
+    room.ForwardReports(forward);
+    CHECK(room.says.empty() && backlog.size() == kQueueMax);
+    backlog.DropIf([](const auto& text) { return text == "typed"; });
+    CHECK(backlog.size() == 1);
+    room.says.push_back("old");
+    CHECK(room.Select(9, 9) && room.says.empty());
     CHECK(ValidText("hi"));
     CHECK(ValidText("ol\xC3\xA1, corrida?"));
     CHECK(!ValidText(""));

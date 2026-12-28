@@ -743,6 +743,13 @@ bool Racing(GuestMemory* mem) {
 void TellAboutOurs(GuestMemory* mem) {
   static std::vector<std::string>& said = larecomp::Leak<std::vector<std::string>>();
   static int said_to = 0, players = 0;
+  static uint32_t last_room = 0;
+  const auto room = larecomp::online::room_generation.Current();
+  if (last_room != room) {
+    last_room = room;
+    said.clear();
+    said_to = players = 0;
+  }
   static Clock::time_point said_at{}, joined_at{};
   const int now_players = SystemLinkSessionUp() && RoomReportsEnabled() ? larecomp::online::RemotePlayers() : 0;
   const auto now = Clock::now();
@@ -773,13 +780,13 @@ void TellAboutOurs(GuestMemory* mem) {
   if (say == said) {
     if (players <= said_to || now - said_at < std::chrono::seconds(60)) return;
   }
+  for (const std::string& text : say) {
+    if (!larecomp::ChatCarNotice(text, room)) return;
+    LARECOMP_APP_INFO("[car-guard] telling the room: {}", text);
+  }
   said = say;
   said_to = players;
   said_at = now;
-  for (const std::string& text : say) {
-    LARECOMP_APP_INFO("[car-guard] telling the room: {}", text);
-    larecomp::ChatCarNotice(text);
-  }
 }
 
 }  // namespace

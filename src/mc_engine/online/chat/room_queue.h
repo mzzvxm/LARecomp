@@ -28,6 +28,14 @@ struct RoomQueue {
         return true;
     }
 
+    template <class Push>
+    void ForwardReports(Push push) {
+        while (!says.empty()) {
+            if (!push(says.front())) break;
+            says.pop_front();
+        }
+    }
+
     bool Ready(uint32_t origin, uint32_t current, bool connected, bool expired) {
         if (!Select(origin, current)) return false;
         if (expired) *this = {};

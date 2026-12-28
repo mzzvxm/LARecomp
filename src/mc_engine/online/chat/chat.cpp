@@ -311,23 +311,21 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     void Receive(int64_t now, bool keep, uint32_t room, bool connected, bool expired) {
         std::deque<Line> lines;
         std::deque<Line> notes;
-        std::deque<std::string> says;
-        std::deque<uint32_t> acked;
         {
             Incoming& in = In();
             std::lock_guard<std::mutex> lock(in.mutex);
             if (!in.Ready(room, online::room_generation.Current(), connected, expired)) return;
             lines.swap(in.lines);
-            acked.swap(in.acked);
-            says.swap(in.says);
+            for (const uint32_t id : in.acked) outbox_.Ack(id);
+            in.acked.clear();
+            if (car_guard::RoomReportsEnabled()) {
+                in.ForwardReports([this](const std::string& text) { return outbox_.Push({text, false}); });
+            } else {
+                in.says.clear();
+                outbox_.DropIf([](const Say& say) { return !say.typed; });
+            }
             if (keep) notes.swap(in.notes);
             while (!in.notes.empty() && now - in.notes.front().at > kNoteWaitMs) in.notes.pop_front();
-        }
-        for (const uint32_t id : acked) outbox_.Ack(id);
-        if (car_guard::RoomReportsEnabled()) {
-            for (auto& text : says) outbox_.Push({std::move(text), false});
-        } else {
-            outbox_.DropIf([](const Say& say) { return !say.typed; });
         }
         if (keep) {
             for (Line& line : notes) AddNote(std::move(line), now);
@@ -863,14 +861,14 @@ void ChatNote(std::string text) {
     if (in.notes.size() < chat::kQueueMax) in.notes.push_back({NowMs(), {}, std::move(text)});
 }
 
-void ChatCarNotice(const std::string& text) {
-    const auto room = online::room_generation.Current();
+bool ChatCarNotice(const std::string& text, uint32_t room) {
     const std::string line = std::string(chat::kCarNotice) + text.substr(0, chat::kTextMax - chat::kCarNotice.size());
-    if (!chat::ValidText(line)) return;
+    if (!chat::ValidText(line)) return false;
     Incoming& in = In();
     std::lock_guard<std::mutex> lock(in.mutex);
-    if (!in.Select(room, online::room_generation.Current())) return;
-    if (in.says.size() < chat::kQueueMax) in.says.push_back(line);
+    if (!in.Select(room, online::room_generation.Current()) || in.says.size() >= chat::kQueueMax) return false;
+    in.says.push_back(line);
+    return true;
 }
 
 }  // namespace larecomp
