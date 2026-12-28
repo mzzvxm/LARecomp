@@ -202,13 +202,18 @@ public:
         std::unordered_map<uint64_t, uint32_t> room_of;
         for (const Player& p : players) room_of[p.who.sid] = p.room;
 
+        std::set<uint64_t> eligible;
+        for (const Player& p : players) if (p.votes) eligible.insert(p.who.sid);
         std::set<uint32_t> occupied;
         // A room has one panel. Keep the first ballot if two rooms join.
-        std::erase_if(votes_, [&](Vote& v) {
-            if (v.phase != Phase::kOpen) return false;
+        for (Vote& v : votes_) {
+            if (v.phase != Phase::kOpen) continue;
             std::vector<uint64_t> sids;
             for (const auto& voter : v.voters) sids.push_back(voter.first);
             v.room = MostlyIn(sids, room_of, v.room);
+        }
+        std::erase_if(votes_, [&](const Vote& v) {
+            if (v.phase != Phase::kOpen) return false;
             const auto target = room_of.find(v.target.who.sid);
             return !v.room || target == room_of.end() || target->second != v.room ||
                    !occupied.insert(v.room).second;
@@ -218,7 +223,7 @@ public:
             // Whoever left the room has no say in it any more.
             for (auto it = v.voters.begin(); it != v.voters.end();) {
                 const auto at = room_of.find(it->first);
-                if (at == room_of.end() || at->second != v.room) {
+                if (!eligible.count(it->first) || at == room_of.end() || at->second != v.room) {
                     it = v.voters.erase(it);
                     v.next_push_ms = 0;
                 } else {
