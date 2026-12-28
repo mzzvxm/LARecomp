@@ -744,7 +744,7 @@ void TellAboutOurs(GuestMemory* mem) {
   static std::vector<std::string>& said = larecomp::Leak<std::vector<std::string>>();
   static int said_to = 0, players = 0;
   static Clock::time_point said_at{}, joined_at{};
-  const int now_players = SystemLinkSessionUp() ? larecomp::online::RemotePlayers() : 0;
+  const int now_players = SystemLinkSessionUp() && RoomReportsEnabled() ? larecomp::online::RemotePlayers() : 0;
   const auto now = Clock::now();
   if (now_players > players) joined_at = now;
   players = now_players;

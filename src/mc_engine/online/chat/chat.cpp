@@ -322,7 +322,11 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             while (!in.notes.empty() && now - in.notes.front().at > kNoteWaitMs) in.notes.pop_front();
         }
         for (const uint32_t id : acked) outbox_.Ack(id);
-        for (auto& text : says) outbox_.Push({std::move(text), false});
+        if (car_guard::RoomReportsEnabled()) {
+            for (auto& text : says) outbox_.Push({std::move(text), false});
+        } else {
+            outbox_.DropIf([](const Say& say) { return !say.typed; });
+        }
         if (keep) {
             for (Line& line : notes) AddNote(std::move(line), now);
         }

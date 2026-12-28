@@ -10,8 +10,21 @@
 #include <vector>
 
 #include "protocol/chat_protocol.h"
+#if __has_include("online_speak_live.h")
+#include "online_speak_live.h"
+#endif
 
 namespace larecomp::car_guard {
+
+// Automatic reports and votes both need a relay that requires version 3.
+// Without version negotiation the game shares rooms with version 2.
+inline bool RoomReportsEnabled() {
+#if __has_include("online_speak_live.h")
+  return online::VotesEnabled();
+#else
+  return false;
+#endif
+}
 
 // Another player's name as it may go into a chat line and the log: a valid chat name as it is, anything else cut to its
 // printable ASCII. Never longer than a chat name.
