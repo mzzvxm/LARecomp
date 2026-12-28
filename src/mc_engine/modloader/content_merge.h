@@ -9,7 +9,9 @@
 // SDK dependency, so content_merge_test.cpp runs on its own.
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <functional>
 #include <set>
 #include <string>
 #include <utility>
@@ -72,6 +74,20 @@ bool RemoveVehicles(const Bytes& in, const std::set<std::string>& names, Bytes& 
 // The game reads 0 to 8.
 int VehicleListNumber(const std::string& archive_path);
 inline constexpr int kLastVehicleList = 8;
+
+using VehicleLists = std::array<Bytes, kLastVehicleList + 1>;
+struct VehicleInput {
+    int number;
+    Bytes data;
+    std::string warning;
+    bool passthrough = false;
+};
+
+// Inputs are in mod priority order. Empty outputs leave the game file in place.
+// An unreadable lone replacement of a readable number stays with the raw loader.
+bool BuildVehicleLists(const VehicleLists& game, std::vector<VehicleInput>& mods,
+                       VehicleLists& out, const std::function<bool(const std::string&)>& installed,
+                       bool reserve_gtr, std::string& error);
 
 // A wheel list (tune/vehicle/wheel_models[000N].list) that lost its path to
 // another mod's. The game reads eight of them in order and numbers rims and

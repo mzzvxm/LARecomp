@@ -6378,92 +6378,113 @@ RimRenames SeparateRepeatedRims(const Rpf3Reader& stock,
         });
 }
 
-// Every new car needs a line in one of the eight numbered vehicle lists, so mods
-// meet in them. CombineTables puts the copies of one list together; this comes
-// before it, for what goes wrong between lists: a list numbered past the last one
-// the game reads joins that one, and a car two mods bring in different lists,
-// which the showroom would show twice, stays in the first mod's. Cars the game
-// ships are left as each mod has them.
+// Plan all nine lists together before publishing any of them. A maker in an
+// earlier file can be needed even if all that file's cars were duplicates.
 void PrepareVehicleLists(const Rpf3Reader& stock, const std::filesystem::path& cache_dir,
-                         std::vector<RawFile>& raw_files) {
+                         const std::vector<VehicleMod>& vehicles, std::vector<RawFile>& raw_files) {
     const auto path_of = [](int list) {
         return list == 0 ? std::string("tune/vehicle/vehicle.lst")
                          : std::format("tune/vehicle/vehicle{:04d}.lst", list);
     };
+    std::vector<merge::VehicleInput> mods;
+    std::vector<RawFile> sources;
+    size_t remaining = 16 * merge::kMaxVehicleListBytes;
+    std::erase_if(raw_files, [&](RawFile& file) {
+        const int n = merge::VehicleListNumber(file.archive_path);
+        if (n < 0) return false;
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(file.source, ec);
+        if (!ec && size && size <= merge::kMaxVehicleListBytes && size <= remaining) {
+            merge::Bytes bytes(size);
+            std::ifstream input(file.source, std::ios::binary);
+            if (input.read(reinterpret_cast<char*>(bytes.data()), size)) {
+                remaining -= size;
+                mods.push_back({n, std::move(bytes), {}});
+                sources.push_back(std::move(file));
+                return true;
+            }
+        }
+        LARECOMP_APP_WARN("[mods] {}/files/{}: unreadable or too large, skipped",
+                          file.mod_name, file.archive_path);
+        return true;
+    });
+    if (mods.empty()) return;
+
+    merge::VehicleLists game, output;
     std::string error;
-    std::set<std::string> shipped;
-    for (int list = 0; list <= merge::kLastVehicleList; ++list) {
+    for (int n = 0; n <= merge::kLastVehicleList; ++n) {
+        const auto path = path_of(n);
         Rpf3Entry entry;
-        merge::Bytes data;
-        std::vector<std::string> names;
-        if (stock.Find(path_of(list), entry) && stock.ReadPlainFile(entry, data) &&
-            merge::VehicleNames(data, names, error))
-            shipped.insert(names.begin(), names.end());
-        for (const DlcContent::Version& version : InstalledDlc().Versions(path_of(list)))
-            if (merge::VehicleNames(version.data, names, error))
-                shipped.insert(names.begin(), names.end());
+        merge::Bytes disc;
+        const auto content = InstalledDlc().Versions(path);
+        if ((stock.Find(path, entry) && !stock.ReadPlainFile(entry, disc)) ||
+            (content.empty() && (InstalledDlc().Has(path) || (n <= 2 && disc.empty())))) {
+            LARECOMP_APP_ERROR("[mods] cannot read {}, keeping the game's vehicle lists", path);
+            return;
+        }
+        game[n] = disc;
+        for (const auto& version : content) {
+            merge::Bytes next;
+            if (!merge::MergeVehicleList(&disc, game[n], version.data, next, error)) {
+                LARECOMP_APP_ERROR("[mods] cannot combine {}: {}", path, error);
+                return;
+            }
+            game[n] = std::move(next);
+        }
+    }
+    std::set<std::string> provided;
+    for (const auto& vehicle : vehicles) provided.insert(rules::Lower(vehicle.car));
+    for (const auto& file : raw_files) provided.insert(rules::Lower(file.archive_path));
+    const auto installed = [&](const std::string& car) {
+        const std::string tune = "resources/vehicle/" + car + "/" + car + ".xct";
+        Rpf3Entry entry;
+        return provided.contains(car) || provided.contains(tune) || stock.Find(tune, entry) ||
+               InstalledDlc().Has(tune);
+    };
+    if (!merge::BuildVehicleLists(game, mods, output, installed,
+                                  larecomp::settings::restore_gtr_r35.Get(), error)) {
+        LARECOMP_APP_ERROR("[mods] keeping the game's vehicle lists: {}", error);
+        return;
     }
 
-    struct Owner {
-        std::string mod;
-        int list;
-    };
-    std::map<std::string, Owner> owners;
-    std::vector<bool> dropped(raw_files.size(), false);
-    for (size_t i = 0; i < raw_files.size(); ++i) {
-        RawFile& file = raw_files[i];
-        int list = merge::VehicleListNumber(file.archive_path);
-        if (list < 0) continue;
-        if (list > merge::kLastVehicleList) {
-            LARECOMP_APP_INFO("[mods] {}/files/{}: the game reads no list of that number; its cars "
-                              "go into {}", file.mod_name, file.archive_path,
-                              path_of(merge::kLastVehicleList));
-            list = merge::kLastVehicleList;
-            file.archive_path = path_of(list);
+    std::vector<RawFile> ready;
+    for (int n = 0; n <= merge::kLastVehicleList; ++n) {
+        RawFile result;
+        result.archive_path = path_of(n);
+        for (size_t i = 0; i < mods.size(); ++i) {
+            const auto& mod = mods[i];
+            if (std::min(mod.number, merge::kLastVehicleList) != n) continue;
+            const auto& file = sources[i];
+            if (!mod.warning.empty())
+                LARECOMP_APP_WARN("[mods] {}/files/{}: {}", file.mod_name, file.archive_path,
+                                  mod.warning);
+            if (mod.passthrough) {
+                ready.push_back(file);
+                output[n].clear();
+                break;
+            }
+            if (result.mod_name.empty()) result.mod_name = file.mod_name;
+            const auto more = RawOrigins(file);
+            result.origins.insert(result.origins.end(), more.begin(), more.end());
         }
-        std::ifstream input(file.source, std::ios::binary);
-        const merge::Bytes data{std::istreambuf_iterator<char>(input),
-                                std::istreambuf_iterator<char>()};
-        std::vector<std::string> names;
-        if (!merge::VehicleNames(data, names, error)) {
-            LARECOMP_APP_WARN("[mods] {}/files/{}: {}", file.mod_name, file.archive_path, error);
-            continue;
-        }
-        std::set<std::string> repeated;
-        for (const std::string& name : names) {
-            if (shipped.contains(name)) continue;
-            const auto [owner, first] = owners.try_emplace(name, Owner{file.mod_name, list});
-            if (first || owner->second.list == list || owner->second.mod == file.mod_name) continue;
-            repeated.insert(name);
-            LARECOMP_APP_INFO("[mods] {}/files/{}: {} is already in {} of {}, used once",
-                              file.mod_name, file.archive_path, name, path_of(owner->second.list),
-                              owner->second.mod);
-        }
-        if (repeated.empty()) continue;
-        if (std::all_of(names.begin(), names.end(),
-                        [&](const std::string& name) { return repeated.contains(name); })) {
-            dropped[i] = true;
-            continue;
-        }
-        merge::Bytes rest;
-        const std::filesystem::path copy =
-            cache_dir / "vehicle_lists" /
-            std::format("{:08x}_{}", RageHash(file.mod_name),
-                        std::filesystem::path(path_of(list)).filename().string());
+        if (output[n].empty()) continue;
+        result.source = cache_dir / "vehicle_lists" /
+                        std::filesystem::path(result.archive_path).filename();
         std::error_code ec;
-        std::filesystem::create_directories(copy.parent_path(), ec);
-        if (!merge::RemoveVehicles(data, repeated, rest, error) || !WriteIfDifferent(copy, rest)) {
-            LARECOMP_APP_ERROR("[mods] cannot write {}", copy.string());
-            continue;
+        std::filesystem::create_directories(result.source.parent_path(), ec);
+        if (!WriteIfDifferent(result.source, output[n])) {
+            LARECOMP_APP_ERROR("[mods] cannot write {}", result.source.string());
+            return;
         }
-        file.source = copy;
+        LARECOMP_APP_INFO("[mods] {}: {} bytes from {} mod(s)", result.archive_path,
+                          output[n].size(), result.origins.size());
+        ready.push_back(std::move(result));
     }
-    size_t index = 0;
-    std::erase_if(raw_files, [&](const RawFile&) { return dropped[index++]; });
+    for (auto& file : ready) raw_files.push_back(std::move(file));
 }
 
-// Two mods can ship the same string table, sample list or vehicle list, and the
-// game has room for eight of the first, five of the second and nine of the third.
+// Two mods can ship the same string table or sample list. The game has room
+// for eight of the first and five of the second.
 // What can be merged becomes one file: the first mod's text stays where both have
 // a key.
 void CombineTables(const Rpf3Reader& stock, const std::filesystem::path& cache_dir,
@@ -6477,7 +6498,8 @@ void CombineTables(const Rpf3Reader& stock, const std::filesystem::path& cache_d
     for (size_t first = 0; first < raw_files.size(); ++first) {
         const std::string path = raw_files[first].archive_path;
         const merge::Kind kind = merge::KindOf(path);
-        if (dropped[first] || kind == merge::Kind::kNone) continue;
+        if (dropped[first] || kind == merge::Kind::kNone || kind == merge::Kind::kVehicleList)
+            continue;
 
         merge::Bytes shipped, result;
         Rpf3Entry entry;
@@ -7215,7 +7237,7 @@ void BuildModArchivesEnabled() {
         for (const RawFile& file : raw_files)
             if (merge::KindOf(file.archive_path) == merge::Kind::kStringTable)
                 own_tables.push_back(file);
-        PrepareVehicleLists(merge_archive, models_dir / ".cache", raw_files);
+        PrepareVehicleLists(merge_archive, models_dir / ".cache", car_mods, raw_files);
         CombineTables(merge_archive, models_dir / ".cache", raw_files);
         if (enable_models && have_models)
             rim_brands = ReadRimShops(models_dir, rim_renames, rim_shop_errors);
@@ -7400,7 +7422,8 @@ void BuildModArchivesEnabled() {
         // of a file both ship is the one the game reads: a table or list has the
         // content's additions merged in. The music's files come built on the
         // content's already.
-        if (!is_resource_file && file.mod_name != "music") {
+        if (!is_resource_file && file.mod_name != "music" &&
+            merge::KindOf(key) != merge::Kind::kVehicleList) {
             const std::vector<DlcContent::Version> content =
                 InstalledDlc().Versions(file.archive_path);
             std::vector<uint8_t> merged;

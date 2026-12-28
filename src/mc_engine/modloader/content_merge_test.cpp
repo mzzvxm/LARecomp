@@ -380,6 +380,49 @@ int main(int argc, char** argv) {
                   merge::VehicleNames(out, names, error) && names == Names{"vp_a"},
               "vehicles: repeats in the lower list");
 
+        const auto vehicle = [](std::string name, std::string maker) {
+            return "Vehicle { Name " + name + " Manufacturer " + maker + " }\n";
+        };
+        merge::VehicleLists base, result;
+        base[0] = bytes("Manufacturer { Name first }\n" + vehicle("original", "first"));
+        std::vector<merge::VehicleInput> mods{
+            {3, bytes(vehicle("same", "first"))},
+            {4, bytes("Manufacturer { Name second }\n" + vehicle("same", "first"))},
+            {5, bytes(vehicle("later", "second"))},
+            {2, bytes(vehicle("early", "second"))},
+            {9, bytes(vehicle("late", "unknown"))},
+            {0, bytes("Manufacturer { Name first Flag 1 }" + vehicle("original", "unknown"))},
+            {6, bytes("opaque")},
+            {7, bytes("opaque")},
+            {7, bytes(vehicle("ok", "first"))},
+            {8, bytes(vehicle("missing", "first"))},
+        };
+        Check(merge::BuildVehicleLists(base, mods, result,
+                                       [](const auto& name) { return name != "missing"; },
+                                       false, error), "vehicles: plan all lists");
+        Check(has(result[4], "second") && !has(result[4], "same") && has(result[5], "later"),
+              "vehicles: a later car needs the maker of a repeated car");
+        Check(result[2].empty() && result[8].empty() && has(result[0], "first") &&
+                  !has(result[0], "unknown"), "vehicles: maker must already exist");
+        Check(has(result[0], "Flag 1"), "vehicles: keep maker edits");
+        Check(mods[6].passthrough && !mods[7].passthrough && has(result[7], "ok"),
+              "vehicles: preserve a lone unreadable file and ignore a broken shared copy");
+        Check(!mods[9].warning.empty(), "vehicles: missing model omitted");
+
+        std::string many;
+        for (int i = 0; i < 255; ++i)
+            many += "Manufacturer { Name m" + std::to_string(i) + " }\n";
+        many += vehicle("excluded", "m254");
+        for (int i = 0; i < 1000; ++i) many += vehicle("v" + std::to_string(i), "first");
+        mods = {{3, bytes(many)}, {4, bytes(vehicle("extra", "first"))}};
+        Check(merge::BuildVehicleLists(base, mods, result, {}, false, error) &&
+                  merge::VehicleNames(result[3], names, error) && names.size() == 999 &&
+                  !has(result[3], "excluded") && !has(result[3], "m254") && result[4].empty(),
+              "vehicles: count the game and all mods against both limits");
+        Check(merge::BuildVehicleLists(base, mods, result, {}, true, error) &&
+                  merge::VehicleNames(result[3], names, error) && names.size() == 998,
+              "vehicles: leave room for restoration");
+
         // Two mods on one list: both cars, and the maker the second brought is
         // ahead of every vehicle.
         Check(merge::MergeVehicleList(nullptr, bytes(maker + car("vp_b", 2)), bytes(car("vp_a", 1)),
