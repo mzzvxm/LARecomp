@@ -1,0 +1,214 @@
+#include "rsc5_compact.h"
+
+#include <algorithm>
+#include <cstring>
+#include <set>
+#include <utility>
+
+#include "rsc5_placement.h"
+
+namespace mc::modloader {
+
+namespace {
+
+constexpr uint32_t kDrawableType = 63;
+constexpr uint32_t kVirtual = 0x50000000u, kPhysical = 0x60000000u;
+constexpr uint32_t kHeapUnit = 32768;  // the streaming heap hands out no less for a block
+constexpr uint32_t kAlign = 256;       // as the mod loader places a buffer
+constexpr uint32_t kTail = 65536;      // kept free after the last buffer, as PadResourceTail does
+constexpr uint32_t kMaxChunks = 32;
+constexpr uint32_t kMaxShift = 9;      // 2 MiB blocks, the biggest a wheel is known to ship with
+
+uint32_t Load(const uint8_t* p) { return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3]; }
+void Store(uint8_t* p, uint32_t v) {
+    p[0] = uint8_t(v >> 24), p[1] = uint8_t(v >> 16), p[2] = uint8_t(v >> 8), p[3] = uint8_t(v);
+}
+
+struct Pointer {
+    uint32_t at = 0;   // offset of the word in the virtual segment
+    uint32_t low = 0;  // bits kept beside the address
+};
+struct Buffer {
+    uint32_t begin = 0, end = 0;  // in the physical segment
+    std::vector<Pointer> pointers;
+};
+struct Unit {  // buffers that overlap move together
+    uint32_t begin = 0, end = 0, to = 0;
+    uint32_t size() const { return end - begin; }
+};
+struct Drawable {
+    std::vector<Buffer> buffers;
+    std::set<uint32_t> counts;  // offsets of words that hold a vertex count, which can look like an address
+};
+
+// Reads the virtual segment. A bad address sets `bad` and reads as zero.
+struct Reader {
+    const std::vector<uint8_t>& data;
+    uint32_t size;
+    bool bad = false;
+
+    uint32_t At(uint32_t address, uint32_t bytes) {
+        const uint32_t offset = address - kVirtual;
+        if (address < kVirtual || offset >= size || bytes > size - offset) {
+            bad = true;
+            return 0;
+        }
+        return offset;
+    }
+    uint32_t U32(uint32_t address) {
+        const uint32_t at = At(address, 4);
+        return bad ? 0 : Load(data.data() + at);
+    }
+    uint32_t U16(uint32_t address) {
+        const uint32_t at = At(address, 2);
+        return bad ? 0 : (uint32_t(data[at]) << 8) | data[at + 1];
+    }
+};
+
+// Every vertex and index buffer of the three LODs. A buffer states its address in its object (a vertex buffer twice, +8
+// and +24; an index buffer at +8) and in the GPU descriptor the draw reads (word 6; word 7 is the size).
+bool Collect(Reader& in, uint32_t segment, Drawable& out, std::string& why) {
+    std::set<uint32_t> vertex_buffers, index_buffers;
+    for (uint32_t slot = 0; slot < 3 && !in.bad; ++slot) {
+        const uint32_t lod = in.U32(kVirtual + 8 + slot * 4);
+        if (lod == 0) continue;
+        const uint32_t models = in.U32(lod), model_count = in.U16(lod + 4);
+        for (uint32_t m = 0; m < model_count && !in.bad; ++m) {
+            const uint32_t model = in.U32(models + m * 4);
+            if (model == 0) continue;
+            const uint32_t geometries = in.U32(model + 4), geometry_count = in.U16(model + 8);
+            for (uint32_t g = 0; g < geometry_count && !in.bad; ++g) {
+                const uint32_t geometry = in.U32(geometries + g * 4);
+                if (geometry == 0) continue;
+                out.counts.insert(geometry + 52 - kVirtual);
+                for (uint32_t stream = 0; stream < 4; ++stream) {
+                    if (const uint32_t buffer = in.U32(geometry + 12 + stream * 4)) vertex_buffers.insert(buffer);
+                    if (const uint32_t buffer = in.U32(geometry + 28 + stream * 4)) index_buffers.insert(buffer);
+                }
+            }
+        }
+    }
+    auto add = [&](uint32_t buffer, bool vertex) {
+        const uint32_t stated = vertex ? buffer + 24 : buffer + 8;
+        const uint32_t descriptor = in.U32(buffer + (vertex ? 28 : 12));
+        const uint32_t address = in.U32(stated);
+        const uint32_t word = in.U32(descriptor + 24), size_word = in.U32(descriptor + 28);
+        const uint64_t drawn = vertex ? uint64_t(in.U16(buffer + 4)) * in.U32(buffer + 12) : uint64_t(in.U32(buffer + 4)) * 2;
+        const uint64_t size = std::max<uint64_t>(vertex ? size_word & 0x03FFFFFCu : size_word, drawn);
+        const uint32_t begin = address - kPhysical;
+        if (in.bad || (word & ~3u) != address || (vertex && in.U32(buffer + 8) != address)) return false;
+        if (address < kPhysical || begin >= segment || size > segment - begin) return false;
+        Buffer found{begin, begin + static_cast<uint32_t>(size), {{stated - kVirtual, 0}, {descriptor + 24 - kVirtual, word & 3u}}};
+        if (vertex) {
+            found.pointers.push_back({buffer + 8 - kVirtual, 0});
+            out.counts.insert(buffer + 4 - kVirtual);
+        }
+        out.buffers.push_back(std::move(found));
+        return true;
+    };
+    bool ok = !in.bad;
+    for (const uint32_t buffer : vertex_buffers) ok = ok && add(buffer, true);
+    for (const uint32_t buffer : index_buffers) ok = ok && add(buffer, false);
+    if (!ok) why = in.bad ? "a pointer leads out of the segment" : "a buffer does not read as expected";
+    return ok && !out.buffers.empty();
+}
+
+// Puts the units into a segment cut into `chunks`, largest first, each where it leaves the least.
+bool Place(std::vector<Unit>& units, const std::vector<uint32_t>& chunks, uint32_t size) {
+    std::vector<std::pair<uint32_t, uint32_t>> room;
+    uint32_t begin = 0;
+    for (const uint32_t chunk : chunks) {
+        const uint32_t end = std::min(begin + chunk, size - kTail);
+        if (begin < end) room.emplace_back(begin, end);
+        begin += chunk;
+    }
+    for (Unit& unit : units) {
+        std::pair<uint32_t, uint32_t>* best = nullptr;
+        for (auto& r : room) {
+            if (r.second - r.first >= unit.size() && (!best || r.second - r.first < best->second - best->first)) best = &r;
+        }
+        if (!best) return false;
+        unit.to = best->first;
+        best->first = std::min(best->second, (best->first + unit.size() + kAlign - 1) / kAlign * kAlign);
+    }
+    return true;
+}
+
+}  // namespace
+
+Rsc5Compaction CompactPhysicalBuffers(Rsc5Resource& resource) {
+    Rsc5Compaction out;
+    const uint32_t vsize = resource.virtual_size, segment = resource.physical_size;
+    out.before = out.after = segment;
+    if (resource.type != kDrawableType || segment <= 2 * kTail || resource.data.size() != size_t(vsize) + segment) return out;
+
+    Reader in{resource.data, vsize};
+    Drawable drawable;
+    if (!Collect(in, segment, drawable, out.reason)) return out;
+    std::vector<Buffer>& buffers = drawable.buffers;
+
+    // Another word that points into the segment is one this code does not know, and it would be left behind.
+    std::set<uint32_t> known = std::move(drawable.counts);
+    for (const Buffer& buffer : buffers) {
+        for (const Pointer& pointer : buffer.pointers) known.insert(pointer.at);
+    }
+    for (uint32_t at = 0; at + 4 <= vsize; at += 4) {
+        const uint32_t word = Load(resource.data.data() + at);
+        if (word >= kPhysical && word - kPhysical < segment && !known.contains(at)) {
+            out.reason = "something else points at its buffers";
+            return out;
+        }
+    }
+
+    std::sort(buffers.begin(), buffers.end(), [](const Buffer& a, const Buffer& b) { return a.begin < b.begin; });
+    std::vector<Unit> units;
+    for (const Buffer& buffer : buffers) {
+        if (units.empty() || buffer.begin >= units.back().end) units.push_back({buffer.begin, buffer.end});
+        else units.back().end = std::max(units.back().end, buffer.end);
+    }
+    std::stable_sort(units.begin(), units.end(), [](const Unit& a, const Unit& b) { return a.size() > b.size(); });
+    uint64_t least = kTail;
+    for (const Unit& unit : units) least += unit.size();
+
+    const size_t virtual_chunks = PlaceVirtualSegment(resource.flag).chunks.size();
+    uint32_t size = 0, shift = 0;
+    for (uint64_t want = (least + kHeapUnit - 1) / kHeapUnit * kHeapUnit; want < segment && size == 0; want += kHeapUnit) {
+        // The smallest blocks that do: the heap finds them more easily.
+        for (shift = 0; shift <= kMaxShift; ++shift) {
+            const uint64_t page = uint64_t(256) << shift;
+            if (want % page != 0 || want / page > kMaxSegmentMantissa || (4096u << shift) < units.front().size()) continue;
+            const SegmentPlacement placement = PlaceSegment(static_cast<uint32_t>(want / page), shift);
+            if (!placement.complete() || placement.chunks.size() > kMaxChunks ||
+                placement.chunks.size() + virtual_chunks > kMaxResourceChunks) {
+                continue;
+            }
+            if (Place(units, placement.chunks, static_cast<uint32_t>(want))) {
+                size = static_cast<uint32_t>(want);
+                break;
+            }
+        }
+    }
+    if (size == 0) return out;
+
+    std::vector<uint8_t> data(size_t(vsize) + size, 0);
+    std::memcpy(data.data(), resource.data.data(), vsize);
+    for (const Unit& unit : units) {
+        std::memcpy(data.data() + vsize + unit.to, resource.data.data() + vsize + unit.begin, unit.size());
+    }
+    for (const Buffer& buffer : buffers) {
+        const auto unit = std::find_if(units.begin(), units.end(), [&](const Unit& u) {
+            return buffer.begin >= u.begin && buffer.end <= u.end;
+        });
+        for (const Pointer& pointer : buffer.pointers) {
+            Store(data.data() + pointer.at, (kPhysical + unit->to + (buffer.begin - unit->begin)) | pointer.low);
+        }
+    }
+    resource.data = std::move(data);
+    resource.physical_size = size;
+    resource.flag = (resource.flag & ~0x3FFF8000u) | (shift << 26) | ((size >> (shift + 8)) << 15);
+    out.after = size;
+    out.changed = true;
+    return out;
+}
+
+}  // namespace mc::modloader
