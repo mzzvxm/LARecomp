@@ -190,6 +190,71 @@ void CodeOnly() {
     std::filesystem::remove(file);
 }
 
+// What goes to the website about a friend: only a name, unless that friend shares with it too.
+void OnSite() {
+    World w;
+    Player ana, bob, eve;
+    w.Join(ana, "Ana", 1, 10, 100);
+    w.Join(bob, "Bob", 2, 20, 200);
+    w.Join(eve, "Eve", 3, 30, 0);
+    const auto friends = [](Player& a, Player& b) {
+        a.list.contacts[b.id] = {Kind::kFriend, b.member.nick, false, 1, 0};
+        b.list.contacts[a.id] = {Kind::kFriend, a.member.nick, false, 1, 0};
+    };
+    friends(ana, bob);
+    friends(ana, eve);
+    for (Player* p : {&ana, &bob, &eve}) {
+        p->list.car = "Audi R8";
+        p->list.activity = Activity::kRace;
+        p->list.show_last_seen = true;
+    }
+    const auto row = [](const Player& of, const Player& about) {
+        const std::string text = SiteListText(of.list, true), key = "f\t" + List::Hex(about.id) + "\t";
+        const size_t at = text.find(key);
+        return at == std::string::npos ? std::string("none") : text.substr(at + key.size(), text.find('\n', at) - at - key.size());
+    };
+    const std::string bare = "0\t0\t0\t\t";
+
+    // Only she turned it on: his game is not told, and hers has nothing of his to send.
+    ana.list.Run("share on", w.now);
+    w.Round();
+    CHECK((Flags(ana, bob) & kOnline) && ana.list.live.at(bob.id).car == "Audi R8");
+    CHECK(!(Flags(ana, bob) & kOnSite) && !(Flags(bob, ana) & kOnSite));
+    CHECK(ana.list.contacts.at(bob.id).last_seen != 0);
+    CHECK(row(ana, bob) == bare + "Bob" && row(ana, eve) == bare + "Eve");
+
+    // He does too: his goes, hers goes to him, and Eve is still a name.
+    bob.list.Run("share on", w.now);
+    w.Round();
+    CHECK((Flags(ana, bob) & kOnSite) && (Flags(bob, ana) & kOnSite) && !(Flags(eve, ana) & kOnSite));
+    CHECK(row(ana, bob) == "14\t2\t" + std::to_string(w.now) + "\tAudi R8\tBob");
+    CHECK(row(ana, eve) == bare + "Eve");
+
+    // Away, he is still one who shares, also after her game starts again.
+    const auto file = std::filesystem::temp_directory_path() / "larecomp_friends_onsite_test.txt";
+    const int64_t seen = ana.list.contacts.at(bob.id).last_seen;
+    w.players = {&ana, &eve};
+    w.Round();
+    CHECK(!ana.list.live.count(bob.id) && row(ana, bob) == "8\t0\t" + std::to_string(seen) + "\t\tBob");
+    CHECK(ana.list.Save(file));
+    Player again;
+    again.list.Load(file);
+    CHECK(again.list.contacts.at(bob.id).on_site && !again.list.contacts.at(eve.id).on_site);
+    std::filesystem::remove(file);
+
+    // He hides what he does: that stays out too. Turned off: back to a name.
+    w.players = {&ana, &bob, &eve};
+    bob.list.show_presence = false;
+    w.Round();
+    CHECK(row(ana, bob).rfind("14\t0\t", 0) == 0 && row(ana, bob).find("Audi") == std::string::npos);
+    bob.list.show_presence = true;
+    bob.list.sync_now = false;
+    bob.list.Run("share off", w.now);
+    CHECK(bob.list.sync_now);  // does not wait for the next round
+    w.Round();
+    CHECK((Flags(ana, bob) & kOnline) && row(ana, bob) == bare + "Bob");
+}
+
 // The website's side of things, by hand.
 void Website() {
     namespace id = larecomp::identity;
@@ -1060,6 +1125,7 @@ int main() {
     }
 
     CodeOnly();
+    OnSite();
     Website();
 
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
