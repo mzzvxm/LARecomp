@@ -11,6 +11,8 @@ void OnHandOver(const uint8_t* base, uint32_t r13);
 void NoteItem(uint32_t item);
 // Render thread, where the item's body draw sets its World matrix.
 void NoteWorld(const uint8_t* base, uint32_t item);
+// Render thread, at the entry of the model skinning step (r3 = the model object).
+void NoteBodyTransform(uint32_t object);
 // Update thread, before a game update is planned: mcla_traffic_trace_jitter_ms.
 void Jitter();
 

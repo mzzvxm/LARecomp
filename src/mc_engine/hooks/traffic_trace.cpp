@@ -34,6 +34,7 @@
 #include "larecomp_log.h"
 
 REX_EXTERN(__imp__rex_sub_826D75D8);  // the ambient manager's update
+REX_EXTERN(__imp__rex_sub_821B4DE0);  // model skinning: applies a transform matrix
 
 namespace {
 
@@ -56,8 +57,20 @@ std::atomic<uint32_t> g_drawn[kCars];  // the sequence a car was last noted at
 std::atomic<uint32_t> g_calls{0};
 std::atomic<uint32_t> g_call_step_us{0};
 
+std::atomic<uint32_t> g_watch_model[kCars];
+std::atomic<uint32_t> g_watch_seq[kCars];
+
 void Position(const uint8_t* base, uint32_t matrix, float (&out)[3]) {
     for (uint32_t i = 0; i < 3; ++i) out[i] = ReadGuestF32(base, matrix + 48 + 4 * i);
+}
+
+void Matrix12(const uint8_t* base, uint32_t matrix, float (&out)[12]) {
+    for (uint32_t row = 0; row < 4; ++row)
+        for (uint32_t i = 0; i < 3; ++i) out[row * 3 + i] = ReadGuestF32(base, matrix + 16 * row + 4 * i);
+}
+
+void Floats(const uint8_t* base, uint32_t address, int count, float* out) {
+    for (int i = 0; i < count; ++i) out[i] = ReadGuestF32(base, address + 4 * i);
 }
 
 bool PlayerPosition(const uint8_t* base, uint32_t r13, float (&out)[3]) {
@@ -133,6 +146,13 @@ void OnHandOver(const uint8_t* base, uint32_t r13) {
     const uint32_t mgr = ReadGuestU32(base, kAmbientMgrPtr);
     float player[3] = {};
     if (!Plausible(mgr) || !PlayerPosition(base, r13, player)) return;
+    float cam[3] = {}, fwd[3] = {};
+    const uint32_t owner = ReadGuestU32(base, kPublishedCameraOwner);
+    if (owner) {
+        Position(base, owner + 4272, cam);
+        for (uint32_t i = 0; i < 3; ++i) fwd[i] = ReadGuestF32(base, owner + 4272 + 32 + 4 * i);
+    }
+    const float* eye = owner ? cam : player;
 
     struct Near {
         uint32_t car = 0;
@@ -147,7 +167,7 @@ void OnHandOver(const uint8_t* base, uint32_t r13) {
         if (!Plausible(car)) continue;
         float at[3];
         Position(base, car + 128, at);
-        const float d = std::hypot(at[0] - player[0], at[2] - player[2]);
+        const float d = std::hypot(at[0] - eye[0], at[2] - eye[2]);
         if (!(d < kNearMetres)) continue;
         if (count < kCars) {
             near[count++] = {car, d};
@@ -159,12 +179,6 @@ void OnHandOver(const uint8_t* base, uint32_t r13) {
         }
     }
 
-    float cam[3] = {}, fwd[3] = {};
-    const uint32_t owner = ReadGuestU32(base, kPublishedCameraOwner);
-    if (owner) {
-        Position(base, owner + 4272, cam);
-        for (uint32_t i = 0; i < 3; ++i) fwd[i] = ReadGuestF32(base, owner + 4272 + 32 + 4 * i);
-    }
     const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
                         std::chrono::steady_clock::now().time_since_epoch())
                         .count();
@@ -188,6 +202,49 @@ void OnHandOver(const uint8_t* base, uint32_t r13) {
     }
     g_seq.store(seq, std::memory_order_release);
     LARECOMP_APP_INFO("[tt] U {}", static_cast<const char*>(text));
+    for (int i = 0; i < kCars; ++i) {
+        const uint32_t car = i < count ? near[i].car : 0;
+        const uint32_t item = car && g_item_car[ItemSlot(car)].load(std::memory_order_relaxed) == car
+                                  ? g_item[ItemSlot(car)].load(std::memory_order_relaxed) : 0;
+        g_watch_seq[i].store(seq, std::memory_order_relaxed);
+        if (!car || !Plausible(item)) {
+            g_watch_model[i].store(0, std::memory_order_relaxed);
+            continue;
+        }
+        const uint32_t container = ReadGuestU32(base, item + 24);
+        const uint32_t model = Plausible(container) ? ReadGuestU32(base, container + 4) : 0;
+        g_watch_model[i].store(model, std::memory_order_relaxed);
+        float sim[12], r0m[12], r1m[12], snap[12];
+        Matrix12(base, car + 128, sim);
+        Matrix12(base, car + 256, r0m);
+        Matrix12(base, car + 320, r1m);
+        Matrix12(base, item + 160, snap);
+        char line[1200];
+        int m = std::snprintf(line, sizeof(line), "%u %08X %.3f %u %08X %08X %08X %08X %08X", seq, car,
+                              ReadGuestF32(base, car + 492), unsigned(base[car + 500]), item, container, model,
+                              Plausible(container) ? ReadGuestU32(base, container + 8) : 0,
+                              Plausible(container) ? ReadGuestU32(base, container + 12) : 0);
+        for (int j = 0; j < 12; ++j) m += std::snprintf(line + m, sizeof(line) - m, " %.5f", sim[j]);
+        for (int j = 0; j < 12; ++j) m += std::snprintf(line + m, sizeof(line) - m, " %.5f", r0m[j]);
+        for (int j = 0; j < 12; ++j) m += std::snprintf(line + m, sizeof(line) - m, " %.5f", r1m[j]);
+        for (int j = 0; j < 12; ++j) m += std::snprintf(line + m, sizeof(line) - m, " %.5f", snap[j]);
+        LARECOMP_APP_INFO("[tt] X {}", static_cast<const char*>(line));
+        const uint32_t index = ReadGuestU32(base, kRenderIndex);
+        const uint32_t block = Plausible(container) ? ReadGuestU32(base, container + 8 + 4 * (index & 1)) : 0;
+        if (Plausible(block)) {
+            float root[4], bones[6][12], motion[6];
+            Floats(base, block + 16, 4, root);
+            for (int b = 0; b < 6; ++b) Floats(base, block + 32 + 48 * b, 12, bones[b]);
+            Floats(base, car + 208, 6, motion);
+            char kline[1400];
+            int n = std::snprintf(kline, sizeof(kline), "%u %08X %u", seq, car, index);
+            for (int j = 0; j < 4; ++j) n += std::snprintf(kline + n, sizeof(kline) - n, " %.5f", root[j]);
+            for (int b = 0; b < 6; ++b)
+                for (int j = 0; j < 12; ++j) n += std::snprintf(kline + n, sizeof(kline) - n, " %.5f", bones[b][j]);
+            for (int j = 0; j < 6; ++j) n += std::snprintf(kline + n, sizeof(kline) - n, " %.5f", motion[j]);
+            LARECOMP_APP_INFO("[tt] K {}", static_cast<const char*>(kline));
+        }
+    }
     WatchedRoots(base, 'H');
 }
 
@@ -231,6 +288,30 @@ void NoteItem(uint32_t item) {
     }
 }
 
+void NoteBodyTransform(uint32_t object) {
+    if (!Tracing() || !Plausible(object)) return;
+    int which = -1;
+    for (int i = 0; i < kCars; ++i) {
+        if (g_watch_model[i].load(std::memory_order_relaxed) == object) {
+            which = i;
+            break;
+        }
+    }
+    if (which < 0) return;
+    const uint8_t* base = larecomp::guest::Membase();
+    if (!base) return;
+    const uint32_t matrix = ReadGuestU32(base, object + 8);
+    if (!Plausible(matrix)) return;
+    const uint32_t car = g_watch[which].load(std::memory_order_relaxed);
+    float m[12];
+    Matrix12(base, matrix, m);
+    char line[400];
+    int n = std::snprintf(line, sizeof(line), "%u %08X %08X", g_watch_seq[which].load(std::memory_order_relaxed),
+                          car, matrix);
+    for (int j = 0; j < 12; ++j) n += std::snprintf(line + n, sizeof(line) - n, " %.5f", m[j]);
+    LARECOMP_APP_INFO("[tt] T {}", static_cast<const char*>(line));
+}
+
 }  // namespace mc::traffic_trace
 
 // The ambient (traffic) manager's update. f1 and the clock give its step; the trace counts the calls per frame.
@@ -245,12 +326,18 @@ extern "C" REX_FUNC(rex_sub_826D75D8) {
     if (Tracing()) WatchedRoots(base, 'Z');
 }
 
+extern "C" REX_FUNC(rex_sub_821B4DE0) {
+    mc::traffic_trace::NoteBodyTransform(uint32_t(ctx.r3.u64));
+    __imp__rex_sub_821B4DE0(ctx, base);
+}
+
 #else  // REXGLUE_HAS_XEO3_TARGET
 
 namespace mc::traffic_trace {
 void OnHandOver(const uint8_t*, uint32_t) {}
 void NoteItem(uint32_t) {}
 void NoteWorld(const uint8_t*, uint32_t) {}
+void NoteBodyTransform(uint32_t) {}
 void Jitter() {}
 }  // namespace mc::traffic_trace
 
