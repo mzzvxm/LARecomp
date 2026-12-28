@@ -53,6 +53,20 @@ class AudioDat {
     // stay where they are as dead space, so nothing else in the payload shifts.
     uint32_t ReplaceObject(std::string_view name, std::vector<uint8_t> record);
 
+    struct MergeResult {
+        size_t added = 0;     // records only `other` has
+        size_t replaced = 0;  // records only `other` changed
+        std::vector<std::string> kept;  // changed by both, this file's stays
+    };
+
+    // Brings in what `other` adds to or changes in `stock`, the shipped file
+    // both were made from: its records with their fixups, and its strings. A
+    // record both changed stays as it is here, save the radio's song list, which
+    // gets the songs of both. A null `stock` means there is no
+    // shipped file to tell a change by, so only new records come in. Names
+    // compare as the game's hash does, without case.
+    MergeResult Merge(const AudioDat* stock, const AudioDat& other);
+
     void AddFixupA(uint32_t payload_offset) { fixup_a_.push_back(payload_offset + 8); }
     void AddFixupB(uint32_t payload_offset) { fixup_b_.push_back(payload_offset + 8); }
 
