@@ -755,7 +755,7 @@ int main() {
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
     Check(StatusInt("version_refused") == refused_before, "existing peer heartbeat not refused on reload: guard");
     SessionInfo listed{};
-    Check(QueryList(requester, 0x2001, &listed), "existing peer keeps its place on reload: red");
+    Check(QueryList(requester, 0x2001, &listed), "players already there stay until they leave after a minimum change");
     Raw old2(port);
     SessionInfo os = BaseSession(0x4001, true);
     SetProps(os, 1, true, 2, false);

@@ -582,7 +582,9 @@ struct Peer {
   int64_t chat_hold_ms = 0;  // nothing is sent before this: spreads a line to many players
   Bucket friends_budget;  // friends messages (protocol/friends_protocol.h)
   Bucket vote_budget;     // votes to kick (protocol/vote_protocol.h)
-  bool has_votes = false; // its game said it can show a vote and answer it
+  uint32_t registered_version = 0;
+  int64_t votes_until = 0;
+  bool CanVote(int64_t now) const { return registered_version >= 3 && now < votes_until; }
   int64_t kept_out_told_ms = 0;  // last time it was told a room keeps it out
 };
 
@@ -3563,6 +3565,7 @@ int main(int argc, char** argv) {
   // Relay budgets, copied from the identity config whenever it is (re)loaded.
   int lim_class[kClassCount] = {};
   SearchRouting search_routing = SearchRouting::kAll;
+  bool votes_enabled = false;
   bool accepts_version_one = false;
   size_t version_one_peers = 0;
   auto small_rooms = [&] { return accepts_version_one || version_one_peers != 0; };
@@ -3571,6 +3574,11 @@ int main(int argc, char** argv) {
   };
   auto read_limits = [&]() {
     std::lock_guard<std::mutex> lk(g_ident_mtx);
+    votes_enabled = g_ident.online_version_min >= 3;
+    if (!votes_enabled) {
+      votes.CancelBallots();
+      for (auto& entry : peers) entry.second.votes_until = 0;
+    }
     accepts_version_one = g_ident.online_version_min <= 1;
     lim_class[kClassAll] = g_ident.limit_peer_pps;
     lim_class[kClassDiscovery] = g_ident.limit_discovery_pps;
@@ -3724,6 +3732,7 @@ int main(int argc, char** argv) {
   // Stores a register's session in its peer, as every accepted register does.
   auto store_session = [&](Peer& p, const SessionInfo& s, const sockaddr_in& src, int64_t now) {
     const bool was_host = p.info.is_host != 0;
+    if (SessionOnlineVersion(s) != p.registered_version) p.votes_until = 0;
     p.info = s;
     p.info.host_ip = src.sin_addr.s_addr;
     p.info.virtual_ip = p.virtual_ip;
@@ -3880,7 +3889,8 @@ int main(int argc, char** argv) {
       if (!p.virtual_ip) return nullptr;
       LogInfo("new peer %s  vip=%s\n", AddrStr(src).c_str(), VipStr(p.virtual_ip).c_str());
     }
-    p.version_one = SessionOnlineVersion(s) == 1;
+    p.registered_version = SessionOnlineVersion(s);
+    p.version_one = p.registered_version == 1;
     p.room = p.virtual_ip;
     p.together = p.virtual_ip;
     auto inserted = peers.emplace(sid, p);
@@ -4348,16 +4358,16 @@ int main(int argc, char** argv) {
     auto rooms = settled_rooms();
     std::vector<larecomp::vote::Player> out;
     for (const auto& [sid, p] : peers)
-      if (!one || rooms[p.virtual_ip] == rooms[one->virtual_ip])
+      if (p.registered_version >= 3 && (!one || rooms[p.virtual_ip] == rooms[one->virtual_ip]))
         out.push_back({who_of(p.addr, p.info, sid, now), p.virtual_ip, rooms[p.virtual_ip],
-                       Safe(p.info.gamertag).c_str(), p.has_votes});
+                       Safe(p.info.gamertag).c_str(), p.CanVote(now)});
     return out;
   };
 
   // A game without votes knows nothing of the notices, but it has the chat.
   auto say_to = [&](uint64_t sid, const std::string& text, int64_t now) {
     const auto it = peers.find(sid);
-    if (it == peers.end() || it->second.has_votes) return;
+    if (it == peers.end() || it->second.CanVote(now)) return;
     ChatLine line;
     std::memcpy(line.name, larecomp::chat::kServerName.data(), larecomp::chat::kServerName.size());
     line.text = text;
@@ -4383,7 +4393,7 @@ int main(int argc, char** argv) {
     larecomp::vote::SetName(body.caller, v.caller.name);
     for (const auto& [sid, p] : peers) {
       const auto at = room_of.find(sid);
-      if ((at == room_of.end() || at->second != v.room) && sid != v.target.who.sid) continue;
+      if (!p.CanVote(now) || at == room_of.end() || at->second != v.room) continue;
       body.role = static_cast<uint8_t>(v.RoleOf(sid));
       tell(body, p.addr);
     }
@@ -4448,10 +4458,13 @@ int main(int argc, char** argv) {
   auto vote_message = [&](const uint8_t* body, size_t len, const sockaddr_in& src) {
     namespace vk = larecomp::vote;
     Peer* sp = peer_by_addr(src);  // only an address that echoed a ping
-    if (!sp || !len) return;
+    if (!votes_enabled || !sp || sp->registered_version < 3 || SessionOnlineVersion(sp->info) < 3 ||
+        !vk::ValidRequest(body, len)) return;
     const int64_t now = NowMs();
+    const bool here = body[0] == uint8_t(vk::Ask::kHere);
+    if (!here && !sp->CanVote(now)) return;
     if (!sp->vote_budget.Take(10, now)) return;
-    sp->has_votes = true;
+    if (here) sp->votes_until = now + 3 * vk::kHereEveryMs;
     switch (static_cast<vk::Ask>(body[0])) {
       case vk::Ask::kRoster: {
         vk::RosterAsk ask;
