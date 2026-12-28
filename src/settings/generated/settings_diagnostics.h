@@ -48,6 +48,9 @@ class DiagnosticsSettings final : public rex::SettingOwner {
   REX_SETTING(bool, mcla_traffic_step_fix, true, "Debug, live: draw traffic cars where they are at this frame's time, so they move evenly when frames do not. "
     "Off draws them where the game has them.", rex::kDebugOnly);
 
+  REX_SETTING(bool, mcla_traffic_lean_fix, true, "Debug, live: keep a traffic car's drawn body lean steady at high frame rates. "
+    "Off draws the game's unsmoothed lean.", rex::kDebugOnly);
+
   REX_SETTING(f64, mcla_traffic_trace_lift, 0.0, "Debug: draw the traffic cars this many metres up and to one side, to see which parts of a car follow its drawn position.", rex::kDebugOnly, rex::Range{0.0, 10.0});
 
   REX_SETTING(bool, mcla_traffic_trace, false, "Debug, live, never saved: log one line a frame with where the nearest traffic cars are in the simulation and on screen, "
@@ -118,6 +121,7 @@ constinit inline auto& mcla_traffic_probe_model = g_diagnostics.mcla_traffic_pro
 constinit inline auto& mcla_traffic_probe_spawn = g_diagnostics.mcla_traffic_probe_spawn;
 constinit inline auto& mcla_traffic_step_fix = g_diagnostics.mcla_traffic_step_fix;
 constinit inline auto& mcla_traffic_trace = g_diagnostics.mcla_traffic_trace;
+constinit inline auto& mcla_traffic_lean_fix = g_diagnostics.mcla_traffic_lean_fix;
 constinit inline auto& mcla_traffic_trace_lift = g_diagnostics.mcla_traffic_trace_lift;
 constinit inline auto& mcla_traffic_trace_jitter_ms = g_diagnostics.mcla_traffic_trace_jitter_ms;
 constinit inline auto& photo_ui_trace = g_diagnostics.photo_ui_trace;
