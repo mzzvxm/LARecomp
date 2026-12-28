@@ -27,7 +27,10 @@
 //
 // The game's cheats, bytes: 0x8288E5B0 unlimited nitro, B1 unlimited ability, B2 any ability, B4 no police, B6 no charges.
 // sub_82387B38 clears them when a room or the tournament is entered and nothing sets them from there on. 0x8288E5A7, no damage,
-// is one of them too, but scripts and the garage also use it, so it is held at what the game last made it.
+// is one of them too, but scripts and the garage also use it, so it is held at what the game last made it. They are read at any
+// point of a frame, so besides before each update of the car they are looked at where they count:
+//   sub_82343880  a collision, r3 = damage           sub_82342900  wrecked, r3 = damage
+//   sub_8223D450, sub_822B35E8  another ability is picked
 #include "car_state_watch.h"
 
 #include <atomic>
@@ -49,6 +52,10 @@ REX_EXTERN(__imp__rex_sub_82342810);
 REX_EXTERN(__imp__rex_sub_82342B70);
 REX_EXTERN(__imp__rex_sub_82343178);
 REX_EXTERN(__imp__rex_sub_82343378);
+REX_EXTERN(__imp__rex_sub_82343880);
+REX_EXTERN(__imp__rex_sub_82342900);
+REX_EXTERN(__imp__rex_sub_8223D450);
+REX_EXTERN(__imp__rex_sub_822B35E8);
 REX_EXTERN(__imp__rex_sub_822A8AC8);
 REX_EXTERN(__imp__rex_sub_822AC168);
 REX_EXTERN(__imp__rex_sub_82338B68);
@@ -191,6 +198,15 @@ void SettleCheats(GuestMemory* memory) {
     hold(kNoDamage, g_no_damage.load(), "no damage");
 }
 
+// Before a place of the game that goes by a cheat. `object` is whose damage it is about, or 0.
+void BeforeCheatIsRead(uint32_t object) {
+    const uint32_t watched = g_watch.damage_at.load(std::memory_order_relaxed);
+    auto* memory = watched && (!object || object == watched) ? larecomp::guest::AddressSpace() : nullptr;
+    if (!memory) return;
+    std::lock_guard<std::mutex> lock(g_watch.mutex);
+    SettleCheats(memory);
+}
+
 // Around a place of the game that lowers the damage. `object` is whose, or 0 where that is not at hand.
 template <class Original>
 void AroundDamage(uint32_t object, Original&& original) {
@@ -268,6 +284,23 @@ void Forget() {
 }  // namespace larecomp::car_state
 
 using namespace larecomp::car_state;
+
+extern "C" REX_FUNC(rex_sub_82343880) {
+    BeforeCheatIsRead(ctx.r3.u32);
+    __imp__rex_sub_82343880(ctx, base);
+}
+extern "C" REX_FUNC(rex_sub_82342900) {
+    BeforeCheatIsRead(ctx.r3.u32);
+    __imp__rex_sub_82342900(ctx, base);
+}
+extern "C" REX_FUNC(rex_sub_8223D450) {
+    BeforeCheatIsRead(0);
+    __imp__rex_sub_8223D450(ctx, base);
+}
+extern "C" REX_FUNC(rex_sub_822B35E8) {
+    BeforeCheatIsRead(0);
+    __imp__rex_sub_822B35E8(ctx, base);
+}
 
 extern "C" REX_FUNC(rex_sub_82342810) {
     AroundDamage(ctx.r3.u32, [&] { __imp__rex_sub_82342810(ctx, base); });
