@@ -205,6 +205,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             outbox_.Clear();
             own_notices_ = {};
         }
+        if (!enabled) outbox_.DropIf([](const Say& say) { return say.typed; });
         if (changed || !enabled || session_gone) Forget();
         Receive(now, enabled && in_session);
         Send(now);

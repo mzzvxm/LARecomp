@@ -57,6 +57,21 @@ int main() {
     bool gave_up = false;
     for (int i = 1; i <= kTries; ++i) gave_up |= out.Tick(1401 + i * kResendMs, send);
     CHECK(gave_up && out.size() == 0 && sends == 2 + kTries);
+    Outbox<std::string> mixed;
+    mixed.Push("typed");
+    mixed.Push("notice");
+    mixed.Push("typed");
+    mixed.Tick(0, send);
+    const auto typed = [](const std::string& text) { return text == "typed"; };
+    mixed.DropIf(typed);
+    CHECK(mixed.size() == 1);
+    mixed.Tick(1, send);
+    CHECK(last == 2);
+    mixed.Push("typed");
+    mixed.DropIf(typed);
+    mixed.Ack(2);
+    CHECK(mixed.size() == 0);
+
     Outbox<std::string> full;
     for (size_t i = 0; i < kQueueMax; ++i) CHECK(full.Push("x"));
     CHECK(!full.Push("x"));

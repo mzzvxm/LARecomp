@@ -185,6 +185,15 @@ public:
     void Ack(uint32_t id) {
         if (!queue_.empty() && tries_ > 0 && queue_.front().id == id) Pop();
     }
+    template <class Predicate>
+    void DropIf(Predicate drop) {
+        if (queue_.empty()) return;
+        if (drop(queue_.front().item)) {
+            tries_ = 0;
+            due_ = 0;
+        }
+        std::erase_if(queue_, [&](const auto& entry) { return drop(entry.item); });
+    }
     void Clear() {
         queue_.clear();
         tries_ = 0;
