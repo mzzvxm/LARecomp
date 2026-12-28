@@ -10,6 +10,13 @@
 //   sub_82342B70  takes a hit, r3 = damage; a room sends the driver's here too
 //   sub_82343178, sub_82343378  work a hit out, r3 = damage
 //   sub_822A8AC8, sub_822AC168  put a car back on the road
+//
+// Charges of the ability, at +72 of the car: +8 how many, int; +16 how much of the next one is there, float to 1. More come
+// from these alone:
+//   sub_82338B68  the ability's update, r3 = ability: one more, with +16 back at 0
+//   sub_82242848  the script's, r3 = car
+// sub_82338160 empties them, and sub_82336128 puts them back after it when the car is only righted. sub_82338E00, r3 = ability,
+// is the use of one.
 #include "car_state_watch.h"
 
 #include <atomic>
@@ -32,6 +39,9 @@ REX_EXTERN(__imp__rex_sub_82343178);
 REX_EXTERN(__imp__rex_sub_82343378);
 REX_EXTERN(__imp__rex_sub_822A8AC8);
 REX_EXTERN(__imp__rex_sub_822AC168);
+REX_EXTERN(__imp__rex_sub_82338B68);
+REX_EXTERN(__imp__rex_sub_82338E00);
+REX_EXTERN(__imp__sub_82242848);
 
 namespace larecomp::car_state {
 namespace {
@@ -39,8 +49,11 @@ namespace {
 using GuestMemory = rex::kernel::GuestAddressSpace;
 
 constexpr uint32_t kCarDamage = 20;
+constexpr uint32_t kCarAbility = 72;
 constexpr uint32_t kDamageShown = 36;
 constexpr uint32_t kDamageNext = 40;
+constexpr uint32_t kAbilityCharges = 8;
+constexpr uint32_t kAbilityFill = 16;
 
 // Off only in a build made to find out what the game itself writes: differences are logged and left alone.
 #ifdef LARECOMP_PHYSICS_WATCH_LOG_ONLY
@@ -52,8 +65,9 @@ constexpr bool kPutBack = true;
 struct Watch {
     std::mutex mutex;
     // Guest addresses, 0 for not looked after. Read without the mutex, to pass by the other cars'.
-    std::atomic<uint32_t> damage_at{0};
+    std::atomic<uint32_t> damage_at{0}, ability_at{0};
     DamageWatch damage;
+    ChargeWatch charges;
     std::unordered_set<std::string> seen;
 };
 Watch& g_watch = larecomp::Leak<Watch>();
@@ -85,6 +99,15 @@ void SettleDamage(GuestMemory* memory, uint32_t object) {
     GuestWrite32(memory, object + kDamageNext, std::bit_cast<uint32_t>(kept.next));
 }
 
+void SettleCharges(GuestMemory* memory, uint32_t object) {
+    const int32_t now = static_cast<int32_t>(GuestRead32(memory, object + kAbilityCharges));
+    const int32_t kept = g_watch.charges.Settle(now);
+    if (now == kept) return;
+    LogOnce("ability charges", static_cast<float>(now), static_cast<float>(kept));
+    if (!kPutBack) return g_watch.charges.Given(now);
+    GuestWrite32(memory, object + kAbilityCharges, static_cast<uint32_t>(kept));
+}
+
 // Around a place of the game that lowers the damage. `object` is whose, or 0 where that is not at hand.
 template <class Original>
 void AroundDamage(uint32_t object, Original&& original) {
@@ -103,8 +126,9 @@ void AroundDamage(uint32_t object, Original&& original) {
 }  // namespace
 
 void Check(GuestMemory* memory, uint32_t car) {
-    uint32_t damage = GuestRead32(memory, car + kCarDamage);
+    uint32_t damage = GuestRead32(memory, car + kCarDamage), ability = GuestRead32(memory, car + kCarAbility);
     if (!IsGuestPtr(damage)) damage = 0;
+    if (!IsGuestPtr(ability)) ability = 0;
 
     std::lock_guard<std::mutex> lock(g_watch.mutex);
     if (g_watch.damage_at.exchange(damage) != damage) {
@@ -112,11 +136,17 @@ void Check(GuestMemory* memory, uint32_t car) {
     } else if (damage) {
         SettleDamage(memory, damage);
     }
+    if (g_watch.ability_at.exchange(ability) != ability) {
+        if (ability) g_watch.charges.Given(static_cast<int32_t>(GuestRead32(memory, ability + kAbilityCharges)));
+    } else if (ability) {
+        SettleCharges(memory, ability);
+    }
 }
 
 void Forget() {
     std::lock_guard<std::mutex> lock(g_watch.mutex);
     g_watch.damage_at.store(0);
+    g_watch.ability_at.store(0);
 }
 
 }  // namespace larecomp::car_state
@@ -140,6 +170,46 @@ extern "C" REX_FUNC(rex_sub_822A8AC8) {
 }
 extern "C" REX_FUNC(rex_sub_822AC168) {
     AroundDamage(0, [&] { __imp__rex_sub_822AC168(ctx, base); });
+}
+
+extern "C" REX_FUNC(rex_sub_82338B68) {
+    const uint32_t object = ctx.r3.u32;
+    auto* memory = object && object == g_watch.ability_at.load(std::memory_order_relaxed)
+                       ? larecomp::guest::AddressSpace() : nullptr;
+    if (!memory) return __imp__rex_sub_82338B68(ctx, base);
+    const auto fill = [&] { return ReadFloat(memory, object + kAbilityFill); };
+    float before = 0.0f;
+    {
+        std::lock_guard<std::mutex> lock(g_watch.mutex);
+        SettleCharges(memory, object);
+        before = fill();
+    }
+    __imp__rex_sub_82338B68(ctx, base);
+    std::lock_guard<std::mutex> lock(g_watch.mutex);
+    const int32_t now = static_cast<int32_t>(GuestRead32(memory, object + kAbilityCharges));
+    if (g_watch.ability_at.load() == object && now == g_watch.charges.kept() + 1 && before > 0.0f && fill() == 0.0f)
+        g_watch.charges.Given(now);
+}
+
+extern "C" REX_FUNC(rex_sub_82338E00) {
+    const uint32_t object = ctx.r3.u32;
+    if (object && object == g_watch.ability_at.load(std::memory_order_relaxed)) {
+        if (auto* memory = larecomp::guest::AddressSpace()) {
+            std::lock_guard<std::mutex> lock(g_watch.mutex);
+            SettleCharges(memory, object);
+        }
+    }
+    __imp__rex_sub_82338E00(ctx, base);
+}
+
+extern "C" REX_FUNC(sub_82242848) {
+    const uint32_t watched = g_watch.ability_at.load(std::memory_order_relaxed);
+    auto* memory = watched ? larecomp::guest::AddressSpace() : nullptr;
+    if (!memory) return __imp__sub_82242848(ctx, base);
+    std::lock_guard<std::mutex> lock(g_watch.mutex);
+    SettleCharges(memory, watched);
+    __imp__sub_82242848(ctx, base);
+    g_watch.charges.Given(static_cast<int32_t>(GuestRead32(memory, watched + kAbilityCharges)));
 }
 
 #else  // REXGLUE_HAS_XEO3_TARGET
