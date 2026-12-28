@@ -50,9 +50,7 @@
 // light's place converged above the picture. The rays radiate from the disc: THE PLACE IN THE PICTURE
 // comes from the sky's constant, and from the light when no sky draw has told it, when it is not a
 // direction or when it is more than shafts_sun::kMaxSkyLightAngle from the light (not the sun in these
-// axes). The camera is the previous frame's (it exists only at the game's motion blur draw, after both
-// points), or the frame's own view from the vertex constants once those have matched the anchor's (as
-// ao.h: vs_pose_trusted_). The strength is the product of
+// axes). The current depth-writing draws give both the lens and the view. The strength is the product of
 //   elevation  0 at and under the horizon, full from 2.5 degrees, falling to none at 45 degrees: the
 //              light's elevation (asin of minus c16.y) says how much sunlight there is and when the day
 //              is too high for shafts, and the fade in is of the lower of the light's and the sky's sun
@@ -66,8 +64,7 @@
 //              25 degrees vertically, so a dusk sun is often just above the picture)
 // The pause menu's, the race pause's and the garage's world (the 4x view, menu_world.h) have the shafts too,
 // where a sky draw of the frame told where the sun is (the garage is an interior: none is drawn): the camera
-// of that kind of view is kept apart from the play view's, the frames whose lens is sweeping (the pause camera's
-// swing when the menu opens) have none (a lens that is sweeping is worse than none), and they are always added at
+// comes from that view even during the pause camera's swing. The shafts are always added at
 // the first point (the mid-scene depth copy), not at the end of the scene, which was never looked at in the 4x
 // frames and teaches the anchor policy nothing. The map has none: the sun's rays are not a thing seen from 9 km.
 //
@@ -93,6 +90,7 @@
 
 #include <plume_render_interface.h>
 
+#include "ao_gbuffer.h"
 #include "ao_light_rules.h"
 #include "atmosphere.h"
 #include "constants.h"
@@ -148,8 +146,8 @@ class SunShafts {
   // the draw's own banks and its shaders' identities (the sky's draws tell where the sun is).
   void OnMainDraw(const temporal::MainMatch& match, const ConstantBanks::Banks& banks,
                   uint64_t vs_identity, uint64_t ps_identity,
-                  uint32_t stencil_ids);
-  // The game's motion blur draw: this frame's camera, which the next frame's shafts use.
+                  uint32_t stencil_ids, bool writes_depth);
+  // The game's motion blur draw: this frame's camera, kept as a fallback.
   void OnAnchor(const ConstantBanks::Banks& banks);
   // A resolve, BEFORE ResolveCache::Execute makes its copy, with `list` the frame's open list
   // outside any render pass: the first copy of the main colour after the first point is the second
@@ -267,7 +265,7 @@ class SunShafts {
     float strength = 0.0f;         // the product of the fades
     bool vertex_pose = false;      // the rotation came from the vertex constants
   };
-  bool ComputeSun(Sun* out) const;
+  bool ComputeSun(const temporal::Camera& camera, Sun* out) const;
   // A draw of the main view whose pixel shader is one of the sky's (shafts_sun.h): its PS c65 is the sun disc's
   // direction. A draw with the dome's vertex shader and another pixel shader is counted and logged, and tells nothing.
   void NoteSkyDraw(uint64_t vs_identity, uint64_t ps_identity, const ConstantBanks::Banks& banks);
@@ -279,7 +277,7 @@ class SunShafts {
   // Why a frame had no shafts (the census says it).
   enum class Outcome : uint8_t {
     kNoTrigger,   // no resolve of the frame was the first point
-    kNoCamera,    // no previous frame's camera
+    kNoCamera,    // no usable camera
     kNoLight,     // no usable light constants
     kGated,       // the fades gave nothing: no pass recorded
     kWorld,       // the world has none: the map, or an interior with no sky drawn (menu_world.h ShaftsRun)
@@ -344,10 +342,7 @@ class SunShafts {
   uint32_t main_draws_ = 0;          // play view colour draws counted before the first point
   ao_light::Votes<LightRaw> light_votes_;  // this frame's colour draws' light constants
   ao_light::Held<LightRaw> light_held_;    // the last world light, for a frame of cars' draws alone
-  // VS c12-c15 of the last colour draw before the first point, as the registers' dwords (decoded when
-  // used: this is kept for every draw).
-  uint32_t vs_view_inverse_[16] = {};
-  uint32_t vs_view_inverse_draws_ = 0;
+  ao_gbuffer::TriggerCameras draw_cameras_;
   Pending pending_;                  // the plan of the frame's shafts; valid until they are added
   Sun sun_;                          // the frame's, for the census
   Outcome outcome_ = Outcome::kNoTrigger;
@@ -369,17 +364,12 @@ class SunShafts {
   std::array<SeenResolve, kSeenResolves> seen_resolves_{};
   uint32_t seen_resolve_count_ = 0;  // all of them, kept or not
 
-  // The camera: the previous frame's (the lens and the view of the sun's position), and whether the
-  // vertex constants have been shown to hold a frame's own view (ao.h).
+  // Only fall back to the anchor when no draw supplied a usable camera.
   temporal::Camera previous_;
   gbuffer::PauseFxView menu_view_ = gbuffer::PauseFxView::kNone;
   bool have_previous_ = false;
   bool previous_pause_ = false;  // ... and it came from a pause/map view's frame (4x samples)
-  uint64_t previous_frame_ = 0;
-  bool vs_pose_trusted_ = false;
-  // How much the lens changed between the two cameras before the trigger (the same kind of view,
-  // consecutive frames): the pause camera's swing and the map's zoom move it fast, and a lens that is
-  // sweeping gives no shafts for those frames (menu_world.h LensSteady).
+  // Reject a sweeping lens when only the previous pause camera is available.
   bool lens_step_valid_ = false;
   double lens_step_ = 0.0;
   menu_world::World trigger_world_ = menu_world::World::kNone;  // the world the first point was in

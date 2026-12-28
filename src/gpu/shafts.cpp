@@ -1,6 +1,7 @@
 // MCLA GPU renderer -- sun shafts. See shafts.h.
 
 #include "shafts.h"
+#include "shafts_camera.h"
 #include "clouds.h"
 #include "gfx_preset_apply.h"
 
@@ -87,30 +88,6 @@ float BankFloat(const uint8_t* bank, uint32_t reg, uint32_t comp) {
 float Usable(float x) {
   return std::isfinite(x) && x > 0.0f ? x : 0.0f;
 }
-
-// A matrix that can be a camera's view inverse: finite, the last column (0, 0, 0, 1), unit axes
-// (as ao.cpp: the vertex constants hold a frame's own view only once they matched the anchor's).
-bool PoseSane(const temporal::Mat4& w) {
-  if (!temporal::Finite(w)) {
-    return false;
-  }
-  if (std::fabs(w.m[0][3]) > 1e-3 || std::fabs(w.m[1][3]) > 1e-3 || std::fabs(w.m[2][3]) > 1e-3 ||
-      std::fabs(w.m[3][3] - 1.0) > 1e-3) {
-    return false;
-  }
-  for (int r = 0; r < 3; ++r) {
-    const double length = std::sqrt(w.m[r][0] * w.m[r][0] + w.m[r][1] * w.m[r][1] +
-                                    w.m[r][2] * w.m[r][2]);
-    if (!(length > 0.98 && length < 1.02)) {
-      return false;
-    }
-  }
-  return true;
-}
-// The vertex constants' view inverse is taken as the frame's own camera once it matched the anchor's
-// within kVsMatch in a frame whose camera moved by at least kVsMoved (ao.cpp, the same numbers).
-constexpr double kVsMatch = 5e-4;
-constexpr double kVsMoved = 5e-3;
 
 // ---------------------------------------------------------------------------
 // the setting
@@ -356,7 +333,6 @@ void SunShafts::BeginFrame(gbuffer::PauseFxView menu_view, bool capture) {
   }
   if (gbuffer::PauseFxCameraChanged(previous_pause_, menu_view_, menu_view)) {
     have_previous_ = false;
-    vs_pose_trusted_ = false;
     hist_valid_ = false;
   }
   menu_view_ = menu_view;
@@ -499,7 +475,7 @@ void SunShafts::NoteSkyDraw(uint64_t vs_identity, uint64_t ps_identity,
 
 void SunShafts::OnMainDraw(const temporal::MainMatch& match, const ConstantBanks::Banks& banks,
                            uint64_t vs_identity, uint64_t ps_identity,
-                           uint32_t stencil_ids) {
+                           uint32_t stencil_ids, bool writes_depth) {
   if (!match) {
     return;
   }
@@ -535,10 +511,17 @@ void SunShafts::OnMainDraw(const temporal::MainMatch& match, const ConstantBanks
     now[3 + i] = LoadBe32(ps + kPsSunColor * 16 + i * 4);
   }
   now[6] = LoadBe32(vs + kVsReflection * 16);
-  for (uint32_t i = 0; i < 16; ++i) {
-    vs_view_inverse_[i] = LoadBe32(vs + 12 * 16 + i * 4);
+  if (match.depth && writes_depth) {
+    float bank[64];
+    for (uint32_t i = 48; i < 64; ++i) bank[i] = BankFloat(vs, i / 4, i % 4);
+    if (draw_cameras_.NeedsObservation(frame_, match.samples, bank + 48)) {
+      std::fill_n(bank + 16, 16, 0.0f);
+      for (uint32_t reg : {0u, 8u}) {
+        for (uint32_t i = reg * 4; i < reg * 4 + 16; ++i) bank[i] = BankFloat(vs, i / 4, i % 4);
+      }
+      draw_cameras_.Observe(frame_, match.samples, bank);
+    }
   }
-  ++vs_view_inverse_draws_;
   // A car's draws have no say in the frame's light (ao_light_rules.h).
   const float c16[3] = {BankFloat(banks.vs.data(), kVsSunDirection, 0), BankFloat(banks.vs.data(), kVsSunDirection, 1),
                         BankFloat(banks.vs.data(), kVsSunDirection, 2)};
@@ -549,11 +532,9 @@ void SunShafts::OnAnchor(const ConstantBanks::Banks& banks) {
   anchor_seen_ = true;
   lens_step_valid_ = false;
   // The camera of the frame's kind of view (the play view's or the pause/map world's, kept apart as in
-  // ao.cpp: the lenses differ); a frame with draws of both kinds or of neither gives none, and the frame
-  // after it has none to use.
+  // ao.cpp: the lenses differ). Mixed or empty frames cannot supply a fallback.
   if (play_view_ == pause_view_) {
     have_previous_ = false;
-    vs_pose_trusted_ = false;
     return;
   }
   const bool pause = pause_view_;
@@ -564,19 +545,16 @@ void SunShafts::OnAnchor(const ConstantBanks::Banks& banks) {
   const float height = BankFloat(ps, 62, 1);
   if (!(width >= 16.0f && width <= 16384.0f && height >= 16.0f && height <= 16384.0f)) {
     have_previous_ = false;
-    vs_pose_trusted_ = false;
     return;
   }
   temporal::Camera camera;
   if (temporal::ExtractCamera(ps, uint32_t(width + 0.5f), uint32_t(height + 0.5f), frame_,
                               &camera) != temporal::Reject::kNone) {
     have_previous_ = false;
-    vs_pose_trusted_ = false;
     return;
   }
-  // The lens the previous frame's camera gave the trigger against this frame's own, for the pause/map
-  // view's rule that its lens must have been steady (the trigger works with the previous frame's lens).
-  const bool same_kind = have_previous_ && previous_frame_ + 1 == frame_ && previous_pause_ == pause;
+  // The fallback needs two steady pause lenses.
+  const bool same_kind = have_previous_ && previous_.frame + 1 == frame_ && previous_pause_ == pause;
   if (same_kind) {
     lens_step_ = menu_world::LensStep(camera, previous_);
     lens_step_valid_ = std::isfinite(lens_step_);
@@ -584,29 +562,9 @@ void SunShafts::OnAnchor(const ConstantBanks::Banks& banks) {
       hist_valid_ = false;
     }
   }
-  // Whether the vertex constants of this frame's draws held this frame's view inverse: trusted once
-  // they did in a frame the camera moved in, dropped as soon as they differ.
-  if (same_kind && vs_view_inverse_draws_ != 0) {
-    temporal::Mat4 vertex;
-    for (int r = 0; r < 4; ++r) {
-      for (int c = 0; c < 4; ++c) {
-        vertex.m[r][c] = double(std::bit_cast<float>(vs_view_inverse_[r * 4 + c]));
-      }
-    }
-    const double differs = temporal::MaxAbsDiff(vertex, camera.view_inverse);
-    const double moved = temporal::MaxAbsDiff(camera.view_inverse, previous_.view_inverse);
-    if (!(differs <= kVsMatch)) {
-      vs_pose_trusted_ = false;
-    } else if (moved >= kVsMoved) {
-      vs_pose_trusted_ = true;
-    }
-  } else {
-    vs_pose_trusted_ = false;
-  }
   previous_ = camera;
   previous_pause_ = pause;
   have_previous_ = true;
-  previous_frame_ = frame_;
 }
 
 // ---------------------------------------------------------------------------
@@ -619,7 +577,7 @@ bool SunShafts::GarageLit() {
 
 uint64_t SunShafts::LightScene() const { return ao_light::SceneOf(world_clock::HourJumps(), pause_view_); }
 
-bool SunShafts::ComputeSun(Sun* out) const {
+bool SunShafts::ComputeSun(const temporal::Camera& camera, Sun* out) const {
   *out = Sun{};
   LightRaw pick;
   uint32_t with_it = 0;
@@ -648,42 +606,17 @@ bool SunShafts::ComputeSun(Sun* out) const {
   out->elevation = shafts_sun::ElevationDegrees(toward_light);
 
   // The direction to the sun in view space (x right, y up, z forward): the game's view space looks
-  // along -z, so z changes sign. The rotation is the frame's own view from the vertex constants once
-  // they are trusted, else the previous frame's camera (the sun's image position then follows the
-  // camera a frame late). v_view = v_world * view, view = the inverse of the view inverse: for the
-  // rotation, its transpose.
+  // along -z, so z changes sign.
   double rotation[3][3];
-  bool vertex = false;
-  if (vs_pose_trusted_ && vs_view_inverse_draws_ != 0) {
-    temporal::Mat4 world;
-    for (int r = 0; r < 4; ++r) {
-      for (int c = 0; c < 4; ++c) {
-        world.m[r][c] = double(std::bit_cast<float>(vs_view_inverse_[r * 4 + c]));
-      }
-    }
-    if (PoseSane(world)) {
-      for (int i = 0; i < 3; ++i) {
-        for (int j = 0; j < 3; ++j) {
-          rotation[i][j] = world.m[j][i];
-        }
-      }
-      vertex = true;
-    }
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) rotation[i][j] = camera.view.m[i][j];
   }
-  if (!vertex) {
-    for (int i = 0; i < 3; ++i) {
-      for (int j = 0; j < 3; ++j) {
-        rotation[i][j] = previous_.view.m[i][j];
-      }
-    }
-  }
-  out->vertex_pose = vertex;
   if (!shafts_sun::WorldToView(rotation, toward_light, out->to_sun)) {
     return false;
   }
 
-  // The sun in the picture: the previous frame's lens (tan of the half field of view, x and y).
-  const temporal::Mat4& p = previous_.projection;
+  // The sun in the picture: the camera's lens (tan of the half field of view, x and y).
+  const temporal::Mat4& p = camera.projection;
   const double tan_x = 1.0 / std::max(std::fabs(p.m[0][0]), 1e-9);
   const double tan_y = 1.0 / std::max(std::fabs(p.m[1][1]), 1e-9);
   const shafts_sun::Placement light = shafts_sun::Place(out->to_sun, tan_x, tan_y);
@@ -874,16 +807,18 @@ bool SunShafts::OnResolve(const ResolveRecord& record, const ResolveCache::Summa
   ++triggers_;
   outcome_ = Outcome::kNoCamera;
   const bool pause = temporal::IsPauseView(temporal::MainDepthSamples(summary.source_key));
-  // The previous frame's camera, of the same kind of view; a pause/map view's also needs a lens that has
-  // been steady (its second frame, the pause camera's swing and the map's zoom have none).
-  if (!have_previous_ || previous_frame_ + 1 != frame_ || previous_pause_ != pause ||
-      (pause && !menu_world::LensSteady(lens_step_valid_, lens_step_))) {
+  // A change of view or zoom invalidates the old lens, but the current
+  // depth-writing draws already have the camera that made this sky mask.
+  const auto* camera = shafts_sun::CameraForDepth(
+      draw_cameras_, frame_, temporal::MainDepthSamples(summary.source_key), pause,
+      have_previous_ ? &previous_ : nullptr, previous_pause_, lens_step_valid_, lens_step_);
+  if (!camera) {
     ++skipped_no_camera_;
     return false;
   }
   // CHECK: when photo mode omits the sky draw, the depth mask and the
   // world light's sun direction still place the shafts correctly.
-  trigger_world_ = pause ? menu_world::Classify(true, menu_world::LensOf(&previous_),
+  trigger_world_ = pause ? menu_world::Classify(true, menu_world::LensOf(camera),
                                                 (view_context::UseStampedMenu() ? view_context::Current().garage : menu_world::GarageLighting()))
                          : menu_world::World::kPlay;
   if ((pause && (!pause_view_ || play_view_)) ||
@@ -893,9 +828,10 @@ bool SunShafts::OnResolve(const ResolveRecord& record, const ResolveCache::Summa
   }
   outcome_ = Outcome::kNoLight;
   Sun sun;
-  if (!ComputeSun(&sun)) {
+  if (!ComputeSun(*camera, &sun)) {
     return false;
   }
+  sun.vertex_pose = camera != &previous_;
   sun_ = sun;
   LogSkySun(sun);
   const Level level = level_;
@@ -1248,7 +1184,7 @@ bool SunShafts::Composite(plume::RenderCommandList* list, const HostImage& shine
       first_world_run_logged_ = true;
       REXLOG_INFO("[gpu] shafts: the first sun shafts pass in the {}: {} at {}x{}, {} taps, {} host "
                   "samples, the sun at ({:.2f}, {:.2f}) of the picture (from {}), added at {} (the "
-                  "world has a steady lens and the same settings as the game view)",
+                  "world has the same settings as the game view)",
                   menu_world::Name(trigger_world_), shafts_level::Name(level_), plan.render[0], plan.render[1],
                   plan.legacy_steps != 0 ? plan.legacy_steps : 2 * shafts_blur::kTaps, plan.host_samples, plan.sun_uv[0], plan.sun_uv[1],
                   plan.sun_from_sky ? "the sky's sun constant" : "the light's direction",
@@ -1386,7 +1322,7 @@ const char* SunShafts::OutcomeName(Outcome outcome) {
   switch (outcome) {
     case Outcome::kNoTrigger:
       return "no resolve of the frame was the first point (the mid-scene depth copy)";
-    case Outcome::kNoCamera: return "no previous frame's camera";
+    case Outcome::kNoCamera: return "no usable camera";
     case Outcome::kNoLight: return "no usable light constants in the main view's draws";
     case Outcome::kGated:
       return "the sun gives no shafts now (its height, the weather or its place): nothing recorded";
@@ -1523,7 +1459,6 @@ void SunShafts::OnPresent() {
   pause_view_ = false;
   first_point_seen_ = false;
   main_draws_ = 0;
-  vs_view_inverse_draws_ = 0;
   pending_ = Pending{};
   sun_ = Sun{};
   sky_draws_ = 0;

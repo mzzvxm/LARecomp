@@ -16,6 +16,7 @@
 #include <string>
 
 #include "ao_light_rules.h"
+#include "shafts_camera.h"
 #include "shafts_sun.h"
 
 using namespace mcla::gpu::shafts_sun;
@@ -384,6 +385,48 @@ void CheckFrameSun(const std::string& gpu_dir) {
   Check(keep != std::string::npos && clear > keep && forget != std::string::npos, "shafts.cpp holds the world's sun before the frame's flags are forgotten");
 }
 
+// Hold the sun just right of centre over an open street. The first pause
+// frame, a zoom and the first play frame must all project the same world
+// direction through the lens that produced that frame's depth.
+void PauseSun() {
+  namespace tp = mcla::gpu::temporal;
+  mcla::gpu::ao_gbuffer::TriggerCameras draws;
+  tp::Camera previous{};
+  bool was_pause = false;
+  const double sun[] = {0.2, 0.1, 1.0};
+  struct Frame { uint32_t samples; double scale; };
+  for (const Frame f : {Frame{2, 1.0}, Frame{4, 1.5}, Frame{4, 2.0}, Frame{2, 1.0}}) {
+    const auto frame = previous.frame + 1;
+    const bool pause = f.samples == 4;
+    std::array<float, 64> bank{};
+    for (int i = 0; i < 4; ++i) bank[5 * i] = bank[48 + 5 * i] = 1.0f;
+    bank[32] = float(f.scale);
+    bank[37] = float(f.scale * 16.0 / 9.0);
+    bank[42] = -1.0001f;
+    bank[43] = -1.0f;
+    bank[46] = -0.20002f;
+    draws.Observe(frame, f.samples, bank.data());
+    const auto* camera = CameraForDepth(draws, frame, f.samples, pause, frame > 1 ? &previous : nullptr,
+                                        was_pause, false, 0);
+    Check(camera != nullptr, "a view change needs no old lens");
+    if (!camera) return;
+    const auto placed = Place(sun, 1.0 / camera->projection.m[0][0],
+                              1.0 / camera->projection.m[1][1]);
+    Check(placed.in_front && Near(placed.ndc[0], sun[0] * f.scale, 1e-6),
+          "the shaft origin follows the disc through the zoom");
+    previous = *camera;
+    was_pause = pause;
+  }
+  Check(!CameraForDepth(draws, 5, 4, true, &previous, false, true, 0),
+        "a missing pause camera cannot borrow play");
+  Check(CameraForDepth(draws, 5, 2, false, &previous, false, false, 0) == &previous,
+        "a missing draw can still use the previous play anchor");
+  Check(!CameraForDepth(draws, 5, 4, true, &previous, true, true, 0.25),
+        "a sweeping pause lens is unsafe without a current draw");
+  Check(!CameraForDepth(draws, 6, 2, false, &previous, false, false, 0),
+        "a skipped frame invalidates the fallback");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -392,6 +435,7 @@ int main(int argc, char** argv) {
   SurveyLightPosition();
   SurveyDiscPosition();
   CameraTurns();
+  PauseSun();
   ElevationAndAngles();
   JudgingTheSky();
   ElevationFades();

@@ -2971,7 +2971,7 @@ void Scene::NoteAmbientOcclusion(const ConstantBanks::Banks& banks, const Prepar
     ssr_->OnMainDraw(draw.match, banks);  // the road's wetness (VS c43.x) before the trigger
   }
   if (shafts_ && shafts_->wants_draws()) {
-    shafts_->OnMainDraw(draw.match, banks, vs_identity, ps_identity, draw.stencil_ids);
+    shafts_->OnMainDraw(draw.match, banks, vs_identity, ps_identity, draw.stencil_ids, draw.writes_depth);
   }
   if (clouds_ && clouds_->wants_draws()) {
     clouds_->OnMainDraw(draw.match, banks, vs_identity, ps_identity, d.state.color[0].exp_bias);
