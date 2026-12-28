@@ -1,4 +1,5 @@
-// The website's requests to the nick registry: site-recover, site-cancel, site-status.
+// The website's requests to the nick registry: site-recover, site-cancel, site-status; and the owner's word on them:
+// site-allow, site-forbid.
 // Standalone, no network: the registry on a scratch folder (exit 0 = passed).
 #include "identity_registry.h"
 
@@ -43,14 +44,17 @@ Fields Send(id::Registry& reg, const std::string& body) {
 }
 
 // What a player's game sends.
-Fields Player(id::Registry& reg, const id::KeyPair& key, const std::string& op, const std::string& nick,
-              const std::string& code = "") {
+std::string PlayerBody(const id::KeyPair& key, const std::string& op, const std::string& nick, const std::string& code = "") {
     const int64_t now = id::NowUnix();
     const std::string salt = id::NewSalt();
     uint8_t sig[64];
     id::Sign(sig, key, id::RequestMessage(op, nick, Pub(key), now, salt, id::CanonicalCode(code)));
-    return Send(reg, "op=" + op + "\nnick=" + nick + "\npubkey=" + Pub(key) + "\ntime=" + std::to_string(now) +
-                         "\nsalt=" + salt + "\nsig=" + id::ToHex(sig, 64) + "\ncode=" + code + "\n");
+    return "op=" + op + "\nnick=" + nick + "\npubkey=" + Pub(key) + "\ntime=" + std::to_string(now) + "\nsalt=" + salt +
+           "\nsig=" + id::ToHex(sig, 64) + "\ncode=" + code + "\n";
+}
+Fields Player(id::Registry& reg, const id::KeyPair& key, const std::string& op, const std::string& nick,
+              const std::string& code = "") {
+    return Send(reg, PlayerBody(key, op, nick, code));
 }
 
 struct Ask {
@@ -113,6 +117,25 @@ int main() {
             Check(Send(reg, body)["status"] == status, what);
             Check(!Player(reg, old_pc, "claim", "Elizabeth").count("transfer_pending_until"), "nothing pending after: " + what);
         };
+        // Nobody linked it: the website cannot touch it, whatever it says.
+        Check(Player(reg, old_pc, "claim", "Elizabeth")["site"] == "open", "the owner is told that it may allow the website");
+        refused(Body(site, ask_for(reg, "site-recover")), "not_allowed", "a nick whose owner never allowed it");
+        Check(Player(reg, thief, "site-allow", "Elizabeth")["status"] == "not_owner", "only the owner can allow it");
+        Check(Player(reg, site, "site-allow", "Elizabeth")["status"] == "not_owner", "so the website cannot");
+        Check(Player(reg, old_pc, "site-allow", "Nobody")["status"] == "not_owner", "nor anyone a nick that is not there");
+        std::string word = PlayerBody(old_pc, "site-forbid", "Elizabeth");
+        Check(Send(reg, word)["status"] == "ok", "nothing to take back");
+        word.replace(word.find("site-forbid"), 11, "site-allow");
+        Check(Send(reg, word)["status"] == "bad_signature", "a word taken back does not turn into one given");
+        refused(Body(site, ask_for(reg, "site-recover")), "not_allowed", "still not allowed");
+        const std::string given = PlayerBody(old_pc, "site-allow", "elizab3th");
+        Check(Send(reg, given)["site"] == "allowed", "the owner allows it");
+        Check(Player(reg, old_pc, "claim", "Elizabeth")["site"] == "allowed", "and is told so from then on");
+        Check(Player(reg, old_pc, "site-forbid", "Elizabeth")["site"] == "open", "and takes it back");
+        Check(Send(reg, given)["status"] == "replay", "a copy of the word given does not bring it back");
+        refused(Body(site, ask_for(reg, "site-recover")), "not_allowed", "taken back");
+        Check(Player(reg, old_pc, "site-allow", "Elizabeth")["status"] == "ok", "allowed again");
+
         Ask a = ask_for(reg, "site-recover");
         refused(Body(thief, a), "bad_signature", "signed by another key");
         refused(Body(old_pc, a), "bad_signature", "signed by the player's own key");
@@ -190,6 +213,7 @@ int main() {
         id::Registry reg;
         Check(reg.Open(c, &error), "open: " + error);
         std::string code = Player(reg, old_pc, "claim", "Elizabeth")["recovery"];
+        Player(reg, old_pc, "site-allow", "Elizabeth");
         const auto refused = [&](const std::string& body, const std::string& status, const std::string& what) {
             Check(Send(reg, body)["status"] == status, what);
             Check(!Player(reg, old_pc, "claim", "Elizabeth").count("transfer_pending_until"), "nothing pending after: " + what);
@@ -219,6 +243,8 @@ int main() {
         // Without the key file the website can do nothing, and at once.
         fs::remove(fs::path(c.dir) / "identity_site.pub");
         refused(Body(site, ask_for(reg, "site-recover")), "not_available", "switched off");
+        Check(!Player(reg, old_pc, "claim", "Elizabeth").count("site"), "and the owner is not asked for a word");
+        Check(Player(reg, old_pc, "site-allow", "Elizabeth")["status"] == "not_available", "nor can give one");
         std::ofstream(fs::path(c.dir) / "identity_site.pub") << "not a key\n";
         refused(Body(site, ask_for(reg, "site-recover")), "not_available", "a damaged key file");
         std::ofstream(fs::path(c.dir) / "identity_site.pub") << std::string(64, '0') << "\n";
@@ -230,6 +256,9 @@ int main() {
         id::Registry reg;
         Check(reg.Open(c, &error), "open: " + error);
         Player(reg, old_pc, "claim", "Elizabeth");
+        Player(reg, old_pc, "site-allow", "Elizabeth");
+        Check(reg.Open(c, &error), "open again: " + error);  // the word is kept
+        id::RegistryLimitsProbe::OpenedAt(reg, 0);
         Check(Send(reg, Body(site, ask_for(reg, "site-recover")))["status"] == "pending", "started");
         Check(Player(reg, old_pc, "claim", "Elizabeth")["status"] == "ok", "nothing moves until the new PC comes for it");
         Fields r = Player(reg, new_pc, "claim", "Elizabeth");
@@ -240,6 +269,10 @@ int main() {
         Ask a = ask_for(reg, "site-recover");
         a.pub = Pub(thief);
         Check(Send(reg, Body(site, a))["status"] == "not_linked_key", "an old link says nothing any more");
+        // The old owner's word ended with its key: the new one gives its own.
+        a.linked = Pub(new_pc);
+        Check(Send(reg, Body(site, a))["status"] == "not_allowed", "the word does not move with the nick");
+        Check(r["site"] == "open", "and the new owner is asked for one");
     }
     {
         id::RegistryConfig c = config();
@@ -249,6 +282,7 @@ int main() {
         std::string statuses;
         for (const char* nick : {"One", "Two", "Three"}) {
             Player(reg, old_pc, "claim", nick);
+            Player(reg, old_pc, "site-allow", nick);
             Ask a = ask_for(reg, "site-recover");
             a.nick = nick;
             statuses += Send(reg, Body(site, a))["status"] + " ";

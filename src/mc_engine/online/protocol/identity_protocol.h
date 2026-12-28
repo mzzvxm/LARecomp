@@ -22,13 +22,16 @@
 // the two by source IP and nick, like the server browser's target hint.
 //
 // Master side (HTTP POST kMasterPath on the master's port, text "key=value"
-// lines both ways): ops claim, recover, cancel. Every request is signed by the
-// player's key and carries a wall-clock time the master checks.
+// lines both ways): ops claim, recover, cancel, site-allow, site-forbid. Every
+// request is signed by the player's key and carries a wall-clock time the master
+// checks. site-allow is the owner's word that the website may move the nick
+// (below); site-forbid takes it back.
 //
 // The website sends three more, signed by its own key (SiteRequestMessage):
 // site-recover, site-cancel, site-status. They start, stop and look up the move
 // of a nick to a new key, for a player who signed in with the account the nick is
-// linked to. None of them can shorten or skip the wait.
+// linked to. None of them can shorten or skip the wait, and site-recover works
+// only on a nick whose present key sent site-allow.
 //
 
 #include <array>

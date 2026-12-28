@@ -110,7 +110,7 @@ void CountRate(RateTable& table, const std::string& key, int64_t window_sec, int
 
 struct Registry::Store {
     online::SqliteDb db;  // first, so it closes after its statements
-    online::SqliteStatement find, put, blocked, block;
+    online::SqliteStatement find, put, blocked, block, allowed, allow, forbid;
 
     bool Prepare(std::string* why) {
         return db.Prepare(find, "SELECT " NICK_COLUMNS " FROM nicks WHERE norm = ?;", why) &&
@@ -120,7 +120,10 @@ struct Registry::Store {
                                " recovery_hash = excluded.recovery_hash, pending_pub = excluded.pending_pub,"
                                " pending_until = excluded.pending_until;", why) &&
                db.Prepare(blocked, "SELECT until FROM site_blocks WHERE norm = ?;", why) &&
-               db.Prepare(block, "INSERT OR REPLACE INTO site_blocks(norm, until) VALUES (?, ?);", why);
+               db.Prepare(block, "INSERT OR REPLACE INTO site_blocks(norm, until) VALUES (?, ?);", why) &&
+               db.Prepare(allowed, "SELECT pub FROM site_allowed WHERE norm = ?;", why) &&
+               db.Prepare(allow, "INSERT OR REPLACE INTO site_allowed(norm, pub, since) VALUES (?, ?, ?);", why) &&
+               db.Prepare(forbid, "DELETE FROM site_allowed WHERE norm = ?;", why);
     }
 
     bool Block(const std::string& norm, int64_t until, std::string* why) {
@@ -176,10 +179,14 @@ constexpr const char* kSchema =
     "CREATE INDEX nicks_created ON nicks(created);"
     "CREATE INDEX nicks_pending ON nicks(pending_until) WHERE pending_until > 0;";
 
-// Nicks whose owner cancelled a move: until when the website may not start another. A table of its own, made when it is
-// missing, so the version stays 1 and an older server still opens the database.
-constexpr const char* kSiteBlocks =
-    "CREATE TABLE IF NOT EXISTS site_blocks (norm TEXT PRIMARY KEY NOT NULL, until INTEGER NOT NULL) WITHOUT ROWID;";
+// What the website may do with a nick. Tables of their own, made when they are missing, so the version stays 1 and an
+// older server still opens the database.
+//   site_blocks   the owner cancelled a move: until when the website may not start another
+//   site_allowed  the owner allowed moves: the key that said so, and when
+constexpr const char* kSiteTables =
+    "CREATE TABLE IF NOT EXISTS site_blocks (norm TEXT PRIMARY KEY NOT NULL, until INTEGER NOT NULL) WITHOUT ROWID;"
+    "CREATE TABLE IF NOT EXISTS site_allowed (norm TEXT PRIMARY KEY NOT NULL, pub BLOB NOT NULL,"
+    " since INTEGER NOT NULL) WITHOUT ROWID;";
 
 // False = the database could not be read. A key it does not have gives "".
 bool GetMeta(online::SqliteDb& db, const char* key, std::string* out, std::string* why) {
@@ -503,8 +510,8 @@ bool Registry::CreateStoreFile(const std::filesystem::path& path, const std::map
     std::string detail;
     const bool ok = [&] {
         Store s;
-        if (!s.db.Open(temp, false, &detail) || !s.db.Exec(kSchema, &detail) || !s.db.Exec(kSiteBlocks, &detail) || !s.Prepare(&detail) ||
-            !s.db.Begin(&detail))
+        if (!s.db.Open(temp, false, &detail) || !s.db.Exec(kSchema, &detail) || !s.db.Exec(kSiteTables, &detail) ||
+            !s.Prepare(&detail) || !s.db.Begin(&detail))
             return false;
         for (const auto& [key, value] : meta) {
             online::SqliteStatement put;
@@ -576,7 +583,8 @@ bool Registry::OpenStore(std::string* error) {
         return false;
     }
     int64_t count = 0;
-    if (!store_->db.Exec(kSiteBlocks, &why) || !store_->Prepare(&why) || !store_->Count("SELECT COUNT(*) FROM nicks;", nullptr, &count, &why)) {
+    if (!store_->db.Exec(kSiteTables, &why) || !store_->Prepare(&why) ||
+        !store_->Count("SELECT COUNT(*) FROM nicks;", nullptr, &count, &why)) {
         *error = "cannot read " + path.string() + ": " + why + "; refusing to start";
         return false;
     }
@@ -603,6 +611,36 @@ Registry::Found Registry::Find(const std::string& norm, Record* out) const {
         return Found::kError;
     }
     return row ? Found::kYes : Found::kNo;
+}
+
+bool Registry::SiteKey(uint8_t (&key)[32]) const {
+    std::ifstream in(std::filesystem::path(config_.dir + kSiteKeyFile));
+    std::string hex;
+    return (in >> hex) && FromHex(hex, key, sizeof(key)) && !Zero(key);
+}
+
+Registry::Found Registry::SiteAllowed(const std::string& norm, const Record& r) const {
+    if (!store_) return Found::kError;
+    online::SqliteStatement& s = store_->allowed;
+    std::string why;
+    bool row = false;
+    s.Reset();
+    const bool ok = s.BindText(1, norm) && s.Step(&row, &why);
+    const std::vector<uint8_t> pub = ok && row ? s.ColumnBlob(0) : std::vector<uint8_t>();
+    s.Reset();
+    if (!ok) {
+        online::WriteLogf("identity: cannot read %s: %s\n", kDbFile, why.c_str());
+        return Found::kError;
+    }
+    return pub.size() == 32 && std::memcmp(pub.data(), r.pub, 32) == 0 ? Found::kYes : Found::kNo;
+}
+
+std::string Registry::SiteLine(const std::string& norm, const Record& r) const {
+    uint8_t site[32];
+    if (!SiteKey(site)) return {};
+    const Found allowed = SiteAllowed(norm, r);
+    if (allowed == Found::kError) return {};
+    return Reply({{"site", allowed == Found::kYes ? "allowed" : "open"}});
 }
 
 bool Registry::SiteBlockedUntil(const std::string& norm, int64_t now, int64_t* until) const {
@@ -743,6 +781,7 @@ std::string Registry::HandleRequest(const std::string& body, const std::string& 
     if (op == "claim") return Claim(f, now, peer_ip);
     if (op == "recover") return Recover(f, now, peer_ip);
     if (op == "cancel") return Cancel(f, now);
+    if (op == "site-allow" || op == "site-forbid") return AllowSite(f, op, now);
     if (op == "site-recover" || op == "site-cancel" || op == "site-status") return FromSite(f, op, now);
     return Reply({{"status", "bad_request"}});
 }
@@ -790,21 +829,21 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
         CountRate(register_ip_rate_, peer_ip, 86400, now);
         CountRate(register_day_rate_, "all", 86400, now);
         online::WriteLogf("identity: registered \"%s\" key %s\n", nick.c_str(), Fingerprint(pub).c_str());
-        return Reply({{"status", "ok"}, {"ticket", IssueTicket(r, now)}, {"recovery", code}});
+        return Reply({{"status", "ok"}, {"ticket", IssueTicket(r, now)}, {"recovery", code}}) + SiteLine(norm, r);
     }
 
     if (std::memcmp(r.pub, pub, 32) == 0) {
         // Nothing but last_seen would change, and the stored one is recent: the
         // claim is answered without writing to the database.
         if (r.display == nick && now - r.last_seen < config_.last_seen_save_gap_sec) {
-            std::string reply = Reply({{"status", "ok"}, {"ticket", IssueTicket(r, now)}});
+            std::string reply = Reply({{"status", "ok"}, {"ticket", IssueTicket(r, now)}}) + SiteLine(norm, r);
             if (r.pending_until) reply += Reply({{"transfer_pending_until", std::to_string(r.pending_until)}});
             return reply;
         }
         r.last_seen = now;
         r.display = nick;  // the owner may change case or spacing
         if (!Put(norm, r, false)) return Reply({{"status", "storage_error"}});
-        std::string reply = Reply({{"status", "ok"}, {"ticket", IssueTicket(r, now)}});
+        std::string reply = Reply({{"status", "ok"}, {"ticket", IssueTicket(r, now)}}) + SiteLine(norm, r);
         if (r.pending_until) reply += Reply({{"transfer_pending_until", std::to_string(r.pending_until)}});
         return reply;
     }
@@ -824,7 +863,8 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
         r.recovery_hash = RecoveryHash(norm, code);
         if (!Put(norm, r, false)) return Reply({{"status", "storage_error"}});
         return Reply({{"status", "ok"}, {"ticket", IssueTicket(r, now)}, {"recovery", code},
-                      {"transferred", "1"}});
+                      {"transferred", "1"}}) +
+               SiteLine(norm, r);
     }
 
     return Reply({{"status", "taken"}, {"owner_nick", r.display}});
@@ -885,14 +925,39 @@ std::string Registry::Cancel(const std::map<std::string, std::string>& f, int64_
     return Reply({{"status", "ok"}, {"recovery", code}});
 }
 
+std::string Registry::AllowSite(const std::map<std::string, std::string>& f, const std::string& op, int64_t now) {
+    std::string nick;
+    uint8_t pub[32], site[32];
+    if (std::string err = Authenticate(f, op, "", now, nick, pub); !err.empty()) return err;
+    const bool allow = op == "site-allow";
+    if (allow && !SiteKey(site)) return Reply({{"status", "not_available"}});
+    const std::string norm = NormalizeNick(nick);
+    Record r;
+    const Found found = Find(norm, &r);
+    if (found == Found::kError) return Reply({{"status", "storage_error"}});
+    if (found == Found::kNo || std::memcmp(r.pub, pub, 32) != 0) return Reply({{"status", "not_owner"}});
+    const Found before = SiteAllowed(norm, r);
+    if (before == Found::kError) return Reply({{"status", "storage_error"}});
+    if ((before == Found::kYes) != allow) {
+        online::SqliteStatement& s = allow ? store_->allow : store_->forbid;
+        std::string why;
+        s.Reset();
+        const bool ok = s.BindText(1, norm) && (!allow || (s.BindBlob(2, r.pub, 32) && s.BindInt(3, now))) &&
+                        s.StepDone(&why);
+        s.Reset();
+        if (!ok) {
+            online::WriteLogf("identity: cannot save to %s: %s\n", kDbFile, why.c_str());
+            return Reply({{"status", "storage_error"}});
+        }
+        online::WriteLogf("identity: owner of \"%s\" %s the website to move it\n", r.display.c_str(),
+                          allow ? "allowed" : "no longer allows");
+    }
+    return Reply({{"status", "ok"}, {"site", allow ? "allowed" : "open"}});
+}
+
 std::string Registry::FromSite(const std::map<std::string, std::string>& f, const std::string& op, int64_t now) {
     uint8_t site[32];
-    {
-        std::ifstream in(std::filesystem::path(config_.dir + kSiteKeyFile));
-        std::string hex;
-        if (!(in >> hex) || !FromHex(hex, site, sizeof(site)) || Zero(site))
-            return Reply({{"status", "not_available"}});
-    }
+    if (!SiteKey(site)) return Reply({{"status", "not_available"}});
     const std::string nick = Field(f, "nick");
     const std::string linked_hex = Field(f, "linked");
     const std::string new_hex = Field(f, "pubkey");
@@ -936,6 +1001,13 @@ std::string Registry::FromSite(const std::map<std::string, std::string>& f, cons
         if (!Put(norm, r, false)) return Reply({{"status", "storage_error"}});
         online::WriteLogf("identity: the website cancelled the transfer of \"%s\"\n", r.display.c_str());
         return Reply({{"status", "ok"}});
+    }
+    // Only the nick's own key can say that the website may move it: the website's word for the link is not enough.
+    const Found allowed = SiteAllowed(norm, r);
+    if (allowed == Found::kError) return Reply({{"status", "storage_error"}});
+    if (allowed == Found::kNo) {
+        online::WriteLogf("identity: the website asked for \"%s\", whose owner never allowed it\n", r.display.c_str());
+        return Reply({{"status", "not_allowed"}});
     }
     const int64_t until = now + config_.site_hold_sec;
     // Asked again: the wait goes on, it does not start over.

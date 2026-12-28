@@ -4,9 +4,10 @@
 // public key that registered it first, a recovery code per nick, and tickets
 // signed with the master's own key.
 //
-// No admin path: a nick changes hands only by its recovery code or by the website
-// account it is linked to (both after a hold the current owner can cancel from the
-// game), or by sitting unused past the expiry. Everything lives in two files next to
+// No admin path: a nick changes hands only by its recovery code or, when its owner
+// allowed that (site-allow, signed by the nick's key), by the website account it is
+// linked to; both after a hold the current owner can cancel from the game. Or by
+// sitting unused past the expiry. Everything lives in two files next to
 // the exe:
 //   identity_master.key  the master's signing seed (hex); made on first run
 //   identity.sqlite3     the nicks, one row each
@@ -134,6 +135,8 @@ public:
     std::string Recover(const std::map<std::string, std::string>& f, int64_t now,
                         const std::string& peer_ip);
     std::string Cancel(const std::map<std::string, std::string>& f, int64_t now);
+    // site-allow and site-forbid: the owner's word on whether the website may move the nick.
+    std::string AllowSite(const std::map<std::string, std::string>& f, const std::string& op, int64_t now);
     // site-recover, site-cancel and site-status.
     std::string FromSite(const std::map<std::string, std::string>& f, const std::string& op, int64_t now);
     // False when this signature was seen before.
@@ -153,6 +156,10 @@ public:
                              uint8_t (&pub)[32]);
 
     std::string IssueTicket(const Record& r, int64_t now) const;
+    // "site=allowed" or "site=open" for the owner's claim; nothing where the website moves no nicks.
+    std::string SiteLine(const std::string& norm, const Record& r) const;
+    // The website's public key. False = there is none, so the website may do nothing.
+    bool SiteKey(uint8_t (&key)[32]) const;
     bool Expired(const Record& r, int64_t now) const;
     // Writes what was refused, one line with a count per reason, at most once a minute (mtx_ held). The counts of a
     // quiet minute wait for the next request.
@@ -170,6 +177,8 @@ public:
     // Writes one nick and returns when it is on disk. False = nothing changed.
     // site_blocked_until other than 0 is kept with it (SiteBlockedUntil).
     bool Put(const std::string& norm, const Record& r, bool is_new, int64_t site_blocked_until = 0);
+    // Whether the key that has the nick now allowed the website to move it. Another key's word does not count.
+    Found SiteAllowed(const std::string& norm, const Record& r) const;
     // Until when the website may not start a move of this nick; 0 = it may. False = the database could not be read.
     bool SiteBlockedUntil(const std::string& norm, int64_t now, int64_t* until) const;
 
