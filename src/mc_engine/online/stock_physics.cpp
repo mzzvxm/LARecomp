@@ -133,6 +133,12 @@ std::atomic<uint32_t> g_epoch{1};
 std::atomic<bool> g_any_live{false};
 std::atomic<bool> g_ticked{false};
 
+// Off only in a build made to find out what the game itself writes: differences are logged and left alone.
+#ifdef LARECOMP_PHYSICS_WATCH_LOG_ONLY
+constexpr bool kPutBack = false;
+#else
+constexpr bool kPutBack = true;
+#endif
 constexpr uint32_t kFileCheckEvery = 15;  // updates of the car
 constexpr uint32_t kMostLogged = 40;
 
@@ -216,11 +222,12 @@ void LogChanged(const char* where, const char* name, const Place& place, uint32_
     if (g_watch.logged >= kMostLogged || !g_watch.seen.insert(key).second) return;
     ++g_watch.logged;
     if (place.size == 4)
-        LARECOMP_APP_INFO("[physics-watch] {}: {} (+{}/+{}/+{}) was changed in memory, {:08X} ({:g}) for {:08X} ({:g}); put back",
-                          where, name, place.first, place.second, place.at, found, AsFloat(found), kept, AsFloat(kept));
+        LARECOMP_APP_INFO("[physics-watch] {}: {} (+{}/+{}/+{}) was changed in memory, {:08X} ({:g}) for {:08X} ({:g}){}",
+                          where, name, place.first, place.second, place.at, found, AsFloat(found), kept, AsFloat(kept),
+                          kPutBack ? "; put back" : "");
     else
-        LARECOMP_APP_INFO("[physics-watch] {}: {} (+{}/+{}/+{}) was changed in memory, {:X} for {:X}; put back", where,
-                          name, place.first, place.second, place.at, found, kept);
+        LARECOMP_APP_INFO("[physics-watch] {}: {} (+{}/+{}/+{}) was changed in memory, {:X} for {:X}{}", where, name,
+                          place.first, place.second, place.at, found, kept, kPutBack ? "; put back" : "");
 }
 
 bool Watched(uint32_t car) { return car && car == g_watch.car.load(std::memory_order_relaxed) && InForce(); }
@@ -229,7 +236,7 @@ bool Watched(uint32_t car) { return car && car == g_watch.car.load(std::memory_o
 void CheckFile(GuestMemory* memory, uint32_t type) {
     const auto found = g_state.files.find(type);
     if (found == g_state.files.end()) return;
-    found->second.RestoreFile(GuestImage{memory}, type, true,
+    found->second.RestoreFile(GuestImage{memory}, type, kPutBack,
                               [](const char* name, const Place& place, uint32_t is, uint32_t kept) {
                                   LogChanged("file", name, place, is, kept);
                               });
