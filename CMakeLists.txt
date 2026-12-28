@@ -893,6 +893,11 @@ target_compile_features(larecomp_police_sound_guard_test PRIVATE cxx_std_20)
 add_executable(larecomp_anim_node_check_test EXCLUDE_FROM_ALL src/mc_engine/hooks/anim_node_check_test.cpp)
 target_include_directories(larecomp_anim_node_check_test PRIVATE src/mc_engine/hooks)
 target_compile_features(larecomp_anim_node_check_test PRIVATE cxx_std_23)
+# Which streaming requests are set aside while the streaming heap is full (src/mc_engine/hooks/stream_queue.h), without the game:
+#   cmake --build <build dir> --target larecomp_stream_queue_test, then run <build dir>/larecomp_stream_queue_test (exit 0 = passed).
+add_executable(larecomp_stream_queue_test EXCLUDE_FROM_ALL src/mc_engine/hooks/stream_queue_test.cpp)
+target_include_directories(larecomp_stream_queue_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_stream_queue_test PRIVATE cxx_std_20)
 # The native versions of the game's helper functions (hooks/host_helpers.h) against reference models, on random inputs (exit 0 = passed):
 #   cmake --build <build dir> --target larecomp_host_helpers_test, then run <build dir>/larecomp_host_helpers_test.
 # With the game's recompiled functions as the oracle (tools/host_helpers_extract.py writes hh_originals.inc from a generated folder; that file is the
