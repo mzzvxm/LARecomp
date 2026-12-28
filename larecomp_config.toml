@@ -29287,6 +29287,10 @@ name = "RimIndex_8269A630"
 registers = ["r10", "r3"]
 after_instruction = true
 [[midasm_hook]]
+address = 0x826A4A54
+name = "TisRimsUnlock_826A4A54"
+registers = ["r3"]
+[[midasm_hook]]
 address = 0x826A4A98
 name = "RimIndex_826A4A98"
 registers = ["r9", "r31"]

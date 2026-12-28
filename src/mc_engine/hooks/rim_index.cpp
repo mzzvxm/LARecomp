@@ -48,6 +48,7 @@
 #include "larecomp_guest.h"
 #include "owned_cars.h"
 #include "rim_own_ride.h"
+#include "tis_rims_unlock.h"
 #include "../modloader/mod_rules.h"
 #include "../modloader/rim_shop.h"
 
@@ -162,6 +163,13 @@ void RimIndex_82390784(PPCRegister& r10, PPCRegister& r31) {
 // own base; r3 already holds config+0x40.
 void RimIndex_8269A630(PPCRegister& r10, PPCRegister& r3) {
     r10.u64 = ShownIndex(larecomp::guest::Membase(), r3.u32);
+}
+
+// sub_826A49F8, the TIS Modular rims unlock check: `cmpwi cr6,r3,0` at
+// 0x826A4A54 after reading career stat tREW[1]. Answer unlocked without
+// writing tREW[1] into the save.
+void TisRimsUnlock_826A4A54(PPCRegister& r3) {
+    r3.u64 = mcla::hooks::TisRimsUnlockStatValue(r3.u32);
 }
 
 // sub_826A49F8, the menu's current value: `lbz r9,0x804(r31)`, r31 = block.

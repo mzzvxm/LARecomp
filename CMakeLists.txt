@@ -983,6 +983,11 @@ target_include_directories(larecomp_neon_pulse_test PRIVATE src/mc_engine/hooks)
 add_executable(larecomp_water_grid_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/water_grid_test.cpp)
 target_include_directories(larecomp_water_grid_test PRIVATE src/mc_engine/hooks)
+# The TIS Modular rims unlock rule (src/mc_engine/hooks/tis_rims_unlock.h): no game, no SDK.
+#   cmake --build <build dir> --target larecomp_tis_rims_unlock_test, then run <build dir>/larecomp_tis_rims_unlock_test (exit 0 = passed).
+add_executable(larecomp_tis_rims_unlock_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/tis_rims_unlock_test.cpp)
+target_include_directories(larecomp_tis_rims_unlock_test PRIVATE src/mc_engine/hooks)
 # The race snapshot with more than 8 cars (src/mc_engine/hooks/race_snapshot.h): no game, no SDK.
 #   cmake --build <build dir> --target larecomp_race_snapshot_test, then run <build dir>/larecomp_race_snapshot_test (exit 0 = passed).
 add_executable(larecomp_race_snapshot_test EXCLUDE_FROM_ALL
