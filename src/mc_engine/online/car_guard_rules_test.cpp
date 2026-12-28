@@ -68,6 +68,7 @@ int main() {
   {
     RoomLines said;
     said.Session(true, 1000);
+    Check(!said.Take("A", "GT-R", false), "no incoming report with notices off");
     Check(said.Take("A", "GT-R"), "first time is said");
     Check(!said.Take("A", "GT-R"), "not again for the same player and car");
     Check(said.Take("A", "M3") && said.Take("B", "GT-R"), "another car or another player is");

@@ -331,7 +331,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
                     Add(std::move(line), now);
                 } else if (const auto own = own_notices_.find(line.text); own != own_notices_.end()) {
                     own_notices_.erase(own);  // the player has a message box for it, and this would cover it
-                } else if (car_notes_.Take(line.name, note)) {
+                } else if (car_notes_.Take(line.name, note, larecomp::settings::online_car_guard_notice.Get())) {
                     AddNote({line.at, {}, std::move(note)}, now);
                 }
             }

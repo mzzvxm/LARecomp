@@ -81,7 +81,8 @@ inline std::string VinylNotice(const std::string& car) {
 class RoomLines {
  public:
   // True the first time this player's car comes up.
-  bool Take(const std::string& player, const std::string& car) {
+  bool Take(const std::string& player, const std::string& car, bool enabled = true) {
+    if (!enabled) return false;
     if (said_.size() > 512) said_.clear();
     return said_.insert(player + '\n' + car).second;
   }
