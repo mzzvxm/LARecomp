@@ -771,6 +771,8 @@ Kind KindOf(const std::string& archive_path) {
     if (path.starts_with("ui/") && path.ends_with(".strtbl")) return Kind::kStringTable;
     if (path.starts_with("tune/vehicle/car_performance_sample") && path.ends_with(".lst"))
         return Kind::kSampleList;
+    const int list = VehicleListNumber(path);
+    if (list >= 0 && list <= kLastVehicleList) return Kind::kVehicleList;
     return Kind::kNone;
 }
 
@@ -779,6 +781,7 @@ bool Merge(Kind kind, const Bytes* stock, const Bytes& under, const Bytes& over,
     switch (kind) {
         case Kind::kStringTable: return MergeStringTable(stock, under, over, out, error);
         case Kind::kSampleList: return MergeSampleList(under, over, out, error);
+        case Kind::kVehicleList: return MergeVehicleList(stock, under, over, out, error);
         case Kind::kNone: break;
     }
     error = "no merge for this kind of file";

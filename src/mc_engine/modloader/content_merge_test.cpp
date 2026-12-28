@@ -349,7 +349,13 @@ int main(int argc, char** argv) {
     Check(merge::KindOf("UI/mc4stringtable.strtbl") == merge::Kind::kStringTable, "kind strtbl");
     Check(merge::KindOf("tune/vehicle/car_performance_sample_3.lst") == merge::Kind::kSampleList,
           "kind samples");
-    Check(merge::KindOf("tune/vehicle/vehicle0003.lst") == merge::Kind::kNone, "kind other");
+    Check(merge::KindOf("tune/vehicle/Vehicle0003.lst") == merge::Kind::kVehicleList &&
+              merge::KindOf("tune/vehicle/vehicle.lst") == merge::Kind::kVehicleList,
+          "kind vehicles");
+    Check(merge::KindOf("tune/vehicle/vehicle0009.lst") == merge::Kind::kNone &&
+              merge::VehicleListNumber("tune/vehicle/vehicle0009.lst") == 9, "kind unread list");
+    Check(merge::KindOf("tune/vehicle/wheel_models0003.list") == merge::Kind::kNone &&
+              merge::VehicleListNumber("tune/vehicle/vehicle_x.lst") == -1, "kind other");
 
     {
         const auto bytes = [](const std::string& text) { return Bytes(text.begin(), text.end()); };

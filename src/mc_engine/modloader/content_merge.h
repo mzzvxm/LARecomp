@@ -127,7 +127,7 @@ uint32_t MoveRimIndex(const std::vector<std::string>& native,
 bool AddStreamableNames(const Bytes& base, const std::vector<std::string>& names, Bytes& out,
                         size_t& added, std::string& error);
 
-enum class Kind { kNone, kStringTable, kSampleList };
+enum class Kind { kNone, kStringTable, kSampleList, kVehicleList };
 
 // What can merge the file at this archive path.
 Kind KindOf(const std::string& archive_path);

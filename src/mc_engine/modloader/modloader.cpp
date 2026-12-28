@@ -6273,9 +6273,10 @@ RimRenames SeparateRepeatedRims(const Rpf3Reader& stock,
         });
 }
 
-// Two mods can ship the same string table or sample list, and the game has room
-// for eight of the one and five of the other. What can be merged becomes one
-// file: the first mod's text stays where both have a key.
+// Two mods can ship the same string table, sample list or vehicle list, and the
+// game has room for eight of the first, five of the second and nine of the third.
+// What can be merged becomes one file: the first mod's text stays where both have
+// a key.
 void CombineTables(const Rpf3Reader& stock, const std::filesystem::path& cache_dir,
                    std::vector<RawFile>& raw_files) {
     const auto read = [](const std::filesystem::path& path) {
