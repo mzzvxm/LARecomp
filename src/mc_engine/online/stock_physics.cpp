@@ -46,6 +46,9 @@
 //   sub_8232B540, sub_8237CC30, sub_8237CC68  pickup
 // sub_82345988, r3 = nitro, is the button, and sub_82345A80, r3 = nitro, the running one going on.
 //
+// The game's own unlimited nitro cheat is the byte at 0x8288E5B0. sub_82387B38 clears it when a room or the tournament is
+// entered, and nothing looks after it from there on, so it is held at zero while the game's values are in force.
+//
 // The object at +8 of the one at +700 of *0x8286F1D8 has a byte for each of the two events: +796 Goal Attack, +797 the
 // tournament. They are up from the menu's start until the player leaves the event, not until the finish: Return to Cruise
 // (sub_82665ED0), the garage (sub_82666408), abort (sub_82666230) and the other ways out of the race menu clear them, a
@@ -122,6 +125,7 @@ constexpr uint32_t kNitroCount = 18;       // s16
 constexpr uint32_t kNitroBoost = 28;       // float
 constexpr uint32_t kNitroRunning = 32;     // byte
 constexpr uint32_t kNitroUnlimited = 33;   // byte
+constexpr uint32_t kUnlimitedNitroCheat = 0x8288E5B0;  // byte
 
 struct GuestImage {
     GuestMemory* memory;
@@ -336,7 +340,10 @@ void SettleNitro(GuestMemory* memory) {
     const uint32_t object = g_watch.nitro.object();
     int32_t start = 0;
     if (!object || !NitrosAtStart(memory, object, start)) return;
-    if (kPutBack && GuestRead8(memory, object + kNitroUnlimited)) GuestWrite8(memory, object + kNitroUnlimited, 0);
+    if (kPutBack) {
+        if (GuestRead8(memory, kUnlimitedNitroCheat)) GuestWrite8(memory, kUnlimitedNitroCheat, 0);
+        if (GuestRead8(memory, object + kNitroUnlimited)) GuestWrite8(memory, object + kNitroUnlimited, 0);
+    }
     const Nitro now = ReadNitro(memory, object);
     const Nitro kept = g_watch.nitro.Settle(now, start);
     const auto put_back = [&](bool same, const char* name, uint32_t at, uint8_t size, uint32_t found, uint32_t value) {
