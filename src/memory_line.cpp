@@ -1,6 +1,7 @@
 // The system calls behind memory_line.h.
 
 #include "memory_line.h"
+#include <sstream>
 
 #include <cstdio>
 
@@ -38,9 +39,15 @@ void ReadGroup(Reading& into) {
   for (std::string path = CgroupPath(ReadFile("/proc/self/cgroup")); !path.empty(); path = CgroupParent(path)) {
     const std::string folder = "/sys/fs/cgroup" + (path == "/" ? std::string() : path);
     const Bytes limit = CgroupValue(ReadFile(folder + "/memory.max"));
-    if (!limit || (into.group_limit && *into.group_limit <= *limit)) continue;
-    into.group_limit = limit;
-    into.group_used = CgroupValue(ReadFile(folder + "/memory.current"));
+    if (!limit) continue;
+    const Bytes used = CgroupValue(ReadFile(folder + "/memory.current"));
+    std::istringstream stats(ReadFile(folder + "/memory.stat"));
+    std::string key;
+    uint64_t value, inactive = 0;
+    while (stats >> key >> value) {
+      if (key == "inactive_file") inactive = value;
+    }
+    AccountGroup(into, *limit, used, inactive);
   }
 }
 #endif

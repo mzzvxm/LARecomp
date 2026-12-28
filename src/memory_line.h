@@ -30,9 +30,21 @@ struct Reading {
   Bytes ram_total, ram_available, swap_total, swap_free, commit_total, commit_free;
   // The tightest control group limit above the game, and what that group uses.
   Bytes group_limit, group_used;
+  // Least headroom across ancestors, including reclaimable inactive file pages.
+  Bytes group_available;
 
   bool empty() const { return !resident && !ram_total; }
 };
+
+inline void AccountGroup(Reading& r, uint64_t limit, Bytes used, uint64_t inactive) {
+  if (!r.group_limit || limit < *r.group_limit) {
+    r.group_limit = limit;
+    r.group_used = used;
+  }
+  const auto charged = used ? *used - std::min(*used, inactive) : limit;
+  const auto available = limit - std::min(limit, charged);
+  if (!r.group_available || available < *r.group_available) r.group_available = available;
+}
 
 // "Key:   123 kB" in a /proc file, in bytes. The key is matched at the start of a line.
 inline Bytes ProcField(std::string_view text, std::string_view key) {

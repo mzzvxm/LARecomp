@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 
@@ -10,13 +11,25 @@
 namespace larecomp::archive {
 
 std::filesystem::path GameArchive();
+bool Direct();
+bool Loaded();
+#ifdef LARECOMP_ARCHIVE_TEST
+bool TestDisk();
+void TestBlock(const char* bytes, unsigned count);
+#endif
+
+using Clock = std::chrono::steady_clock;
+inline std::atomic<Clock::duration::rep> last_read{0};
 
 // A read may span several retries. Keep the background reader out of the way until
 // the last foreground reader returns, including reads from other archives.
-inline std::atomic<unsigned> readers{0};
+alignas(64) inline std::atomic<unsigned> readers{0};
 struct ForegroundRead {
-    ForegroundRead() { readers.fetch_add(1, std::memory_order_relaxed); }
-    ~ForegroundRead() { readers.fetch_sub(1, std::memory_order_relaxed); }
+    ForegroundRead() { ++readers; }
+    ~ForegroundRead() {
+        last_read.store(Clock::now().time_since_epoch().count());
+        --readers;
+    }
     ForegroundRead(const ForegroundRead&) = delete;
 };
 
@@ -26,10 +39,13 @@ inline bool HasRoom(const memline::Reading& memory, uint64_t bytes) {
     constexpr uint64_t reserve = 2ull << 30;
     uint64_t free = memory.ram_available.value_or(0);
     if (memory.group_limit) {
-        if (!memory.group_used || *memory.group_used >= *memory.group_limit) return false;
-        free = std::min(free, *memory.group_limit - *memory.group_used);
+        free = std::min(free, memory.group_available.value_or(0));
     }
     return free >= reserve && free - reserve >= bytes;
+}
+
+inline bool Quiet(Clock::time_point now) {
+    return !readers.load() && now - Clock::time_point(Clock::duration(last_read.load())) >= std::chrono::milliseconds(500);
 }
 
 // Read sequentially through the normal file cache. Check memory again every
@@ -40,12 +56,14 @@ void Warm(bool seek_penalty, uint64_t size, Memory memory, Stop stop, Pause paus
     if (!seek_penalty) return;
     for (uint64_t offset = 0; offset < size;) {
         if (stop()) return;
-        if (readers.load(std::memory_order_relaxed)) {
+        if (!Quiet(Clock::now())) {
             pause();
             continue;
         }
-        if (offset % (16u << 20) == 0 && !HasRoom(memory(), size - offset)) return;
+        if (offset % (16u << 20) == 0 && !HasRoom(memory(), size)) return;
         const auto count = static_cast<unsigned>(std::min<uint64_t>(kBlock, size - offset));
+        if (stop()) return;
+        if (!Quiet(Clock::now())) continue;
         if (!read(count)) return;
         offset += count;
     }

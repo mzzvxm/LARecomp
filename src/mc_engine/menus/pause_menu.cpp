@@ -1054,6 +1054,7 @@ void SetDeferred(const char* name, const char* value) {
 // refuses a write once the app runs ("can no longer change"). The RENDERER row of the hidden DEBUG menu holds it; the next save writes
 // it to larecomp.toml, and the "restart now?" prompt offers the restart (the row's label says "(RESTART)").
 const char* const kDeferredCvars[] = {
+    "mcla_direct_city_archive",
     "gpu.driver",
 };
 

@@ -13,12 +13,35 @@
 
 bool MCLA_UseGameArchive();
 
+#include <fstream>
+#include <thread>
+#include "os/worker_lifecycle.h"
+
 static int requests = 0;
+static bool direct = false;
+static std::atomic<bool> loaded{}, probed{}, blocked{}, release_io{}, done{};
+static std::string observed;
+static std::filesystem::path fixture;
+bool larecomp::archive::Direct() { return direct; }
+bool larecomp::archive::Loaded() { return loaded; }
+bool larecomp::archive::TestDisk() { probed = true; return true; }
+void larecomp::archive::TestBlock(const char* bytes, unsigned count) {
+    observed.append(bytes, count);
+    if (count == 17) {
+        blocked = true;
+        while (!release_io) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        done = true;
+    }
+}
 std::filesystem::path larecomp::archive::GameArchive() {
     if (++requests == 1) throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
-    return {};
+    return fixture;
 }
-larecomp::memline::Reading larecomp::memline::Read() { return {}; }
+larecomp::memline::Reading larecomp::memline::Read() {
+    Reading r;
+    r.ram_available = 4ull << 30;
+    return r;
+}
 
 namespace {
 
@@ -80,6 +103,13 @@ void CheckPackfileSlots(bool guarded) {
 void CheckArchive() {
     using namespace larecomp;
     using namespace larecomp::archive;
+    using namespace std::chrono_literals;
+    Check(!MCLA_UseGameArchive() && !requests, "copy mode starts no worker");
+    direct = true;
+    fixture = std::filesystem::temp_directory_path() /
+              ("city-test-" + std::to_string(Clock::now().time_since_epoch().count()));
+    const std::string expected = std::string(kBlock, 'a') + std::string(17, 'b');
+    std::ofstream(fixture, std::ios::binary) << expected;
     Check(MCLA_UseGameArchive(), "failed read-ahead setup still skips the disc cache");
     Check(MCLA_UseGameArchive() && MCLA_UseGameArchive() && requests == 2,
           "a retry starts one reader and every mount keeps the game archive");
@@ -91,11 +121,18 @@ void CheckArchive() {
     Check(HasRoom(ram, 2 * gib) && !HasRoom(ram, 2 * gib + 1), "leave room for the city to load");
     ram.group_limit = 4 * gib;
     Check(!HasRoom(ram, gib), "container use unknown");
-    ram.group_used = 4 * gib + 1;
+    memline::AccountGroup(ram, 4 * gib, 4 * gib + 1, 0);
     Check(!HasRoom(ram, gib), "over the container limit");
-    ram.group_used = 2 * gib;
+    ram.group_available.reset();
+    memline::AccountGroup(ram, 4 * gib, 2 * gib, 0);
     Check(!HasRoom(ram, gib), "container tighter than host");
-    ram.group_used = 0;
+    ram.group_available.reset();
+    memline::AccountGroup(ram, 4 * gib, 2 * gib, gib);
+    Check(HasRoom(ram, gib), "inactive group file pages can be reclaimed");
+    memline::AccountGroup(ram, 8 * gib, 6 * gib, 0);
+    Check(!HasRoom(ram, gib), "a larger parent can have less room");
+    ram.group_limit.reset();
+    ram.group_available.reset();
 
     bool stop = false;
     int pauses = 0;
@@ -115,6 +152,22 @@ void CheckArchive() {
     run(true, kBlock);
     Check(!total, "shutdown before the first read");
     stop = false;
+    const auto now = Clock::now();
+    last_read = now.time_since_epoch().count();
+    Check(!Quiet(now + 499ms) && Quiet(now + 500ms), "half a second after a read");
+    last_read = 0;
+    ram.ram_available = 3 * gib - 1;
+    run(true, gib);
+    Check(total == 0, "check the whole file before the first block");
+    ram.ram_available = 4 * gib;
+    int waited = 0, blocks = 0;
+    Warm(true, 2 * kBlock, [&] { return ram; }, [&] { return waited > 1; },
+         [&] { ++waited; readers = 0; }, [&](unsigned) {
+             if (++blocks == 1) readers = 1;
+             return true;
+         });
+    Check(waited == 1 && blocks == 2, "pause between blocks and resume");
+    readers = 0;
     run(true, 2 * kBlock + 17);
     Check(total == 2 * kBlock + 17, "read through the short last block exactly once");
     int calls = 0;
@@ -123,10 +176,31 @@ void CheckArchive() {
     total = 0;
     Warm(true, gib, [&] { return ram; }, [] { return false; }, [] {}, [&](unsigned n) {
         total += n;
-        ram.ram_available = gib;
+        ram.ram_available = 3 * gib - 1;
         return true;
     });
     Check(total == (16u << 20), "stop at the next memory check if another program needs the space");
+
+    std::this_thread::sleep_for(550ms);
+    Check(!probed, "no drive access before career");
+    loaded = true;
+    std::this_thread::sleep_for(300ms);
+    { ForegroundRead read; }
+    std::this_thread::sleep_for(300ms);
+    Check(!probed, "a fresh read postpones the first probe");
+    auto wait = [](const std::atomic<bool>& flag) {
+        const auto until = Clock::now() + 2s;
+        while (!flag && Clock::now() < until) std::this_thread::sleep_for(10ms);
+        return flag.load();
+    };
+    Check(wait(blocked) && probed && observed == expected, "worker probes disk and reads through the tail");
+    os::RequestWorkerShutdown();
+    const auto start = Clock::now();
+    os::WaitForWorkers(1s);
+    Check(Clock::now() - start < 500ms, "shutdown abandons a hung read");
+    release_io = true;
+    if (blocked) Check(wait(done), "release the test read");
+    std::filesystem::remove(fixture);
 }
 
 }  // namespace

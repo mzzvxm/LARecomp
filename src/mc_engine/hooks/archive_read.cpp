@@ -1,5 +1,10 @@
 #include "archive_read.h"
 
+#include "os/worker_lifecycle.h"
+
+#include <cstdlib>
+#include <cstdio>
+#include <vector>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -9,7 +14,7 @@
 #if defined(_WIN32)
 #include <windows.h>
 #include <winioctl.h>
-#elif defined(__linux__) && !defined(__ANDROID__)
+#elif defined(__linux__) && !defined(__ANDROID__) && __has_include(<linux/ioprio.h>)
 #include <linux/ioprio.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -20,13 +25,15 @@
 namespace larecomp::archive {
 namespace {
 
-// If either the drive type or idle I/O priority is unavailable, leave all reads to the game.
-bool BackgroundDisk(const std::filesystem::path& path) {
-#if defined(_WIN32)
-    if (!SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN)) return false;
-    wchar_t mount[MAX_PATH], volume[MAX_PATH];
-    if (!GetVolumePathNameW(path.c_str(), mount, MAX_PATH) ||
-        !GetVolumeNameForVolumeMountPointW(mount, volume, MAX_PATH)) return false;
+bool BackgroundDisk(const std::filesystem::path& path, bool simulate) {
+#ifdef LARECOMP_ARCHIVE_TEST
+    return TestDisk();
+#elif defined(_WIN32)
+    std::vector<wchar_t> mount(32768);
+    wchar_t volume[64];
+    if (!GetVolumePathNameW(path.c_str(), mount.data(), static_cast<DWORD>(mount.size())) ||
+        GetDriveTypeW(mount.data()) != DRIVE_FIXED ||
+        !GetVolumeNameForVolumeMountPointW(mount.data(), volume, 64)) return false;
     std::wstring device(volume);
     if (device.empty() || device.back() != L'\\') return false;
     device.pop_back();
@@ -34,13 +41,18 @@ bool BackgroundDisk(const std::filesystem::path& path) {
                                 nullptr, OPEN_EXISTING, 0, nullptr);
     if (handle == INVALID_HANDLE_VALUE) return false;
     STORAGE_PROPERTY_QUERY query{};
+    DWORD returned = 0;
+    STORAGE_DEVICE_DESCRIPTOR disk{};
+    query.PropertyId = StorageDeviceProperty;
+    const bool fixed = DeviceIoControl(handle, IOCTL_STORAGE_QUERY_PROPERTY, &query, sizeof(query),
+                                       &disk, sizeof(disk), &returned, nullptr) &&
+                       returned >= sizeof(disk) && !disk.RemovableMedia && disk.BusType != BusTypeUsb;
     query.PropertyId = StorageDeviceSeekPenaltyProperty;
     DEVICE_SEEK_PENALTY_DESCRIPTOR answer{};
-    DWORD returned = 0;
     const bool ok = DeviceIoControl(handle, IOCTL_STORAGE_QUERY_PROPERTY, &query, sizeof(query),
                                     &answer, sizeof(answer), &returned, nullptr);
     CloseHandle(handle);
-    return ok && returned >= sizeof(answer) && answer.IncursSeekPenalty;
+    return fixed && ok && returned >= sizeof(answer) && (answer.IncursSeekPenalty || simulate);
 #elif defined(__linux__) && !defined(__ANDROID__) && defined(SYS_ioprio_set)
     struct stat info{};
     if (stat(path.c_str(), &info) != 0 ||
@@ -50,41 +62,89 @@ bool BackgroundDisk(const std::filesystem::path& path) {
                                             ":" + std::to_string(minor(info.st_dev)), ec);
     if (ec) return false;
     if (std::filesystem::exists(disk / "partition", ec)) disk = disk.parent_path();
-    return std::ifstream(disk / "queue/rotational").get() == '1';
+    return !ec && disk.string().find("/usb") == std::string::npos &&
+           std::ifstream(disk / "removable").get() == '0' &&
+           (std::ifstream(disk / "queue/rotational").get() == '1' || simulate);
 #else
-    (void)path;
     return false;
 #endif
 }
 
-void ReadAhead(std::stop_token stop, std::filesystem::path path) try {
-    if (path.empty()) return;
-    const bool slow = BackgroundDisk(path);
-    if (!slow) return;
+void Pause() {
+    os::WaitForWorkersUntil(Clock::now() + std::chrono::milliseconds(20), [] { return false; });
+}
+
+#if defined(_WIN32)
+struct Input {
+    HANDLE file;
+    ~Input() { CloseHandle(file); }
+};
+#endif
+
+void ReadAhead(std::filesystem::path path) try {
+    // Only the wait uses game state. Leave the worker count before touching
+    // the drive, so shutdown can abandon even a stuck open, read or close.
+    {
+        os::WorkerScope scope;
+        while (!os::WorkersStopping() && !Loaded()) Pause();
+        if (os::WorkersStopping()) return;
+        const auto loaded = Clock::now();
+        while (!os::WorkersStopping() &&
+               (Clock::now() - loaded < std::chrono::milliseconds(500) || !Quiet(Clock::now()))) Pause();
+    }
+    if (os::WorkersStopping() || path.empty()) return;
+    const bool simulate = std::getenv("LARECOMP_TEST_SLOW_ARCHIVE") != nullptr;
+    if (!BackgroundDisk(path, simulate)) return;
     std::error_code ec;
     const auto size = std::filesystem::file_size(path, ec);
-    if (ec) return;
+    if (ec || os::WorkersStopping()) return;
+#ifdef _WIN32
+    Input input{CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
+    if (input.file == INVALID_HANDLE_VALUE) return;
+    FILE_IO_PRIORITY_HINT_INFO hint{IoPriorityHintLow};
+    if (!SetFileInformationByHandle(input.file, FileIoPriorityHintInfo, &hint, sizeof(hint))) return;
+#else
     std::ifstream file(path, std::ios::binary);
     if (!file) return;
+#endif
     auto buffer = std::make_unique_for_overwrite<char[]>(kBlock);
-    Warm(slow, size, memline::Read, [&] { return stop.stop_requested(); },
-         [] { std::this_thread::sleep_for(std::chrono::milliseconds(10)); },
-         [&](unsigned count) { return static_cast<bool>(file.read(buffer.get(), count)); });
+    bool first = true;
+    Warm(true, size, memline::Read, os::WorkersStopping, Pause, [&](unsigned count) {
+#ifdef _WIN32
+        DWORD got = 0;
+        if (!ReadFile(input.file, buffer.get(), count, &got, nullptr) || got != count) return false;
+#else
+        if (!file.read(buffer.get(), count)) return false;
+#endif
+        if (os::WorkersStopping()) return false;
+#ifdef LARECOMP_ARCHIVE_TEST
+        TestBlock(buffer.get(), count);
+#endif
+        if (simulate) {
+            if (first) std::fprintf(stderr, "City archive test read started\n");
+            first = false;
+            Pause();
+        }
+        return true;
+    });
 } catch (...) {
-    // Warming is optional, including on machines too short of memory for the buffer.
+    // A failed warm-up never changes how the game opens the archive.
 }
 
 }  // namespace
 }  // namespace larecomp::archive
 
-// The guest's cache manager copies the city to a writable disc partition.
-// Our game drive already has the file. A slow drive can warm the OS cache
-// once per process without keeping a private copy or changing the mount.
+#ifndef REXGLUE_HAS_XEO3_TARGET
 bool MCLA_UseGameArchive() {
+    using namespace larecomp::archive;
+    if (!Direct()) return false;
     try {
-        static std::jthread reader(larecomp::archive::ReadAhead, larecomp::archive::GameArchive());
+        static std::once_flag started;
+        std::call_once(started, [] { std::thread(ReadAhead, GameArchive()).detach(); });
     } catch (...) {
-        // The game still has its ordinary file reads if the thread cannot start.
+        // Keep direct reads even when the optional worker cannot start.
     }
     return true;
 }
+#endif

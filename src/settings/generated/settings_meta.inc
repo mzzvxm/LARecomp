@@ -210,6 +210,7 @@
 {"lowcpu_probe", "MCLA/Diagnostics"},
 {"lzx_native", "MCLA/Performance"},
 {"lzx_native_check_all", "MCLA/Diagnostics"},
+{"mcla_direct_city_archive", "MCLA/Debug"},
 {"lzx_stats", "MCLA/Debug"},
 {"map_mouse", "MCLA/Input"},
 {"map_mouse_diag", "MCLA/Input"},

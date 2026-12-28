@@ -19,6 +19,8 @@
 #include <rex/filesystem/file.h>
 
 #include "larecomp_guest.h"
+#include "mc_engine/keyboard_native.h"
+#include "settings/generated/settings_debug.h"
 #include "mc_engine/core/logging.h"
 #include "mc_engine/hooks/hooks_internal.h"
 #include "mc_engine/hooks/read_retry.h"
@@ -200,6 +202,9 @@ extern "C" REX_FUNC(rex_sub_821CCEA0) {
 extern "C" REX_FUNC(rex_sub_821CD298) {
     larecomp::archive::ChangePackfileSlots([&] { __imp__rex_sub_821CD298(ctx, base); });
 }
+
+bool larecomp::archive::Direct() { return settings::mcla_direct_city_archive.Get(); }
+bool larecomp::archive::Loaded() { return keyboard::GameEntered(); }
 
 std::filesystem::path larecomp::archive::GameArchive() {
     auto* runtime = REX_RUNTIME();

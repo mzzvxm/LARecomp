@@ -8408,6 +8408,18 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_direct_city_archive": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Debug",
+  "help": "\"Read the city archive from the game drive. Turn off to copy it into memory at startup. Restart to apply.\"",
+  "traits": [
+   "rex::kDebugOnly",
+   "rex::kRequiresRestart"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "lzx_stats": {
   "type": "bool",
   "default": "false",

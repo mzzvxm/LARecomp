@@ -15,6 +15,10 @@ debug_files = ["menus/debug_menu_pages.cpp"]
 debug_table_pattern = "^kDebug"
 
 [[debug_restart_row]]
+names = ["mcla_direct_city_archive"]
+why = "The game selects the city archive device when it mounts the game files at startup."
+
+[[debug_restart_row]]
 names = ["mcla_gpu_crash_diag"]
 why = "D3D12 DRED is configured before device creation. The row says RESTART and INFO > COPY LAUNCH ARGS exports the selection."
 

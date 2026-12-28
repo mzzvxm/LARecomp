@@ -510,6 +510,7 @@ const ItemDef kDebugCameraItems[] = {
 
 // TOOLS: the modder's texture tools, the panels, a leftover test button, the trailer toolkit's HUD fade.
 const ItemDef kDebugToolsItems[] = {
+    Bool("PM_RxDbgDirectCity", "mcla_direct_city_archive", "DIRECT CITY ARCHIVE (RESTART): "),
 #if defined(LARECOMP_HAS_GPU)
     NativeOnly(Action("PM_RxDbgTexDump",   kActionDumpTextures)),
     NativeOnly(Action("PM_RxDbgTexReload", kActionReloadTextures)),

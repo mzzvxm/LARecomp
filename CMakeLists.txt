@@ -827,6 +827,7 @@ target_include_directories(larecomp_damaged_file_test PRIVATE src/mc_engine/hook
 #   cmake --build <build dir> --target larecomp_read_retry_test, then run <build dir>/larecomp_read_retry_test (exit 0 = passed).
 add_executable(larecomp_read_retry_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/read_retry_test.cpp src/mc_engine/hooks/archive_read.cpp)
+target_compile_definitions(larecomp_read_retry_test PRIVATE LARECOMP_ARCHIVE_TEST)
 target_compile_features(larecomp_read_retry_test PRIVATE cxx_std_20)
 target_include_directories(larecomp_read_retry_test PRIVATE src)
 
