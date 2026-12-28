@@ -126,6 +126,23 @@ int main() {
               "named: only the roster changes");
     }
 
+    // A mod's numbered list has the car: the game reads that one too, so the
+    // roster stays as it is. A car that only borrows its name does not count.
+    {
+        Archive numbered = Stock();
+        numbered["tune/vehicle/vehicle0001.lst"] = B("Vehicle\r\n{\r\n\tName\tVP_New_Car\r\n}\r\n");
+        std::vector<ListFile> out;
+        std::string failed;
+        Check(gtr::AddToLists(ReaderOf(numbered), "vp_new_car", kEntry, kSamples, out, failed) &&
+                  out.size() == 1 && out[0].path == gtr::kSamplesPath,
+              "numbered: only the samples change");
+        numbered["tune/vehicle/vehicle0001.lst"] =
+            B("Vehicle\r\n{\r\n\tName\tvp_x\r\n\tPoliceDesc\tvp_new_car\r\n}\r\n");
+        out.clear();
+        Check(gtr::AddToLists(ReaderOf(numbered), "vp_new_car", kEntry, kSamples, out, failed) &&
+                  out.size() == 2, "numbered: a borrowed police description is not the car");
+    }
+
     // Padding and a missing line end.
     {
         Bytes text = B("a\r\nb");

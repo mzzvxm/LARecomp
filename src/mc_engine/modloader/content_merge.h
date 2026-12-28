@@ -4,7 +4,8 @@
 // file in both is the content's. The mod archive is moved behind them (see
 // PromoteModArchives), which makes the mod's copy win -- and so that copy has
 // to carry what the content added. These are the merges for the files that can
-// be put together: string tables and the performance sample lists. No game or
+// be put together: string tables, the performance sample lists and the vehicle
+// lists. No game or
 // SDK dependency, so content_merge_test.cpp runs on its own.
 #pragma once
 
@@ -47,6 +48,28 @@ Bytes BuildStringTable(const std::vector<std::pair<std::string, std::u16string>>
 // Union of two "sample { name X mod N ... }" lists: a sample of `over` replaces
 // the one of `under` with the same name and mod.
 bool MergeSampleList(const Bytes& under, const Bytes& over, Bytes& out, std::string& error);
+
+// Union of two vehicle lists (tune/vehicle/vehicle[000N].lst), blocks of
+// "Manufacturer { ... }" and "Vehicle { ... }". A block of `over` replaces the
+// one of `under` with the same name, except where it only repeats the one of
+// `stock`; a null `stock` means the game ships no such list. The manufacturers
+// go first: sub_823971D0 reads them up to the first vehicle and no further.
+bool MergeVehicleList(const Bytes* stock, const Bytes& under, const Bytes& over, Bytes& out,
+                      std::string& error);
+
+// The vehicles a list names, lowercased, in order. False, with `error`, when
+// the list does not parse.
+bool VehicleNames(const Bytes& list, std::vector<std::string>& names, std::string& error);
+
+// `in` without the vehicles in `names` (lowercased). The game does not check for
+// repeats: a car in two of its lists is in the showroom twice.
+bool RemoveVehicles(const Bytes& in, const std::set<std::string>& names, Bytes& out,
+                    std::string& error);
+
+// The number in vehicle<NNNN>.lst, 0 for vehicle.lst, -1 for any other path.
+// The game reads 0 to 8.
+int VehicleListNumber(const std::string& archive_path);
+inline constexpr int kLastVehicleList = 8;
 
 // A wheel list (tune/vehicle/wheel_models[000N].list) that lost its path to
 // another mod's. The game reads eight of them in order and numbers rims and
@@ -104,9 +127,13 @@ uint32_t MoveRimIndex(const std::vector<std::string>& native,
 bool AddStreamableNames(const Bytes& base, const std::vector<std::string>& names, Bytes& out,
                         size_t& added, std::string& error);
 
-enum class Kind { kNone, kStringTable, kSampleList };
+enum class Kind { kNone, kStringTable, kSampleList, kVehicleList };
 
 // What can merge the file at this archive path.
 Kind KindOf(const std::string& archive_path);
+
+// The merge for `kind`, `over` laid on `under`.
+bool Merge(Kind kind, const Bytes* stock, const Bytes& under, const Bytes& over, Bytes& out,
+           std::string& error);
 
 }  // namespace mc::modloader::merge

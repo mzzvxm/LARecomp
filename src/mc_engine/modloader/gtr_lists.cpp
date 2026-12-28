@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <sstream>
 
 namespace mc::modloader::gtr {
 namespace {
@@ -37,6 +38,15 @@ bool AppendEntry(Bytes& text, std::string_view car, std::string_view block) {
     return true;
 }
 
+bool ListsVehicle(const Bytes& text, std::string_view car) {
+    std::istringstream words(Lower(std::string_view(reinterpret_cast<const char*>(text.data()),
+                                                    text.size())));
+    const std::string wanted = Lower(car);
+    for (std::string word, before; words >> word; before = word)
+        if (before == "name" && word == wanted) return true;
+    return false;
+}
+
 bool AddToLists(const ReadList& current, std::string_view car, std::string_view roster_block,
                 std::string_view sample_block, std::vector<ListFile>& out, std::string& failed) {
     const struct {
@@ -48,6 +58,16 @@ bool AddToLists(const ReadList& current, std::string_view car, std::string_view 
         if (!current(list.path, text)) {
             failed = list.path;
             return false;
+        }
+        if (list.path == kRosterPath) {
+            bool listed = false;
+            for (int i = 1; i <= kExtraRosterCount && !listed; ++i) {
+                char name[64];
+                std::snprintf(name, sizeof(name), "tune/vehicle/vehicle%04d.lst", i);
+                Bytes extra;
+                listed = current(name, extra) && ListsVehicle(extra, car);
+            }
+            if (listed) continue;
         }
         if (AppendEntry(text, car, list.block)) out.push_back(ListFile{list.path, std::move(text)});
     }
