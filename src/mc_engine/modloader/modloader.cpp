@@ -6867,6 +6867,12 @@ bool ReportPlacement(const PlacementOutcome& outcome, const std::string& mod, co
 // Otherwise the segments are padded and the resource packed again, or, when that
 // cannot be done, it is left out (MakePlacementGate, placement_repair.h).
 // Then a wheel gives back the memory it does not use (rsc5_compact.h).
+struct WheelMemory {
+    std::atomic<uint32_t> wheels = 0;
+    std::atomic<uint64_t> before = 0, after = 0;
+};
+WheelMemory g_wheel_memory;
+
 Rpf3ResourceGate ResourceGate() {
     const Rpf3ResourceGate placement = MakePlacementGate(
         larecomp::settings::model_mods_repair_placement.Get(),
@@ -6880,7 +6886,11 @@ Rpf3ResourceGate ResourceGate() {
         if (!placement(path, data, flag, resource_type)) return false;
         if (!compact) return true;
         const Rsc5Compaction done = CompactResourceFile(data, flag, resource_type);
-        if (!done.reason.empty()) {
+        if (done.changed) {
+            ++g_wheel_memory.wheels;
+            g_wheel_memory.before += done.before;
+            g_wheel_memory.after += done.after;
+        } else if (!done.reason.empty()) {
             LARECOMP_APP_WARN("[mods] {}: keeps the memory it asks for, {} KiB: {}", ResourceLabel(path), done.before >> 10, done.reason);
         }
         return true;
@@ -7800,6 +7810,10 @@ void BuildModArchivesEnabled() {
         RemoveArchive(game_root / MusicArchiveName(i));
     }
 
+    if (g_wheel_memory.wheels != 0) {
+        LARECOMP_APP_INFO("[mods] {} wheel(s) load in {:.1f} MiB instead of {:.1f}", g_wheel_memory.wheels.load(),
+                          double(g_wheel_memory.after) / 1048576.0, double(g_wheel_memory.before) / 1048576.0);
+    }
     g_archives_to_mount.push_back(kModArchiveName);
     g_archive_origins.push_back(writer.Origins());
     g_mod_archive_path = mod_archive;
