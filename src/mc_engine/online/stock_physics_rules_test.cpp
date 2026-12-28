@@ -1,5 +1,6 @@
 // Check of stock_physics_rules.h, no game needed. Two made up physics files go through the comparison and back; with a
 // folder of the player's own unpacked files as the argument (<folder>/<car>/<car>.xct), every one of those does too.
+#include "physics_watch.h"
 #include "stock_physics_rules.h"
 
 #include <cstdio>
@@ -141,6 +142,44 @@ void CheckMadeUp() {
     Check(Compare(image, kType, FileImage{full}, kType).missing == 0, "a wild record count is followed");
 }
 
+// Every value on its own: changed behind the copy's back, found, named and put back, with nothing else touched.
+void CheckWatch() {
+    const Bytes original = MakeFile(3);
+    Bytes file = original;
+    const FileImage image{file};
+    Snapshot kept;
+    const auto nothing = [](const char*, const Place&, uint32_t, uint32_t) {};
+    Check(!kept && kept.RestoreFile(image, kType, true, nothing) == 0, "an empty copy finds something");
+    kept.TakeFile(image, kType);
+    Check(kept.RestoreFile(image, kType, true, nothing) == 0, "an untouched file differs");
+
+    UpgradeCounts counts;
+    counts.fill(2);
+    int values = 0, missed = 0;
+    std::vector<Place> places;
+    ForEachFileValue(counts, [&](const Place& place, const char*) { places.push_back(place); });
+    for (const Place& place : places) {
+        // A count that grows would only be put back; the copy never follows it.
+        uint8_t* at = Follow(image, kType, place);
+        at[place.size - 1] ^= 1;  // the smallest step there is
+        bool right = false;
+        const uint32_t found = kept.RestoreFile(image, kType, true, [&](const char*, const Place& where, uint32_t, uint32_t) {
+            right = where == place;
+        });
+        ++values;
+        missed += found != 1 || !right || file != original;
+    }
+    Check(values > 4000 && missed == 0, "file values that are not put back: " + std::to_string(missed));
+
+    file[file.size() - 1] ^= 1;  // no physics there
+    Check(kept.RestoreFile(image, kType, true, nothing) == 0, "something that is no physics value is watched");
+    file = original;
+    Follow(image, kType, kPowerAt)[0] ^= 1;
+    const Bytes changed = file;
+    Check(kept.RestoreFile(image, kType, false, nothing) == 1 && file == changed, "looking only writes");
+    std::printf("watch: %d file value(s)\n", values);
+}
+
 void CheckSamples() {
     std::map<std::string, Samples> cars;
     ReadSamples("sample\r\n{\r\n\tname VP_One\r\n\tmod 0\r\n\tperformance 0.31\r\n\tspeed 0.24\r\n}\r\n"
@@ -197,6 +236,7 @@ int CheckFolder(const std::filesystem::path& folder) {
 
 int main(int argc, char** argv) {
     CheckMadeUp();
+    CheckWatch();
     CheckSamples();
     if (argc > 1) Check(CheckFolder(argv[1]) > 0, "no physics file in the folder");
     std::printf("%d check(s), %d failure(s)\n", g_checks, g_failures);
