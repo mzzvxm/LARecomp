@@ -41,8 +41,7 @@ constexpr size_t kTextMax = 240;  // bytes of UTF-8
 constexpr size_t kNameMax = 15;   // bytes of the gamertag
 constexpr size_t kQueueMax = 16;  // lines waiting for one destination
 
-// A line that starts like this was written by the sender's game about the sender's own car (car_guard.cpp), and is shown as a
-// note about them. The relay names the sender, so a player who types it only speaks about themselves.
+// Prefix for a driver reporting repairs to their own car.
 constexpr std::string_view kCarNotice = "[car guard] ";
 
 constexpr int64_t kResendMs = 400;
@@ -111,12 +110,49 @@ inline bool ValidName(std::string_view s) {
     return !s.empty() && s.size() <= kNameMax && ValidUtf8(s);
 }
 
-// The note a car notice is shown as; empty for any other line.
-inline std::string CarNoticeNote(std::string_view name, std::string_view text) {
+// Keep the sender in the name field. Only strip the marker from a garage
+// repair in the form produced by TellAboutOurs and Report::Short.
+inline std::string_view CarNoticeBody(std::string_view text) {
     if (!text.starts_with(kCarNotice)) return {};
     text.remove_prefix(kCarNotice.size());
-    if (name.empty() || text.find_first_not_of(' ') == std::string_view::npos) return {};
-    return std::string(name) + ": " + std::string(text);
+    constexpr std::string_view lead = "rigged ", middle = ", back to street legal (";
+    const auto split = text.find(middle);
+    if (!text.starts_with(lead) || split == text.npos || split <= lead.size() || !text.ends_with(')')) return {};
+    auto details = text.substr(split + middle.size());
+    if (details.empty()) return {};
+    details.remove_suffix(1);
+    const auto repair = [](std::string_view part) {
+        const auto colon = part.find(": ");
+        const auto arrow = part.find(" -> ");
+        if (colon == part.npos || arrow == part.npos || arrow <= colon + 2 || arrow + 4 >= part.size()) return false;
+        const auto label = part.substr(0, colon);
+        const auto before = part.substr(colon + 2, arrow - colon - 2);
+        const auto after = part.substr(arrow + 4);
+        const auto number = [](std::string_view s) {
+            return s.find_first_of("0123456789") != s.npos && s.find_first_not_of("0123456789.+-e%") == s.npos;
+        };
+        if (!number(before) && before != "NaN" && before != "inf" && before != "-inf") return false;
+        if (!number(after) && after != "off" && after != "Gloss") return false;
+        for (auto known : {"engine upgrade", "transmission upgrade", "suspension upgrade", "brake upgrade",
+                           "tire upgrade", "performance boost", "grip", "paint type", "camber", "ride height",
+                           "tire width", "rim size", "tire profile"})
+            if (label == known) return true;
+        return false;
+    };
+    const auto comma = details.find(", ");
+    if (!repair(details.substr(0, comma))) return {};
+    if (comma != details.npos) {
+        details.remove_prefix(comma + 2);
+        const auto more = details.find(" and ");
+        if (!repair(details.substr(0, more))) return {};
+        if (more != details.npos) {
+            details.remove_prefix(more + 5);
+            if (!details.ends_with(" more") || details.size() <= 5) return {};
+            details.remove_suffix(5);
+            if (details.find_first_not_of("0123456789") != details.npos) return {};
+        }
+    }
+    return text;
 }
 
 // One echo per automatic line, even when the line has to be sent again.

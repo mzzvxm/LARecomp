@@ -329,11 +329,12 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         for (Line& line : lines) {
             if (own_notices_.Take(line.name, line.text, now)) continue;
             if (!keep || muted_.count(line.name)) continue;
-            std::string note = chat::CarNoticeNote(line.name, line.text);
+            const auto note = chat::CarNoticeBody(line.text);
             if (note.empty()) {
                 Add(std::move(line), now);
-            } else if (car_notes_.Take(line.name, note, larecomp::settings::online_car_guard_notice.Get())) {
-                AddNote({line.at, {}, std::move(note)}, now);
+            } else if (car_notes_.Take(line.name, line.text, larecomp::settings::online_car_guard_notice.Get())) {
+                line.text.erase(0, chat::kCarNotice.size());
+                Add(std::move(line), now);
             }
         }
         while (!lines_.empty() && now - lines_.front().at > kLineLifeMs) lines_.pop_front();

@@ -88,8 +88,8 @@ int main() {
     CHECK(in.Take(5, "e", 1000 + kRefillMs) == Intake::Result::kForward);
     CHECK(in.Take(6, "\n", 2000) == Intake::Result::kBad);
 
-    // A car notice becomes a note about its sender; nothing else does.
-    const std::string notice = std::string(kCarNotice) + "engine swap on a 98 240SX";
+    const std::string body = "rigged GT-R, back to street legal (grip: 125% -> 100%)";
+    const std::string notice = std::string(kCarNotice) + body;
     CHECK(ValidText(notice));
     NoticeEchoes echoes;
     echoes.Sent(1, "Ana", notice, 0);
@@ -106,11 +106,14 @@ int main() {
     CHECK(!echoes.Take("Ana", notice, 601));
     echoes.Sent(4, "Ana", notice, 700);
     CHECK(!echoes.Take("Ana", notice, 60700));
-    CHECK(CarNoticeNote("bot01", notice) == "bot01: engine swap on a 98 240SX");
-    CHECK(CarNoticeNote("bot01", "engine swap").empty());
-    CHECK(CarNoticeNote("bot01", " " + notice).empty());
-    CHECK(CarNoticeNote("bot01", kCarNotice).empty());
-    CHECK(CarNoticeNote("", notice).empty());
+    CHECK(CarNoticeBody(notice) == body);
+    CHECK(CarNoticeBody(notice.substr(0, notice.size() - 1) + ", paint type: 9 -> Gloss and 2 more)").size());
+    CHECK(CarNoticeBody("hello").empty());
+    CHECK(CarNoticeBody(" " + notice).empty());
+    CHECK(CarNoticeBody(kCarNotice).empty());
+    CHECK(CarNoticeBody(std::string(kCarNotice) + "hello").empty());
+    CHECK(CarNoticeBody(std::string(kCarNotice) + "rigged GT-R, back to street legal (hello)").empty());
+    CHECK(CarNoticeBody(notice + " extra").empty());
 
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
