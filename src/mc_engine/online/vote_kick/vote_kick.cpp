@@ -34,6 +34,7 @@
 #include "mc_engine/online/protocol/vote_protocol.h"
 #include "mc_engine/online/online_speak_live.h"
 #include "mc_engine/online/system_link.h"
+#include "vote_session.h"
 #include "mc_engine/ui/gamepad.h"
 #include "mc_engine/ui/hub.h"
 #include "mc_engine/ui/imgui_theme.h"
@@ -58,12 +59,19 @@ int64_t NowMs() {
 }
 
 // What the receive thread leaves for the UI thread.
-struct Incoming {
-    std::mutex mutex;
+uint32_t CurrentRoom() {
+    return larecomp::online::VotesEnabled() ? session.Current() : 0;
+}
+
+struct Messages {
+    uint32_t room = 0;
     std::optional<std::vector<vote::RosterEntry>> roster;
     std::optional<vote::AnswerTell> answer;
     std::optional<vote::VoteTell> vote;
     std::deque<vote::NoticeTell> notices;
+};
+struct Incoming : Messages {
+    std::mutex mutex;
 };
 Incoming& In() {
     static Incoming* in = new Incoming();  // the receive thread may outlive the statics
@@ -71,13 +79,14 @@ Incoming& In() {
 }
 
 std::atomic<bool> g_open{false};
-std::atomic<uint32_t> g_leave{0};  // the game's own number for why it leaves, 0 = stay
+RoomAction g_leave;  // the game's own number for why it leaves, 0 = stay
 
 // The game's own player list, on the game's thread.
 std::atomic<int64_t> g_list_at{INT64_MIN / 2};  // when it was last on screen
-std::atomic<uint32_t> g_call_on{0};              // the player it calls a vote on, 0 = none
+RoomAction g_call_on;              // the player it calls a vote on, 0 = none
 bool ListShown() { return NowMs() - g_list_at.load(std::memory_order_relaxed) < kListGoneMs; }
 struct Votable {
+    uint32_t room = 0;
     std::mutex mutex;
     std::vector<uint32_t> vips;
 };
@@ -87,9 +96,9 @@ Votable& CanBeVoted() {
 }
 
 template <class T>
-void Send(const T& ask) {
+void Send(uint32_t room, const T& ask) {
     // No votes on a server shared with the released games: they can neither vote nor be told of one.
-    if (!larecomp::online::VotesEnabled()) return;
+    if (!room || room != CurrentRoom()) return;
     rex::xam::SendTitleMessage(vote::kFromGame, &ask, sizeof(ask));
 }
 
@@ -106,12 +115,13 @@ std::string Wait(uint32_t seconds) {
 class Votes {
  public:
     std::vector<vote::RosterEntry> roster;
+    uint32_t room = 0;
     vote::VoteTell now{};
     int64_t vote_at = 0;  // when `now` arrived, 0 = none
     int choice = 0;       // 1 yes, -1 no, for vote `now`
     std::string said;
 
-    bool Showing() const { return vote_at && NowMs() - vote_at < kVoteStaleMs; }
+    bool Showing() const { return room && room == CurrentRoom() && vote_at && NowMs() - vote_at < kVoteStaleMs; }
     bool Open() const { return Showing() && now.phase == uint8_t(vote::Phase::kOpen); }
     bool CanVote() const { return Open() && now.role == uint8_t(vote::Role::kVoter) && !choice; }
     int64_t LeftMs() const { return std::max<int64_t>(0, int64_t(now.left_ms) - (NowMs() - vote_at)); }
@@ -123,6 +133,7 @@ class Votes {
     }
 
     void Start(uint32_t vip, const std::string& name, bool from_list = false) {
+        if (!room || room != CurrentRoom()) return;
         from_list_ = from_list;
         start_.nonce = start_.nonce ? start_.nonce + 1 : uint32_t(std::time(nullptr)) | 1u;
         start_.target_vip = vip;
@@ -142,25 +153,33 @@ class Votes {
 
     void Tick() {
         const int64_t t = NowMs();
+        const auto current = CurrentRoom();
+        if (room != current) {
+            const bool tab = tab_;
+            *this = Votes{};
+            tab_ = tab;
+            room = current;
+        }
+        if (!room) return;
         Receive(t);
         KeepRoster(t);
-        if (const uint32_t vip = g_call_on.exchange(0); vip && !Open()) {
+        if (const uint32_t vip = g_call_on.Take(room); vip && !Open()) {
             for (const vote::RosterEntry& e : roster)
                 if (e.vip == vip) Start(vip, vote::CleanName(e.name), true);
         }
         if (SystemLinkSessionUp() && t >= here_next_) {
             here_next_ = t + vote::kHereEveryMs;
-            Send(vote::HereAsk{});
+            Send(room, vote::HereAsk{});
         }
         if (watching_ && SystemLinkSessionUp() && t >= roster_next_) {
             roster_next_ = t + kRosterEveryMs;
-            Send(vote::RosterAsk{});
+            Send(room, vote::RosterAsk{});
         }
         if (!SystemLinkSessionUp()) roster.clear(), roster_at_ = watch_from_ = t;
         if (start_tries_ && t >= start_next_) {
             start_next_ = t + kResendMs;
             if (--start_tries_)
-                Send(start_);
+                Send(room, start_);
             else
                 Answer("No answer. This server may not have votes to kick.", false);
         }
@@ -169,13 +188,14 @@ class Votes {
             vote::CastAsk ask;
             ask.vote = now.vote;
             ask.yes = choice > 0;
-            Send(ask);
+            Send(room, ask);
         }
         std::vector<uint32_t> vips;
         if (!Open() && !start_tries_)
             for (const vote::RosterEntry& e : roster)
                 if (!(e.flags & vote::kRosterYou)) vips.push_back(e.vip);
         std::lock_guard<std::mutex> lock(CanBeVoted().mutex);
+        CanBeVoted().room = room;
         CanBeVoted().vips.swap(vips);
     }
 
@@ -201,6 +221,7 @@ class Votes {
         {
             Incoming& in = In();
             std::lock_guard<std::mutex> lock(in.mutex);
+            if (in.room != room) return;
             list.swap(in.roster);
             answer.swap(in.answer);
             vote.swap(in.vote);
@@ -268,7 +289,7 @@ class Votes {
         }
         LARECOMP_APP_INFO("[vote] {}", text);
         OnlineToastNotice(text.c_str());
-        if (leave) g_leave.store(leave);
+        if (leave) g_leave.Queue(room, leave);
     }
 
     vote::StartAsk start_;
@@ -479,6 +500,8 @@ class RoomDialog final : public mcla::ui::PanelDialog {
     }
 
     void Body(Votes& votes) {
+        if (picked_room_ != votes.room) picked_ = 0, picked_room_ = votes.room;
+        if (votes.room != CurrentRoom()) return;
         if (!SystemLinkOnlineConnected() || !SystemLinkSessionUp()) {
             Dim("You are not in a room. Join or host one to see its players here.");
             return;
@@ -544,7 +567,7 @@ class RoomDialog final : public mcla::ui::PanelDialog {
     rex::ui::IUISystem* ui_;
     mcla::ui::InputBlock pad_block_;
     bool first_frame_ = false;
-    uint32_t picked_ = 0;
+    uint32_t picked_ = 0, picked_room_ = 0;
 };
 
 }  // namespace
@@ -556,9 +579,12 @@ void StartVoteKick(rex::ui::IUISystem& ui) {
 }
 
 void OnTitleMessage(const uint8_t* body, size_t len) {
-    if (!len) return;
+    const auto room = CurrentRoom();
+    if (!len || !room) return;
     Incoming& in = In();
     std::lock_guard<std::mutex> lock(in.mutex);
+    if (room != CurrentRoom()) return;
+    if (in.room != room) static_cast<Messages&>(in) = Messages{room};
     switch (vote::Tell(body[0])) {
         case vote::Tell::kRoster: {
             vote::RosterHead head;
@@ -589,8 +615,8 @@ void OnTitleMessage(const uint8_t* body, size_t len) {
 }
 
 void GuestTick() {
-    if (!g_leave.load(std::memory_order_relaxed)) return;
-    const uint32_t reason = g_leave.exchange(0);
+    const auto room = CurrentRoom();
+    const uint32_t reason = g_leave.Take(room);
     if (!reason || !SystemLinkSessionUp()) return;
     // The game's own answer to a kick (3) or a ban (4) from a host: its message, then out of the session.
     constexpr uint32_t kNetManager = 0x8286F1D8, kLostConnection = 0x8226C5B0;
@@ -598,7 +624,7 @@ void GuestTick() {
     auto* rt = REX_RUNTIME();
     PPCFunc* fn = rt ? rt->FindFunction(kLostConnection).value_or(nullptr) : nullptr;
     const uint32_t manager = mem ? GuestRead32(mem, kNetManager) : 0;
-    if (!fn || !IsGuestPtr(manager)) return;
+    if (!fn || !IsGuestPtr(manager) || room != CurrentRoom()) return;
     LARECOMP_APP_INFO("[vote] leaving the room (reason {})", reason);
     larecomp::guest::Call<uint32_t>(fn, manager, reason);
 }
@@ -610,10 +636,13 @@ void PlayerListShown() { g_list_at.store(NowMs(), std::memory_order_relaxed); }
 bool CanCallVoteOn(uint32_t vip) {
     std::lock_guard<std::mutex> lock(CanBeVoted().mutex);
     const auto& vips = CanBeVoted().vips;
-    return vip && std::find(vips.begin(), vips.end(), vip) != vips.end();
+    return CanBeVoted().room == CurrentRoom() && vip && std::find(vips.begin(), vips.end(), vip) != vips.end();
 }
 
-void CallVoteOn(uint32_t vip) { g_call_on.store(vip); }
+void CallVoteOn(uint32_t vip) {
+    const auto room = CurrentRoom();
+    if (room && CanCallVoteOn(vip)) g_call_on.Queue(room, vip);
+}
 
 bool RoomCapturesInput() { return g_open.load(std::memory_order_relaxed); }
 

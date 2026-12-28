@@ -12,6 +12,7 @@
 #include "relay_info.h"
 #include "settings/immortal.h"
 #include "system_link.h"
+#include "vote_kick/vote_session.h"
 
 namespace larecomp::online {
 namespace {
@@ -49,6 +50,7 @@ void ChooseVersion(const std::string& host, uint16_t port, const online_version:
     const bool chosen = Choice().Take(server, range, SystemLinkSessionUp());
     rex::xam::SetOnlineVersion(Choice().Version());
     if (!chosen) return;
+    vote_kick::session.ConnectionChanged();
     if (range.known)
         LARECOMP_APP_INFO("[online] version {} for {} (the server takes {} to {})", Choice().Version(), server, range.min,
                           range.max);
@@ -99,6 +101,7 @@ void ForgetVersion() {
         asking.lookup.Begin(0, {});
     }
     Choice().Forget();
+    vote_kick::session.ConnectionChanged();
 }
 
 void StartVersion() { rex::xam::SetOnlineVersion(Choice().Version()); }

@@ -1,6 +1,7 @@
 // Host check of the pure online version header (online_version.h).
 // Build larecomp_online_version_test and run it; exit 0 = passed.
 #include "online_speak.h"
+#include "vote_kick/vote_session.h"
 #include "online_version.h"
 
 #include <cstdio>
@@ -79,6 +80,21 @@ int main() {
           "2 until the server takes nothing older than 3; 2 to a server that does not say");
 
     {
+        larecomp::vote_kick::Session rooms;
+        larecomp::vote_kick::RoomAction leave, call;
+        rooms.Room(true);
+        auto id = rooms.Current();
+        leave.Queue(id, 3);
+        call.Queue(id, 77);
+        rooms.Room(true);
+        Check(rooms.Current() == id && call.Take(id) == 77 && !call.Take(id), "one action per request");
+        rooms.Room(false);
+        Check(!rooms.Current(), "no active ballot outside a room");
+        rooms.Room(true);
+        Check(rooms.Current() != id && !leave.Take(rooms.Current()), "a quick rejoin drops a queued leave");
+        call.Queue(rooms.Current(), 88);
+        rooms.ConnectionChanged();
+        Check(!call.Take(rooms.Current()), "a reconnect drops a queued vote");
         VersionLookup lookup;
         const auto delayed = lookup.Begin(1, "a:1");
         lookup.Begin(0, {});  // cached B
