@@ -33,7 +33,8 @@
 //
 // While the game's values are in force the physics of the car being driven are also watched (physics_watch.h): a value
 // written into memory by another program is put back, without a word to anybody. The live car is looked at before each of
-// its updates, its file four times a second and before the game reads it.
+// its updates, its file four times a second and before the game reads it. sub_823816D8, r4 = car, is the one place besides
+// the two above that works out live values, every frame of the abilities that need it.
 //
 // The object at +8 of the one at +700 of *0x8286F1D8 has a byte for each of the two events: +796 Goal Attack, +797 the
 // tournament. They are up from the menu's start until the player leaves the event, not until the finish: Return to Cruise
@@ -71,6 +72,7 @@ REX_EXTERN(__imp__rex_sub_82361650);
 REX_EXTERN(__imp__rex_sub_823618E8);
 REX_EXTERN(__imp__rex_sub_82361988);
 REX_EXTERN(__imp__rex_sub_82336128);
+REX_EXTERN(__imp__rex_sub_823816D8);
 REX_EXTERN(__imp__rex_sub_8239C698);
 REX_EXTERN(__imp__rex_sub_8229D2E0);
 
@@ -520,6 +522,12 @@ extern "C" REX_FUNC(rex_sub_82361988) {
         if (Watched(car)) CheckFile(memory, type);
     }
     __imp__rex_sub_82361988(ctx, base);
+    if (auto* memory = larecomp::guest::AddressSpace()) TakeLive(memory, car);
+}
+
+extern "C" REX_FUNC(rex_sub_823816D8) {
+    const uint32_t car = ctx.r4.u32;
+    __imp__rex_sub_823816D8(ctx, base);
     if (auto* memory = larecomp::guest::AddressSpace()) TakeLive(memory, car);
 }
 
