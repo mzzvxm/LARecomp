@@ -8,6 +8,7 @@
 // No game code in here: stock_physics_rules_test.cpp runs it on made up files and on the real ones.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -142,6 +143,45 @@ private:
 
     std::vector<uint64_t> words_;
     UpgradeCounts counts_{};
+};
+
+// The nitro of the car being driven: how many are left, how much of the running one is left, and whether one is running.
+// The game spends them all the time, but gives more in few places, all known. So less than before is always right, and more
+// is right only when one of those places gave it.
+struct Nitro {
+    int32_t count = 0;    // left
+    int32_t refill = 0;   // what a refill goes up to
+    float boost = 0.0f;   // of the running one, 1 to 0
+    bool running = false;
+    bool operator==(const Nitro&) const = default;
+};
+
+class NitroWatch {
+public:
+    // `object` is the guest address of what is looked after, 0 for nothing. `start` is how many the car's physics give it.
+    // How the nitro got to be what it is when this begins is not known, so it gets no more than that.
+    void Begin(uint32_t object, const Nitro& now, int32_t start) {
+        object_ = object;
+        kept_ = now;
+        kept_.count = std::min(now.count, start);
+    }
+    void Clear() { object_ = 0; }
+    uint32_t object() const { return object_; }
+
+    // What the nitro has to be, with `now` in memory. Takes over what the game spent.
+    Nitro Settle(const Nitro& now, int32_t start) {
+        kept_.count = std::min(kept_.count, now.count);
+        kept_.refill = std::min(now.refill, start);
+        kept_.boost = now.boost <= kept_.boost ? now.boost : kept_.boost;  // a NaN is not less
+        kept_.running = kept_.running && now.running;
+        return kept_;
+    }
+    // One of the places that give nitro was just gone through.
+    void Given(const Nitro& now) { kept_ = now; }
+
+private:
+    uint32_t object_ = 0;
+    Nitro kept_;
 };
 
 }  // namespace larecomp::stock_physics
