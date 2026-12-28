@@ -21,7 +21,7 @@ void InitOnlineSettings() {
         if (!larecomp::online::AwaitServerAddress(host, &number)) {
             message = "The server did not answer: online could not be switched on";
         } else {
-            const larecomp::online_version::Range range = larecomp::relay_info::CachedQueryRange(number, port, 400);
+            const larecomp::online_version::Range range = larecomp::relay_info::ConnectionRange(number, port);
             // The version is said from the client's first word to this server.
             larecomp::online::ChooseVersion(host, port, range);
             if (const larecomp::online_version::PreflightResult refusal = larecomp::online_version::PreflightForRange(range))

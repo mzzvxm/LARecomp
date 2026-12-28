@@ -20,8 +20,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 // A server that has not told its range by then is taken as one that does not tell it.
-constexpr auto kAskFor = std::chrono::milliseconds(1500);
-constexpr int kQueryMs = 400;
+constexpr auto kAskFor = std::chrono::milliseconds(relay_info::kConnectionRangeMs);
 
 struct Asking {
     std::mutex mutex;
@@ -67,21 +66,18 @@ bool PrepareVersion(const std::string& setting, uint64_t request) {
     const std::string server = host + ":" + std::to_string(port);
     std::lock_guard<std::mutex> lock(asking.mutex);
     auto& lookup = asking.lookup;
-    online_version::Range range;
-    if (!relay_info::LookupCachedRange(host, port, &range)) {
-        if (lookup.server != server || lookup.request != request) {
-            const auto ticket = lookup.Begin(request, server);
-            asking.until = Clock::now() + kAskFor;
-            std::thread([host, port, ticket, &asking] {
-                const auto answer = relay_info::QueryRange(host, port, kQueryMs);
-                std::lock_guard<std::mutex> held(asking.mutex);
-                asking.lookup.Complete(ticket, answer);
-            }).detach();
-            return false;
-        }
-        if (!lookup.answer && Clock::now() < asking.until) return false;
-        range = lookup.answer.value_or(online_version::Range{});
+    if (lookup.server != server || lookup.request != request) {
+        const auto ticket = lookup.Begin(request, server);
+        asking.until = Clock::now() + kAskFor;
+        std::thread([host, port, ticket, &asking] {
+            const auto answer = relay_info::ConnectionRange(host, port);
+            std::lock_guard<std::mutex> held(asking.mutex);
+            asking.lookup.Complete(ticket, answer);
+        }).detach();
+        return false;
     }
+    if (!lookup.answer && Clock::now() < asking.until) return false;
+    const auto range = lookup.answer.value_or(online_version::Range{});
     lookup.Begin(0, {});
     asking.host = host;
     asking.port = port;

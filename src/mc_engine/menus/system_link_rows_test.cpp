@@ -32,15 +32,15 @@ std::string configured_host = "127.0.0.1";
 uint16_t configured_port = 31000;
 online_version::Range range{2, 2, true};
 bool cached = true;
-int cached_queries = 0;
+int connection_queries = 0;
 void ConfiguredServer(std::string& host, uint16_t& port) {
     host = configured_host;
     port = configured_port;
 }
 std::string queried_host;
-online_version::Range CachedQueryRange(const std::string& host, uint16_t, int) {
+online_version::Range ConnectionRange(const std::string& host, uint16_t) {
     queried_host = host;
-    ++cached_queries;
+    ++connection_queries;
     return range;
 }
 bool LookupCachedRange(const std::string&, uint16_t, online_version::Range* out) {
@@ -50,6 +50,10 @@ bool LookupCachedRange(const std::string&, uint16_t, online_version::Range* out)
 }
 }  // namespace larecomp::relay_info
 namespace larecomp::online {
+uint32_t chosen = 0;
+void ChooseVersion(const std::string&, uint16_t, const online_version::Range& range) {
+    chosen = online_version::Spoken(range);
+}
 std::string name_address;  // what a server name answers; empty: it never does
 std::vector<std::string> awaited;
 bool AwaitServerAddress(const std::string& host, std::string* number) {
@@ -188,7 +192,7 @@ int main() {
     larecomp::toast_notices.clear();
     cvar::flag = "true";
     toml = "";
-    larecomp::relay_info::range = {3, 4, true};
+    larecomp::relay_info::range = {4, 5, true};
     larecomp::relay_info::cached = true;
     g_online_boot = -1;
     InitOnlineSettings();
@@ -212,7 +216,7 @@ int main() {
               requests.empty() && deferred.empty(),
           "F4 cold-cache callback starts the check without a request");
 
-    larecomp::relay_info::range = {3, 4, true};
+    larecomp::relay_info::range = {4, 5, true};
     larecomp::relay_info::cached = true;
     refused_called = false;
     requests.clear();
@@ -238,7 +242,7 @@ int main() {
 
     // Boot online on a server with a name: the game's thread only waits for the address, and asks the number.
     namespace names = larecomp::online;
-    larecomp::relay_info::range = {2, 2, true};
+    larecomp::relay_info::range = {3, 3, true};
     larecomp::relay_info::cached = true;
     larecomp::relay_info::configured_host = "relay.example";
     larecomp::toast_notices.clear();
@@ -247,7 +251,7 @@ int main() {
     names::awaited.clear();
     g_online_boot = -1;
     InitOnlineSettings();
-    Check(g_online_boot == 1 && names::awaited == std::vector<std::string>{"relay.example"} &&
+    Check(g_online_boot == 1 && names::chosen == 3 && names::awaited == std::vector<std::string>{"relay.example"} &&
               larecomp::relay_info::queried_host == "192.0.2.7",
           "boot waits for the name and queries its address");
 
