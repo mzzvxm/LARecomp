@@ -986,6 +986,7 @@
 {"model_mods_car_textures", "MCLA/Mods"},
 {"model_mods_car_verbatim", "MCLA/Mods"},
 {"model_mods_car_yaw", "MCLA/Mods"},
+{"model_mods_compact_wheels", "MCLA/Mods"},
 {"model_mods_decimate", "MCLA/Mods"},
 {"model_mods_cache", "MCLA/Mods"},
 {"model_mods_load_refused", "MCLA/Mods"},

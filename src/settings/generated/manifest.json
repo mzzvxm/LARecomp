@@ -10769,6 +10769,18 @@
   "comments": [],
   "pp_depth": 0
  },
+ "model_mods_compact_wheels": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Mods",
+  "help": "\"Load a mod's wheel in the memory it uses instead of all it asks for, which leaves more for the city.\"",
+  "traits": [
+   "rex::kRequiresRestart",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "model_mods_repair_placement": {
   "type": "bool",
   "default": "true",
