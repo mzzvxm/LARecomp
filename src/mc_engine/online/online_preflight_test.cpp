@@ -65,7 +65,7 @@ struct FakeRelay {
     uint32_t min_version = 0, max_version = 0;
     std::atomic<int> queries{0};
 
-    bool Start() {
+    bool Start(int drop = 0, int delay_ms = 0) {
         sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         if (sock == static_cast<socket_t>(~0)) return false;
         sockaddr_in addr{};
@@ -76,7 +76,7 @@ struct FakeRelay {
         socklen_t len = sizeof(addr);
         if (getsockname(sock, reinterpret_cast<sockaddr*>(&addr), &len) != 0) return false;
         port = ntohs(addr.sin_port);
-        thread = std::thread([&] {
+        thread = std::thread([&, drop, delay_ms] {
             while (!stop.load()) {
                 fd_set rd;
                 FD_ZERO(&rd);
@@ -93,7 +93,9 @@ struct FakeRelay {
                 if (n != int(sizeof(q))) continue;
                 std::memcpy(&q, buf, sizeof(q));
                 if (q.magic != 0x3230434Du || q.version != 5 || q.type != 33) continue;
-                queries.fetch_add(1);
+                const int index = queries.fetch_add(1);
+                if (index < drop) continue;
+                if (index == drop && delay_ms) std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
                 bool send_answer;
                 uint32_t mn, mx;
                 {
@@ -204,6 +206,26 @@ void TestCachedQueryRange() {
     const auto second_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t2 - t1).count();
     Check(!u1.known && !u2.known && first_ms >= 90 && second_ms < 60,
           "CachedQueryRange caches an old relay's unknown timeout 60 s");
+}
+
+void TestConnectionRange() {
+    using namespace std::chrono;
+    using larecomp::relay_info::ConnectionRange;
+    FakeRelay loss, slow, old;
+    loss.Set(true, 3, 3);
+    slow.Set(true, 3, 3);
+    Check(loss.Start(2) && slow.Start(0, 900) && old.Start(), "connection relays start");
+    Check(ov::Spoken(ConnectionRange("127.0.0.1", loss.port)) == 3 && loss.queries == 3,
+          "third question survives two lost packets");
+    Check(ov::Spoken(ConnectionRange("127.0.0.1", slow.port)) == 3, "a 900 ms first reply still counts");
+    const auto start = steady_clock::now();
+    const auto silent = ConnectionRange("127.0.0.1", old.port);
+    const auto elapsed = steady_clock::now() - start;
+    Check(!silent.known && ov::Spoken(silent) == 2 && old.queries == 3 && elapsed < milliseconds(1600),
+          "silent server falls back to two within the connection budget plus scheduling tolerance");
+    larecomp::relay_info::CachedQueryRange("127.0.0.1", old.port, 100);
+    old.Set(true, 3, 3);
+    Check(ov::Spoken(ConnectionRange("127.0.0.1", old.port)) == 3, "connection ignores a cached timeout");
 }
 
 void TestRangeCacheClock() {
@@ -416,6 +438,7 @@ int main() {
     TestPreflightAndFailedJoin();
     TestSpokenPreflight();
     TestCachedQueryRange();
+    TestConnectionRange();
     TestRangeCacheClock();
     TestSwitchCheckColdCache();
     TestSwitchActionsAndF4Sequence();

@@ -6,6 +6,7 @@
 #include <string>
 
 #include "../protocol/chat_protocol.h"
+#include "room_queue.h"
 
 using namespace larecomp::chat;
 
@@ -20,6 +21,36 @@ static int g_checks = 0, g_failed = 0;
     } while (0)
 
 int main() {
+    RoomQueue<int> room;
+    CHECK(room.Select(7, 7));
+    room.lines.push_back(1);
+    room.notes.push_back(2);
+    room.says.push_back("car");
+    room.acked.push_back(3);
+    room.has_last = true;
+    CHECK(!room.Ready(7, 7, false, false));
+    CHECK(room.Ready(7, 7, true, false));
+    CHECK(room.lines.size() && room.notes.size() && room.says.size() && room.acked.size());
+    CHECK(room.Select(8, 8));
+    CHECK(room.lines.empty() && room.notes.empty() && room.says.empty() && room.acked.empty() && !room.has_last);
+    room.lines.push_back(4);
+    CHECK(!room.Select(7, 8) && !room.Ready(7, 8, true, false) && room.lines.size() == 1);
+    CHECK(!room.Ready(8, 8, false, true) && room.lines.empty());
+
+    Outbox<std::string> backlog;
+    for (size_t i = 0; i < kQueueMax; ++i) backlog.Push("typed");
+    room.says.push_back("garage");
+    const auto forward = [&](const std::string& text) { return backlog.Push(text); };
+    room.ForwardReports(forward);
+    CHECK(room.says.size() == 1 && backlog.size() == kQueueMax);
+    backlog.Tick(1, [&](uint32_t, const auto&) {});
+    backlog.Ack(1);
+    room.ForwardReports(forward);
+    CHECK(room.says.empty() && backlog.size() == kQueueMax);
+    backlog.DropIf([](const auto& text) { return text == "typed"; });
+    CHECK(backlog.size() == 1);
+    room.says.push_back("old");
+    CHECK(room.Select(9, 9) && room.says.empty());
     CHECK(ValidText("hi"));
     CHECK(ValidText("ol\xC3\xA1, corrida?"));
     CHECK(!ValidText(""));

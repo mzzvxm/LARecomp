@@ -4,6 +4,7 @@
 
 #include "mc_engine/wheel/wheel_setup_view.h"
 #include "chat.h"
+#include "room_queue.h"
 
 #include <algorithm>
 #include <atomic>
@@ -122,14 +123,8 @@ void KeepLayout(const chat::Layout& layout) {
 }
 
 // What the receive thread and the game leave for the UI thread.
-struct Incoming {
+struct Incoming : chat::RoomQueue<Line> {
     std::mutex mutex;
-    std::deque<Line> lines;
-    std::deque<Line> notes;        // of this game
-    std::deque<std::string> says;  // car notices to send
-    std::deque<uint32_t> acked;
-    uint32_t last_id = 0;
-    bool has_last = false;
 };
 Incoming& In() {
     static Incoming* in = new Incoming();  // the receive thread may outlive the statics
@@ -146,12 +141,14 @@ void OnTitleMessage(void*, uint8_t type, const uint8_t* body, size_t len) {
         friends::OnTitleMessage(type, body, len);
         return;
     }
+    const auto room = online::room_generation.Current();
     Incoming& in = In();
     if (type == chat::kChatSendAck) {
         chat::AckBody ack{};
         if (len != sizeof(ack)) return;
         std::memcpy(&ack, body, sizeof(ack));
         std::lock_guard<std::mutex> lock(in.mutex);
+        if (!in.Select(room, online::room_generation.Current())) return;
         if (in.acked.size() < chat::kQueueMax) in.acked.push_back(ack.id);
         return;
     }
@@ -163,7 +160,8 @@ void OnTitleMessage(void*, uint8_t type, const uint8_t* body, size_t len) {
 
     // Acknowledged here, so a stalled frame does not make the relay give up.
     const chat::AckBody ack{head.id};
-    rex::xam::SendTitleMessage(chat::kChatDeliverAck, &ack, sizeof(ack));
+    if (SystemLinkOnlineConnected() && SystemLinkSessionUp() && room == online::room_generation.Current())
+        rex::xam::SendTitleMessage(chat::kChatDeliverAck, &ack, sizeof(ack));
 
     const char* end = static_cast<const char*>(std::memchr(head.name, 0, sizeof(head.name)));
     const std::string_view name(head.name, end ? static_cast<size_t>(end - head.name) : sizeof(head.name));
@@ -171,6 +169,7 @@ void OnTitleMessage(void*, uint8_t type, const uint8_t* body, size_t len) {
     if (!chat::ValidName(name) || !chat::ValidText(text)) return;
 
     std::lock_guard<std::mutex> lock(in.mutex);
+    if (!in.Select(room, online::room_generation.Current())) return;
     if (in.has_last && in.last_id == head.id) return;  // a resend: our ack was lost
     in.has_last = true;
     in.last_id = head.id;
@@ -197,8 +196,9 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     void OnDraw(ImGuiIO& io) override {
         const int64_t now = NowMs();
         const bool enabled = larecomp::settings::online_chat.Get();
+        const auto room = online::room_generation.Current();
         const bool in_session = SystemLinkOnlineConnected() && SystemLinkSessionUp();
-        const bool changed = car_notes_.Session(in_session, now, online::room_generation.Current());
+        const bool changed = car_notes_.Session(in_session, now, room);
         if (in_session) session_seen_ms_ = now;
         const bool session_gone = now - session_seen_ms_ > kSessionGoneMs;
         if (changed || session_gone) {
@@ -207,8 +207,9 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         }
         if (!enabled) outbox_.DropIf([](const Say& say) { return say.typed; });
         if (changed || !enabled || session_gone) Forget();
-        Receive(now, enabled && in_session);
-        Send(now);
+        Receive(now, enabled, room, in_session, session_gone);
+        if (in_session && room == online::room_generation.Current() && SystemLinkOnlineConnected() && SystemLinkSessionUp())
+            Send(now);
 
         if (in_session && now - nick_read_ms_ >= kNickReadMs) {
             nick_read_ms_ = now;
@@ -307,25 +308,24 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         Add(std::move(note), now);
     }
 
-    void Receive(int64_t now, bool keep) {
+    void Receive(int64_t now, bool keep, uint32_t room, bool connected, bool expired) {
         std::deque<Line> lines;
         std::deque<Line> notes;
-        std::deque<std::string> says;
-        std::deque<uint32_t> acked;
         {
             Incoming& in = In();
             std::lock_guard<std::mutex> lock(in.mutex);
+            if (!in.Ready(room, online::room_generation.Current(), connected, expired)) return;
             lines.swap(in.lines);
-            acked.swap(in.acked);
-            says.swap(in.says);
+            for (const uint32_t id : in.acked) outbox_.Ack(id);
+            in.acked.clear();
+            if (car_guard::RoomReportsEnabled()) {
+                in.ForwardReports([this](const std::string& text) { return outbox_.Push({text, false}); });
+            } else {
+                in.says.clear();
+                outbox_.DropIf([](const Say& say) { return !say.typed; });
+            }
             if (keep) notes.swap(in.notes);
             while (!in.notes.empty() && now - in.notes.front().at > kNoteWaitMs) in.notes.pop_front();
-        }
-        for (const uint32_t id : acked) outbox_.Ack(id);
-        if (car_guard::RoomReportsEnabled()) {
-            for (auto& text : says) outbox_.Push({std::move(text), false});
-        } else {
-            outbox_.DropIf([](const Say& say) { return !say.typed; });
         }
         if (keep) {
             for (Line& line : notes) AddNote(std::move(line), now);
@@ -854,17 +854,21 @@ void ChatKeyPressed() { g_open_asked.store(true); }
 bool ChatCapturesInput() { return g_captures.load(std::memory_order_relaxed); }
 
 void ChatNote(std::string text) {
+    const auto room = online::room_generation.Current();
     Incoming& in = In();
     std::lock_guard<std::mutex> lock(in.mutex);
+    if (!in.Select(room, online::room_generation.Current())) return;
     if (in.notes.size() < chat::kQueueMax) in.notes.push_back({NowMs(), {}, std::move(text)});
 }
 
-void ChatCarNotice(const std::string& text) {
+bool ChatCarNotice(const std::string& text, uint32_t room) {
     const std::string line = std::string(chat::kCarNotice) + text.substr(0, chat::kTextMax - chat::kCarNotice.size());
-    if (!chat::ValidText(line)) return;
+    if (!chat::ValidText(line)) return false;
     Incoming& in = In();
     std::lock_guard<std::mutex> lock(in.mutex);
-    if (in.says.size() < chat::kQueueMax) in.says.push_back(line);
+    if (!in.Select(room, online::room_generation.Current()) || in.says.size() >= chat::kQueueMax) return false;
+    in.says.push_back(line);
+    return true;
 }
 
 }  // namespace larecomp

@@ -36,9 +36,12 @@ std::vector<uint8_t> FetchIcon(const std::string& host, uint16_t port, uint32_t 
 
 // The relay's accepted online version range (types 33/34). An old relay does
 // not answer: known=false (compatible). Blocking.
+inline constexpr int kConnectionRangeMs = 1500;
+online_version::Range ConnectionRange(const std::string& host, uint16_t port);
+
 online_version::Range QueryRange(const std::string& host, uint16_t port, int timeout_ms);
 
-// The same cached per relay address (60 s), so a 3-second poll of an old relay
+// The same cached per relay address, so a 3-second poll of an old relay
 // does not pay its timeout every time.
 online_version::Range CachedQueryRange(const std::string& host, uint16_t port, int timeout_ms);
 

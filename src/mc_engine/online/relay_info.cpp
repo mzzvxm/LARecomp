@@ -214,17 +214,31 @@ std::vector<uint8_t> FetchIcon(const std::string& host, uint16_t port, uint32_t 
     return icon;
 }
 
-online_version::Range QueryRange(const std::string& host, uint16_t port, int timeout_ms) {
+static online_version::Range AskRange(const std::string& host, uint16_t port, int timeout_ms, int attempts) {
+    using Clock = std::chrono::steady_clock;
+    using Ms = std::chrono::milliseconds;
+    const auto start = Clock::now();
+    const auto deadline = start + Ms(timeout_ms);
     online_version::Range out;
     SocketHandle s = Open(host, port);
     if (s == kNoSocket) return out;
     RangeMsg q{};
     FillHeader(q.hdr, kRangeQuery);
     q.token = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
-    if (send(s, reinterpret_cast<const char*>(&q), int(sizeof(q)), larecomp::online::SendFlags()) ==
-        int(sizeof(q))) {
+    // Reuse the socket and token so a delayed first answer is still useful.
+    int sent = 0;
+    while (Clock::now() < deadline) {
+        if (sent < attempts && Clock::now() >= start + Ms(400 * sent)) {
+            ++sent;
+            if (send(s, reinterpret_cast<const char*>(&q), int(sizeof(q)), larecomp::online::SendFlags()) !=
+                int(sizeof(q))) break;
+        }
+        const auto until = sent < attempts ? start + Ms(400 * sent) : deadline;
+        const auto wait = std::chrono::ceil<Ms>(until - Clock::now()).count();
+        if (wait <= 0) continue;
         uint8_t buf[sizeof(RangeMsg)] = {};
-        const int n = Receive(s, buf, int(sizeof(buf)), timeout_ms);
+        const int n = Receive(s, buf, int(sizeof(buf)), int(wait));
+        if (n < 0 && sent == attempts) break;
         if (n == int(sizeof(RangeMsg))) {
             RangeMsg a{};
             std::memcpy(&a, buf, sizeof(a));
@@ -233,11 +247,20 @@ online_version::Range QueryRange(const std::string& host, uint16_t port, int tim
                 out.known = true;
                 out.min = a.min_version;
                 out.max = a.max_version;
+                break;
             }
         }
     }
     CloseSocket(s);
     return out;
+}
+
+online_version::Range QueryRange(const std::string& host, uint16_t port, int timeout_ms) {
+    return AskRange(host, port, timeout_ms, 1);
+}
+
+online_version::Range ConnectionRange(const std::string& host, uint16_t port) {
+    return AskRange(host, port, kConnectionRangeMs, 3);
 }
 
 online_version::Range CachedQueryRange(const std::string& host, uint16_t port, int timeout_ms) {

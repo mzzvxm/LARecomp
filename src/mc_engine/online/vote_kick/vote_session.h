@@ -1,7 +1,10 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
+
+#include "../protocol/vote_protocol.h"
 
 namespace larecomp::vote_kick {
 
@@ -9,8 +12,27 @@ namespace larecomp::vote_kick {
 class Session {
 public:
     void ConnectionChanged() { generation_.fetch_add(2); }
-    void Room(bool up) {
+    static int64_t Now() {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    // `number` is the game's room (online::room_generation). The session flag can drop for a moment inside one
+    // room, on a loading screen for example, and that does not make the player new in it.
+    void Room(bool up, uint32_t number, int64_t now = Now()) {
+        if (up && number_.load() != number) {
+            joined_.store(now);
+            number_.store(number);
+        }
         if (bool(generation_.load() & 1) != up) generation_.fetch_add(1);
+    }
+    bool AcceptNotice(vote::Reason reason, uint32_t id, int64_t now = Now()) {
+        if (reason == vote::Reason::kRelayKick || reason == vote::Reason::kRelayBan) return true;
+        if (!Current()) return false;
+        if (reason != vote::Reason::kVotedOut) return true;
+        // A resend can arrive on the other side of the settling deadline.
+        const uint64_t notice = (uint64_t(number_.load()) << 32) | id;
+        if (now - joined_.load() < 30'000) ignored_.store(notice);
+        return ignored_.load() != notice;
     }
     uint32_t Generation() const { return generation_.load(); }
     uint32_t Current() const {
@@ -19,6 +41,10 @@ public:
     }
 
 private:
+    static constexpr uint32_t kNoRoom = 0xFFFFFFFF;
+    std::atomic<uint64_t> ignored_{~uint64_t(0)};
+    std::atomic<int64_t> joined_{0};
+    std::atomic<uint32_t> number_{kNoRoom};
     std::atomic<uint32_t> generation_{0};
 };
 

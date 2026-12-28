@@ -552,6 +552,12 @@ void TheVersionIsChosenFirst() {
     SystemLinkRelayRequest("next.example:31000");
     Settle();
     Check(g_client.address == "192.0.2.8", "version: and goes on once it is known");
+    g_version_asked.clear();
+    const int applied = larecomp::online::applied_versions;
+    g_net_updates.store(255);
+    Frame();
+    Check(g_version_asked.empty() && larecomp::online::applied_versions == applied,
+          "version: leaving a room while connected does not query a new flow");
 
     Start(false);
     g_version_asked.clear();
@@ -567,6 +573,10 @@ void TheVersionIsChosenFirst() {
     SystemLinkOnlineRequest(false);
     Settle();
     Check(g_version_forgotten > forgotten, "version: a switch off forgets the choice");
+    g_version_asked.clear();
+    SystemLinkOnlineRequest(true);
+    Settle();
+    Check(asked(kOld) && Online(), "version: a reconnect asks again");
 }
 
 }  // namespace

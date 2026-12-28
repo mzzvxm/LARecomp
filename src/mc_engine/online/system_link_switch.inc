@@ -8,8 +8,6 @@ constexpr const char* kServerCvar = "mcla_online_server";
 // Net updates after the sockets closed before the new relay is judged: they
 // reopen two updates later and the SDK has given up on a silent server by then.
 constexpr uint32_t kRelaySettleUpdates = 30;
-// Net updates between two looks at which version the server in use is spoken to with.
-constexpr uint32_t kVersionLookUpdates = 256;
 
 enum LinkRequest : int {
     kLinkNone,
@@ -22,7 +20,6 @@ enum LinkRequest : int {
 
 std::atomic<int> g_link_request{kLinkNone};
 std::atomic<uint64_t> g_version_request{1};
-bool g_refresh_version = false;  // network thread
 // Net updates seen (Hook_NetLinkWhileUp) and the count when the last request
 // came in. A switch on is taken two updates later: the wait for the server
 // freezes the game in that update, and the menu's CONNECTING frame has to be
@@ -264,17 +261,6 @@ void Hook_NetLinkWhileUp(PPCRegister& r3) {
     }
     const auto request = g_version_request.load();
     int req = g_link_request.load();
-    // A server that did not tell its range at first, one changed from F4, or one that takes nothing older since
-    // it was asked. Nothing changes while the choice stands.
-    if (req != kLinkNone || SystemLinkSessionUp()) g_refresh_version = false;
-    if (req == kLinkNone && g_relay_settle.load() == 0 && (g_refresh_version || update % kVersionLookUpdates == 0) &&
-        OnlineLive() && !SystemLinkSessionUp()) {
-        const auto server = larecomp::cvar::GetFlagByName(kServerCvar);
-        g_refresh_version = !larecomp::online::PrepareVersion(server, request);
-        if (!g_refresh_version && g_version_request.load() == request && g_link_request.load() == kLinkNone &&
-            server == larecomp::cvar::GetFlagByName(kServerCvar))
-            larecomp::online::ApplyVersion();
-    }
     if (req == kLinkRelay) {
         // As for a switch on: the menu's frame first, the wait for the server after.
         if (update - g_request_update.load() < 2) return;
@@ -296,7 +282,6 @@ void Hook_NetLinkWhileUp(PPCRegister& r3) {
         // Which version the new server is spoken to with, before the client can say anything to it.
         if (!larecomp::online::PrepareVersion(next, request)) return;
         if (request != g_version_request.load() || !g_link_request.compare_exchange_strong(req, kLinkRelayFlip)) return;
-        larecomp::online::ApplyVersion();
         if (!OnlineLive()) SetOnlineCvar(true);
         r3.u64 = 0;
         LARECOMP_APP_INFO("[online] network reset (server): sockets close now");
@@ -373,6 +358,8 @@ void Hook_NetLinkWhileDown(PPCRegister& r3) {
             for_now = g_relay_for_now;
         }
         g_relay_settle.store(g_net_updates.load() + 1);
+        // The previous sockets have closed and the new client has not registered yet.
+        larecomp::online::ApplyVersion();
         SetServer(next, for_now);
         // Off if the client gave up on the old server while the sockets closed.
         if (!OnlineLive()) SetOnlineCvar(true);

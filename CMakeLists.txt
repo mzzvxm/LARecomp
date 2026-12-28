@@ -252,6 +252,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/stick_deadzone.cpp
     src/mc_engine/hooks/warper.cpp
     src/mc_engine/hooks/race_camera.cpp
+    src/mc_engine/hooks/local_races.cpp
     src/mc_engine/hooks/small_pool_guard.cpp
     src/mc_engine/hooks/car_pack_guard.cpp
     src/mc_engine/hooks/anim_node_check.cpp
@@ -1703,6 +1704,10 @@ target_include_directories(larecomp_boom_unturn_test PRIVATE src src/mc_engine)
 add_executable(larecomp_race_camera_rule_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/race_camera_rule_test.cpp)
 target_include_directories(larecomp_race_camera_rule_test PRIVATE src)
+
+add_executable(larecomp_local_races_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/local_races_test.cpp)
+target_include_directories(larecomp_local_races_test PRIVATE src)
 
 # What the loading wait before a warp is held by, when the log says so and when it is ended (hooks/warper_wait.h).
 add_executable(larecomp_warper_wait_test EXCLUDE_FROM_ALL

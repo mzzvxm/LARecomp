@@ -614,8 +614,7 @@ void OnTitleMessage(const uint8_t* body, size_t len) {
         case vote::Tell::kNotice: {
             vote::NoticeTell notice;
             if (!vote::Read(body, len, notice) || in.notices.size() >= 8) return;
-            if ((generation & 1) || notice.reason == uint8_t(vote::Reason::kRelayKick) ||
-                notice.reason == uint8_t(vote::Reason::kRelayBan)) in.notices.push_back(notice);
+            if (session.AcceptNotice(vote::Reason(notice.reason), notice.id)) in.notices.push_back(notice);
             return;
         }
     }
