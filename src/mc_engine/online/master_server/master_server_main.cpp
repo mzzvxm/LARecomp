@@ -38,6 +38,9 @@
 //   --http-body-budget N              global buffered request-body budget (default 67108864)
 //   --admin-port N                    admin panel on 127.0.0.1:N only (default off); the key is in
 //                                     master_admin.key in the data directory
+//   --reserved-names <file>           reserved nicks, one per line, each with an optional tab and
+//                                     key fingerprint (default master_reserved_names.txt in the
+//                                     data directory; read at start)
 //
 // Open UDP and TCP <port> inbound on the host's firewall.
 //
@@ -609,6 +612,7 @@ int main(int argc, char** argv) {
   size_t http_body_budget = rmr::net::kServerBodyBudgetBytes;
   bool data_dir_given = false;
   int admin_port = -1;  // -1: the admin panel is off
+  const char* reserved_names_option = nullptr;
   larecomp::identity::RegistryConfig id_config;
   id_config.dir = ExeDir(argc > 0 ? argv[0] : nullptr);
   for (int i = 1; i < argc; ++i) {
@@ -630,6 +634,10 @@ int main(int argc, char** argv) {
     } else if (arg.rfind("--data-dir=", 0) == 0) {
       id_config.dir = arg.substr(11);
       data_dir_given = true;
+    } else if (arg == "--reserved-names" && i + 1 < argc) {
+      reserved_names_option = argv[++i];
+    } else if (arg.rfind("--reserved-names=", 0) == 0) {
+      reserved_names_option = arg.c_str() + 17;
     } else if (arg == "--transfer-hold-hours" && i + 1 < argc) {
       id_config.transfer_hold_sec = int64_t(std::atof(argv[++i]) * 3600);
     } else if (arg == "--expire-days" && i + 1 < argc) {
@@ -705,7 +713,8 @@ int main(int argc, char** argv) {
                   "[--http-body-budget 67108864] "
                   "[--registrations-per-day 0] [--requests-per-ip-per-minute 120] "
                   "[--recover-per-ip-per-hour 20] [--recover-per-nick-per-hour 5] "
-                  "[--accept-announce-from <ip>] [--admin-port <port>] [--log-full-addresses]\n",
+                  "[--accept-announce-from <ip>] [--admin-port <port>] [--reserved-names <file>] "
+                  "[--log-full-addresses]\n",
                   unsigned(br::kMasterPort));
       std::printf("Client addresses are masked by default; --log-full-addresses enables full logging.\n");
       return (arg == "--help" || arg == "-h") ? 0 : 2;
@@ -715,6 +724,10 @@ int main(int argc, char** argv) {
     Log("--data-dir needs a directory");
     return 2;
   }
+  if (reserved_names_option && !*reserved_names_option) {
+    Log("--reserved-names needs a file");
+    return 2;
+  }
   if (!id_config.dir.empty() && id_config.dir.back() != '/' && id_config.dir.back() != '\\')
     id_config.dir += '/';
   {
@@ -722,6 +735,30 @@ int main(int argc, char** argv) {
     if (!id_config.dir.empty()) std::filesystem::create_directories(id_config.dir, ec);
     if (ec) {
       Log("cannot create data directory " + id_config.dir + ": " + ec.message());
+      return 1;
+    }
+  }
+  {
+    const std::string reserved_path = reserved_names_option
+        ? std::string(reserved_names_option)
+        : id_config.dir + "master_reserved_names.txt";
+    std::error_code reserved_ec;
+    const bool reserved_exists = std::filesystem::exists(reserved_path, reserved_ec);
+    if (reserved_ec) {
+      Log("reserved names: cannot inspect " + reserved_path + ": " + reserved_ec.message());
+      return 1;
+    }
+    if (reserved_exists) {
+      std::vector<larecomp::identity::ReservedName> reserved;
+      std::string reserved_error;
+      if (!larecomp::identity::ReadReservedNamesFile(reserved_path, &reserved, &reserved_error)) {
+        Log("reserved names: " + reserved_path + ": " + reserved_error);
+        return 1;
+      }
+      id_config.reserved_names = std::move(reserved);
+      Log("reserved names: " + std::to_string(id_config.reserved_names.size()) + " in " + reserved_path);
+    } else if (reserved_names_option) {
+      Log("reserved names: cannot read " + reserved_path + " (file not found)");
       return 1;
     }
   }

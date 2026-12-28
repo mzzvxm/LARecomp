@@ -331,6 +331,14 @@ int main() {
   FakeRelay relay;
   Check(relay.Open("<img src=x onerror=alert(1)>"), "fake relay opened");
   const std::string relay_key = "127.0.0.1:" + std::to_string(relay.port);
+  uint8_t reserved_seed[32] = {42}, reserved_other_seed[32] = {43};
+  const id::KeyPair reserved_key = id::KeyPairFromSeed(reserved_seed);
+  const id::KeyPair reserved_other = id::KeyPairFromSeed(reserved_other_seed);
+  {
+    std::ofstream out(data / "master_reserved_names.txt", std::ios::binary | std::ios::trunc);
+    out << "ReservedOne\nReservedKeyed\t" << id::Fingerprint(reserved_key.pub) << "\n"
+        << "ReservedOther\t" << id::Fingerprint(reserved_other.pub) << "\n";
+  }
   std::vector<std::string> with_admin = base;
   with_admin.push_back("--admin-port");
   with_admin.push_back(std::to_string(admin));
@@ -394,6 +402,30 @@ int main() {
     Check(Raw(admin, "POST", "/api/nick", {H, K, O}, "name=AdminTest").status == 405, "the lookup cannot be used to change a nick");
     Check(Raw(admin, "POST", "/api/release", {H, K, O}, "nick=AdminTest").status == 404, "there is no release action");
     Check(Raw(admin, "GET", "/api/state", {H, K}).body.find("\"nicks\":1") != std::string::npos, "state counts the nick");
+    const Reply reserved_claim =
+        Raw(port, "POST", "/identity/v1", {"Host: 127.0.0.1"}, ClaimRequest(reserved_key, "ReservedKeyed"));
+    Check(Has(reserved_claim.body, "status=ok"), "a reserved nick is registered by its listed key");
+    const Reply reserved_unregistered = Raw(admin, "GET", "/api/nick?name=ReservedOne", {H, K});
+    Check(reserved_unregistered.status == 200 && Has(reserved_unregistered.body, "\"found\":false") &&
+              Has(reserved_unregistered.body, "\"reserved\":true") &&
+              !Has(reserved_unregistered.body, "fingerprint") &&
+              !Has(reserved_unregistered.body, "owner"),
+          "the admin lookup shows a reserved name as reserved, with no owner or key");
+    const Reply reserved_keyed = Raw(admin, "GET", "/api/nick?name=ReservedKeyed", {H, K});
+    Check(reserved_keyed.status == 200 && Has(reserved_keyed.body, "\"found\":true") &&
+              Has(reserved_keyed.body, "\"reserved\":true"),
+          "the admin lookup shows a registered reserved name as reserved too");
+    const Reply reserved_other_lookup = Raw(admin, "GET", "/api/nick?name=ReservedOther", {H, K});
+    Check(reserved_other_lookup.status == 200 && Has(reserved_other_lookup.body, "\"reserved\":true") &&
+              !Has(reserved_other_lookup.body, "fingerprint") &&
+              !Has(reserved_other_lookup.body, id::Fingerprint(reserved_other.pub)) &&
+              !Has(reserved_other_lookup.body, "owner"),
+          "the admin lookup of a reserved name does not expose its listed fingerprint or owner");
+    const Reply reserved_state = Raw(admin, "GET", "/api/state", {H, K});
+    Check(reserved_state.status == 200 && Has(reserved_state.body, "\"reserved\":3"),
+          "the admin state counts reserved names");
+    Check(Has(page.body, "r.reserved") && Has(page.body, "'Reserved name'"),
+          "the admin page renders reserved names as reserved");
 
     // Hide.
     Check(Raw(admin, "POST", "/api/hide", {H, K, O}, "relay=<script>").status == 400, "a malformed relay name is refused");

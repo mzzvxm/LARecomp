@@ -376,6 +376,7 @@ class Admin {
          I(static_cast<int64_t>(c.details_unmatched.load())) + ",\"answers_bad_proof\":" + I(static_cast<int64_t>(c.details_bad_proof.load())) +
          ",\"answers_accepted\":" + I(static_cast<int64_t>(c.details_accepted.load())) + ",\"http_requests\":" +
          I(static_cast<int64_t>(c.http_requests.load())) + "},\"registry\":{\"nicks\":" + I(static_cast<int64_t>(reg.nicks)) +
+         ",\"reserved\":" + I(static_cast<int64_t>(reg.reserved)) +
          ",\"pending_transfers\":" + I(static_cast<int64_t>(reg.pending_transfers)) + ",\"day_count\":" + I(reg.day_count) +
          ",\"day_start\":" + I(reg.day_window_start) + ",\"day_cap\":" + I(reg.day_cap) + ",\"ip_cap\":" + I(reg.ip_cap) +
          ",\"tracked_ips\":" + I(static_cast<int64_t>(reg.tracked_ips)) + ",\"requests\":" + I(static_cast<int64_t>(reg.requests)) +
@@ -404,11 +405,12 @@ class Admin {
   std::string NickJson(const std::string& name) const {
     if (name.empty() || name.size() > kMaxNickBytes) return "{\"error\":\"enter a nick\"}";
     const auto info = registry_->Lookup(name);
-    if (!info.found) return "{\"found\":false}";
+    const std::string reserved = info.reserved ? "true" : "false";
+    if (!info.found) return "{\"found\":false,\"reserved\":" + reserved + "}";
     return "{\"found\":true,\"display\":" + larecomp::online::JsonString(info.display) +
            ",\"fingerprint\":" + larecomp::online::JsonString(info.fingerprint) + ",\"created\":" + I(info.created) +
            ",\"last_seen\":" + I(info.last_seen) + ",\"pending_until\":" + I(info.pending_until) +
-           ",\"expired\":" + (info.expired ? "true" : "false") + "}";
+           ",\"expired\":" + (info.expired ? "true" : "false") + ",\"reserved\":" + reserved + "}";
   }
 
   void SampleLoop() {

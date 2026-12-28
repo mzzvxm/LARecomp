@@ -260,13 +260,13 @@ function renderNicks(){
   T(host.children[1].children[i],i%2===(pd.length-1)%2?day(x[0]).slice(3):'')});
  T($('#pdHint'),'last '+pd.length+' days, busiest '+mx);
  var l=$('#capLine');l.replaceChildren();
- [['Rolling day',g.day_count+' of '+(g.day_cap||'no cap')],['Per address',g.ip_cap+' per day'],['Addresses tracked',g.tracked_ips]].forEach(function(a){var s=E('span');s.append(document.createTextNode(a[0]+' '),E('b','',a[1]));l.appendChild(s)});
+ [['Rolling day',g.day_count+' of '+(g.day_cap||'no cap')],['Per address',g.ip_cap+' per day'],['Addresses tracked',g.tracked_ips],['Reserved names',g.reserved||0]].forEach(function(a){var s=E('span');s.append(document.createTextNode(a[0]+' '),E('b','',a[1]));l.appendChild(s)});
  var st=$('#nkStrip');if(!st.children.length){['Nicks','Transfers pending','New in window'].forEach(function(k){var c=E('div'),v=E('div','v');v.append(E('span'));c.append(E('div','k',k),v,E('div','s'));st.appendChild(c)})}
  function sk(i,v,s){T(st.children[i].querySelector('.v span'),v);T(st.children[i].querySelector('.s'),s||'')}
  sk(0,num(g.nicks),'registered');sk(1,g.pending_transfers,'recovery holds running');sk(2,g.day_count,g.day_cap?'of '+g.day_cap+' allowed':'no global cap')}
 function renderLookup(){
  var dl=$('#nickRes'),r=S.lookup;dl.replaceChildren();dl._n=undefined;if(!r)return;
- var rows=r.error?[['Result',r.error]]:!r.found?[['Result','No such nick']]:[['Nick',r.display],['Key fingerprint',r.fingerprint,'mono'],['Registered',when(r.created)],['Last seen',when(r.last_seen)],['Transfer pending',r.pending_until?'until '+when(r.pending_until):'no'],['State',r.expired?'Expired (can be taken again)':'Active']];
+ var rows=r.error?[['Result',r.error]]:!r.found?[['Result',r.reserved?'Reserved name':'No such nick']]:[['Nick',r.display],['Key fingerprint',r.fingerprint,'mono'],['Registered',when(r.created)],['Last seen',when(r.last_seen)],['Transfer pending',r.pending_until?'until '+when(r.pending_until):'no'],['State',r.reserved?'Reserved':r.expired?'Expired (can be taken again)':'Active']];
  rows.forEach(function(x){dl.append(E('dt','',x[0]));var dd=E('dd',x[2]||'',x[1]);dl.appendChild(dd)})}
 
 /* ---------- orchestration ---------- */

@@ -59,6 +59,32 @@ static std::string Claim(id::Registry& registry, const id::KeyPair& key, const s
                                id::ToHex(sig, sizeof(sig)) + "\n", peer);
 }
 
+static std::string NextSalt() {
+    static int next = 1000;
+    char salt[17];
+    std::snprintf(salt, sizeof(salt), "%016X", next++);
+    return salt;
+}
+
+static std::string Recover(id::Registry& registry, const id::KeyPair& key, const std::string& nick,
+                           const std::string& code, const std::string& salt,
+                           const std::string& peer = "127.0.0.1") {
+    const int64_t now = id::NowUnix();
+    const std::string pub = id::ToHex(key.pub, 32);
+    uint8_t sig[64];
+    id::Sign(sig, key, id::RequestMessage("recover", nick, pub, now, salt, id::CanonicalCode(code)));
+    return registry.Handle("op=recover\nnick=" + nick + "\npubkey=" + pub + "\ntime=" +
+                               std::to_string(now) + "\nsalt=" + salt + "\nsig=" +
+                               id::ToHex(sig, sizeof(sig)) + "\ncode=" + code + "\n", peer);
+}
+
+static std::string ClaimValue(const std::string& reply, const char* name) {
+    std::map<std::string, std::string> fields;
+    id::ParseFields(reply, fields);
+    const auto it = fields.find(name);
+    return it == fields.end() ? std::string() : it->second;
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     int failures = 0;
@@ -411,6 +437,206 @@ int main() {
               "the rest are counted by reason");
         check(log.find("Secretname") == std::string::npos && log.find("203.0.113") == std::string::npos,
               "no name and no address");
+    }
+    {
+        // Reserved names without a key: nobody registers or takes them over, and comparison uses NormalizeNick.
+        const fs::path rdir = dir / "reserved-nokey";
+        fs::create_directories(rdir);
+        id::RegistryConfig cfg = config;
+        cfg.dir = rdir.string() + "/";
+        cfg.registrations_per_ip_per_day = 100;
+        cfg.reserved_names = {{"Quartz", ""}, {"Lion", ""}};
+        id::Registry registry;
+        check(registry.Open(cfg, &error), "open registry with a reserved name and no key");
+        check(Claim(registry, owner, "Quartz", NextSalt()).find("status=taken\n") != std::string::npos,
+              "a reserved name without a key cannot be registered");
+        for (const char* look_alike : {"quartz", "QU4RTZ", "Q u a r t z", "Quartz_"}) {
+            check(Claim(registry, visitor, look_alike, NextSalt()).find("status=taken\n") != std::string::npos,
+                  "a look-alike normalized to the reserved name is refused");
+        }
+        for (const char* look_alike : {"L1on", "L!on", "Llon", "LION"}) {
+            check(Claim(registry, visitor, look_alike, NextSalt()).find("status=taken\n") != std::string::npos,
+                  "the l, I and 1 look-alikes are compared as the same reserved name");
+        }
+        check(Claim(registry, owner, "Quartz2", NextSalt()).find("status=ok\n") != std::string::npos,
+              "a name with something added behind is not the reserved one");
+        check(registry.Lookup("Quartz").reserved && registry.Lookup("QU4RTZ").reserved &&
+                  !registry.Lookup("Quartz2").reserved,
+              "the lookup reports reserved names after normalization only");
+    }
+    {
+        // Reserved names with a listed key: only that key registers and claims, and its ticket stays version 1.
+        const fs::path rdir = dir / "reserved-key";
+        fs::create_directories(rdir);
+        id::RegistryConfig cfg = config;
+        cfg.dir = rdir.string() + "/";
+        cfg.registrations_per_ip_per_day = 100;
+        cfg.reserved_names = {{"Mascot", id::Fingerprint(owner.pub)}};
+        id::Registry registry;
+        check(registry.Open(cfg, &error), "open registry with a reserved name and its key");
+        check(Claim(registry, visitor, "Mascot", NextSalt()).find("status=taken\n") != std::string::npos,
+              "a reserved name with a key refuses another key");
+        const std::string listed = Claim(registry, owner, "MASCOT", NextSalt());
+        check(listed.find("status=ok\n") != std::string::npos,
+              "the listed key registers its reserved name");
+        check(Claim(registry, visitor, "Mascot", NextSalt()).find("status=taken\n") != std::string::npos,
+              "another key cannot claim it once the listed key holds it");
+        std::string ticket_hex = ClaimValue(listed, "ticket");
+        id::Ticket ticket{};
+        check(ticket_hex.size() == sizeof(ticket) * 2 &&
+                  id::FromHex(ticket_hex, reinterpret_cast<uint8_t*>(&ticket), sizeof(ticket)) &&
+                  ticket.body.version == id::kTicketVersion &&
+                  id::CheckTicket(registry.public_key(), ticket, id::NowUnix()),
+              "the listed key receives a valid ticket of the current protocol version");
+    }
+    {
+        // An existing reserved name: its holder keeps it when its key is listed or none is given;
+        // with another key listed, the old holder is refused from then on and the listed key may claim it.
+        const fs::path rdir = dir / "reserved-existing";
+        fs::create_directories(rdir);
+        id::RegistryConfig first = config;
+        first.dir = rdir.string() + "/";
+        first.registrations_per_ip_per_day = 100;
+        std::string no_key_code;
+        {
+            id::Registry registry;
+            check(registry.Open(first, &error), "open registry before the reserved names exist");
+            const std::string relic = Claim(registry, owner, "Relic", NextSalt());
+            const std::string no_key = Claim(registry, visitor, "OpenNoKey", NextSalt());
+            const std::string held = Claim(registry, owner, "HeldByListed", NextSalt());
+            check(relic.find("status=ok\n") != std::string::npos &&
+                      no_key.find("status=ok\n") != std::string::npos &&
+                      held.find("status=ok\n") != std::string::npos,
+                  "three nicks are registered before they are reserved");
+            no_key_code = ClaimValue(no_key, "recovery");
+        }
+        id::RegistryConfig cfg = first;
+        cfg.reserved_names = {
+            {"Relic", id::Fingerprint(visitor.pub)},
+            {"OpenNoKey", ""},
+            {"HeldByListed", id::Fingerprint(owner.pub)},
+            {"AbsentWithKey", id::Fingerprint(visitor.pub)},
+        };
+        id::Registry registry;
+        std::string open_log;
+        {
+            TestLogCapture capture(dir / "reserved-existing.log");
+            check(capture.good(), "capture the reserved names startup log");
+            check(registry.Open(cfg, &error), "reopen with reserved names over registered ones");
+            open_log = capture.Finish();
+        }
+        check(open_log.find("reserved name \"OpenNoKey\" is kept by its current holder") != std::string::npos,
+              "the log at start says a holder without a listed key keeps its reserved name");
+        check(open_log.find("reserved name \"HeldByListed\" is kept by its current holder") != std::string::npos,
+              "the log at start says a holder whose key is listed keeps its reserved name");
+        const std::string expected_mismatch =
+            "reserved name \"Relic\" is held by key " + id::Fingerprint(owner.pub) +
+            ", not the listed key " + id::Fingerprint(visitor.pub);
+        check(open_log.find(expected_mismatch) != std::string::npos,
+              "the log at start names the listed key of a reserved name held by another key");
+        check(Claim(registry, owner, "Relic", NextSalt()).find("status=taken\n") != std::string::npos,
+              "the old holder of a reserved name is refused after another key is listed");
+        check(Claim(registry, owner, "Relic", NextSalt()).find("ticket=") == std::string::npos,
+              "the refused old holder receives no ticket");
+        check(Claim(registry, visitor, "Relic", NextSalt()).find("status=ok\n") != std::string::npos &&
+                  registry.Lookup("Relic").fingerprint == id::Fingerprint(visitor.pub),
+              "the listed key claims the reserved name from the old holder");
+        check(Claim(registry, owner, "Relic", NextSalt()).find("status=taken\n") != std::string::npos,
+              "the old holder stays refused after the listed key owns the name");
+        check(Claim(registry, owner, "OpenNoKey", NextSalt()).find("status=taken\n") != std::string::npos &&
+                  Claim(registry, visitor, "OpenNoKey", NextSalt()).find("status=ok\n") != std::string::npos,
+              "a reserved name with no key keeps its current holder and refuses others");
+        check(Recover(registry, owner, "OpenNoKey", no_key_code, NextSalt(), "198.51.100.1").find("status=taken\n") !=
+                  std::string::npos,
+              "a reserved name with no key refuses a recovery code from another key");
+        check(Recover(registry, visitor, "OpenNoKey", no_key_code, NextSalt(), "198.51.100.2").find("status=already_yours\n") !=
+                  std::string::npos,
+              "the holder asking to recover its own reserved name is told it is already theirs");
+        check(Claim(registry, owner, "HeldByListed", NextSalt()).find("status=ok\n") != std::string::npos,
+              "a reserved name whose listed key holds it stays with that key");
+        check(Claim(registry, visitor, "HeldByListed", NextSalt()).find("status=taken\n") != std::string::npos,
+              "another key cannot claim it");
+        check(Claim(registry, owner, "AbsentWithKey", NextSalt()).find("status=taken\n") != std::string::npos &&
+                  Claim(registry, visitor, "AbsentWithKey", NextSalt()).find("status=ok\n") != std::string::npos,
+              "a reserved name with a key cannot be registered by another key, and the listed key may register it");
+    }
+    {
+        // Recovery codes and expiry: a reserved name only goes to its listed key, and a listed key's name never expires.
+        const fs::path rdir = dir / "reserved-expiry";
+        fs::create_directories(rdir);
+        id::RegistryConfig first = config;
+        first.dir = rdir.string() + "/";
+        first.registrations_per_ip_per_day = 100;
+        first.expire_sec = 0;
+        first.last_seen_save_gap_sec = 0;
+        std::string old_code, handled_code;
+        {
+            id::Registry registry;
+            check(registry.Open(first, &error), "open registry before the expiry reservations");
+            const std::string old_other = Claim(registry, owner, "OldOtherKey", NextSalt());
+            const std::string held = Claim(registry, owner, "HeldListed", NextSalt());
+            const std::string no_key = Claim(registry, visitor, "OldNoKey", NextSalt());
+            check(old_other.find("status=ok\n") != std::string::npos && held.find("status=ok\n") != std::string::npos &&
+                      no_key.find("status=ok\n") != std::string::npos,
+                  "names are registered before the expiry reservations");
+            old_code = ClaimValue(old_other, "recovery");
+            handled_code = ClaimValue(held, "recovery");
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+        id::RegistryConfig second = first;
+        second.reserved_names = {
+            {"OldOtherKey", id::Fingerprint(visitor.pub)},
+            {"HeldListed", id::Fingerprint(owner.pub)},
+            {"OldNoKey", ""},
+        };
+        uint8_t third_seed[32] = {7};
+        const id::KeyPair third = id::KeyPairFromSeed(third_seed);
+        id::Registry registry;
+        check(registry.Open(second, &error), "reopen with reserved names after the expiry time");
+        check(!registry.Lookup("HeldListed").expired,
+              "a reserved name held by its listed key does not expire");
+        check(registry.Lookup("OldOtherKey").expired && registry.Lookup("OldNoKey").expired,
+              "the other names did expire");
+        check(Claim(registry, third, "OldOtherKey", NextSalt()).find("status=taken\n") != std::string::npos,
+              "another key cannot take over an expired reserved name");
+        check(Claim(registry, owner, "OldOtherKey", NextSalt()).find("status=taken\n") != std::string::npos,
+              "the old holder cannot claim an expired reserved name once another key is listed");
+        check(Recover(registry, third, "OldOtherKey", old_code, NextSalt(), "198.51.100.3").find("status=taken\n") !=
+                  std::string::npos,
+              "a recovery code cannot move a reserved name to a key that is not listed");
+        check(Recover(registry, visitor, "OldOtherKey", old_code, NextSalt(), "198.51.100.4").find("status=pending\n") !=
+                  std::string::npos,
+              "the listed key may receive its reserved name by recovery code");
+        check(Claim(registry, visitor, "OldOtherKey", NextSalt()).find("status=ok\n") != std::string::npos &&
+                  registry.Lookup("OldOtherKey").fingerprint == id::Fingerprint(visitor.pub),
+              "the listed key takes over the expired reserved name");
+        check(!registry.Lookup("OldOtherKey").expired,
+              "the reserved name no longer expires once its listed key holds it");
+        check(Claim(registry, owner, "OldOtherKey", NextSalt()).find("status=taken\n") != std::string::npos,
+              "the old holder is refused after the listed key took over");
+        check(Claim(registry, visitor, "OldNoKey", NextSalt()).find("status=ok\n") != std::string::npos,
+              "a reserved name without a key still lets its current holder keep it after expiry");
+        check(Recover(registry, owner, "OldNoKey", "WRONG-CODE", NextSalt(), "198.51.100.5").find("status=bad_code\n") !=
+                  std::string::npos,
+              "a wrong recovery code still answers bad_code");
+        check(Recover(registry, owner, "HeldListed", handled_code, NextSalt(), "198.51.100.6").find("status=already_yours\n") !=
+                  std::string::npos,
+              "the listed holder recovering its own reserved name is told it is already theirs");
+    }
+    {
+        // Invalid reserved entries passed directly are refused when the registry opens.
+        const fs::path rdir = dir / "reserved-invalid-config";
+        fs::create_directories(rdir);
+        id::RegistryConfig cfg = config;
+        cfg.dir = rdir.string() + "/";
+        cfg.reserved_names = {{"Same", ""}, {"S4me", ""}};
+        id::Registry duplicate;
+        check(!duplicate.Open(cfg, &error) && error.find("more than once") != std::string::npos,
+              "two reserved names equal after NormalizeNick refuse to open");
+        cfg.reserved_names = {{"BadKey", "xyz"}};
+        id::Registry bad_key;
+        check(!bad_key.Open(cfg, &error) && error.find("fingerprint") != std::string::npos,
+              "a reserved entry with a bad fingerprint refuses to open");
     }
     std::printf("identity registry limits: %d failure(s)\n", failures);
     return failures ? 1 : 0;

@@ -30,6 +30,23 @@
 
 namespace larecomp::identity {
 
+// One entry of the operator's reserved names list: a nick and, optionally, the
+// fingerprint of the key allowed to own it (Fingerprint(pub), ten lower-case hex
+// digits, the same form the registry logs on a claim).
+struct ReservedName {
+    std::string name;
+    std::string fingerprint;
+};
+
+// Parses the reserved names text: one entry per line, `Name` or
+// `Name<TAB>fingerprint`; blank lines and lines whose first non-blank character
+// is `#` are ignored. A wrong line refuses the whole list with an error that
+// names its line. ReadReservedNamesFile also handles the file itself.
+bool ParseReservedNames(const std::string& text, std::vector<ReservedName>* out,
+                        std::string* error);
+bool ReadReservedNamesFile(const std::filesystem::path& path,
+                           std::vector<ReservedName>* out, std::string* error);
+
 // New nicks per caller address per day: a carrier-grade NAT can hold dozens of
 // players who all register on launch day.
 inline constexpr int kDefaultRegistrationsPerIpPerDay = 50;
@@ -52,6 +69,7 @@ struct RegistryConfig {
     int registrations_per_ip_per_day = kDefaultRegistrationsPerIpPerDay;
     int registrations_per_day = kDefaultRegistrationsPerDay;  // global daily cap; 0 = no global cap
     int64_t last_seen_save_gap_sec = kLastSeenSaveGapSec;
+    std::vector<ReservedName> reserved_names;  // operator's list, read at start
 };
 
 class Registry {
@@ -81,6 +99,7 @@ public:
         int ip_cap = 0;
         size_t tracked_ips = 0;
         uint64_t requests = 0;
+        size_t reserved = 0;
         std::vector<std::pair<std::string, uint64_t>> replies;  // status -> count
         std::vector<std::pair<int64_t, int>> created_per_day;   // day start (unix), nicks created
     };
@@ -94,6 +113,7 @@ public:
         int64_t last_seen = 0;
         int64_t pending_until = 0;
         bool expired = false;
+        bool reserved = false;
     };
     NickInfo Lookup(const std::string& nick) const;
 
@@ -109,6 +129,10 @@ public:
     enum class DbRead { kOk, kInvalid, kReadError };
     enum class Found { kYes, kNo, kError };
     struct Store;  // the open database and its statements
+    struct ReservedRule {
+        std::string display;
+        std::string fingerprint;  // empty = no key may own or receive the name
+    };
 
     struct Record {
         std::string display;  // as last claimed
@@ -141,6 +165,7 @@ public:
 
     std::string IssueTicket(const Record& r, int64_t now) const;
     bool Expired(const Record& r, int64_t now) const;
+    const ReservedRule* ReservedFor(const std::string& norm) const;
     // Writes what was refused, one line with a count per reason, at most once a minute (mtx_ held). The counts of a
     // quiet minute wait for the next request.
     void LogRefusals(int64_t now);
@@ -162,6 +187,7 @@ public:
     KeyPair keys_{};
     std::unique_ptr<Store> store_;
     size_t nick_count_ = 0;
+    std::map<std::string, ReservedRule> reserved_;  // normalized nick -> rule
     std::unordered_map<std::string, int64_t> seen_sigs_;  // replay guard: sig hex -> time
     std::unordered_map<std::string, std::pair<int64_t, int>> ip_rate_;
     std::unordered_map<std::string, std::pair<int64_t, int>> recover_ip_rate_;

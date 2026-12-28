@@ -80,6 +80,13 @@ larecomp_servers_target(larecomp_master_server_test
     "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_protocol.cpp"
     "${LARECOMP_MONOCYPHER}"
 )
+larecomp_servers_target(larecomp_master_admin_test
+    "${LARECOMP_ONLINE_DIR}/master_server/master_admin_test.cpp"
+    "${LARECOMP_ONLINE_DIR}/master_server/identity_registry.cpp"
+    "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_net.cpp"
+    "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_protocol.cpp"
+    "${LARECOMP_MONOCYPHER}"
+)
 larecomp_servers_target(larecomp_rmr_server
     "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_server_main.cpp"
     "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_protocol.cpp"
@@ -287,6 +294,7 @@ larecomp_servers_target(larecomp_rmr_store_local_test
 foreach(sqlite_target
     larecomp_master_server
     larecomp_master_server_test
+    larecomp_master_admin_test
     larecomp_identity_registry_limits_test
     larecomp_identity_registry_startup_test
     larecomp_online_tool_identity_test
@@ -314,6 +322,7 @@ foreach(test_target
     larecomp_identity_registry_startup_test
     larecomp_lb_store_limits_test
     larecomp_master_server_test
+    larecomp_master_admin_test
     larecomp_online_server_compat_test
     larecomp_online_version_test
     larecomp_online_preflight_test

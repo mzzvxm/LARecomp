@@ -1360,6 +1360,223 @@ int main() {
     char* ip_args[] = {exe_name, announce_flag, bad_ip};
     Check(larecomp_master_program_main(3, ip_args) == 2,
           "a bad announce allowlist address exits 2");
+    char reserved_empty[] = "--reserved-names=";
+    char* reserved_empty_args[] = {exe_name, reserved_empty};
+    Check(larecomp_master_program_main(2, reserved_empty_args) == 2,
+          "an empty --reserved-names value exits 2");
+  }
+
+  {
+    // A reserved names file with a wrong line stops the start with a clear message and the line number.
+    auto expect_refused = [&](const char* name, const std::string& text, const std::string& want_line,
+                              const std::string& want_what, bool missing_explicit_file = false) {
+      const fs::path dir = root / name;
+      fs::create_directories(dir);
+      if (!missing_explicit_file) {
+        std::ofstream out(dir / "master_reserved_names.txt", std::ios::binary | std::ios::trunc);
+        out.write(text.data(), static_cast<std::streamsize>(text.size()));
+      }
+      const uint16_t p = FreePortForBoth();
+      std::vector<std::string> args = {"larecomp_master_server", "--port", std::to_string(p),
+                                       "--bind", "127.0.0.1", "--data-dir", dir.string()};
+      if (missing_explicit_file) {
+        args.push_back("--reserved-names");
+        args.push_back((dir / "absent.txt").string());
+      }
+      std::vector<char*> argv;
+      for (auto& s : args) argv.push_back(s.data());
+      std::atomic<int> result{-1};
+      ResetMaster();
+      std::string log;
+      bool done = false;
+      int exit_code = -1;
+      {
+        TestLogCapture capture(dir / "start.log");
+        std::thread server([&] {
+          result = larecomp_master_program_main(static_cast<int>(argv.size()), argv.data());
+        });
+        done = WaitExit(result, 5);
+        if (!done) {
+          std::raise(SIGTERM);
+          WaitExit(result, 5);
+        }
+        server.join();
+        exit_code = result.load();
+        log = capture.Finish();
+      }
+      Check(done && exit_code == 1, std::string(name) + ": refused at start with exit 1");
+      if (missing_explicit_file) {
+        Check(log.find("reserved names:") != std::string::npos && log.find("cannot read") != std::string::npos &&
+                  log.find("absent.txt") != std::string::npos,
+              std::string(name) + ": an explicit file that is missing is named in the message");
+      } else {
+        Check(log.find("reserved names:") != std::string::npos &&
+                  log.find("master_reserved_names.txt") != std::string::npos &&
+                  log.find(want_line) != std::string::npos && log.find(want_what) != std::string::npos,
+              std::string(name) + ": wrong line refused with its line number and reason");
+      }
+    };
+    expect_refused("reserved-bad-fingerprint", "# header\nGoodName\nBadName\t12345\n", "line 3",
+                   "invalid key fingerprint");
+    expect_refused("reserved-duplicate", "Quartz\nqu4rtz\n", "line 2", "duplicate reserved name");
+    expect_refused("reserved-bad-name", "ThisNameIsWayTooLong\n", "line 1", "invalid name");
+    expect_refused("reserved-missing-fingerprint", "GoodName\nBadName\t\n", "line 2",
+                   "missing fingerprint");
+    expect_refused("reserved-missing-file", "", "", "", true);
+  }
+
+  {
+    // The reserved names file is read at start, again after a restart, and an old game client
+    // reads the answer to a reserved claim as the familiar "taken".
+    const fs::path dir = root / "master-reserved-names";
+    fs::create_directories(dir);
+    uint8_t seed_o[32] = {21}, seed_l[32] = {22}, seed_x[32] = {23};
+    const id::KeyPair reserved_other = id::KeyPairFromSeed(seed_o);
+    const id::KeyPair reserved_listed = id::KeyPairFromSeed(seed_l);
+    const id::KeyPair reserved_owner = id::KeyPairFromSeed(seed_x);
+    const fs::path list = dir / "master_reserved_names.txt";
+    auto write_list = [&](const std::string& text) {
+      std::ofstream out(list, std::ios::binary | std::ios::trunc);
+      out.write(text.data(), static_cast<std::streamsize>(text.size()));
+    };
+    write_list("# reserved names\nQuartz\nMascot\t" + id::Fingerprint(reserved_listed.pub) + "\n");
+    Check(id::kTicketVersion == 1 && std::string(id::kMasterPath) == "/identity/v1",
+          "old clients' answer: the identity protocol version and path are unchanged");
+    uint16_t first_port = FreePortForBoth();
+    Check(first_port != 0, "found a loopback port for the reserved names check");
+    if (first_port != 0) {
+      std::vector<std::string> args = {"larecomp_master_server", "--port", std::to_string(first_port),
+                                       "--bind", "127.0.0.1", "--data-dir", dir.string()};
+      std::vector<char*> argv;
+      for (auto& s : args) argv.push_back(s.data());
+      std::atomic<int> result{-1};
+      ResetMaster();
+      std::thread server([&] {
+        result = larecomp_master_program_main(static_cast<int>(argv.size()), argv.data());
+      });
+      Reply status;
+      Check(WaitFor(result, first_port, "/status", &status) && status.status == 200,
+            "master with a reserved names file starts");
+      const Reply quartz = HttpCall(first_port, "POST", id::kMasterPath, ClaimRequest(reserved_other, "Quartz"));
+      Check(quartz.status == 200 && quartz.body.find("status=taken\n") == 0 &&
+                quartz.body.find("owner_nick=") != std::string::npos &&
+                quartz.body.find("status=reserved") == std::string::npos,
+            "an old client gets the known taken answer for a reserved name with no key");
+      const Reply look_alike = HttpCall(first_port, "POST", id::kMasterPath, ClaimRequest(reserved_owner, "qu4rtz"));
+      Check(look_alike.status == 200 && look_alike.body.find("status=taken\n") == 0,
+            "the reserved names file comparison covers NormalizeNick look-alikes");
+      const Reply wrong_key = HttpCall(first_port, "POST", id::kMasterPath, ClaimRequest(reserved_other, "Mascot"));
+      Check(wrong_key.status == 200 && wrong_key.body.find("status=taken\n") == 0,
+            "a key not listed gets the known taken answer for a reserved name with a key");
+      const Reply listed = HttpCall(first_port, "POST", id::kMasterPath, ClaimRequest(reserved_listed, "Mascot"));
+      std::map<std::string, std::string> listed_fields;
+      id::ParseFields(listed.body, listed_fields);
+      id::Ticket ticket{};
+      const Reply pub_reply = HttpCall(first_port, "GET", id::kMasterKeyPath);
+      std::string pub_hex = pub_reply.body;
+      while (!pub_hex.empty() && (pub_hex.back() == '\n' || pub_hex.back() == '\r')) pub_hex.pop_back();
+      uint8_t master_pub[32] = {};
+      const bool ticket_ok =
+          listed_fields.count("ticket") &&
+          id::FromHex(listed_fields["ticket"], reinterpret_cast<uint8_t*>(&ticket), sizeof(ticket)) &&
+          ticket.body.version == id::kTicketVersion && id::TicketNick(ticket) == "Mascot" &&
+          std::memcmp(ticket.body.pubkey, reserved_listed.pub, 32) == 0 &&
+          id::FromHex(pub_hex, master_pub, 32) && id::CheckTicket(master_pub, ticket, id::NowUnix());
+      Check(listed.status == 200 && listed.body.find("status=ok\n") == 0 && ticket_ok,
+            "the listed key gets an ok answer and a valid version 1 ticket from the old clients' endpoint");
+      if (result.load() == -1) std::raise(SIGTERM);
+      Check(WaitExit(result), "master with reserved names exits on SIGTERM");
+      server.join();
+      Check(result.load() == 0, "master with reserved names exits 0 on SIGTERM");
+    }
+
+    // Edit the list and restart: the new list is read again, and the holder of a reserved name is logged at start.
+    write_list("Mascot\t" + id::Fingerprint(reserved_listed.pub) + "\nReplacement\t" +
+               id::Fingerprint(reserved_owner.pub) + "\n");
+    uint16_t second_port = FreePortForBoth();
+    Check(second_port != 0, "found a loopback port for the restart check");
+    if (second_port != 0) {
+      std::vector<std::string> args = {"larecomp_master_server", "--port", std::to_string(second_port),
+                                       "--bind", "127.0.0.1", "--data-dir", dir.string()};
+      std::vector<char*> argv;
+      for (auto& s : args) argv.push_back(s.data());
+      std::atomic<int> result{-1};
+      ResetMaster();
+      std::string log;
+      {
+        TestLogCapture capture(dir / "restart.log");
+        std::thread server([&] {
+          result = larecomp_master_program_main(static_cast<int>(argv.size()), argv.data());
+        });
+        Reply status;
+        Check(WaitFor(result, second_port, "/status", &status) && status.status == 200,
+              "master restarts with the changed reserved names file");
+        const Reply old_name = HttpCall(second_port, "POST", id::kMasterPath, ClaimRequest(reserved_other, "Quartz"));
+        Check(old_name.status == 200 && old_name.body.find("status=ok\n") == 0,
+              "after a restart a name taken out of the reserved file can be claimed");
+        const Reply replacement_wrong =
+            HttpCall(second_port, "POST", id::kMasterPath, ClaimRequest(reserved_other, "Replacement"));
+        Check(replacement_wrong.status == 200 && replacement_wrong.body.find("status=taken\n") == 0,
+              "after a restart a name added to the reserved file is refused to other keys");
+        const Reply replacement_ok =
+            HttpCall(second_port, "POST", id::kMasterPath, ClaimRequest(reserved_owner, "Replacement"));
+        Check(replacement_ok.status == 200 && replacement_ok.body.find("status=ok\n") == 0,
+              "after a restart the listed key of the new reserved name may claim it");
+        const Reply kept = HttpCall(second_port, "POST", id::kMasterPath, ClaimRequest(reserved_listed, "Mascot"));
+        Check(kept.status == 200 && kept.body.find("status=ok\n") == 0,
+              "the holder of a reserved name whose key is listed keeps it after a restart");
+        if (result.load() == -1) std::raise(SIGTERM);
+        Check(WaitExit(result), "restarted master with reserved names exits on SIGTERM");
+        server.join();
+        log = capture.Finish();
+        Check(result.load() == 0, "restarted master with reserved names exits 0 on SIGTERM");
+      }
+      Check(log.find("reserved names: 2 in ") != std::string::npos,
+            "the start log counts the reserved names file that was read");
+      Check(log.find("reserved name \"Mascot\" is kept by its current holder") != std::string::npos,
+            "the start log says the holder of a reserved name keeps it");
+    }
+  }
+
+  {
+    // --reserved-names reads a list from the given file instead of the data directory's default.
+    const fs::path dir = root / "master-reserved-option";
+    fs::create_directories(dir);
+    uint8_t seed_a[32] = {31}, seed_b[32] = {32};
+    const id::KeyPair listed = id::KeyPairFromSeed(seed_a);
+    const id::KeyPair other = id::KeyPairFromSeed(seed_b);
+    const fs::path list = root / "custom-reserved-names.txt";
+    {
+      std::ofstream out(list, std::ios::binary | std::ios::trunc);
+      out << "Pilot\t" << id::Fingerprint(listed.pub) << "\n";
+    }
+    const uint16_t p = FreePortForBoth();
+    Check(p != 0, "found a loopback port for the reserved names option check");
+    if (p != 0) {
+      std::vector<std::string> args = {"larecomp_master_server", "--port", std::to_string(p),
+                                       "--bind", "127.0.0.1", "--data-dir", dir.string(),
+                                       "--reserved-names", list.string()};
+      std::vector<char*> argv;
+      for (auto& s : args) argv.push_back(s.data());
+      std::atomic<int> result{-1};
+      ResetMaster();
+      std::thread server([&] {
+        result = larecomp_master_program_main(static_cast<int>(argv.size()), argv.data());
+      });
+      Reply status;
+      Check(WaitFor(result, p, "/status", &status) && status.status == 200,
+            "master starts with a --reserved-names file outside the data directory");
+      const Reply wrong = HttpCall(p, "POST", id::kMasterPath, ClaimRequest(other, "Pilot"));
+      Check(wrong.status == 200 && wrong.body.find("status=taken\n") == 0,
+            "the list given with --reserved-names is enforced");
+      const Reply right = HttpCall(p, "POST", id::kMasterPath, ClaimRequest(listed, "Pilot"));
+      Check(right.status == 200 && right.body.find("status=ok\n") == 0,
+            "the listed key claims a name from the --reserved-names file");
+      if (result.load() == -1) std::raise(SIGTERM);
+      Check(WaitExit(result), "master with a --reserved-names file exits on SIGTERM");
+      server.join();
+      Check(result.load() == 0, "master with a --reserved-names file exits 0 on SIGTERM");
+    }
   }
 
   fake_one.reset();  // Windows does not delete an open database

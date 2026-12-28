@@ -25,6 +25,7 @@ constexpr const char* kDbFile = "identity.sqlite3";
 constexpr const char* kLegacyFile = "identity_db.txt";
 constexpr const char* kDbHeader = "# larecomp nick registry v1";
 constexpr uint64_t kMaxDbFileBytes = 64ull * 1024 * 1024;
+constexpr uint64_t kMaxReservedNamesFileBytes = 1024ull * 1024;
 // Addresses followed at once by the daily limit: a day of launch, some 100 MB at most.
 constexpr size_t kMaxDailyAddresses = 1'000'000;
 
@@ -77,6 +78,21 @@ bool IsHexOfSize(const std::string& text, size_t bytes) {
     uint8_t scratch[32];
     if (bytes > sizeof(scratch)) return false;
     return FromHex(text, scratch, bytes);
+}
+
+bool IsFingerprint(const std::string& text) {
+    if (text.size() != 10) return false;
+    for (char c : text) {
+        const bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+        if (!hex) return false;
+    }
+    return true;
+}
+
+std::string LowerAscii(std::string text) {
+    for (char& c : text)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return text;
 }
 
 using RateTable = std::unordered_map<std::string, std::pair<int64_t, int>>;
@@ -305,9 +321,113 @@ Registry::DbRead Registry::ReadDbFile(const std::filesystem::path& path, std::st
     return ParseDbText(*bytes, records, why) ? DbRead::kOk : DbRead::kInvalid;
 }
 
+bool ParseReservedNames(const std::string& text, std::vector<ReservedName>* out,
+                        std::string* error) {
+    out->clear();
+    std::map<std::string, int> seen;  // normalized nick -> line
+    size_t pos = 0;
+    if (text.rfind("\xEF\xBB\xBF", 0) == 0) pos = 3;
+    int line_number = 0;
+    auto fail = [&](int line, const std::string& why) {
+        if (error) *error = "line " + std::to_string(line) + ": " + why;
+        out->clear();
+        return false;
+    };
+    while (pos < text.size()) {
+        const size_t newline = text.find('\n', pos);
+        const size_t end = newline == std::string::npos ? text.size() : newline;
+        std::string line = text.substr(pos, end - pos);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        ++line_number;
+        size_t begin = 0;
+        while (begin < line.size() && (line[begin] == ' ' || line[begin] == '\t')) ++begin;
+        if (begin < line.size() && line[begin] != '#') {
+            size_t last = line.size();
+            while (last > begin && line[last - 1] == ' ') --last;
+            const std::string entry = line.substr(begin, last - begin);
+            const size_t tab = entry.find('\t');
+            std::string name = tab == std::string::npos ? entry : entry.substr(0, tab);
+            std::string fingerprint;
+            if (tab != std::string::npos) {
+                const std::string rest = entry.substr(tab + 1);
+                if (rest.find('\t') != std::string::npos)
+                    return fail(line_number, "expected a name and an optional fingerprint separated by one tab");
+                if (rest.empty()) return fail(line_number, "missing fingerprint after the tab");
+                if (!IsFingerprint(rest))
+                    return fail(line_number, "invalid key fingerprint \"" + rest + "\" (expected 10 hex digits)");
+                fingerprint = LowerAscii(rest);
+            }
+            while (!name.empty() && name.front() == ' ') name.erase(name.begin());
+            while (!name.empty() && name.back() == ' ') name.pop_back();
+            if (!ValidNick(name))
+                return fail(line_number, "invalid name \"" + name +
+                                             "\" (1 to 15 bytes, no control characters, not only separators)");
+            const std::string norm = NormalizeNick(name);
+            const auto old = seen.find(norm);
+            if (old != seen.end())
+                return fail(line_number, "duplicate reserved name (same as line " + std::to_string(old->second) + ")");
+            seen.emplace(norm, line_number);
+            out->push_back(ReservedName{name, fingerprint});
+        }
+        if (newline == std::string::npos) break;
+        pos = newline + 1;
+    }
+    return true;
+}
+
+bool ReadReservedNamesFile(const std::filesystem::path& path,
+                           std::vector<ReservedName>* out, std::string* error) {
+    out->clear();
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec) || ec) {
+        if (error) *error = "cannot read (not a regular file)";
+        return false;
+    }
+    const uint64_t size = std::filesystem::file_size(path, ec);
+    if (ec || size > kMaxReservedNamesFileBytes) {
+        if (error) *error = "cannot read (file size out of range)";
+        return false;
+    }
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        if (error) *error = "cannot read";
+        return false;
+    }
+    std::string text(static_cast<size_t>(size), '\0');
+    if (size > 0) in.read(text.data(), static_cast<std::streamsize>(size));
+    if (!in) {
+        if (error) *error = "cannot read";
+        return false;
+    }
+    std::string parse_error;
+    if (!ParseReservedNames(text, out, &parse_error)) {
+        if (error) *error = parse_error;
+        return false;
+    }
+    return true;
+}
+
 bool Registry::Open(const RegistryConfig& config, std::string* error) {
     std::lock_guard<std::mutex> lk(mtx_);
     config_ = config;
+    reserved_.clear();
+    std::map<std::string, ReservedRule> reserved;
+    for (const ReservedName& entry : config_.reserved_names) {
+        if (!ValidNick(entry.name)) {
+            if (error) *error = "reserved name \"" + entry.name + "\" is not a valid nick";
+            return false;
+        }
+        if (!entry.fingerprint.empty() && !IsFingerprint(entry.fingerprint)) {
+            if (error) *error = "reserved name \"" + entry.name + "\" has an invalid key fingerprint \"" +
+                                entry.fingerprint + "\"";
+            return false;
+        }
+        const std::string norm = NormalizeNick(entry.name);
+        if (!reserved.emplace(norm, ReservedRule{entry.name, LowerAscii(entry.fingerprint)}).second) {
+            if (error) *error = "reserved name \"" + entry.name + "\" appears more than once";
+            return false;
+        }
+    }
 
     // Master key: made once, then kept. Losing it means every relay must pin
     // the new public key and every ticket in the wild stops working.
@@ -392,9 +512,26 @@ bool Registry::Open(const RegistryConfig& config, std::string* error) {
     crypto_wipe(seed, sizeof(seed));
 
     global_cap_logged_window_ = 0;
-    if (OpenStore(error)) return true;
+    if (OpenStore(error)) {
+        reserved_ = std::move(reserved);
+        for (const auto& [norm, rule] : reserved_) {
+            Record r;
+            if (Find(norm, &r) != Found::kYes) continue;
+            const std::string holder = Fingerprint(r.pub);
+            if (rule.fingerprint.empty() || holder == rule.fingerprint) {
+                online::WriteLogf("identity: reserved name \"%s\" is kept by its current holder (key %s)\n",
+                                  r.display.c_str(), holder.c_str());
+            } else {
+                online::WriteLogf("identity: reserved name \"%s\" is held by key %s, not the listed key %s; "
+                                  "only the listed key may claim it\n",
+                                  r.display.c_str(), holder.c_str(), rule.fingerprint.c_str());
+            }
+        }
+        return true;
+    }
     store_.reset();
     nick_count_ = 0;
+    reserved_.clear();
     return false;
 }
 
@@ -629,7 +766,16 @@ bool Registry::RateLimited(std::unordered_map<std::string, std::pair<int64_t, in
 }
 
 bool Registry::Expired(const Record& r, int64_t now) const {
+    const auto it = reserved_.find(NormalizeNick(r.display));
+    if (it != reserved_.end() && !it->second.fingerprint.empty() &&
+        Fingerprint(r.pub) == it->second.fingerprint)
+        return false;
     return now - r.last_seen - config_.last_seen_save_gap_sec > config_.expire_sec;
+}
+
+const Registry::ReservedRule* Registry::ReservedFor(const std::string& norm) const {
+    const auto it = reserved_.find(norm);
+    return it == reserved_.end() ? nullptr : &it->second;
 }
 
 std::string Registry::IssueTicket(const Record& r, int64_t now) const {
@@ -719,6 +865,38 @@ std::string Registry::Claim(const std::map<std::string, std::string>& f, int64_t
     Record r;
     const Found found = Find(norm, &r);
     if (found == Found::kError) return Reply({{"status", "storage_error"}});
+    const std::string caller_fp = Fingerprint(pub);
+    const ReservedRule* rule = ReservedFor(norm);
+    const bool listed_key = rule && !rule->fingerprint.empty() && caller_fp == rule->fingerprint;
+
+    if (rule) {
+        if (rule->fingerprint.empty()) {
+            // No key is listed: an existing holder keeps the name, nobody registers or takes it over.
+            if (!(found == Found::kYes && std::memcmp(r.pub, pub, 32) == 0)) {
+                ++refused_["reserved"];
+                return Reply({{"status", "taken"},
+                              {"owner_nick", found == Found::kYes ? r.display : nick}});
+            }
+        } else if (!listed_key) {
+            // Another key is listed: every key other than that one is refused, including the old holder.
+            ++refused_["reserved"];
+            return Reply({{"status", "taken"},
+                          {"owner_nick", found == Found::kYes ? r.display : nick}});
+        } else if (found == Found::kYes && std::memcmp(r.pub, pub, 32) != 0) {
+            // The listed key claims a name another key still holds.
+            online::WriteLogf("identity: reserved name \"%s\" claimed by its listed key %s\n",
+                              r.display.c_str(), caller_fp.c_str());
+            r = Record{};
+            r.display = nick;
+            std::memcpy(r.pub, pub, 32);
+            r.created = now;
+            r.last_seen = now;
+            const std::string code = NewRecoveryCode();
+            r.recovery_hash = RecoveryHash(norm, code);
+            if (!Put(norm, r, false)) return Reply({{"status", "storage_error"}});
+            return Reply({{"status", "ok"}, {"ticket", IssueTicket(r, now)}, {"recovery", code}});
+        }
+    }
 
     if (found == Found::kNo || (Expired(r, now) && std::memcmp(r.pub, pub, 32) != 0)) {
         // Squatting guard: few new nicks per caller IP per day.
@@ -816,6 +994,16 @@ std::string Registry::Recover(const std::map<std::string, std::string>& f, int64
                           larecomp::online::LogAddress(peer_ip, config_.log_full_addresses).c_str());
         return Reply({{"status", "bad_code"}});
     }
+    if (const ReservedRule* rule = ReservedFor(norm)) {
+        const std::string caller_fp = Fingerprint(pub);
+        const bool listed_key = !rule->fingerprint.empty() && caller_fp == rule->fingerprint;
+        if (!listed_key) {
+            ++refused_["reserved"];
+            online::WriteLogf("identity: recovery of reserved name \"%s\" refused for key %s\n",
+                              r.display.c_str(), caller_fp.c_str());
+            return Reply({{"status", "taken"}, {"owner_nick", r.display}});
+        }
+    }
     std::memcpy(r.pending_pub, pub, 32);
     r.pending_until = now + config_.transfer_hold_sec;
     if (!Put(norm, r, false)) return Reply({{"status", "storage_error"}});
@@ -850,6 +1038,7 @@ Registry::Stats Registry::GetStats() const {
     const int64_t now = NowUnix();
     Stats s;
     s.nicks = nick_count_;
+    s.reserved = reserved_.size();
     s.day_cap = config_.registrations_per_day;
     s.ip_cap = config_.registrations_per_ip_per_day;
     s.tracked_ips = register_ip_rate_.size();
@@ -889,8 +1078,10 @@ Registry::NickInfo Registry::Lookup(const std::string& nick) const {
     NickInfo out;
     if (!ValidNick(nick)) return out;
     std::lock_guard<std::mutex> lk(mtx_);
+    const std::string norm = NormalizeNick(nick);
+    out.reserved = reserved_.count(norm) != 0;
     Record r;
-    if (Find(NormalizeNick(nick), &r) != Found::kYes) return out;
+    if (Find(norm, &r) != Found::kYes) return out;
     out.found = true;
     out.display = r.display;
     out.fingerprint = Fingerprint(r.pub);

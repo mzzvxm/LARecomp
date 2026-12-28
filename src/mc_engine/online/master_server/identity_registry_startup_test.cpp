@@ -547,6 +547,36 @@ int main() {
               "a clean stop folds the write-ahead log into the database");
     }
 
+    {
+        // The reserved names list: comments, blank lines, CRLF and a byte order mark are accepted;
+        // a wrong line refuses the whole list and names its line.
+        std::vector<id::ReservedName> names;
+        std::string error;
+        Check(id::ParseReservedNames(
+                  "\xEF\xBB\xBF# team names\r\n\r\nQuartz\r\n  # indented note\r\nMascot\tABCDEF0123\r\n",
+                  &names, &error) &&
+                  names.size() == 2 && names[0].name == "Quartz" && names[0].fingerprint.empty() &&
+                  names[1].name == "Mascot" && names[1].fingerprint == "abcdef0123",
+              "the reserved names text accepts comments, CRLF, a BOM and an optional fingerprint");
+        Check(!id::ParseReservedNames("Good\nBad\tXYZ\n", &names, &error) &&
+                  error.find("line 2") != std::string::npos && error.find("fingerprint") != std::string::npos &&
+                  names.empty(),
+              "a bad fingerprint refuses the list with its line number and keeps no entries");
+        Check(!id::ParseReservedNames("\xEF\xBB\xBFQuartz\nqu4rtz\n", &names, &error) &&
+                  error.find("line 2") != std::string::npos && error.find("duplicate") != std::string::npos &&
+                  error.find("line 1") != std::string::npos,
+              "two reserved names equal after NormalizeNick refuse the list and name both lines");
+        Check(!id::ParseReservedNames("---\n", &names, &error) && error.find("line 1") != std::string::npos &&
+                  error.find("invalid name") != std::string::npos,
+              "an invalid reserved name refuses the list with its line number");
+        Check(!id::ParseReservedNames("Good\nToo\tMany\tFields\n", &names, &error) &&
+                  error.find("line 2") != std::string::npos && error.find("tab") != std::string::npos,
+              "too many tab-separated fields refuse the list with its line number");
+        Check(!id::ParseReservedNames("Good\nNoKey\t\n", &names, &error) &&
+                  error.find("line 2") != std::string::npos && error.find("missing fingerprint") != std::string::npos,
+              "a tab with no fingerprint refuses the list with its line number");
+    }
+
     fs::remove_all(root);
     std::printf("identity registry startup: %d check(s), %d failure(s)\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
