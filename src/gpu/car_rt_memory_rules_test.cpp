@@ -226,6 +226,21 @@ void TestSeenAndMatch() {
   Check(seen.size() == 2 && seen[0].draws == 2 && seen[1].draws == 1, "two IDs; a translation that is no number is not counted");
   double centre[3];
   Check(seen[0].Centre(centre) && Near(centre[0], 2.0) && Near(centre[2], 1.0), "the centre is the mean of the origins");
+  // A draw with no world matrix (gWorld zero, as some skinned car parts leave it) is not counted: a few of them would pull the mean toward the origin.
+  std::vector<cm::SeenCar> mixed;
+  const double part_at[3] = {-638.9, 18.6, -632.3};
+  const double world_origin[3] = {0.0, 0.0, 0.0};
+  for (int i = 0; i < 19; ++i) {
+    cm::NoteSeen(&mixed, 7, part_at);
+  }
+  cm::NoteSeen(&mixed, 7, world_origin);
+  Check(mixed.size() == 1 && mixed[0].draws == 19, "a draw at the world origin is not counted");
+  Check(mixed[0].Centre(centre) && Near(centre[0], -638.9) && Near(centre[1], 18.6) && Near(centre[2], -632.3), "the car's centre stays on the car");
+  std::vector<cm::VehicleRead> grid = {Vehicle(20, -638.9, 18.2, -632.3)};
+  std::vector<int32_t> grid_of;
+  std::vector<uint8_t> grid_taken;
+  cm::MatchSeen(mixed, grid, cm::kMatchMetres, &grid_of, &grid_taken);
+  Check(grid_of[0] == 0 && grid_taken[0] == 1, "the car still matches the vehicle it is drawn at");
 
   // Two cars side by side (3.35 m, as the toolkit's neighbours) and the vehicles near them.
   std::vector<cm::VehicleRead> vehicles = {Vehicle(10, 3.35, 0, 0), Vehicle(11, 0.0, 0, 0), Vehicle(12, 40.0, 0, 0)};

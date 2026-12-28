@@ -194,7 +194,7 @@ inline double ScanRadius(double radius) { return radius * kScanFactor + kScanExt
 // ---------------------------------------------------------------------------
 
 // A stencil ID of the frame (not the player's) with the sum of its draws' gWorld translations: every draw of every other car counts, kept or not, so that a
-// car the selection did not keep still covers its vehicle.
+// car the selection did not keep still covers its vehicle. A draw whose translation is at the world origin is left out (NoteSeen).
 struct SeenCar {
   uint32_t stencil_id = 0;
   double sum[3] = {};
@@ -211,9 +211,16 @@ struct SeenCar {
   }
 };
 
-// Adds a draw of `id` with the translation of its gWorld. A translation that is not finite is not counted.
+// Adds a draw of `id` with the translation of its gWorld. A translation that is not finite is not counted, and neither is one at the world origin:
+// a draw whose vertex shader carries no world matrix (some skinned car parts) leaves the gWorld's translation zero, and a few of those among a car's
+// ~180 draws pull the mean toward the world origin by 2 to 6 per cent of the car's distance from it (13 to 37 m on a city street), so the car
+// would match no vehicle of the game's list and its kit, if one was made, would stand in the wrong place.
 inline void NoteSeen(std::vector<SeenCar>* seen, uint32_t id, const double translation[3]) {
   if (!std::isfinite(translation[0]) || !std::isfinite(translation[1]) || !std::isfinite(translation[2])) {
+    return;
+  }
+  constexpr double kOriginMetres = 1e-6;
+  if (std::fabs(translation[0]) < kOriginMetres && std::fabs(translation[1]) < kOriginMetres && std::fabs(translation[2]) < kOriginMetres) {
     return;
   }
   SeenCar* car = nullptr;
