@@ -12,6 +12,7 @@ public:
     void Room(bool up) {
         if (bool(generation_.load() & 1) != up) generation_.fetch_add(1);
     }
+    uint32_t Generation() const { return generation_.load(); }
     uint32_t Current() const {
         const auto id = generation_.load();
         return (id & 1) ? id : 0;

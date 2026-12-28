@@ -82,6 +82,9 @@ int main() {
     {
         larecomp::vote_kick::Session rooms;
         larecomp::vote_kick::RoomAction leave, call;
+        auto previous = rooms.Generation();
+        rooms.ConnectionChanged();
+        Check(!rooms.Current() && rooms.Generation() != previous, "server notices outside a room belong to one connection");
         rooms.Room(true);
         auto id = rooms.Current();
         leave.Queue(id, 3);

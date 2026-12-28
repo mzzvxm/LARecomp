@@ -64,7 +64,7 @@ uint32_t CurrentRoom() {
 }
 
 struct Messages {
-    uint32_t room = 0;
+    uint32_t generation = 0;
     std::optional<std::vector<vote::RosterEntry>> roster;
     std::optional<vote::AnswerTell> answer;
     std::optional<vote::VoteTell> vote;
@@ -153,15 +153,17 @@ class Votes {
 
     void Tick() {
         const int64_t t = NowMs();
+        const auto generation = session.Generation();
         const auto current = CurrentRoom();
-        if (room != current) {
+        if (generation_ != generation || room != current) {
             const bool tab = tab_;
             *this = Votes{};
             tab_ = tab;
+            generation_ = generation;
             room = current;
         }
-        if (!room) return;
         Receive(t);
+        if (!room) return;
         KeepRoster(t);
         if (const uint32_t vip = g_call_on.Take(room); vip && !Open()) {
             for (const vote::RosterEntry& e : roster)
@@ -221,7 +223,7 @@ class Votes {
         {
             Incoming& in = In();
             std::lock_guard<std::mutex> lock(in.mutex);
-            if (in.room != room) return;
+            if (in.generation != generation_ || session.Generation() != generation_) return;
             list.swap(in.roster);
             answer.swap(in.answer);
             vote.swap(in.vote);
@@ -289,9 +291,10 @@ class Votes {
         }
         LARECOMP_APP_INFO("[vote] {}", text);
         OnlineToastNotice(text.c_str());
-        if (leave) g_leave.Queue(room, leave);
+        if (leave && room) g_leave.Queue(room, leave);
     }
 
+    uint32_t generation_ = 0;
     vote::StartAsk start_;
     int start_tries_ = 0;
     int64_t start_next_ = 0, cast_next_ = 0;
@@ -579,12 +582,14 @@ void StartVoteKick(rex::ui::IUISystem& ui) {
 }
 
 void OnTitleMessage(const uint8_t* body, size_t len) {
-    const auto room = CurrentRoom();
-    if (!len || !room) return;
+    const auto generation = session.Generation();
+    if (!len || !larecomp::online::VotesEnabled()) return;
+    // The relay may tell us about a server kick or ban before we enter a room.
+    if (!(generation & 1) && body[0] != uint8_t(vote::Tell::kNotice)) return;
     Incoming& in = In();
     std::lock_guard<std::mutex> lock(in.mutex);
-    if (room != CurrentRoom()) return;
-    if (in.room != room) static_cast<Messages&>(in) = Messages{room};
+    if (generation != session.Generation()) return;
+    if (in.generation != generation) static_cast<Messages&>(in) = Messages{generation};
     switch (vote::Tell(body[0])) {
         case vote::Tell::kRoster: {
             vote::RosterHead head;
@@ -608,7 +613,9 @@ void OnTitleMessage(const uint8_t* body, size_t len) {
         }
         case vote::Tell::kNotice: {
             vote::NoticeTell notice;
-            if (vote::Read(body, len, notice) && in.notices.size() < 8) in.notices.push_back(notice);
+            if (!vote::Read(body, len, notice) || in.notices.size() >= 8) return;
+            if ((generation & 1) || notice.reason == uint8_t(vote::Reason::kRelayKick) ||
+                notice.reason == uint8_t(vote::Reason::kRelayBan)) in.notices.push_back(notice);
             return;
         }
     }
