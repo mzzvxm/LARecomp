@@ -61,6 +61,11 @@ bool MergeVehicleList(const Bytes* stock, const Bytes& under, const Bytes& over,
 // the list does not parse.
 bool VehicleNames(const Bytes& list, std::vector<std::string>& names, std::string& error);
 
+// The number in vehicle<NNNN>.lst, 0 for vehicle.lst, -1 for any other path.
+// The game reads 0 to 8.
+int VehicleListNumber(const std::string& archive_path);
+inline constexpr int kLastVehicleList = 8;
+
 // A wheel list (tune/vehicle/wheel_models[000N].list) that lost its path to
 // another mod's. The game reads eight of them in order and numbers rims and
 // tire brands as they come, so what `extra` adds goes to the end of `tail`, the

@@ -407,6 +407,22 @@ bool VehicleNames(const Bytes& list, std::vector<std::string>& names, std::strin
     return true;
 }
 
+int VehicleListNumber(const std::string& archive_path) {
+    constexpr std::string_view kPrefix = "tune/vehicle/vehicle", kSuffix = ".lst";
+    const std::string path = Lower(archive_path);
+    if (!path.starts_with(kPrefix) || !path.ends_with(kSuffix)) return -1;
+    const size_t digits = path.size() - kPrefix.size() - kSuffix.size();
+    if (digits == 0) return 0;
+    if (digits != 4) return -1;
+    int number = 0;
+    for (size_t i = 0; i < digits; ++i) {
+        const char c = path[kPrefix.size() + i];
+        if (c < '0' || c > '9') return -1;
+        number = number * 10 + (c - '0');
+    }
+    return number == 0 ? -1 : number;
+}
+
 bool FillEmptyPortuguese(const Bytes& in, Bytes& out, std::string& error) {
     constexpr size_t kEnglish = 0, kPortuguese = 5;
     error.clear();
