@@ -87,6 +87,19 @@ int main() {
         Check(!rooms.Current() && rooms.Generation() != previous, "server notices outside a room belong to one connection");
         rooms.Room(true);
         auto id = rooms.Current();
+        using larecomp::vote::Reason;
+        larecomp::vote_kick::Session fresh;
+        fresh.Room(true, 1000);
+        fresh.Room(true, 2000);
+        Check(!fresh.AcceptNotice(Reason::kVotedOut, 1, 30999) && fresh.AcceptNotice(Reason::kVotedOut, 2, 31000),
+              "a room can first vote someone out after thirty seconds");
+        Check(!fresh.AcceptNotice(Reason::kVotedOut, 1, 31100), "a repeat cannot cross the settling deadline");
+        fresh.Room(false, 32000);
+        fresh.Room(true, 33000);
+        Check(!fresh.AcceptNotice(Reason::kVotedOut, 1, 33001) && !fresh.AcceptNotice(Reason::kVotedOut, 1, 37000),
+              "old leave notices and repeats are ignored on rejoin");
+        Check(fresh.AcceptNotice(Reason::kRelayKick, 1, 33000) && fresh.AcceptNotice(Reason::kRelayBan, 1, 33000),
+              "operator notices need no settling time");
         leave.Queue(id, 3);
         call.Queue(id, 77);
         rooms.Room(true);
