@@ -254,6 +254,14 @@ void CheckCarState() {
     Check(damage.Settle({45.0f, 50.0f}) == Damage{45.0f, 50.0f}, "more damage is taken away");
     damage.Given({0.0f, 0.0f});
     Check(damage.Settle({0.0f, 0.0f}) == Damage{}, "a repair is undone");
+
+    ChargeWatch charges;
+    charges.Given(2);
+    Check(charges.Settle(1) == 1, "a used charge comes back");
+    Check(charges.Settle(9) == 1, "charges out of nowhere stay");
+    charges.Given(2);
+    Check(charges.Settle(2) == 2, "a charge the game gave is lost");
+    Check(charges.Settle(0) == 0 && charges.Settle(1) == 0, "a charge after the last one stays");
 }
 
 void CheckSamples() {
