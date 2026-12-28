@@ -119,6 +119,9 @@ public:
     void Add(const std::string& line) {
         if (lines_.empty() || lines_.back() != line) lines_.push_back(line);
         if (lines_.size() > kMax) lines_.erase(lines_.begin());
+        DiscardDraft();
+    }
+    void DiscardDraft() {
         at_ = lines_.size();
         unsent_.clear();
     }

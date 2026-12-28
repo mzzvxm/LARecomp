@@ -254,12 +254,15 @@ class ChatDialog final : public mcla::ui::PanelDialog {
 
     // Another window took the screen: what was being typed is still there when the box comes back.
     void Close(bool keep_draft) {
+        if (!keep_draft) {
+            std::memset(draft_, 0, sizeof(draft_));
+            sent_.DiscardDraft();
+        }
         if (!open_) return;
         open_ = focus_ = scroll_ = jump_ = options_ = false;
         moving_ = focused_ = false;
         unread_ = 0;
         popup_until_ms_ = 0;
-        if (!keep_draft) std::memset(draft_, 0, sizeof(draft_));
     }
 
     void Escape() {
@@ -279,7 +282,6 @@ class ChatDialog final : public mcla::ui::PanelDialog {
 
     void Forget() {
         Close(false);
-        std::memset(draft_, 0, sizeof(draft_));  // the box may already be closed, with a draft kept
         lines_.clear();
         popup_until_ms_ = 0;
     }

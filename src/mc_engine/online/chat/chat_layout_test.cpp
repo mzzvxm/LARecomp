@@ -106,6 +106,11 @@ int main() {
     CHECK(*sent.Newer() == "two");
     CHECK(*sent.Newer() == "typing");
     CHECK(!sent.Newer());
+    CHECK(*sent.Older("discard me") == "two");
+    sent.DiscardDraft();
+    CHECK(!sent.Newer());
+    CHECK(*sent.Older("new draft") == "two");
+    CHECK(*sent.Newer() == "new draft");
     for (int i = 0; i < 50; ++i) sent.Add(std::to_string(i));
     int back = 0;
     while (sent.Older("")) ++back;
