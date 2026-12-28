@@ -202,8 +202,8 @@ void ApplyOverrides(const std::filesystem::path& file, Definition& d) {
 // game; the game's own strings never break lines):
 //   South Central Circuit 3
 //   Any car. Ends Monday 00:00 UTC.
-//   1st: Audi R8, TIS rims, hydraulics.
-//   2nd-3rd: TIS rims, hydraulics.
+//   1st: Audi R8, hydraulics.
+//   2nd-3rd: hydraulics.
 std::string BuildDescription(const Definition& d) {
   const char* br = "\r";
   std::string s = d.name + br;

@@ -21,6 +21,7 @@
 //   clang++ -std=c++23 -D_CRT_SECURE_NO_WARNINGS tournament_awards_test.cpp tournament_awards.cpp tournament_schedule.cpp
 //           leaderboards/lb_store.cpp leaderboards/lb_protocol.cpp rate_my_ride/rmr_protocol.cpp -o tournament_awards_test.exe
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -456,10 +457,77 @@ void TestDamagedFiles() {
         "damaged: two unreadable copies are not overwritten");
 }
 
+void TestDefaultPrizesAndTexts() {
+  CheckEq(kDefaultPrizeFirst, kRewardAudiR8 | kRewardHydraulics,
+          "default first prize is Audi R8 and hydraulics (no TIS rims)");
+  CheckEq(kDefaultPrizePodium, kRewardHydraulics,
+          "default podium prize is hydraulics (no TIS rims)");
+
+  const Definition d = Current(kFirstMondayUnix + 2967ll * kWeekSeconds + 3600, fs::path());
+  CheckEq(d.prize_first, kRewardAudiR8 | kRewardHydraulics, "Current() uses default first prize");
+  CheckEq(d.prize_podium, kRewardHydraulics, "Current() uses default podium prize");
+
+  const std::vector<uint8_t> guest = EncodeGuest(d);
+  CheckEq(guest.size(), kDefinitionSize, "EncodeGuest produces 1556-byte definition");
+  const char* raw_text = reinterpret_cast<const char*>(guest.data() + 20);
+  const std::string text(raw_text, std::find(raw_text, raw_text + 255, '\0') - raw_text);
+  Check(text.find("1st: Audi R8, hydraulics.") != std::string::npos,
+        "default tournament text lists Audi R8 and hydraulics for 1st: " + text);
+  Check(text.find("2nd-3rd: hydraulics.") != std::string::npos,
+        "default tournament text lists hydraulics for 2nd-3rd: " + text);
+  Check(text.find("TIS") == std::string::npos,
+        "default tournament text does not mention TIS rims: " + text);
+
+  // Bit 1 stays readable for already-won awards and older servers.
+  Check(RewardNames(kRewardTisRims) == "TIS rims", "RewardNames keeps bit 1 readable");
+  Check(RewardNames(kRewardsKnown) == "Audi R8, TIS rims, hydraulics",
+        "RewardNames formats all three bits when bit 1 is set");
+  Check(RewardNames(kDefaultPrizeFirst) == "Audi R8, hydraulics",
+        "RewardNames formats default first prize");
+  Check(RewardNames(kDefaultPrizePodium) == "hydraulics",
+        "RewardNames formats default podium prize");
+
+  const std::vector<uint8_t> file = EncodeRewardsFile(kRewardTisRims);
+  CheckEq(file.size(), kRewardsFileSize, "EncodeRewardsFile produces 38 bytes");
+  Check(file[0] == '0' && file[1] == '0' && file[2] == '1' && file[3] == 0,
+        "EncodeRewardsFile keeps 001 header");
+  Check(file[4 + 3] == 0 && file[8 + 3] == 1 && file[12 + 3] == 0,
+        "EncodeRewardsFile still writes word 1 for kRewardTisRims");
+
+  // Explicit tournament.txt override still accepts bit 1, and NoteServed updates
+  // an open week recorded by an older server (7/6) to the new defaults (5/4).
+  Scratch s("defaults");
+  WriteFile(s.rmr() / "tournament.txt", "prize_first = 7\nprize_podium = 2\n");
+  const Definition overridden = Current(kFirstMondayUnix + 2967ll * kWeekSeconds + 3600, s.rmr());
+  CheckEq(overridden.prize_first, kRewardsKnown, "tournament.txt can still name bit 1 explicitly");
+  CheckEq(overridden.prize_podium, kRewardTisRims, "tournament.txt podium can still name bit 1");
+
+  const int64_t now = Now();
+  Definition open_week = Current(now, fs::path());
+  open_week.starts = now - 3600;
+  open_week.ends = now + 3600;
+  WriteFile(s.rmr() / "tournament_weeks.txt",
+            std::to_string(open_week.week) + " " + std::to_string(open_week.table_id) + " " +
+                std::to_string(open_week.starts) + " " + std::to_string(open_week.ends) + " 7 6 3 0\n");
+  lb::Store boards(s.lb());
+  std::string error;
+  Check(boards.Open(&error), "defaults: store opens");
+  Awards awards(s.rmr());
+  awards.Attach(&boards);
+  awards.NoteServed(open_week);
+  WriteTime(boards, 1, StatsViewForSlot(open_week.table_id), 60000);
+  WriteTime(boards, 2, StatsViewForSlot(open_week.table_id), 61000);
+  CheckEq(awards.RewardsFor(OwnerOf(1), open_week.ends, nullptr), kRewardAudiR8 | kRewardHydraulics,
+          "open week updated from old 7/6 defaults pays R8 + hydraulics for 1st");
+  CheckEq(awards.RewardsFor(OwnerOf(2), open_week.ends, nullptr), kRewardHydraulics,
+          "open week updated from old 7/6 defaults pays hydraulics only for 2nd");
+}
+
 }  // namespace
 
 int main() {
   TestStatsViewForSlot();
+  TestDefaultPrizesAndTexts();
   TestSettleOnTheGamesView();
   TestOlderServerFile();
   TestNextWeekSettlesFirst();

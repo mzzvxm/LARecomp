@@ -1157,8 +1157,11 @@ void CheckRecordedAnswers() {
         CheckEq(d.S("weeks.0.race_key"), ot::Hex32Text(n1.race_key), "next: race key");
         CheckInt(d.N("weeks.2.week"), 2970, "next: the third week");
         CheckInt(d.N("weeks.1.starts"), d.N("weeks.0.ends"), "next: weeks follow each other");
-        CheckInt(d.Len("weeks.0.prizes.first"), 3, "next: three prizes for first");
-        CheckInt(d.Len("weeks.0.prizes.podium"), 2, "next: two prizes for the podium");
+        CheckInt(d.Len("weeks.0.prizes.first"), 2, "next: two prizes for first");
+        CheckEq(d.S("weeks.0.prizes.first.0"), "Audi R8", "next: first prize 0");
+        CheckEq(d.S("weeks.0.prizes.first.1"), "hydraulics", "next: first prize 1");
+        CheckInt(d.Len("weeks.0.prizes.podium"), 1, "next: one prize for the podium");
+        CheckEq(d.S("weeks.0.prizes.podium.0"), "hydraulics", "next: podium prize 0");
         CheckInt(d.N("weeks.0.prizes.podium_places"), 3, "next: three places");
         // every slot the rotation hands out is one the game accepts: 13..39 or 351..381
         bool slots_ok = true;

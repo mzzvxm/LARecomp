@@ -63,7 +63,9 @@ inline bool IsRewardsFileId(uint32_t id) { return (id & kFileIdTagMask) == kRewa
 // u32; each non-zero one sets the career
 // stat tREW[i] (sub_822D1260), which the game reads as:
 //   tREW[0]  the 2008 Audi R8 (vp_aud_r8_08, PortalRewardIdx 0 in vehicle.lst)
-//   tREW[1]  the TIS rims in the garage (rim_tis_m, sub_826A49F8)
+//   tREW[1]  originally the TIS Modular rims in the garage (rim_tis_m,
+//            sub_826A49F8); now unlocked for everyone, bit kept readable for
+//            older servers and already-won awards
 //   tREW[2]  the hydraulics menu in the garage without the South Central
 //            download (sub_826AB520)
 // tREW[3..7] are read nowhere. Rewards are bits of a mask, bit i = tREW[i].
@@ -74,8 +76,8 @@ inline constexpr uint32_t kRewardHydraulics = 1u << 2;
 inline constexpr uint32_t kRewardsKnown = kRewardAudiR8 | kRewardTisRims | kRewardHydraulics;
 
 // Who wins what when a week closes: first place, and second to `podium`.
-inline constexpr uint32_t kDefaultPrizeFirst = kRewardAudiR8 | kRewardTisRims | kRewardHydraulics;
-inline constexpr uint32_t kDefaultPrizePodium = kRewardTisRims | kRewardHydraulics;
+inline constexpr uint32_t kDefaultPrizeFirst = kRewardAudiR8 | kRewardHydraulics;
+inline constexpr uint32_t kDefaultPrizePodium = kRewardHydraulics;
 inline constexpr uint32_t kDefaultPodium = 3;
 
 struct Definition {
@@ -107,7 +109,7 @@ std::vector<uint8_t> EncodeGuest(const Definition& d);
 // The name the rotation gives a race key ("Hollywood Circuit 1"), "" for a key that is not in it.
 std::string RaceName(uint32_t race_key);
 
-// "Audi R8 + TIS rims + hydraulics" for a reward mask ("" for none).
+// "Audi R8, hydraulics" (or with "TIS rims" if bit 1 is set) for a reward mask ("" for none).
 std::string RewardNames(uint32_t mask);
 
 // The player's rewards file for `mask` (38 bytes).
