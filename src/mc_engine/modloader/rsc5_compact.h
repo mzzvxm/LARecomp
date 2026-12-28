@@ -6,12 +6,12 @@
 // Here the buffers are put close together and the segment is written in the smallest size that still keeps each one
 // inside a block. Nothing a buffer holds changes, only where it is.
 //
-// Only a drawable with its buffers in the physical segment, which is a wheel. A body or a part keeps them in the virtual
-// one, among its structures, and stays as it is.
+// Repack wheel buffers stored in the physical segment.
 #pragma once
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "rsc5.h"
@@ -20,6 +20,7 @@ namespace mc::modloader {
 
 struct Rsc5Compaction {
     bool changed = false;
+    uint32_t words_checked = 0;
     uint32_t before = 0, after = 0;  // bytes of the physical segment
     std::string reason;              // why it could not be done; empty when there was nothing to do or to gain
 };
@@ -29,6 +30,6 @@ Rsc5Compaction CompactPhysicalBuffers(Rsc5Resource& resource);
 
 // The same for a file as an archive entry holds it, with its flag word. A compressed one is left alone: it is 32 KiB at
 // most.
-Rsc5Compaction CompactResourceFile(std::vector<uint8_t>& file, uint32_t& flag, uint32_t resource_type);
+Rsc5Compaction CompactResourceFile(std::string_view path, std::vector<uint8_t>& file, uint32_t& flag, uint32_t resource_type);
 
 }  // namespace mc::modloader

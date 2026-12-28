@@ -1,6 +1,7 @@
 // Checks of rsc5_compact.h on made-up wheels, with no game:
 //   cmake --build <build dir> --target larecomp_rsc5_compact_test, then run <build dir>/larecomp_rsc5_compact_test (exit 0 = passed).
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -126,6 +127,23 @@ void CheckSameWheel(const Wheel& before, const Wheel& after, const std::vector<S
 }  // namespace
 
 int main() {
+  {
+    Wheel small = Make({{0x100, 100, 0x2000, 300}}, 16, 6);
+    CHECK(CompactPhysicalBuffers(small.resource).changed);
+    CHECK(small.resource.physical_size == 96 * 1024);
+    CHECK(PlacePhysicalSegment(small.resource.flag).chunks == std::vector<uint32_t>(3, 32768));
+    Wheel small_pool = Make({{0x100, 100, 0x2000, 300}}, 256, 2);
+    CHECK(!CompactPhysicalBuffers(small_pool.resource).changed);
+  }
+  {
+    Wheel flagged = Make({{0x100, 100, 0x2000, 300}}, 16, 6);
+    flagged.U32(IndexGpu(0) + 28, 0xA5000258);
+    CHECK(CompactPhysicalBuffers(flagged.resource).changed);
+    CHECK(flagged.Read(IndexGpu(0) + 28) == 0xA5000258);
+    Wheel odd = Make({{0x100, 100, 0x2000, 300}}, 16, 6);
+    odd.U32(IndexGpu(0) + 28, 601);
+    CHECK(!CompactPhysicalBuffers(odd.resource).changed);
+  }
   // A wheel as a tool leaves it: 10 MiB in 2 MiB blocks, each buffer at the start of the next block.
   const std::vector<Shape> spread = {{0x40000, 24675, 0x200000, 65535}, {0x400000, 9000, 0x600000, 30000}, {0x800000, 0, 0x800100, 0}};
   {
@@ -148,7 +166,6 @@ int main() {
     CHECK(after.Read(VertexBuffer(1) + 24) - after.Read(VertexBuffer(0) + 24) == 2800);
   }
   {
-    // 0x6063 vertices beside a 3 read as an address into the buffers. It is a count.
     std::vector<Shape> shapes = spread;
     shapes[0].vertices = 0x6063;
     Wheel wheel = Make(shapes, 80, 9);
@@ -164,17 +181,44 @@ int main() {
     CHECK(wheel.resource.data == data && wheel.resource.flag == flag);
     CHECK(done.reason.empty() != reason);
   };
+  {
+    Wheel w = Make({{256, 0, 8192, 300}, {256, 400, 10240, 300}}, 16, 6);
+    w.U32(12, kVirtual + 64);
+    w.U32(16, kVirtual + 64);
+    const auto packed = CompactPhysicalBuffers(w.resource);
+    CHECK(packed.changed && packed.words_checked == kVirtualSize / 4);
+    CHECK(w.Read(VertexBuffer(0) + 24) == w.Read(VertexBuffer(1) + 24));
+  }
+  {
+    Wheel big = Make({{256, 100, 8192, 300}}, 16, 6);
+    big.resource.virtual_size = 2u << 20;
+    big.resource.flag = (big.resource.flag & ~0x7FFFu) | (9u << 11) | 16u;
+    big.resource.data.insert(big.resource.data.begin() + kVirtualSize, (2u << 20) - kVirtualSize, 0);
+    const auto original = big.resource.data;
+    const auto result = CompactPhysicalBuffers(big.resource);
+    CHECK(!result.changed && !result.words_checked && big.resource.data == original);
+  }
+  {
+    Wheel large = Make({{0x100, 100, 0x2000, 300}}, 16, 6);
+    large.resource.virtual_size = 65536;
+    large.resource.flag = (large.resource.flag & ~0x7FFFu) | 256;
+    large.resource.data.insert(large.resource.data.begin() + kVirtualSize, 65536 - kVirtualSize, 0);
+    large.U32(100, kVirtual + 4096);
+    large.U16(104, 8192);
+    large.U32(4096, kVirtual + Geometry(0));
+    untouched(large, true);
+  }
   Wheel wheel = Make(spread, 80, 9);
-  wheel.U32(3000, kPhysical + 0x40000);  // a pointer nobody knows
+  wheel.U32(3000, kPhysical + 0x40000);
   untouched(wheel, true);
   wheel = Make(spread, 80, 9);
-  wheel.U32(VertexGpu(1) + 24, kPhysical + 0x40000);  // the draw reads another place than the object states
+  wheel.U32(VertexGpu(1) + 24, kPhysical + 0x40000);
   untouched(wheel, true);
   wheel = Make(spread, 80, 9);
-  wheel.U32(IndexGpu(1) + 28, 0x7FFFFFFF);  // a size past the end
+  wheel.U32(IndexGpu(1) + 28, 0x7FFFFFFF);
   untouched(wheel, true);
   wheel = Make(spread, 80, 9);
-  wheel.U32(100, kVirtual + 0x100000);  // a structure outside the segment
+  wheel.U32(100, kVirtual + 0x100000);
   untouched(wheel, true);
   wheel = Make(spread, 80, 9);
   wheel.resource.type = 6;
@@ -190,8 +234,14 @@ int main() {
     CHECK(BuildRsc5File(made.resource, file, flag, error));
     const std::vector<uint8_t> original = file;
     const uint32_t original_flag = flag;
-    CHECK(!CompactResourceFile(file, flag, 83).changed && file == original && flag == original_flag);
-    CHECK(CompactResourceFile(file, flag, 63).changed && flag != original_flag && file.size() < original.size());
+    constexpr auto rim = "resources/rims/test/body_lod_0.xrsc";
+    CHECK(!CompactResourceFile(rim, file, flag, 83).changed && file == original && flag == original_flag);
+    for (auto path : {"resources/vehicle/test/body_lod_0.xrsc", "resources/rims/test/other/body_lod_0.xrsc"}) {
+      auto copy = file;
+      auto key = flag;
+      CHECK(!CompactResourceFile(path, copy, key, 63).changed && copy == original && key == original_flag);
+    }
+    CHECK(CompactResourceFile(rim, file, flag, 63).changed && flag != original_flag && file.size() < original.size());
     Rsc5Resource read;
     CHECK(ReadRsc5File(file, read, error) && read.flag == flag && read.type == 63);
   }

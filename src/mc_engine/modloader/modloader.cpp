@@ -2581,7 +2581,7 @@ void PartProbeLoop() {
         // manager (dword_8286CE50 + 6212) -- the one sign a part waits because
         // the heap had no room for it.
         const uint32_t streamer = view.TryLoad<uint32_t>(0x8286CE50u).value_or(0);
-        const int alloc_failed = ProbeAddress(streamer) ? ProbeU8(base, streamer + 6212) : -1;
+        const int alloc_failed = ProbeAddress(streamer) ? std::atomic_ref<const uint8_t>(base[streamer + 6212]).load() : -1;
         const std::string report =
             std::format("car 0x{:08X} reattach pending {} all-ready {} blocked 0x{:08X} "
                         "detail {} lod {}{} front bumper {} streamer alloc-failed {} -- {}",
@@ -4472,6 +4472,7 @@ BuildCacheKey ModBuildKey(const Rpf3Reader& archive) {
           std::format("{}", s::model_mods_car_textures.Get()),
           std::format("{}", s::model_mods_car_verbatim.Get()),
           std::format("{}", s::model_mods_car_yaw.Get()),
+          std::format("{}", s::model_mods_compact_wheels.Get()),
           std::format("{}", s::model_mods_decimate.Get()),
           std::format("{}", s::model_mods_diag.Get()),
           std::format("{}", s::model_mods_glass_band.Get()),
@@ -6952,7 +6953,7 @@ Rpf3ResourceGate ResourceGate() {
     return [=](const std::string& path, std::vector<uint8_t>& data, uint32_t& flag, uint32_t resource_type) {
         if (!placement(path, data, flag, resource_type)) return false;
         if (!compact) return true;
-        const Rsc5Compaction done = CompactResourceFile(data, flag, resource_type);
+        const Rsc5Compaction done = CompactResourceFile(path, data, flag, resource_type);
         if (done.changed) {
             ++g_wheel_memory.wheels;
             g_wheel_memory.before += done.before;
