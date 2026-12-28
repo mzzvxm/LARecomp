@@ -31,6 +31,10 @@
 //   sub_8239C698  the performance samples of a car name in r3: name hash, then three of {int mod, float performance,
 //                 float speed}; null for an unrated car.
 //
+// While the game's values are in force the physics of the car being driven are also watched (physics_watch.h): a value
+// written into memory by another program is put back, without a word to anybody. Its file is looked
+// at four times a second and before the game reads it.
+//
 // The object at +8 of the one at +700 of *0x8286F1D8 has a byte for each of the two events: +796 Goal Attack, +797 the
 // tournament. They are up from the menu's start until the player leaves the event, not until the finish: Return to Cruise
 // (sub_82665ED0), the garage (sub_82666408), abort (sub_82666230) and the other ways out of the race menu clear them, a
@@ -44,6 +48,7 @@
 #include <cmath>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <unordered_map>
 
@@ -55,6 +60,7 @@
 #include "online_common.h"
 #include "online_enabled.h"
 #include "online_toast.h"
+#include "physics_watch.h"
 #include "settings/immortal.h"
 #include "stock_physics_rules.h"
 #include "system_link.h"
@@ -76,6 +82,7 @@ constexpr uint32_t kLoaderNextConfig = 60;
 constexpr uint32_t kLoaderConfig = 52;
 constexpr uint32_t kConfigVehicle = 8109;  // char[32]
 constexpr uint32_t kCarConfig = 132;
+constexpr uint32_t kCarType = 76;
 constexpr uint32_t kCarApplyAgain = 116;   // byte
 constexpr uint32_t kSamplesAt = 4;
 constexpr uint32_t kVehicleNameMax = 32;
@@ -112,6 +119,7 @@ struct State {
     std::unordered_map<uint32_t, Known*> types;        // loaded files that have something to change
     std::unordered_map<uint32_t, uint32_t> live;       // car -> the epoch its values were taken in
     std::unordered_map<uint32_t, Rated> samples;       // sample object -> both sides, equal ones included
+    std::unordered_map<uint32_t, Snapshot> files;  // loaded file -> its values with the game's side in
 };
 State& g_state = larecomp::Leak<State>();
 
@@ -124,6 +132,18 @@ std::atomic<bool> g_online{false};
 std::atomic<uint32_t> g_epoch{1};
 std::atomic<bool> g_any_live{false};
 std::atomic<bool> g_ticked{false};
+
+constexpr uint32_t kFileCheckEvery = 15;  // updates of the car
+constexpr uint32_t kMostLogged = 40;
+
+// The car being driven. All but `car` under the mutex of g_state.
+struct Watch {
+    std::atomic<uint32_t> car{0};
+    uint32_t updates = 0;
+    uint32_t logged = 0;
+    std::set<std::string> seen;
+};
+Watch& g_watch = larecomp::Leak<Watch>();
 
 // The car being loaded on this thread, for sub_82361650 inside sub_822AAA18.
 struct Loading {
@@ -187,6 +207,40 @@ void Enforce(GuestMemory* memory, uint32_t type) {
         car.logged = true;
         LARECOMP_APP_INFO("[stock-physics] {}: on the physics of {}", car.name, car.stock_car);
     }
+}
+
+// Each value is logged once per run; one that is held by another program would fill the log.
+void LogChanged(const char* where, const char* name, const Place& place, uint32_t found, uint32_t kept) {
+    const std::string key = std::string(where) + name + std::to_string(place.first) + "/" + std::to_string(place.second) +
+                            "/" + std::to_string(place.at);
+    if (g_watch.logged >= kMostLogged || !g_watch.seen.insert(key).second) return;
+    ++g_watch.logged;
+    if (place.size == 4)
+        LARECOMP_APP_INFO("[physics-watch] {}: {} (+{}/+{}/+{}) was changed in memory, {:08X} ({:g}) for {:08X} ({:g}); put back",
+                          where, name, place.first, place.second, place.at, found, AsFloat(found), kept, AsFloat(kept));
+    else
+        LARECOMP_APP_INFO("[physics-watch] {}: {} (+{}/+{}/+{}) was changed in memory, {:X} for {:X}; put back", where,
+                          name, place.first, place.second, place.at, found, kept);
+}
+
+bool Watched(uint32_t car) { return car && car == g_watch.car.load(std::memory_order_relaxed) && InForce(); }
+
+// Under the mutex, as the one after it.
+void CheckFile(GuestMemory* memory, uint32_t type) {
+    const auto found = g_state.files.find(type);
+    if (found == g_state.files.end()) return;
+    found->second.RestoreFile(GuestImage{memory}, type, true,
+                              [](const char* name, const Place& place, uint32_t is, uint32_t kept) {
+                                  LogChanged("file", name, place, is, kept);
+                              });
+}
+
+// Before an update of the driven car. The file may still have the mod's side in, which is nobody's doing.
+void CheckDriven(GuestMemory* memory, uint32_t car) {
+    const uint32_t type = GuestRead32(memory, car + kCarType);
+    if (g_watch.updates++ % kFileCheckEvery != 0) return;
+    Enforce(memory, type);
+    CheckFile(memory, type);
 }
 
 // First load of a car: finds the game's file for it and what is different. `type` holds the mod's values, and the sizes it
@@ -260,6 +314,9 @@ void Tick() {
     const bool stock = InForceNow();
     const bool changed = g_in_force.exchange(stock) != stock;
     g_ticked.store(true);
+    auto* memory = larecomp::guest::AddressSpace();
+    const uint32_t driven = stock && memory ? PlayerCar(memory) : 0;
+    g_watch.car.store(driven);
     if (!changed) return;
     std::lock_guard<std::mutex> lock(g_state.mutex);
     ++g_epoch;
@@ -339,6 +396,8 @@ extern "C" REX_FUNC(rex_sub_82361650) {
         lock.lock();
         car = &g_state.cars.try_emplace(t_loading->name, std::move(learned)).first->second;
     }
+    Write(GuestImage{memory}, type, car->plan, true);
+    g_state.files[type].TakeFile(GuestImage{memory}, type);
     if (car->plan) {
         g_state.types[type] = car;
         Enforce(memory, type);
@@ -358,15 +417,17 @@ extern "C" REX_FUNC(rex_sub_823618E8) {
             g_state.live.erase(car);
         }
         g_any_live.store(!g_state.live.empty());
+        if (Watched(car)) CheckFile(memory, type);
     }
     __imp__rex_sub_823618E8(ctx, base);
 }
 
 extern "C" REX_FUNC(rex_sub_82361988) {
-    const uint32_t type = ctx.r3.u32;
+    const uint32_t type = ctx.r3.u32, car = ctx.r4.u32;
     if (auto* memory = larecomp::guest::AddressSpace()) {
         std::lock_guard<std::mutex> lock(g_state.mutex);
         Enforce(memory, type);
+        if (Watched(car)) CheckFile(memory, type);
     }
     __imp__rex_sub_82361988(ctx, base);
 }
@@ -380,6 +441,12 @@ extern "C" REX_FUNC(rex_sub_82336128) {
             auto* memory = larecomp::guest::AddressSpace();
             if (memory && IsGuestPtr(GuestRead32(memory, car + kCarConfig)))
                 GuestWrite8(memory, car + kCarApplyAgain, 1);
+        }
+    }
+    if (Watched(car)) {
+        if (auto* memory = larecomp::guest::AddressSpace()) {
+            std::lock_guard<std::mutex> lock(g_state.mutex);
+            CheckDriven(memory, car);
         }
     }
     __imp__rex_sub_82336128(ctx, base);
