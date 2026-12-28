@@ -219,6 +219,10 @@ void MCLA_RageFatal(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCRegist
 void MCLA_StreamOpenResult(const PPCRegister& r1, PPCRegister& r3) {
     TraceOpen("rsc ", static_cast<uint32_t>(r1.u64), 0x60u,
               static_cast<int32_t>(static_cast<uint32_t>(r3.u64)) != -1);
+    if (const auto* base = larecomp::guest::Membase()) {
+        const char* path = reinterpret_cast<const char*>(base + r1.u32 + 0x60u);
+        StreamQueueNoteFile(r3.u32, std::string_view(path, strnlen(path, 256)));
+    }
 }
 
 // 0x821CA708, one instruction after `bl sub_821BDF20` inside sub_821CA6A8 --

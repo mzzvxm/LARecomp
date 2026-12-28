@@ -29351,3 +29351,24 @@ registers = ["r3", "r24"]
 address = 0x82562854
 name = "Hook_WaterGridRepair"
 registers = ["r30"]
+
+# The streaming queue (src/mc_engine/hooks/stream_queue.cpp). Both of the scheduler's searches for the lowest
+# priority pass over a request that was set aside: one of the car parts and rims the heap has no room for.
+[[midasm_hook]]
+address = 0x821D3E30
+name = "Hook_StreamPassOver"
+registers = ["r28"]
+jump_address_on_true = 0x821D3D84
+
+[[midasm_hook]]
+address = 0x821D3520
+name = "Hook_StreamPassOver"
+registers = ["r30"]
+jump_address_on_true = 0x821D3538
+
+# The end of sub_821D33B0 (the lowest priority that waits), its lock still held: the answer the city's sectors
+# are held back by leaves the requests set aside out.
+[[midasm_hook]]
+address = 0x821D3494
+name = "Hook_StreamLowestWaiting"
+registers = ["r31", "f31"]

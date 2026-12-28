@@ -65,6 +65,7 @@
 #include "rim_shop.h"
 #include "rpf3.h"
 #include "rsc5.h"
+#include "rsc5_compact.h"
 #include "rsc5_placement.h"
 #include "stock_cars.h"
 #include "../hooks/tire_choice.h"
@@ -6932,14 +6933,35 @@ bool ReportPlacement(const PlacementOutcome& outcome, const std::string& mod, co
 // archive, whichever pass added it. A flag the game places goes on as it is.
 // Otherwise the segments are padded and the resource packed again, or, when that
 // cannot be done, it is left out (MakePlacementGate, placement_repair.h).
-Rpf3ResourceGate PlacementGate() {
-    return MakePlacementGate(
+// Then a wheel gives back the memory it does not use (rsc5_compact.h).
+struct WheelMemory {
+    std::atomic<uint32_t> wheels = 0;
+    std::atomic<uint64_t> before = 0, after = 0;
+};
+WheelMemory g_wheel_memory;
+
+Rpf3ResourceGate ResourceGate() {
+    const Rpf3ResourceGate placement = MakePlacementGate(
         larecomp::settings::model_mods_repair_placement.Get(),
         larecomp::settings::model_mods_load_refused.Get(),
         [](const PlacementOutcome& outcome, const std::string& path, uint32_t flag) {
             ReportPlacement(outcome, g_resource_gate_mod.empty() ? "mod loader" : g_resource_gate_mod,
                             path, ResourceLabel(path), flag);
         });
+    const bool compact = larecomp::settings::model_mods_compact_wheels.Get();
+    return [=](const std::string& path, std::vector<uint8_t>& data, uint32_t& flag, uint32_t resource_type) {
+        if (!placement(path, data, flag, resource_type)) return false;
+        if (!compact) return true;
+        const Rsc5Compaction done = CompactResourceFile(data, flag, resource_type);
+        if (done.changed) {
+            ++g_wheel_memory.wheels;
+            g_wheel_memory.before += done.before;
+            g_wheel_memory.after += done.after;
+        } else if (!done.reason.empty()) {
+            LARECOMP_APP_WARN("[mods] {}: keeps the memory it asks for, {} KiB: {}", ResourceLabel(path), done.before >> 10, done.reason);
+        }
+        return true;
+    };
 }
 
 void BuildModArchivesEnabled() {
@@ -7150,7 +7172,7 @@ void BuildModArchivesEnabled() {
     }
 
     Rpf3Writer writer;
-    writer.SetResourceGate(PlacementGate());
+    writer.SetResourceGate(ResourceGate());
     // Banks fill one archive up to the payload limit and only then open the
     // next, so a normal library is a single archive.
     std::vector<Rpf3Writer> music_writers(kMaxMusicArchives);
@@ -7855,6 +7877,10 @@ void BuildModArchivesEnabled() {
         RemoveArchive(game_root / MusicArchiveName(i));
     }
 
+    if (g_wheel_memory.wheels != 0) {
+        LARECOMP_APP_INFO("[mods] {} wheel(s) load in {:.1f} MiB instead of {:.1f}", g_wheel_memory.wheels.load(),
+                          double(g_wheel_memory.after) / 1048576.0, double(g_wheel_memory.before) / 1048576.0);
+    }
     g_archives_to_mount.push_back(kModArchiveName);
     g_archive_origins.push_back(writer.Origins());
     g_mod_archive_path = mod_archive;

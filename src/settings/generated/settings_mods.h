@@ -181,6 +181,8 @@ class ModsSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, model_mods_load_refused, false, "For mod authors. Load a file the mod loader would leave out because the game cannot take it: a broken picture dictionary, a picture with the wrong texture name inside, a compressed resource with an XCompress marker that cannot be repaired, or a resource whose segment sizes the game cannot place (a part left unmapped, or more pieces than its table holds) and that cannot be fixed. Expect a crash, a hang or a black picture; the point is to reproduce one. The log and a pop-up still name the file.", rex::kRequiresRestart, rex::kDebugOnly);
 
+  REX_SETTING(bool, model_mods_compact_wheels, true, "Load a mod's wheel in the memory it uses instead of all it asks for, which leaves more for the city.", rex::kRequiresRestart, rex::kDebugOnly);
+
   REX_SETTING(bool, model_mods_repair_placement, true, "For mod authors. The mod loader fixes a resource whose segment sizes the game cannot place: sizes that leave part of a segment unmapped (a pointer into that part stops the game) and sizes that need more pieces than its table of 128 holds (the game writes past the table). It pads the segment with zeros or writes it in a coarser page size, and leaves out a file it cannot fix. Off passes such a file through unchanged, to reproduce the problem: expect a crash or a hang as soon as the game loads it. The log names each file that was fixed or left out.", rex::kRequiresRestart, rex::kDebugOnly);
 
   REX_SETTING(bool, model_mods_diag, false, "Write a `.diag` folder beside the mods: one .txt per rebuilt asset "
@@ -510,6 +512,7 @@ constinit inline auto& model_mods_part_probe = g_mods.model_mods_part_probe;
 constinit inline auto& model_mods_passthrough = g_mods.model_mods_passthrough;
 constinit inline auto& model_mods_pitch = g_mods.model_mods_pitch;
 constinit inline auto& model_mods_proportions = g_mods.model_mods_proportions;
+constinit inline auto& model_mods_compact_wheels = g_mods.model_mods_compact_wheels;
 constinit inline auto& model_mods_repair_placement = g_mods.model_mods_repair_placement;
 constinit inline auto& model_mods_rim_autoalign = g_mods.model_mods_rim_autoalign;
 constinit inline auto& model_mods_rim_band_profile = g_mods.model_mods_rim_band_profile;

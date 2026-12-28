@@ -160,6 +160,12 @@ void MCLA_TuneFieldProbe(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCR
 // is the resolved path and r3 the handle, -1 when the file was not found.
 void MCLA_StreamOpenResult(const PPCRegister& r1, PPCRegister& r3);
 
+// The streaming queue (stream_queue.cpp): requests set aside while the heap has no room for them, and the name of
+// each file the streamer opened, for the log.
+bool Hook_StreamPassOver(PPCRegister& request);
+void Hook_StreamLowestWaiting(PPCRegister& scheduler, PPCRegister& lowest);
+void StreamQueueNoteFile(uint32_t handle, std::string_view path);
+
 // RAGE's fatal error (sub_821BD618), which spins forever and prints nothing.
 // r3 is the format, r4 the first argument.
 void MCLA_RageFatal(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCRegister& r6);
