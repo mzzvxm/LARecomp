@@ -103,11 +103,11 @@ inline Mode ParseMode(std::string_view resolved) {
   return Mode::kOff;
 }
 
-// Legacy auto follows the Enhanced preset on all devices.
+// Legacy auto follows the High preset on all devices.
 inline Mode ModeFor(std::string_view setting_text) {
-  constexpr auto enhanced = gfx_preset::CellAt(gfx_preset::MustFindRow("mcla_gpu_traffic_shadows"),
-                                               gfx_preset::Preset::kEnhanced);
-  return ParseMode(setting_text == "auto" ? enhanced : setting_text);
+  constexpr auto high_mode = gfx_preset::CellAt(gfx_preset::MustFindRow("mcla_gpu_traffic_shadows"),
+                                                gfx_preset::Preset::kHigh);
+  return ParseMode(setting_text == "auto" ? high_mode : setting_text);
 }
 
 // --- the render phases --------------------------------------------------------------------------------------

@@ -664,7 +664,7 @@ Json PresetJson() {
 #if defined(LARECOMP_HAS_GPU)
     namespace gfx = mcla::gpu::gfx_preset;
     j.Set("name", std::string(gfx::Id(gfx::Current())));
-    j.Set("rt_available", gfx::Available(gfx::Preset::kEnhancedRt));
+    j.Set("rt_available", gfx::Available(gfx::Preset::kUltra));
 #else
     j.Set("name", Json());
     j.Set("rt_available", false);

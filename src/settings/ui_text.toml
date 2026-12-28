@@ -178,7 +178,7 @@ help = "Use physically based shading for added lights, reflections and indirect 
 help = "Replaces the flat sky gradient with physically based atmospheric scattering calibrated to the game's timecycle."
 
 [rows.PM_RxGpuClouds]
-help = "Renders 3D volumetric clouds across the sky. Low uses quarter resolution without cloud reflections; Balanced uses half resolution; High uses full resolution."
+help = "Renders 3D volumetric clouds across the sky. Low uses quarter resolution without cloud reflections; Medium uses half resolution; High uses full resolution."
 
 [rows.PM_RxGpuShadowDetail]
 native = "kShadowDetailDynamics"
@@ -456,7 +456,7 @@ help = "Moves the HUD's corner pieces (minimap, speedometer, race position, time
 value = { "-1" = { "label" = "AUTO" }, "0" = { "label" = "CENTERED" }, "50" = { "label" = "HALFWAY" }, "100" = { "label" = "EDGES" } }
 
 [rows.PM_RxGpuPreset]
-help = "Choose Vanilla, Enhanced or Enhanced RT for the four effect pages. Editing an effect switches to Custom."
+help = "Choose Low, Medium, High or Ultra for the four effect pages. Editing an effect switches to Custom."
 
 [rows.PM_RxSubVideo]
 help = "Open the display settings."

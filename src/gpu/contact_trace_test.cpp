@@ -208,51 +208,51 @@ void ContactRowGateChecks() {
     const std::string_view value = gfx_preset::CellAt(gfx_preset::MustFindRow(name), preset);
     return std::string(value.data(), value.size());
   };
-  const Rows vanilla{
-      .player_shadows = cell("mcla_gpu_car_shadow_map", gfx_preset::Preset::kVanilla),
-      .traffic_shadows = cell("mcla_gpu_traffic_shadows", gfx_preset::Preset::kVanilla),
-      .city_sun = cell("mcla_gpu_rt_shadows", gfx_preset::Preset::kVanilla),
-      .car_rt = cell("mcla_gpu_ao_rt", gfx_preset::Preset::kVanilla),
-      .ambient_occlusion = cell("mcla_gpu_ao", gfx_preset::Preset::kVanilla),
-      .preset = "vanilla",
+  const Rows low{
+      .player_shadows = cell("mcla_gpu_car_shadow_map", gfx_preset::Preset::kLow),
+      .traffic_shadows = cell("mcla_gpu_traffic_shadows", gfx_preset::Preset::kLow),
+      .city_sun = cell("mcla_gpu_rt_shadows", gfx_preset::Preset::kLow),
+      .car_rt = cell("mcla_gpu_ao_rt", gfx_preset::Preset::kLow),
+      .ambient_occlusion = cell("mcla_gpu_ao", gfx_preset::Preset::kLow),
+      .preset = "low",
       .cls = GpuClass::kLow,
       .rt_tier = RtTier::kNone,
   };
-  decision = contact_pass::Decide(vanilla);
+  decision = contact_pass::Decide(low);
   Check(!decision.wanted && decision.level == Level::kOff &&
         contact_pass::UnderVehicleWeight(decision, true, true) == 0.0f,
-        "VANILLA's row values leave the pass and under-car term off");
-  Rows enhanced = vanilla;
-  enhanced.player_shadows = cell("mcla_gpu_car_shadow_map", gfx_preset::Preset::kEnhanced);
-  enhanced.traffic_shadows = cell("mcla_gpu_traffic_shadows", gfx_preset::Preset::kEnhanced);
-  enhanced.city_sun = cell("mcla_gpu_rt_shadows", gfx_preset::Preset::kEnhanced);
-  enhanced.car_rt = cell("mcla_gpu_ao_rt", gfx_preset::Preset::kEnhanced);
-  enhanced.ambient_occlusion = cell("mcla_gpu_ao", gfx_preset::Preset::kEnhanced);
-  enhanced.preset = "enhanced";
-  enhanced.cls = GpuClass::kHigh;
-  enhanced.rt_tier = RtTier::kStrong;
-  decision = contact_pass::Decide(enhanced);
+        "LOW's row values leave the pass and under-car term off");
+  Rows high = low;
+  high.player_shadows = cell("mcla_gpu_car_shadow_map", gfx_preset::Preset::kHigh);
+  high.traffic_shadows = cell("mcla_gpu_traffic_shadows", gfx_preset::Preset::kHigh);
+  high.city_sun = cell("mcla_gpu_rt_shadows", gfx_preset::Preset::kHigh);
+  high.car_rt = cell("mcla_gpu_ao_rt", gfx_preset::Preset::kHigh);
+  high.ambient_occlusion = cell("mcla_gpu_ao", gfx_preset::Preset::kHigh);
+  high.preset = "high";
+  high.cls = GpuClass::kHigh;
+  high.rt_tier = RtTier::kStrong;
+  decision = contact_pass::Decide(high);
   Check(decision.wanted && decision.map && decision.under_vehicle &&
         decision.level == Level::kHigh,
-        "ENHANCED keeps the public-main raster contact level and traffic under-car term");
-  enhanced.player_shadows = "ultra";
-  enhanced.traffic_shadows = "off";
-  decision = contact_pass::Decide(enhanced);
+        "HIGH keeps the public-main raster contact level and traffic under-car term");
+  high.player_shadows = "ultra";
+  high.traffic_shadows = "off";
+  decision = contact_pass::Decide(high);
   Check(decision.wanted && decision.map && !decision.under_vehicle &&
         contact_pass::UnderVehicleWeight(decision, true, true) == 0.0f,
         "PLAYER CAR SHADOWS with TRAFFIC SHADOWS off leaves other cars' ground lit");
-  Rows enhanced_rt = vanilla;
-  enhanced_rt.player_shadows = cell("mcla_gpu_car_shadow_map", gfx_preset::Preset::kEnhancedRt);
-  enhanced_rt.traffic_shadows = cell("mcla_gpu_traffic_shadows", gfx_preset::Preset::kEnhancedRt);
-  enhanced_rt.city_sun = cell("mcla_gpu_rt_shadows", gfx_preset::Preset::kEnhancedRt);
-  enhanced_rt.car_rt = cell("mcla_gpu_ao_rt", gfx_preset::Preset::kEnhancedRt);
-  enhanced_rt.ambient_occlusion = cell("mcla_gpu_ao", gfx_preset::Preset::kEnhancedRt);
-  enhanced_rt.preset = "enhanced_rt";
-  enhanced_rt.cls = GpuClass::kHigh;
-  enhanced_rt.rt_tier = RtTier::kStrong;
-  decision = contact_pass::Decide(enhanced_rt);
+  Rows ultra = low;
+  ultra.player_shadows = cell("mcla_gpu_car_shadow_map", gfx_preset::Preset::kUltra);
+  ultra.traffic_shadows = cell("mcla_gpu_traffic_shadows", gfx_preset::Preset::kUltra);
+  ultra.city_sun = cell("mcla_gpu_rt_shadows", gfx_preset::Preset::kUltra);
+  ultra.car_rt = cell("mcla_gpu_ao_rt", gfx_preset::Preset::kUltra);
+  ultra.ambient_occlusion = cell("mcla_gpu_ao", gfx_preset::Preset::kUltra);
+  ultra.preset = "ultra";
+  ultra.cls = GpuClass::kHigh;
+  ultra.rt_tier = RtTier::kStrong;
+  decision = contact_pass::Decide(ultra);
   Check(decision.wanted && decision.city_sun && decision.car_sun && decision.level == Level::kUltra,
-        "ENHANCED RT's traced terms select ultra while ENHANCED's raster terms stay high");
+        "ULTRA's traced terms select ultra while HIGH's raster terms stay high");
 
   const Level map_level = contact_pass::Decide(Rows{.player_shadows = "high"}).level;
   Check(contact_pass::KeepMapLevelDuringDrain(map_level, map_level, true) == Level::kHigh,

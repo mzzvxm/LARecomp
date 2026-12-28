@@ -528,7 +528,7 @@ void PlanPresetWarmup() {
         if (e.track == Track::kPreset) wanted |= 1u << e.state;
     }
     gfx::retain_scene_resources.store(wanted != 0, std::memory_order_relaxed);
-    gfx::retain_scene_rt_resources.store((wanted & (1u << gfx::Col(gfx::Preset::kEnhancedRt))) != 0,
+    gfx::retain_scene_rt_resources.store((wanted & (1u << gfx::Col(gfx::Preset::kUltra))) != 0,
                                          std::memory_order_relaxed);
     s.warm = wanted & ~s.warmed;
     s.warming = -1;
@@ -1473,7 +1473,7 @@ void TickSceneBody(ScenePauseServiced) {
 #if defined(LARECOMP_HAS_GPU)
     const unsigned cycles = g_preset_cycles.exchange(0, std::memory_order_acquire);
     if (cycles && !ScenePresetWarming() && !g.preset.take && !CaptureTakeActive()) {
-        const bool rt = gfx::Available(gfx::Preset::kEnhancedRt);
+        const bool rt = gfx::Available(gfx::Preset::kUltra);
         auto next = gfx::Current();
         const unsigned count = 1 + (cycles - 1) % (rt ? 3u : 2u);
         for (unsigned i = 0; i < count; ++i) next = gfx::NextNamed(next, rt);

@@ -1811,8 +1811,8 @@ const char* const kNativeShadowFilterNames[] = {"GAME", "HIGH", "ULTRA"};
 const char* const kNativeTrafficShadowsVals[] = {"off", "near", "all"};
 const char* const kNativeShaftsVals[] = {"off", "light", "default", "strong", "stronger", "strongest"};
 const char* const kNativeShaftsNames[] = {"OFF", "1", "2", "3", "4", "5"};
-const char* const kNativeCloudsVals[] = {"off", "low", "balanced", "high"};
-const char* const kNativeCloudsNames[] = {"OFF", "LOW", "BALANCED", "HIGH"};
+const char* const kNativeCloudsVals[] = {"off", "low", "medium", "high"};
+const char* const kNativeCloudsNames[] = {"OFF", "LOW", "MEDIUM", "HIGH"};
 const char* const kNativeVolumetricsVals[] = {"off", "medium", "high", "ultra"};
 const char* const kNativeVolumetricsNames[] = {"OFF", "MEDIUM", "HIGH", "ULTRA"};
 const char* const kNativeSsgiLevelVals[] = {"light", "default", "strong", "stronger", "strongest"};
@@ -1821,8 +1821,8 @@ const char* const kSideViewVals[] = {"game", "high", "ultra"};
 const char* const kSideViewNames[] = {"GAME", "HIGH", "ULTRA"};
 const char* const kNativeAnisoVals[] = {"game", "off", "2", "4", "8", "16"};
 const char* const kNativeAnisoNames[] = {"GAME", "OFF", "2X", "4X", "8X", "16X"};
-const char* const kGfxPresetVals[] = {"vanilla", "enhanced", "enhanced_rt", "custom"};
-const char* const kGfxPresetNames[] = {"VANILLA", "ENHANCED", "ENHANCED RT", "CUSTOM"};
+const char* const kGfxPresetVals[] = {"low", "medium", "high", "ultra", "custom"};
+const char* const kGfxPresetNames[] = {"LOW", "MEDIUM", "HIGH", "ULTRA", "CUSTOM"};
 
 struct LightShadowWords {
     const char* vals[mcla::gpu::local_shadow::kMenuWordMax] = {};
@@ -2238,14 +2238,14 @@ const ItemDef kUiItems[] = {
 // The SETTINGS tab holds a few pages of rows (RECOMP SETTINGS, CONTROLLER) and a handful of hubs,
 // each a list of Submenu rows. The hubs' children are ordinary menus below; a menu some row opens gets
 // no button of its own (MenuIsNested).
-// GRAPHICS has five pages. The native renderer adds PRESET after DISPLAY and exposes REFLECTIONS. Upscaling settings are on DISPLAY.
+// GRAPHICS has five pages. The native renderer puts PRESET first (ahead of DISPLAY) and exposes REFLECTIONS. Upscaling settings are on DISPLAY.
 // A hub row whose page has no row for the running renderer is not listed (the Submenu row carries the page's renderer mask). Width: "LIGHTING AND SHADOWS" (20), no values.
 const ItemDef kGfxHubItems[] = {
-    Submenu("PM_RxSubVideo",  "DISPLAY",     "RxVideoMenu"),
 #if defined(LARECOMP_HAS_GPU)
-    // PRESET: the four effect pages. Offer ENHANCED RT on devices with ray tracing.
-    NativeOnly(Str("PM_RxGpuPreset", "mcla_gpu_preset", "PRESET: ", kGfxPresetVals, kGfxPresetNames, 4)),
+    // PRESET: the four effect pages. Offer ULTRA on devices with ray tracing.
+    NativeOnly(Str("PM_RxGpuPreset", "mcla_gpu_preset", "PRESET: ", kGfxPresetVals, kGfxPresetNames, 5)),
 #endif
+    Submenu("PM_RxSubVideo",  "DISPLAY",     "RxVideoMenu"),
     Submenu("PM_RxSubImageQuality", "IMAGE QUALITY", "RxImageQualityMenu"),
     Submenu("PM_RxSubLighting", "LIGHTING AND SHADOWS", "RxLightingMenu"),
 #if defined(LARECOMP_HAS_GPU)

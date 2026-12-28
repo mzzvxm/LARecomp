@@ -86,7 +86,7 @@ struct EffectInfo {
 };
 
 constexpr EffectInfo Legacy(std::string_view cvar) {
-  return {cvar, gfx_preset::CellAt(gfx_preset::MustFindRow(cvar), gfx_preset::Preset::kEnhanced)};
+  return {cvar, gfx_preset::CellAt(gfx_preset::MustFindRow(cvar), gfx_preset::Preset::kHigh)};
 }
 
 inline constexpr EffectInfo kEffects[kEffectCount] = {
@@ -236,7 +236,7 @@ struct ScaleInfo {
 };
 
 constexpr ScaleInfo LegacyScale(std::string_view cvar, bool zero_is_auto, char unit) {
-  return {cvar, gfx_preset::Number(gfx_preset::CellAt(gfx_preset::MustFindRow(cvar), gfx_preset::Preset::kEnhanced)), zero_is_auto, unit};
+  return {cvar, gfx_preset::Number(gfx_preset::CellAt(gfx_preset::MustFindRow(cvar), gfx_preset::Preset::kHigh)), zero_is_auto, unit};
 }
 inline constexpr ScaleInfo kScales[kScaleCount] = {
     LegacyScale("lod_city_scale", true, 'X'),

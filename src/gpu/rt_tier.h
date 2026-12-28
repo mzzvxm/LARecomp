@@ -470,8 +470,8 @@ constexpr GpuClass RtClass(GpuClass, RtTier t) {
 }
 
 constexpr gfx_preset::Preset RecommendedPreset(std::optional<GpuClass> cls, std::optional<RtTier> tier) {
-  if (cls == GpuClass::kLow) return gfx_preset::Preset::kVanilla;
-  if (cls == GpuClass::kHigh && tier == RtTier::kStrong) return gfx_preset::Preset::kEnhancedRt;
+  if (cls == GpuClass::kLow) return gfx_preset::Preset::kLow;
+  if (cls == GpuClass::kHigh && tier == RtTier::kStrong) return gfx_preset::Preset::kUltra;
   return gfx_preset::kFallbackPreset;
 }
 

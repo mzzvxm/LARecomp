@@ -106,7 +106,7 @@ void Read(gp::Preset origin, std::string_view edit) {
 }
 
 std::string_view FilteringEdit(gp::Preset origin) {
-  return origin == gp::Preset::kEnhanced || origin == gp::Preset::kEnhancedRt ? "game" : "4";
+  return origin == gp::Preset::kHigh || origin == gp::Preset::kUltra ? "game" : "4";
 }
 
 int RunPhase(const char* self, const char* phase, const char* origin, const std::filesystem::path& path) {

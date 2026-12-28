@@ -58,8 +58,8 @@ class CloudSettingsOwner final : public rex::SettingOwner {
   CloudSettingsOwner() : SettingOwner("larecomp") { larecomp::settings::RegisterExtraOwner(*this); }
 
   // --- Global Volumetric Cloud Settings (MCLA/GPU/Clouds) ---
-  REX_SETTING(std::string, mcla_gpu_clouds, "balanced",
-              "Volumetric clouds quality: off, low (quarter res, no reflections), balanced (half res), high (full res). Live.");
+  REX_SETTING(std::string, mcla_gpu_clouds, "medium",
+              "Volumetric clouds quality: off, low (quarter res, no reflections), medium (half res), high (full res). Live.");
   REX_SETTING(bool, mcla_gpu_clouds_hide_vanilla, true,
               "Scale MCLA's built-in 2D procedural clouds using mcla_gpu_clouds_native_2d_opacity while volumetric clouds are active. Live.");
   REX_SETTING(rex::f64, mcla_gpu_clouds_native_2d_opacity, 0.50,
