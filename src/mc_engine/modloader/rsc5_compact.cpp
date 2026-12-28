@@ -211,4 +211,23 @@ Rsc5Compaction CompactPhysicalBuffers(Rsc5Resource& resource) {
     return out;
 }
 
+Rsc5Compaction CompactResourceFile(std::vector<uint8_t>& file, uint32_t& flag, uint32_t resource_type) {
+    Rsc5Compaction out;
+    if (resource_type != kDrawableType || (flag & 0xC0000000u) != 0x80000000u) return out;
+    Rsc5Resource resource;
+    if (!ReadRsc5File(file, resource, out.reason) || resource.flag != flag) return out;
+    out = CompactPhysicalBuffers(resource);
+    if (!out.changed) return out;
+    std::vector<uint8_t> packed;
+    uint32_t packed_flag = 0;
+    if (!BuildRsc5File(resource, packed, packed_flag, out.reason)) {
+        out.changed = false;
+        out.after = out.before;
+        return out;
+    }
+    file = std::move(packed);
+    flag = packed_flag;
+    return out;
+}
+
 }  // namespace mc::modloader

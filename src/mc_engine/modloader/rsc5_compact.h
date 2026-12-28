@@ -27,4 +27,8 @@ struct Rsc5Compaction {
 // `resource` stays as it is unless every pointer to a buffer is one the format is known to have.
 Rsc5Compaction CompactPhysicalBuffers(Rsc5Resource& resource);
 
+// The same for a file as an archive entry holds it, with its flag word. A compressed one is left alone: it is 32 KiB at
+// most.
+Rsc5Compaction CompactResourceFile(std::vector<uint8_t>& file, uint32_t& flag, uint32_t resource_type);
+
 }  // namespace mc::modloader

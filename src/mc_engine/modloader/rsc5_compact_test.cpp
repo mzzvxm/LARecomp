@@ -181,6 +181,20 @@ int main() {
   untouched(wheel, false);
   untouched(Make({{0x100, 100, 0x2000, 300}}, 4, 7), false);  // 128 KiB
 
+  {
+    // As a file: the flag beside it and the one inside both change.
+    Wheel made = Make(spread, 80, 9);
+    std::vector<uint8_t> file;
+    uint32_t flag = 0;
+    std::string error;
+    CHECK(BuildRsc5File(made.resource, file, flag, error));
+    const std::vector<uint8_t> original = file;
+    const uint32_t original_flag = flag;
+    CHECK(!CompactResourceFile(file, flag, 83).changed && file == original && flag == original_flag);
+    CHECK(CompactResourceFile(file, flag, 63).changed && flag != original_flag && file.size() < original.size());
+    Rsc5Resource read;
+    CHECK(ReadRsc5File(file, read, error) && read.flag == flag && read.type == 63);
+  }
   std::printf("rsc5_compact: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }
