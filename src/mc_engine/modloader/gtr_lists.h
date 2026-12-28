@@ -31,6 +31,13 @@ bool IsReadSampleList(std::string_view path);
 // (without regard to case). False when it did, leaving `text` as it was.
 bool AppendEntry(Bytes& text, std::string_view car, std::string_view block);
 
+// Whether a vehicle list has an entry named `car` (without regard to case). An
+// entry that only borrows the car, in its PoliceDesc, is not one.
+bool ListsVehicle(const Bytes& text, std::string_view car);
+
+// The numbered lists the game reads after the roster, vehicle0001.lst to _0008.
+inline constexpr int kExtraRosterCount = 8;
+
 struct ListFile {
     std::string path;
     Bytes data;
@@ -41,8 +48,9 @@ struct ListFile {
 using ReadList = std::function<bool(const std::string& path, Bytes& out)>;
 
 // The car's roster entry and its samples, each appended to the list the game
-// reads them from. `out` gets a file for each list that changed. False, with
-// `failed` naming the list, when one cannot be read.
+// reads them from. A car one of the numbered vehicle lists has is not added to
+// the roster: the game would show it twice. `out` gets a file for each list that
+// changed. False, with `failed` naming the list, when one cannot be read.
 bool AddToLists(const ReadList& current, std::string_view car, std::string_view roster_block,
                 std::string_view sample_block, std::vector<ListFile>& out, std::string& failed);
 
