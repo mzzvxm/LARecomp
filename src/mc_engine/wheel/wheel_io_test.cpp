@@ -899,6 +899,236 @@ void ShifterOfItsOwn() {
     CHECK(Until([] { return !WheelPresent(); }));
 }
 
+// A G27's H-shifter is buttons 8 to 13 (first to sixth) and 14 (reverse), all on the wheel itself. A profile
+// that names them as gears and has no Start or Back lines must read only the gear, in the game and on the
+// setup's test page.
+void G27ShifterGears() {
+    DropProfiles();
+    std::ofstream("wheel_profiles.ini") << "[046d:c29b]\n"
+                                           "steer_axis = 0\n"
+                                           "gear.1 = 8\n"
+                                           "gear.2 = 9\n"
+                                           "gear.3 = 10\n"
+                                           "gear.4 = 11\n"
+                                           "gear.5 = 12\n"
+                                           "gear.6 = 13\n"
+                                           "gear.r = 14\n";
+    larecomp::settings::wheel_mode.Set("wheel");
+    Virtual w;
+    w.Plug(0x046d, 0xc29b, "test G27", SDL_JOYSTICK_TYPE_WHEEL, 4, 15, 1);
+    w.Axis(0, 1200);
+    CHECK(Until([] { return WheelPresent(); }));
+    Wait(300);
+    for (int b = 8; b <= 14; ++b) {
+        Wait(80);
+        w.Button(b, true);
+        Wait(150);
+        CHECK(Drive().buttons == 0);  // no Back (0x20) or Start (0x10) from the generic layout
+        w.Button(b, false);
+        Wait(80);
+    }
+
+    OpenSetup();
+    CHECK(OnStep(Step::kStart));
+    SendSetup(SetupCommand::kTest);
+    CHECK(OnStep(Step::kTest));
+    static const char* const expected[] = {"gear 1", "gear 2", "gear 3", "gear 4", "gear 5", "gear 6", "gear R"};
+    for (int b = 8; b <= 14; ++b) {
+        Wait(100);
+        w.Button(b, true);
+        CHECK(Until([&] { return ReadSetup().test_buttons == expected[b - 8]; }));
+        w.Button(b, false);
+        CHECK(Until([] { return ReadSetup().test_buttons.empty(); }));
+    }
+    SendSetup(SetupCommand::kCancel);
+    CHECK(Until([] { return !SetupIsOpen(); }));
+    w.Unplug();
+    CHECK(Until([] { return !WheelPresent(); }));
+    larecomp::settings::wheel_mode.Set("auto");
+}
+
+// A button.N line the player wrote themselves keeps its meaning even when the same button is a gear,
+// in the wheel's own section and in [default].
+void PlayerButtonLinesStay() {
+    DropProfiles();
+    std::ofstream("wheel_profiles.ini") << "[046d:c29b]\n"
+                                           "steer_axis = 0\n"
+                                           "button.8 = BACK\n"
+                                           "gear.1 = 8\n";
+    larecomp::settings::wheel_mode.Set("wheel");
+    Virtual w;
+    w.Plug(0x046d, 0xc29b, "test G27", SDL_JOYSTICK_TYPE_WHEEL, 4, 15, 1);
+    w.Axis(0, 1200);
+    CHECK(Until([] { return WheelPresent(); }));
+    Wait(300);
+    Wait(80);
+    w.Button(8, true);
+    CHECK(Until([] { return (Drive().buttons & 0x0020) != 0; }));  // Back
+    w.Button(8, false);
+    CHECK(Until([] { return Drive().buttons == 0; }));
+
+    OpenSetup();
+    CHECK(OnStep(Step::kStart));
+    SendSetup(SetupCommand::kTest);
+    CHECK(OnStep(Step::kTest));
+    Wait(100);
+    w.Button(8, true);
+    CHECK(Until([] { return ReadSetup().test_buttons == "Back, gear 1"; }));
+    w.Button(8, false);
+    CHECK(Until([] { return ReadSetup().test_buttons.empty(); }));
+    SendSetup(SetupCommand::kCancel);
+    CHECK(Until([] { return !SetupIsOpen(); }));
+    w.Unplug();
+    CHECK(Until([] { return !WheelPresent(); }));
+
+    DropProfiles();
+    std::ofstream("wheel_profiles.ini") << "[default]\n"
+                                           "button.9 = START\n\n"
+                                           "[046d:c29b]\n"
+                                           "steer_axis = 0\n"
+                                           "gear.2 = 9\n";
+    Virtual again;
+    again.Plug(0x046d, 0xc29b, "test G27", SDL_JOYSTICK_TYPE_WHEEL, 4, 15, 1);
+    again.Axis(0, 1200);
+    CHECK(Until([] { return WheelPresent(); }));
+    Wait(300);
+    Wait(80);
+    again.Button(9, true);
+    CHECK(Until([] { return (Drive().buttons & 0x0010) != 0; }));  // Start
+    again.Button(9, false);
+    CHECK(Until([] { return Drive().buttons == 0; }));
+    again.Unplug();
+    CHECK(Until([] { return !WheelPresent(); }));
+    larecomp::settings::wheel_mode.Set("auto");
+}
+
+// The standard A, B, X, Y, RB and LB give way to gears on their buttons too, not only Back and Start.
+void GearOnStandardButtons() {
+    DropProfiles();
+    std::ofstream("wheel_profiles.ini") << "[046d:c29b]\n"
+                                           "steer_axis = 0\n"
+                                           "gear.1 = 0\n"
+                                           "gear.2 = 1\n"
+                                           "gear.3 = 2\n"
+                                           "gear.4 = 3\n"
+                                           "gear.5 = 4\n"
+                                           "gear.6 = 5\n";
+    larecomp::settings::wheel_mode.Set("wheel");
+    Virtual w;
+    w.Plug(0x046d, 0xc29b, "test wheel", SDL_JOYSTICK_TYPE_WHEEL, 4, 15, 1);
+    w.Axis(0, 1200);
+    CHECK(Until([] { return WheelPresent(); }));
+    Wait(300);
+    for (int b = 0; b < 6; ++b) {
+        Wait(80);
+        w.Button(b, true);
+        Wait(150);
+        CHECK(Drive().buttons == 0);  // none of A, B, X, Y, LB or RB
+        w.Button(b, false);
+        Wait(80);
+    }
+    w.Unplug();
+    CHECK(Until([] { return !WheelPresent(); }));
+    larecomp::settings::wheel_mode.Set("auto");
+}
+
+// A wheel with no shifter at all keeps the generic Back on button 8 and Start on button 9.
+void NoShifterKeepsBackStart() {
+    DropProfiles();
+    std::ofstream("wheel_profiles.ini") << "[046d:c24f]\n"
+                                           "steer_axis = 0\n";
+    larecomp::settings::wheel_mode.Set("wheel");
+    Virtual w;
+    w.Plug(0x046d, 0xc24f, "test G29", SDL_JOYSTICK_TYPE_WHEEL, 4, 15, 1);
+    w.Axis(0, 1200);
+    CHECK(Until([] { return WheelPresent(); }));
+    Wait(300);
+    Wait(80);
+    w.Button(8, true);
+    CHECK(Until([] { return (Drive().buttons & 0x0020) != 0; }));  // Back
+    w.Button(8, false);
+    CHECK(Until([] { return Drive().buttons == 0; }));
+    w.Button(9, true);
+    CHECK(Until([] { return (Drive().buttons & 0x0010) != 0; }));  // Start
+    w.Button(9, false);
+    CHECK(Until([] { return Drive().buttons == 0; }));
+
+    OpenSetup();
+    CHECK(OnStep(Step::kStart));
+    SendSetup(SetupCommand::kTest);
+    CHECK(OnStep(Step::kTest));
+    Wait(100);
+    w.Button(8, true);
+    CHECK(Until([] { return ReadSetup().test_buttons == "Back"; }));
+    w.Button(8, false);
+    CHECK(Until([] { return ReadSetup().test_buttons.empty(); }));
+    w.Button(9, true);
+    CHECK(Until([] { return ReadSetup().test_buttons == "Start"; }));
+    w.Button(9, false);
+    CHECK(Until([] { return ReadSetup().test_buttons.empty(); }));
+    SendSetup(SetupCommand::kCancel);
+    CHECK(Until([] { return !SetupIsOpen(); }));
+    w.Unplug();
+    CHECK(Until([] { return !WheelPresent(); }));
+    larecomp::settings::wheel_mode.Set("auto");
+}
+
+// Gears on a shifter with its own USB plug (gear_other) belong to that device's buttons alone: the wheel's
+// generic Back and Start stay, and the setup's test page names only the gear.
+void ShifterOnOtherDeviceGears() {
+    DropProfiles();
+    std::ofstream("wheel_profiles.ini") << "[046d:c29b]\n"
+                                           "steer_axis = 0\n"
+                                           "gear_other.1 = 044f:b660 8\n"
+                                           "gear_other.2 = 044f:b660 9\n"
+                                           "gear_other.r = 044f:b660 14\n";
+    larecomp::settings::wheel_mode.Set("wheel");
+    Virtual wheel, shifter;
+    shifter.Plug(0x044f, 0xb660, "test shifter", SDL_JOYSTICK_TYPE_UNKNOWN, 0, 15);
+    wheel.Plug(0x046d, 0xc29b, "test G27 base", SDL_JOYSTICK_TYPE_WHEEL, 4, 15, 1);
+    wheel.Axis(0, 1200);
+    CHECK(Until([] { return WheelPresent(); }));
+    Wait(1500);
+    Wait(100);
+    shifter.Button(8, true);
+    Wait(150);
+    CHECK(Drive().buttons == 0);  // the shifter's button 8 is not the wheel's Back
+    shifter.Button(8, false);
+    Wait(100);
+
+    OpenSetup();
+    CHECK(OnStep(Step::kStart));
+    SendSetup(SetupCommand::kTest);
+    CHECK(OnStep(Step::kTest));
+    Wait(100);
+    shifter.Button(8, true);
+    CHECK(Until([] { return ReadSetup().test_buttons == "gear 1"; }));
+    shifter.Button(8, false);
+    CHECK(Until([] { return ReadSetup().test_buttons.empty(); }));
+    shifter.Button(9, true);
+    CHECK(Until([] { return ReadSetup().test_buttons == "gear 2"; }));
+    shifter.Button(9, false);
+    CHECK(Until([] { return ReadSetup().test_buttons.empty(); }));
+    shifter.Button(14, true);
+    CHECK(Until([] { return ReadSetup().test_buttons == "gear R"; }));
+    shifter.Button(14, false);
+    CHECK(Until([] { return ReadSetup().test_buttons.empty(); }));
+    wheel.Button(8, true);
+    CHECK(Until([] { return ReadSetup().test_buttons == "Back"; }));
+    wheel.Button(8, false);
+    CHECK(Until([] { return ReadSetup().test_buttons.empty(); }));
+    wheel.Button(9, true);
+    CHECK(Until([] { return ReadSetup().test_buttons == "Start"; }));
+    wheel.Button(9, false);
+    CHECK(Until([] { return ReadSetup().test_buttons.empty(); }));
+    SendSetup(SetupCommand::kCancel);
+    CHECK(Until([] { return !SetupIsOpen(); }));
+    shifter.Unplug();
+    wheel.Unplug();
+    CHECK(Until([] { return !WheelPresent(); }));
+    larecomp::settings::wheel_mode.Set("auto");
+}
+
 }  // namespace
 
 // The devices act in real time, so two programs share the work: this one, and larecomp_wheel_twin_test with the wheels
@@ -940,6 +1170,11 @@ int main(int argc, char** argv) {
         CombinedByTheWheelsButtons(32767);
         CombinedByTheWheelsButtons(-32767);
         ShifterOfItsOwn();
+        G27ShifterGears();
+        PlayerButtonLinesStay();
+        GearOnStandardButtons();
+        NoShifterKeepsBackStart();
+        ShifterOnOtherDeviceGears();
         Question();
     }
     std::printf(g_failed ? "%d check(s) failed\n" : "passed\n", g_failed);
