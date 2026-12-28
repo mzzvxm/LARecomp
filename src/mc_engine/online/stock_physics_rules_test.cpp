@@ -262,6 +262,11 @@ void CheckCarState() {
     charges.Given(2);
     Check(charges.Settle(2) == 2, "a charge the game gave is lost");
     Check(charges.Settle(0) == 0 && charges.Settle(1) == 0, "a charge after the last one stays");
+
+    MotionWatch motion;
+    const Motion still{}, moving{1, 2, 3, 4, 5, 6};
+    motion.Given(moving);
+    Check(motion.Same(moving) && !motion.Same(still) && motion.kept() == moving, "motion is not kept");
 }
 
 void CheckSamples() {
