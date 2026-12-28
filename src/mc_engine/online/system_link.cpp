@@ -553,7 +553,7 @@ void Hook_ClockSessionReady(PPCRegister& r3) {
     static int last = -1;
     int v = static_cast<int>(r3.u64 & 0xFF);
     larecomp::online::room_generation.Ready(v != 0);
-    larecomp::vote_kick::session.Room(v != 0);
+    larecomp::vote_kick::session.Room(v != 0, larecomp::online::room_generation.Current());
     g_session_up.store(v != 0, std::memory_order_relaxed);
     if (v == last) return;
     last = v;
