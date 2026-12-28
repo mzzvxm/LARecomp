@@ -581,6 +581,8 @@ struct Peer {
   bool chat_seeded = false;
   int64_t chat_hold_ms = 0;  // nothing is sent before this: spreads a line to many players
   Bucket friends_budget;  // friends messages (protocol/friends_protocol.h)
+  Bucket roster_budget, start_budget;
+  uint32_t vote_room = 0;
   Bucket vote_budget;     // votes to kick (protocol/vote_protocol.h)
   uint32_t registered_version = 0;
   int64_t votes_until = 0;
@@ -3577,6 +3579,8 @@ int main(int argc, char** argv) {
   // Relay budgets, copied from the identity config whenever it is (re)loaded.
   int lim_class[kClassCount] = {};
   SearchRouting search_routing = SearchRouting::kAll;
+  std::unordered_map<uint32_t, std::vector<uint64_t>> vote_members;
+  int64_t vote_refresh_due = 0;
   bool votes_enabled = false;
   bool accepts_version_one = false;
   size_t version_one_peers = 0;
@@ -3703,6 +3707,7 @@ int main(int argc, char** argv) {
     Peer& p = it->second;
     LogInfo("peer %s gt=\"%s\" %s\n", VipStr(p.virtual_ip).c_str(),
             Safe(p.info.gamertag).c_str(), why);
+    vote_refresh_due = 0;
     DropEdges(links, p.virtual_ip);
     DropEdges(dir_seen, p.virtual_ip);
     DropEdges(flow_edges, p.virtual_ip);
@@ -4186,6 +4191,8 @@ int main(int argc, char** argv) {
     auto root = [&](uint32_t x) { return find_root(parent, x); };
     // The same again over the links both sides have kept up for TogetherMs().
     std::unordered_map<uint32_t, uint32_t> together = parent;
+    auto settled = parent;
+    vote_refresh_due = INT64_MAX;
     auto last_sent = [&](uint32_t from, uint32_t to) {
       const auto at = dir_seen.find((static_cast<uint64_t>(from) << 32) | to);
       return at == dir_seen.end() ? int64_t{0} : at->second;
@@ -4204,10 +4211,20 @@ int main(int argc, char** argv) {
         if (ra != rb) tree[(std::max)(ra, rb)] = (std::min)(ra, rb);
       };
       join(parent);
+      if (votes_enabled && both - it->second.first_ms >= SettledMs() &&
+          peers.at(vip_to_sid.at(a)).registered_version >= 3 &&
+          peers.at(vip_to_sid.at(b)).registered_version >= 3) {
+        join(settled);
+        vote_refresh_due = (std::min)(vote_refresh_due, both + LinkTtlMs());
+      }
       if (both - it->second.first_ms >= TogetherMs()) join(together);
       ++it;
     }
+    vote_members.clear();
     for (auto& kv : peers) {
+      Peer& p = kv.second;
+      p.vote_room = find_root(settled, p.virtual_ip);
+      if (votes_enabled && p.registered_version >= 3) vote_members[p.vote_room].push_back(p.sid);
       kv.second.room = root(kv.second.virtual_ip);
       kv.second.together = find_root(together, kv.second.virtual_ip);
     }
@@ -4346,41 +4363,16 @@ int main(int argc, char** argv) {
   };
 
   // Votes to kick (vote_kick.h).
-  // The rooms they go by: as Peer::room, from the links that have lasted SettledMs() only.
-  auto settled_rooms = [&] {
-    std::unordered_map<uint32_t, std::vector<uint32_t>> next;
-    for (const auto& [key, link] : links) {
-      if (link.last_ms - link.first_ms < SettledMs()) continue;
-      const uint32_t a = static_cast<uint32_t>(key >> 32), b = static_cast<uint32_t>(key & 0xFFFFFFFFu);
-      if (!vip_to_sid.count(a) || !vip_to_sid.count(b)) continue;
-      next[a].push_back(b);
-      next[b].push_back(a);
-    }
-    std::vector<uint32_t> vips;
-    for (const auto& kv : peers) vips.push_back(kv.second.virtual_ip);
-    std::sort(vips.begin(), vips.end());
-    std::unordered_map<uint32_t, uint32_t> room;
-    for (const uint32_t lowest : vips) {
-      std::vector<uint32_t> open{lowest};
-      while (!open.empty()) {
-        const uint32_t vip = open.back();
-        open.pop_back();
-        if (!room.try_emplace(vip, lowest).second) continue;
-        const auto it = next.find(vip);
-        if (it != next.end()) open.insert(open.end(), it->second.begin(), it->second.end());
+  auto vote_players = [&](const Peer* one, int64_t now) {
+    std::vector<larecomp::vote::Player> out;
+    for (const auto& [room, members] : vote_members) {
+      if (one && one->vote_room != room) continue;
+      for (uint64_t sid : members) {
+        const auto& p = peers.at(sid);
+        out.push_back({who_of(p.addr, p.info, sid, now), p.virtual_ip, room,
+                       Safe(p.info.gamertag).c_str(), p.CanVote(now)});
       }
     }
-    return room;
-  };
-
-  // Everybody, or the players of one's room only, that one included.
-  auto vote_players = [&](const Peer* one, int64_t now) {
-    auto rooms = settled_rooms();
-    std::vector<larecomp::vote::Player> out;
-    for (const auto& [sid, p] : peers)
-      if (p.registered_version >= 3 && (!one || rooms[p.virtual_ip] == rooms[one->virtual_ip]))
-        out.push_back({who_of(p.addr, p.info, sid, now), p.virtual_ip, rooms[p.virtual_ip],
-                       Safe(p.info.gamertag).c_str(), p.CanVote(now)});
     return out;
   };
 
@@ -4481,11 +4473,12 @@ int main(int argc, char** argv) {
         !vk::ValidRequest(body, len)) return;
     const int64_t now = NowMs();
     const bool here = body[0] == uint8_t(vk::Ask::kHere);
-    if (!here && !sp->CanVote(now)) return;
+    if (!here && (!sp->CanVote(now) || now > vote_refresh_due || !sp->vote_room)) return;
     if (!sp->vote_budget.Take(10, now)) return;
     if (here) sp->votes_until = now + 3 * vk::kHereEveryMs;
     switch (static_cast<vk::Ask>(body[0])) {
       case vk::Ask::kRoster: {
+        if (!sp->roster_budget.Take(4, now)) return;
         vk::RosterAsk ask;
         if (!vk::Read(body, len, ask)) return;
         uint8_t out[sizeof(MsgHeader) + vk::kRosterBytesMax] = {};
@@ -4495,12 +4488,15 @@ int main(int argc, char** argv) {
         h.type = vk::kFromRelay;
         vk::RosterHead head;
         size_t at = sizeof(h) + sizeof(head);
-        for (const vk::Player& p : vote_players(sp, now)) {
+        const auto group = vote_members.find(sp->vote_room);
+        if (group == vote_members.end()) return;
+        for (uint64_t sid : group->second) {
+          const Peer& p = peers.at(sid);
           if (head.count >= vk::kRosterMax) break;
           vk::RosterEntry e{};
-          e.vip = p.vip;
-          vk::SetName(e.name, p.name);
-          e.flags = (peers.at(p.who.sid).info.is_host ? vk::kRosterHost : 0) | (p.who.sid == sp->sid ? vk::kRosterYou : 0);
+          e.vip = p.virtual_ip;
+          vk::SetName(e.name, Safe(p.info.gamertag).c_str());
+          e.flags = (p.info.is_host ? vk::kRosterHost : 0) | (sid == sp->sid ? vk::kRosterYou : 0);
           std::memcpy(out + at, &e, sizeof(e));
           at += sizeof(e);
           ++head.count;
@@ -4511,6 +4507,7 @@ int main(int argc, char** argv) {
         return;
       }
       case vk::Ask::kStart: {
+        if (!sp->start_budget.Take(2, now)) return;
         vk::StartAsk ask;
         if (!vk::Read(body, len, ask)) return;
         const size_t before = votes.votes().size();
@@ -4526,14 +4523,13 @@ int main(int argc, char** argv) {
           LogInfo("VOTE %u room=%s kick gt=\"%s\" called by gt=\"%s\"\n", v.id, VipStr(v.room).c_str(),
                   v.target.name.c_str(), v.caller.name.c_str());
           say_to(v.target.who.sid, v.caller.name + " called a vote to kick you from this room.", now);
-          vote_tick(now);
         }
         return;
       }
       case vk::Ask::kCast: {
         vk::CastAsk ask;
         if (!vk::Read(body, len, ask)) return;
-        if (votes.Cast(sp->sid, ask.vote, ask.yes != 0, now)) vote_tick(now);
+        votes.Cast(sp->sid, ask.vote, ask.yes != 0, now);
         return;
       }
       case vk::Ask::kHere:
