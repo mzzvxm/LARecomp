@@ -265,6 +265,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/traffic_shadow.cpp
     src/mc_engine/hooks/traffic_probe.cpp
     src/mc_engine/hooks/traffic_step.cpp
+    src/mc_engine/hooks/traffic_lean.cpp
     src/mc_engine/hooks/traffic_trace.cpp
     src/mc_engine/hooks/headlight_points.cpp
     src/mc_engine/hooks/road_reflection_cars_test.cpp
@@ -1687,6 +1688,12 @@ target_include_directories(larecomp_camera_boom_filter_test PRIVATE src src/mc_e
 add_executable(larecomp_traffic_step_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/traffic_step_test.cpp)
 target_include_directories(larecomp_traffic_step_test PRIVATE src src/mc_engine)
+
+# The drawn body lean of traffic cars at high frame rates (src/mc_engine/hooks/traffic_lean_core.h) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_traffic_lean_test, then run <build dir>/larecomp_traffic_lean_test (exit 0 = passed).
+add_executable(larecomp_traffic_lean_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/traffic_lean_test.cpp)
+target_include_directories(larecomp_traffic_lean_test PRIVATE src src/mc_engine)
 
 # The gameplay cameras' mouse look geometry (src/mc_engine/camera/camera_orbit_core.h, header only: the orbit about the car's middle, the mounted cameras turning
 # in place, the elevation limits) has a check that needs no game, and replays a recording made with cam_orbit_record:

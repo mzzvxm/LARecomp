@@ -944,6 +944,7 @@
 {"mcla_traffic_probe_model", "MCLA/Diagnostics"},
 {"mcla_traffic_probe_spawn", "MCLA/Diagnostics"},
 {"mcla_traffic_step_fix", "MCLA/Diagnostics"},
+{"mcla_traffic_lean_fix", "MCLA/Diagnostics"},
 {"mcla_traffic_trace", "MCLA/Diagnostics"},
 {"mcla_traffic_trace_lift", "MCLA/Diagnostics"},
 {"mcla_traffic_trace_jitter_ms", "MCLA/Diagnostics"},
