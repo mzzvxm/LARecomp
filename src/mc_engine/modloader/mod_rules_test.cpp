@@ -296,7 +296,8 @@ void BadVertices() {
 }
 
 // A .glb of one triangle with the colours given, `components` floats a vertex.
-mc::modloader::Mesh LoadColoured(const std::vector<float>& colours, int components, bool& loaded) {
+mc::modloader::Mesh LoadColoured(const std::vector<float>& colours, int components, bool& loaded,
+                                 const std::string& field = {}, const std::string& replacement = {}) {
     const float corners[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
     std::string binary(reinterpret_cast<const char*>(corners), sizeof(corners));
     binary.append(reinterpret_cast<const char*>(colours.data()), colours.size() * 4);
@@ -309,6 +310,7 @@ mc::modloader::Mesh LoadColoured(const std::vector<float>& colours, int componen
         R"({"bufferView":1,"componentType":5126,"count":3,"type":")" + type +
         R"("}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"COLOR_0":1}}]}],)"
         R"("nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0})";
+    if (!field.empty()) json.replace(json.rfind(field), field.size(), replacement);
     while (json.size() % 4) json += ' ';
     std::string file = "glTF";
     const auto word = [&](uint32_t value) { file.append(reinterpret_cast<const char*>(&value), 4); };
@@ -340,6 +342,21 @@ void VertexColours() {
           "glTF: a colour out of range is clamped");
     Check(loaded && mesh.vertices.size() == 3 && mesh.vertices[0].lit == 0,
           "glTF: a colour nobody asked for is not written");
+
+    const auto missing = [&](const std::string& field, const std::string& replacement) {
+        const auto result = LoadColoured(std::vector<float>(12, 1), 4, loaded, field, replacement);
+        return loaded && result.vertices.size() == 3 && result.vertices[0].lit == -1;
+    };
+    Check(missing(R"("count":3)", R"("count":-1)"), "glTF: negative colour count");
+    Check(missing(R"("count":3)", R"("count":1e30)"), "glTF: unrepresentable count");
+    Check(missing(R"("byteOffset":36)", R"("byteOffset":-1)"), "glTF: negative view offset");
+    Check(missing(R"("count":3)", R"("count":3,"byteOffset":-4)"), "glTF: negative accessor offset");
+    Check(missing(R"("byteLength":48)", R"("byteLength":44)"), "glTF: short view");
+    Check(missing(R"("byteLength":48)", R"("byteLength":48,"byteStride":-1)"), "glTF: negative stride");
+    Check(missing(R"("byteLength":48)", R"("byteLength":48,"byteStride":4)"), "glTF: overlapping colours");
+    mesh = LoadColoured({NAN, 0, 0, 1, 0, INFINITY, 0, 1, 1, 0, 0, 1}, 4, loaded);
+    Check(loaded && mesh.vertices.size() == 3 && mesh.vertices[0].lit == -1 &&
+              mesh.vertices[1].lit == -1 && mesh.vertices[2].lit == 0, "glTF: skip non-finite colours");
 
     mesh = LoadColoured({1, 0, 0, 0, 1, 0, 0, 0, 1}, 3, loaded);
     Check(loaded && mesh.vertices.size() == 3 && mesh.vertices[0].lit == -1,

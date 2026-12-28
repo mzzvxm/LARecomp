@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <vector>
 
@@ -33,7 +34,9 @@ struct Json {
         return index < items.size() ? &items[index] : nullptr;
     }
     int Int(int fallback = -1) const {
-        return kind == Kind::kNumber ? static_cast<int>(number) : fallback;
+        if (kind != Kind::kNumber || !std::isfinite(number) || std::trunc(number) != number ||
+            number < std::numeric_limits<int>::min() || number > std::numeric_limits<int>::max()) return fallback;
+        return static_cast<int>(number);
     }
     float Real(float fallback = 0.0f) const {
         return kind == Kind::kNumber ? static_cast<float>(number) : fallback;
@@ -230,7 +233,9 @@ bool Gltf::AccessorLayout(int index, const uint8_t*& data, size_t& count, size_t
     const size_t element = ComponentSize(component_type);
     if (!components || !element) return false;
 
-    count = static_cast<size_t>(accessor->IntField("count", 0));
+    const int entries = accessor->IntField("count");
+    if (entries <= 0) return false;
+    count = static_cast<size_t>(entries);
     const Json* flag = accessor->Find("normalized");
     normalized = flag && flag->kind == Json::Kind::kBool && flag->boolean;
 
@@ -244,15 +249,23 @@ bool Gltf::AccessorLayout(int index, const uint8_t*& data, size_t& count, size_t
     if (buffer_index < 0 || static_cast<size_t>(buffer_index) >= buffers.size()) return false;
     const std::vector<uint8_t>& buffer = buffers[static_cast<size_t>(buffer_index)];
 
-    const size_t view_offset = static_cast<size_t>(view->IntField("byteOffset", 0));
-    const size_t accessor_offset = static_cast<size_t>(accessor->IntField("byteOffset", 0));
-    stride = static_cast<size_t>(view->IntField("byteStride", 0));
-    if (stride == 0) stride = element * components;
-
-    const size_t start = view_offset + accessor_offset;
-    if (start + (count ? (count - 1) * stride + element * components : 0) > buffer.size()) {
+    const auto offset = [](const Json* object) {
+        const auto* value = object->Find("byteOffset");
+        return value ? value->Int(-1) : 0;
+    };
+    const int base = offset(view), relative = offset(accessor), length = view->IntField("byteLength");
+    const auto* step = view->Find("byteStride");
+    const size_t width = element * components;
+    const int bytes = step ? step->Int(-1) : static_cast<int>(width);
+    if (base < 0 || relative < 0 || length <= 0 || bytes <= 0 || static_cast<size_t>(bytes) < width ||
+        (step && (bytes > 252 || bytes % 4))) return false;
+    const size_t view_offset = base, view_size = length, accessor_offset = relative;
+    if (view_offset > buffer.size() || view_size > buffer.size() - view_offset || accessor_offset > view_size)
         return false;
-    }
+    stride = static_cast<size_t>(bytes);
+    const size_t available = view_size - accessor_offset;
+    if (width > available || count - 1 > (available - width) / stride) return false;
+    const size_t start = view_offset + accessor_offset;
     data = buffer.data() + start;
     return true;
 }
@@ -829,7 +842,9 @@ bool LoadGltf(const std::filesystem::path& path, Mesh& out, std::string& error) 
                 vertex.u = uvs[i * 2 + 0];
                 vertex.v = uvs[i * 2 + 1];
             }
-            if (colours.size() >= (i + 1) * 4) {
+            if (colours.size() >= (i + 1) * 4 &&
+                std::all_of(colours.begin() + i * 4, colours.begin() + (i + 1) * 4,
+                            [](float value) { return std::isfinite(value); })) {
                 auto byte = [&](size_t c) {
                     const float value = std::clamp(colours[i * 4 + c], 0.0f, 1.0f);
                     return static_cast<uint32_t>(value * 255.0f + 0.5f);
