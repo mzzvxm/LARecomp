@@ -36,6 +36,16 @@
 // its updates, its file four times a second and before the game reads it. sub_823816D8, r4 = car, is the one place besides
 // the two above that works out live values, every frame of the abilities that need it.
 //
+// The nitro of that car is looked after the same way (mcCarNitro at +664 of the object at +8 of the car: +4 its tuning, which
+// starts with how many a car gets, s16; +14 what a refill goes up to, s16; +18 how many are left, s16; +28 how much of the
+// running one is left, float; +32 one is running, byte; +33 unlimited, byte, the AI's). It is looked at before each update,
+// before a use and before the running one goes on. More of it comes from these alone:
+//   sub_823457D8  reset, r3 = nitro
+//   sub_82345820  use, r3 = nitro: one less left, and it is running
+//   sub_822A6DE0, sub_822ADA78  refill
+//   sub_8232B540, sub_8237CC30, sub_8237CC68  pickup
+// sub_82345988, r3 = nitro, is the button, and sub_82345A80, r3 = nitro, the running one going on.
+//
 // The object at +8 of the one at +700 of *0x8286F1D8 has a byte for each of the two events: +796 Goal Attack, +797 the
 // tournament. They are up from the menu's start until the player leaves the event, not until the finish: Return to Cruise
 // (sub_82665ED0), the garage (sub_82666408), abort (sub_82666230) and the other ways out of the race menu clear them, a
@@ -75,6 +85,15 @@ REX_EXTERN(__imp__rex_sub_82336128);
 REX_EXTERN(__imp__rex_sub_823816D8);
 REX_EXTERN(__imp__rex_sub_8239C698);
 REX_EXTERN(__imp__rex_sub_8229D2E0);
+REX_EXTERN(__imp__rex_sub_823457D8);
+REX_EXTERN(__imp__rex_sub_82345820);
+REX_EXTERN(__imp__rex_sub_82345988);
+REX_EXTERN(__imp__rex_sub_82345A80);
+REX_EXTERN(__imp__rex_sub_822A6DE0);
+REX_EXTERN(__imp__rex_sub_822ADA78);
+REX_EXTERN(__imp__rex_sub_8232B540);
+REX_EXTERN(__imp__sub_8237CC30);
+REX_EXTERN(__imp__sub_8237CC68);
 
 namespace larecomp::stock_physics {
 namespace {
@@ -95,6 +114,14 @@ constexpr uint32_t kGoalAttack = 796;      // byte
 constexpr uint32_t kTournament = 797;      // byte
 constexpr uint32_t kStatsWorker = 24;      // the object sub_8229D2E0 gets
 constexpr uint32_t kBestTimeRace = 800;
+constexpr uint32_t kCarVehicle = 8;
+constexpr uint32_t kVehicleNitro = 664;
+constexpr uint32_t kNitroTune = 4;         // -> s16, how many a car gets
+constexpr uint32_t kNitroRefill = 14;      // s16
+constexpr uint32_t kNitroCount = 18;       // s16
+constexpr uint32_t kNitroBoost = 28;       // float
+constexpr uint32_t kNitroRunning = 32;     // byte
+constexpr uint32_t kNitroUnlimited = 33;   // byte
 
 struct GuestImage {
     GuestMemory* memory;
@@ -165,6 +192,9 @@ struct Watch {
     std::atomic<uint32_t> car{0};
     LiveCar of;  // whose values `live` holds
     Snapshot live;
+    std::atomic<uint32_t> nitro_object{0};  // the one `nitro` is of; read without the mutex to pass by the other cars'
+    NitroWatch nitro;
+    LiveCar nitro_of;
     uint32_t updates = 0;
     uint32_t logged = 0;
     std::set<std::string> seen;
@@ -282,6 +312,50 @@ void CheckConfig(GuestMemory* memory, uint32_t config) {
     for (uint32_t i = 0; i < 3; ++i) check(kGrip + i, 100, "grip factor");
 }
 
+Nitro ReadNitro(GuestMemory* memory, uint32_t object) {
+    return {static_cast<int16_t>(GuestRead16(memory, object + kNitroCount)),
+            static_cast<int16_t>(GuestRead16(memory, object + kNitroRefill)),
+            AsFloat(GuestRead32(memory, object + kNitroBoost)), GuestRead8(memory, object + kNitroRunning) != 0};
+}
+
+void ForgetNitro() {
+    g_watch.nitro.Clear();
+    g_watch.nitro_object.store(0);
+}
+
+// The count of the car's own tuning, which is one of the watched live values.
+bool NitrosAtStart(GuestMemory* memory, uint32_t object, int32_t& start) {
+    const uint32_t tune = GuestRead32(memory, object + kNitroTune);
+    if (!IsGuestPtr(tune)) return false;
+    start = static_cast<int16_t>(GuestRead16(memory, tune));
+    return true;
+}
+
+// Takes back nitro the game did not give.
+void SettleNitro(GuestMemory* memory) {
+    const uint32_t object = g_watch.nitro.object();
+    int32_t start = 0;
+    if (!object || !NitrosAtStart(memory, object, start)) return;
+    if (kPutBack && GuestRead8(memory, object + kNitroUnlimited)) GuestWrite8(memory, object + kNitroUnlimited, 0);
+    const Nitro now = ReadNitro(memory, object);
+    const Nitro kept = g_watch.nitro.Settle(now, start);
+    const auto put_back = [&](bool same, const char* name, uint32_t at, uint8_t size, uint32_t found, uint32_t value) {
+        if (same) return;
+        LogChanged("nitro", name, Place{0, 0, static_cast<uint16_t>(at), size}, found, value);
+        if (!kPutBack) return;
+        if (size == 4) GuestWrite32(memory, object + at, value);
+        else if (size == 2) GuestWrite16(memory, object + at, static_cast<uint16_t>(value));
+        else GuestWrite8(memory, object + at, static_cast<uint8_t>(value));
+    };
+    put_back(now.count == kept.count, "left", kNitroCount, 2, static_cast<uint16_t>(now.count),
+             static_cast<uint16_t>(kept.count));
+    put_back(now.refill == kept.refill, "refill", kNitroRefill, 2, static_cast<uint16_t>(now.refill),
+             static_cast<uint16_t>(kept.refill));
+    put_back(now.boost == kept.boost, "boost", kNitroBoost, 4, std::bit_cast<uint32_t>(now.boost),
+             std::bit_cast<uint32_t>(kept.boost));
+    put_back(now.running == kept.running, "running", kNitroRunning, 1, now.running, kept.running);
+}
+
 LiveCar WhichCar(GuestMemory* memory, uint32_t car) {
     LiveCar which{car, GuestRead32(memory, car + kCarType), 0, GuestRead32(memory, car + kCarConfig)};
     const auto file = g_state.files.find(which.type);
@@ -290,6 +364,41 @@ LiveCar WhichCar(GuestMemory* memory, uint32_t car) {
     which.objects[1] = GuestRead32(memory, car + kLiveSim);
     which.objects[2] = GuestRead32(memory, car + kLiveGyro);
     return which;
+}
+
+// Before an update of the car. Begins only on live values that are known to be right: the tuning is one of them.
+void CheckNitro(GuestMemory* memory, uint32_t car) {
+    const uint32_t vehicle = GuestRead32(memory, car + kCarVehicle);
+    const uint32_t object = IsGuestPtr(vehicle) ? GuestRead32(memory, vehicle + kVehicleNitro) : 0;
+    if (!IsGuestPtr(object)) return ForgetNitro();
+    const LiveCar which = WhichCar(memory, car);
+    if (g_watch.nitro.object() != object || !(g_watch.nitro_of == which)) {
+        ForgetNitro();
+        int32_t start = 0;
+        if (!g_watch.live || !(g_watch.of == which) || !NitrosAtStart(memory, object, start)) return;
+        const Nitro now = ReadNitro(memory, object);
+        g_watch.nitro.Begin(object, now, start);
+        g_watch.nitro_of = which;
+        g_watch.nitro_object.store(object);
+    }
+    SettleNitro(memory);
+}
+
+// Around a place of the game that changes nitro: `object` is whose, or 0 where that is not at hand. With `gives`, what the
+// car has after it is right.
+template <class Original>
+void AroundNitro(uint32_t object, bool gives, Original&& original) {
+    const uint32_t watched = g_watch.nitro_object.load(std::memory_order_relaxed);
+    auto* memory = watched && (!object || object == watched) ? larecomp::guest::AddressSpace() : nullptr;
+    if (!memory) return original();
+    {
+        std::lock_guard<std::mutex> lock(g_state.mutex);
+        SettleNitro(memory);
+    }
+    original();
+    if (!gives) return;
+    std::lock_guard<std::mutex> lock(g_state.mutex);
+    if (g_watch.nitro.object() == watched) g_watch.nitro.Given(ReadNitro(memory, watched));
 }
 
 // Before an update of a car. Without a copy of its values (it was just chosen, or the rule just came into force) the game
@@ -403,10 +512,12 @@ void Tick() {
     if (g_watch.car.exchange(driven) != driven) {
         std::lock_guard<std::mutex> lock(g_state.mutex);
         g_watch.live.Clear();
+        ForgetNitro();
     }
     if (!changed) return;
     std::lock_guard<std::mutex> lock(g_state.mutex);
     g_watch.live.Clear();
+    ForgetNitro();
     ++g_epoch;
     for (auto& [name, car] : g_state.cars) car.logged = false;
     if (!g_state.types.empty())
@@ -546,9 +657,54 @@ extern "C" REX_FUNC(rex_sub_82336128) {
         if (auto* memory = larecomp::guest::AddressSpace()) {
             std::lock_guard<std::mutex> lock(g_state.mutex);
             CheckLive(memory, car);
+            CheckNitro(memory, car);
         }
     }
     __imp__rex_sub_82336128(ctx, base);
+}
+
+extern "C" REX_FUNC(rex_sub_823457D8) {
+    AroundNitro(ctx.r3.u32, true, [&] { __imp__rex_sub_823457D8(ctx, base); });
+}
+
+extern "C" REX_FUNC(rex_sub_82345820) {
+    const uint32_t object = ctx.r3.u32;
+    AroundNitro(object, true, [&] {
+        // The game does not get here without any left, unless the count was changed since it looked.
+        if (object == g_watch.nitro_object.load(std::memory_order_relaxed) && kPutBack) {
+            auto* memory = larecomp::guest::AddressSpace();
+            if (static_cast<int16_t>(GuestRead16(memory, object + kNitroCount)) <= 0) return;
+        }
+        __imp__rex_sub_82345820(ctx, base);
+    });
+}
+
+extern "C" REX_FUNC(rex_sub_82345988) {
+    AroundNitro(ctx.r3.u32, false, [&] { __imp__rex_sub_82345988(ctx, base); });
+}
+
+extern "C" REX_FUNC(rex_sub_82345A80) {
+    AroundNitro(ctx.r3.u32, false, [&] { __imp__rex_sub_82345A80(ctx, base); });
+}
+
+extern "C" REX_FUNC(rex_sub_822A6DE0) {
+    AroundNitro(0, true, [&] { __imp__rex_sub_822A6DE0(ctx, base); });
+}
+
+extern "C" REX_FUNC(rex_sub_822ADA78) {
+    AroundNitro(0, true, [&] { __imp__rex_sub_822ADA78(ctx, base); });
+}
+
+extern "C" REX_FUNC(rex_sub_8232B540) {
+    AroundNitro(0, true, [&] { __imp__rex_sub_8232B540(ctx, base); });
+}
+
+extern "C" REX_FUNC(sub_8237CC30) {
+    AroundNitro(0, true, [&] { __imp__sub_8237CC30(ctx, base); });
+}
+
+extern "C" REX_FUNC(sub_8237CC68) {
+    AroundNitro(0, true, [&] { __imp__sub_8237CC68(ctx, base); });
 }
 
 // Posts a time: r3 = the stats worker in the object with the event bytes.
