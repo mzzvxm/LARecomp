@@ -36,6 +36,7 @@ struct Contact {
     int64_t since = 0;      // unix seconds
     int64_t last_seen = 0;  // 0 = never, or the friend does not share it
     std::string via;        // kPendingOut: the friend code it was asked with
+    bool on_site = false;   // shared with the website too when last seen
 };
 
 struct Recent {
@@ -200,6 +201,10 @@ class List {
                 code = CleanCode(code);
                 const auto c = FromHexId(hex, id) ? contacts.find(id) : contacts.end();
                 if (!code.empty() && c != contacts.end() && c->second.kind == Kind::kPendingOut) c->second.via = code;
+            } else if (tag == "onsite") {
+                s >> hex;
+                const auto c = FromHexId(hex, id) ? contacts.find(id) : contacts.end();
+                if (c != contacts.end() && c->second.kind == Kind::kFriend) c->second.on_site = true;
             } else if (tag == "site") {
                 int share = 0, start = 0, stop = 0;
                 int64_t done = 0;
@@ -251,6 +256,8 @@ class List {
                     << c.last_seen << ' ' << c.nick << '\n';
             for (const auto& [id, c] : contacts)
                 if (!c.via.empty()) out << "via " << c.via << ' ' << Hex(id) << '\n';
+            for (const auto& [id, c] : contacts)
+                if (c.on_site) out << "onsite " << Hex(id) << '\n';
             for (const auto& code : codes) out << "code " << code << '\n';
             for (const auto& [id, r] : recents) out << (r.guest ? "g " : "r ") << Hex(id) << ' ' << r.when << ' ' << r.nick << '\n';
             out.flush();
@@ -314,6 +321,7 @@ class List {
                                               (show_last_seen ? kSyncShowLastSeen : 0) |
                                               (show_presence ? 0 : kSyncHidePresence) |
                                               (code_only ? kSyncCodeOnly : 0) |
+                                              (share_site ? kSyncOnSite : 0) |
                                               (can_move ? kSyncAcross : 0));
             if (show_presence) {
                 head.activity = static_cast<uint8_t>(activity);
@@ -396,6 +404,8 @@ class List {
                     if ((e.flags & kShowLastSeen) && now - c->second.last_seen >= 60)
                         c->second.last_seen = now, dirty = true;
                     if (!(e.flags & kShowLastSeen) && c->second.last_seen) c->second.last_seen = 0, dirty = true;
+                    const bool on_site = (e.flags & kOnSite) != 0;
+                    if (c->second.on_site != on_site) c->second.on_site = on_site, dirty = true;
                 }
                 const bool declined = c != contacts.end() && c->second.kind == Kind::kDeclined;
                 if ((e.flags & kIncoming) && !(before & kIncoming) && !declined)
@@ -432,7 +442,7 @@ class List {
         } else if (verb == "share" && (who == "on" || who == "off")) {
             share_site = site_start = who == "on";
             site_stop = !share_site;
-            dirty = true;
+            dirty = sync_now = true;
             Set(out, verb, who);
         } else if (verb == "visibility" && (who == "online" || who == "offline" || who == "session")) {
             sync_now = true;
