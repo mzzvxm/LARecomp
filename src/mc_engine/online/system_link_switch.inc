@@ -83,6 +83,7 @@ int Applied() {
 }
 
 void SetServer(const std::string& address, bool for_now) {
+    larecomp::online::room_generation.ServerChanged();
     if (for_now)
         larecomp::SetCvarForScene(kServerCvar, larecomp::server_alias::DialAddress(address));
     else

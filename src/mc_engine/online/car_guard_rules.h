@@ -88,15 +88,20 @@ class RoomLines {
   }
   // Told now and then whether a session is up. The flag drops for a moment between screens, so the list goes only
   // after it stayed down.
-  void Session(bool up, int64_t now_ms) {
+  bool Session(bool up, int64_t now_ms, uint32_t generation = 0) {
+    const bool changed = generation != generation_;
+    generation_ = generation;
+    if (changed) said_.clear();
     if (up) {
       seen_ms_ = now_ms;
     } else if (now_ms - seen_ms_ > kGoneMs) {
       said_.clear();
     }
+    return changed;
   }
 
  private:
+  uint32_t generation_ = 0;
   static constexpr int64_t kGoneMs = 10000;
   std::set<std::string> said_;
   int64_t seen_ms_ = 0;

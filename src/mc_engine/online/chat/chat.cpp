@@ -198,14 +198,14 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         const int64_t now = NowMs();
         const bool enabled = larecomp::settings::online_chat.Get();
         const bool in_session = SystemLinkOnlineConnected() && SystemLinkSessionUp();
-        car_notes_.Session(in_session, now);
+        const bool changed = car_notes_.Session(in_session, now, online::room_generation.Current());
         if (in_session) session_seen_ms_ = now;
         const bool session_gone = now - session_seen_ms_ > kSessionGoneMs;
-        if (session_gone) {
+        if (changed || session_gone) {
             outbox_.Clear();
             own_notices_ = {};
         }
-        if (!enabled || session_gone) Forget();
+        if (changed || !enabled || session_gone) Forget();
         Receive(now, enabled && in_session);
         Send(now);
 

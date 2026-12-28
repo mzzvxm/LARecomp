@@ -550,6 +550,7 @@ static std::atomic<bool> g_session_up{false};
 void Hook_ClockSessionReady(PPCRegister& r3) {
     static int last = -1;
     int v = static_cast<int>(r3.u64 & 0xFF);
+    larecomp::online::room_generation.Ready(v != 0);
     g_session_up.store(v != 0, std::memory_order_relaxed);
     if (v == last) return;
     last = v;
@@ -773,7 +774,10 @@ larecomp::online::RoomLeader g_room_leader;
 
 }  // namespace
 
-void SystemLinkSessionCreated(uint32_t flags) { g_room_leader.Created(flags); }
+void SystemLinkSessionCreated(uint32_t flags) {
+    larecomp::online::room_generation.Creating(flags, SystemLinkSessionUp());
+    g_room_leader.Created(flags);
+}
 
 void SystemLinkQosListened(uint32_t flags) { g_room_leader.Listened(flags); }
 

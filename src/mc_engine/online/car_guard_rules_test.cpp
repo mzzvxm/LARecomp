@@ -1,4 +1,5 @@
 #include "car_guard_rules.h"
+#include "system_link.h"
 
 #include <cstdio>
 
@@ -78,6 +79,21 @@ int main() {
     Check(!said.Take("A", "GT-R"), "a flag that dropped for a moment keeps the list");
     said.Session(false, 3611000);
     Check(said.Take("A", "GT-R"), "a new room session says it again");
+    larecomp::online::RoomGeneration room;
+    room.Creating(0x01, false);
+    room.Ready(true);
+    Check(!said.Session(true, 3611001, room.Current()), "a local session is not a new room");
+    room.Creating(0x20, false);
+    room.Ready(false);
+    Check(!said.Session(false, 3611002, room.Current()), "wait for the session to come up");
+    room.Ready(true);
+    Check(said.Session(true, 3611003, room.Current()) && said.Take("A", "GT-R"), "quick room change");
+    room.Ready(false);
+    room.Ready(true);
+    Check(!said.Session(true, 3611004, room.Current()) && !said.Take("A", "GT-R"), "same room");
+    room.ServerChanged();
+    Check(said.Session(true, 3611005, room.Current()) && said.Take("A", "GT-R"), "new server");
+
   }
   {
     Moment m;

@@ -807,7 +807,7 @@ void Tick() {
   if (!mem) return;
   CheckGarageIfOnline(mem);  // online switched on after the save was read
   const bool in_room = SystemLinkSessionUp();
-  Said().Session(in_room, NowMs());
+  Said().Session(in_room, NowMs(), larecomp::online::room_generation.Current());
   TellAboutOurs(mem);
   if (g_show.active) {
     const bool up = OpenMessageBoxes(mem) != 0;
