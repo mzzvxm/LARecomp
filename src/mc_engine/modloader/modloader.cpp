@@ -5806,10 +5806,7 @@ bool MergeWithContent(const Rpf3Reader* stock_archive, const std::string& mod_na
 
     const auto lay = [&](const std::vector<uint8_t>& under, const std::vector<uint8_t>& over,
                          std::vector<uint8_t>& result, std::string& error) {
-        return kind == merge::Kind::kStringTable
-                   ? merge::MergeStringTable(have_stock ? &stock : nullptr, under, over, result,
-                                             error)
-                   : merge::MergeSampleList(under, over, result, error);
+        return merge::Merge(kind, have_stock ? &stock : nullptr, under, over, result, error);
     };
 
     // Content over content first, then the mod over the result.
@@ -6315,12 +6312,7 @@ void CombineTables(const Rpf3Reader& stock, const std::filesystem::path& cache_d
             merge::Bytes next;
             std::string error;
             const merge::Bytes under = table(file.source);
-            const bool done =
-                kind == merge::Kind::kStringTable
-                    ? merge::MergeStringTable(have_stock ? &shipped : nullptr, under, result, next,
-                                              error)
-                    : merge::MergeSampleList(under, result, next, error);
-            if (!done) {
+            if (!merge::Merge(kind, have_stock ? &shipped : nullptr, under, result, next, error)) {
                 LARECOMP_APP_ERROR("[mods] {}/files/{}: cannot be merged with the one of {}: {}, "
                                    "left out", file.mod_name, path, raw_files[first].mod_name,
                                    error);

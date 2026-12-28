@@ -647,4 +647,15 @@ Kind KindOf(const std::string& archive_path) {
     return Kind::kNone;
 }
 
+bool Merge(Kind kind, const Bytes* stock, const Bytes& under, const Bytes& over, Bytes& out,
+           std::string& error) {
+    switch (kind) {
+        case Kind::kStringTable: return MergeStringTable(stock, under, over, out, error);
+        case Kind::kSampleList: return MergeSampleList(under, over, out, error);
+        case Kind::kNone: break;
+    }
+    error = "no merge for this kind of file";
+    return false;
+}
+
 }  // namespace mc::modloader::merge

@@ -109,4 +109,8 @@ enum class Kind { kNone, kStringTable, kSampleList };
 // What can merge the file at this archive path.
 Kind KindOf(const std::string& archive_path);
 
+// The merge for `kind`, `over` laid on `under`.
+bool Merge(Kind kind, const Bytes* stock, const Bytes& under, const Bytes& over, Bytes& out,
+           std::string& error);
+
 }  // namespace mc::modloader::merge
