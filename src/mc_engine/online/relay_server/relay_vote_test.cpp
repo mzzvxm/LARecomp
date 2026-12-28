@@ -358,7 +358,7 @@ static void Greetings(uint16_t port) {
 
 static void Votes(uint16_t port) {
   Game a(port, 0xA1, "Ana", 1, 11), b(port, 0xB1, "Bob", 2, 12), c(port, 0xC1, "Cid", 3, 13), d(port, 0xD1, "Dan", 4, 14);
-  Game x(port, 0xE1, "Eve", 5, 15), y(port, 0xF1, "Fay", 6, 16);
+  Game x(port, 0xE1, "Eve", 5, 15), y(port, 0xF1, "Fay", 6, 14);
   const Games all{&a, &b, &c, &d, &x, &y}, room{&a, &b, &c, &d};
   bool joined = true;
   for (Game* g : all) joined &= Join(*g);
@@ -417,11 +417,13 @@ static void Votes(uint16_t port) {
 
   Until(all, room, [&] { return false; }, 5500);
   Until(all, room, [&] { return false; }, 600);
-  for (Game* g : all) g->heard.clear(), g->notices.clear();
+  for (Game* g : all) g->heard.clear();
   Until(all, room, [&] { return false; }, 700);
   Check(d.heard.empty() && !a.heard.count(d.vip) && !b.heard.count(d.vip), "the target and the room no longer hear each other");
   Check(a.heard.count(b.vip) && b.heard.count(c.vip), "the room plays on");
   Check(d.Told(vk::Reason::kKeptOut), "the target is told it is kept out");
+  Check(!y.Told(vk::Reason::kVotedOut) && !y.Told(vk::Reason::kKeptOut),
+        "the other player already online at that address receives neither notice");
   a.heard.clear();
   d.Play(0, kDiscoveryPort);
   x.Play(0, kDiscoveryPort);

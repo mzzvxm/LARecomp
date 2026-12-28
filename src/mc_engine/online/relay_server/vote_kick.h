@@ -102,7 +102,7 @@ struct RoomKick {
     bool Is(const Who& who) const {
         if (SamePerson(who, target.who)) return true;
         // Same address under another name: the same person again, unless it was
-        // somebody else in that room.
+        // somebody else already online.
         if (who.ip != target.who.ip) return false;
         return std::none_of(spared.begin(), spared.end(), [&](const Who& w) { return SamePerson(w, who); });
     }
@@ -348,9 +348,10 @@ private:
         k.until_ms = now + times_.kept_out;
         k.together_ms = now;
         for (const Player& p : players) {
-            if (p.room != v.room || SamePerson(p.who, v.target.who)) continue;
-            if (!Among(k.members, p.who)) k.members.push_back(p.who);
-            if (p.who.ip == v.target.who.ip) k.spared.push_back(p.who);
+            if (SamePerson(p.who, v.target.who)) continue;
+            if (p.who.ip == v.target.who.ip && (p.room == v.room || p.who.has_key))
+                k.spared.push_back(p.who);
+            if (p.room == v.room && !Among(k.members, p.who)) k.members.push_back(p.who);
         }
         kicks_.push_back(std::move(k));
     }
