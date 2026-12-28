@@ -610,6 +610,7 @@ void UpdateLookAngles() {
 
     float dx = 0.0f, dy = 0.0f;
     const bool active = larecomp::mouselook::Take(larecomp::mouselook::Client::Look, dx, dy);
+    if (larecomp::mouselook::LookWakes(active, dx, dy)) larecomp::mouselook::NoteLookWake();
     g_look_active.store(active, std::memory_order_relaxed);
     if (active && !was_active) LogShippedLookaround();
     was_active = active;

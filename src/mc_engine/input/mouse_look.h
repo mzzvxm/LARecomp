@@ -48,6 +48,12 @@ bool Take(Client client, float& dx, float& dy);
 // Relative mouse mode is on (any thread). The pointer is then SDL's to hide: cursor_hide.cpp stands down.
 bool Engaged();
 
+// A frame's road look motion that counts as player input for the game's idle camera (mouse_look_core.h LookWakes).
+// NoteLookWake is called by the camera tick; LookWakeFresh is read on the local control update (any thread) for a
+// moment after, where the idle timer is reset so the game does not go to its idle camera and comes back from it.
+void NoteLookWake();
+bool LookWakeFresh();
+
 // Off the road (the garage, the pause menu, the photo mode, any menu) a held mouse button turns the mouse into the right stick: those screens
 // steer their cameras with it, and the pause menu's way into the photo mode is that stick pushed sideways (mouse_menu_drag, mouse_look_core.h
 // StepDrag). The deflection worked out by the last Tick, as the pad's axes (positive = right / up); false while no drag is on. Any thread.

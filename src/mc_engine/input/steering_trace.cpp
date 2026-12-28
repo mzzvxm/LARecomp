@@ -11,8 +11,11 @@
 #include <rex/ppc/recompiled_code.h>
 #include "larecomp_log.h"
 #include "spdlog_console.h"
+#include "larecomp_guest.h"
 #include "mc_engine/cinematic/state_log_core.h"
+#include "mc_engine/core/logging.h"
 #include "mc_engine/hooks/hooks_internal.h"
+#include "mc_engine/input/mouse_look.h"
 
 namespace mc::steering_trace {
 Gate gate;
@@ -120,12 +123,36 @@ void End(uint8_t* base) {
 
 REX_EXTERN(__imp__rex_sub_822A2988);
 REX_EXTERN(__imp__rex_sub_822A1EA8);
+REX_EXTERN(__imp__rex_sub_822A3998);
 REX_EXTERN(__imp__mcVehicleControlTick);
+namespace {
+constexpr uint32_t kPlayers = 0x82874374;
+constexpr uint32_t kControlOffset = 896;
+constexpr uint32_t kIdleTimer = 112;
+constexpr int kMaxWakeLogLines = 8;
+
+// A mouse turn on the road is player input for the game's idle camera: reset the local player's idle timer after its
+// control update, so the timer starts again and the camera leaves its idle shot (mouse_look_core.h LookWakes).
+void KeepAwakeFromMouse(uint8_t* base, uint32_t control) {
+    if (!base || !control || !larecomp::mouselook::LookWakeFresh()) return;
+    const uint32_t players = ReadGuestU32(base, kPlayers);
+    if (!players) return;
+    const uint32_t player = larecomp::guest::Call<uint32_t>(__imp__rex_sub_822A3998, players, 0u);
+    const uint32_t local_control = player ? ReadGuestU32(base, player + kControlOffset) : 0;
+    if (!local_control || local_control != control) return;
+    const float before = ReadGuestF32(base, control + kIdleTimer);
+    WriteGuestF32(base, control + kIdleTimer, 0.0f);
+    static std::atomic<int> logged{0};
+    if (before >= 1.0f && logged.fetch_add(1, std::memory_order_relaxed) < kMaxWakeLogLines)
+        MC_INFO("[mouselook] idle camera timer reset by the mouse (was {:.1f} s)", before);
+}
+}  // namespace
 extern "C" REX_FUNC(rex_sub_822A2988) {
     const bool on = mc::steering_trace::gate.Enabled(); const uint32_t control = on ? ctx.r3.u32 : 0;
     if (on) mc::steering_trace::ControlBegin(base, control);
     mc::pad_response::ControlScope response(base, ctx.r3.u32);  // STEERING and TRIGGER RESPONSE act inside this update only
     __imp__rex_sub_822A2988(ctx, base);
+    KeepAwakeFromMouse(base, ctx.r3.u32);
     if (on) mc::steering_trace::ControlEnd(base, control);
 }
 extern "C" REX_FUNC(rex_sub_822A1EA8) {

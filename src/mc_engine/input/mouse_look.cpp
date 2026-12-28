@@ -55,6 +55,7 @@ std::atomic<bool> g_device_alone{false};  // DeviceAloneIsAway
 int64_t g_device_alone_ms = 0;            // game thread
 std::atomic<bool> g_virtual_look{false};  // road look driven by the unfocused-window capture (a test)
 bool g_capture_listening = false;     // game thread
+std::atomic<int64_t> g_look_wake_ns{0};  // when the road look last saw a real turn (NoteLookWake)
 
 void OnCaptureMotion(rex::InputEvent& event) {
   auto* ui = larecomp::sdk::UI();
@@ -93,6 +94,18 @@ bool OverlayWantsMouse() {
 }  // namespace
 
 void Want(Client client) { g_want_ms[static_cast<int>(client)].store(NowMs(), std::memory_order_relaxed); }
+
+void NoteLookWake() {
+  const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
+  g_look_wake_ns.store(now, std::memory_order_release);
+}
+
+bool LookWakeFresh() {
+  const int64_t wake = g_look_wake_ns.load(std::memory_order_acquire);
+  if (!wake) return false;
+  const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
+  return LookWakeRecent(now, wake);
+}
 
 void MenuDragDiagTick();  // menu_drag_diag.cpp
 
@@ -263,6 +276,8 @@ bool Take(Client, float& dx, float& dy) {
 bool Engaged() { return false; }
 bool KeepsViewWhenParked() { return false; }
 bool DeviceAloneIsAway() { return false; }
+void NoteLookWake() {}
+bool LookWakeFresh() { return false; }
 void TakeDragTurn(float, float& dx, float& dy) { dx = dy = 0.0f; }
 bool MenuDragAxes(int16_t& rx, int16_t& ry) {
   rx = ry = 0;

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -43,6 +44,18 @@ void TestCaptureFocus() {
     CHECK(CaptureFocus(false, true, true));
     CHECK(CaptureFocus(true, false, false));
     CHECK(CaptureFocus(true, true, true));
+}
+
+void TestLookWakes() {
+    CHECK(!LookWakes(false, 100.0f, 0.0f));
+    CHECK(!LookWakes(true, 0.0f, 0.0f) && !LookWakes(true, 1.0f, 0.0f) && !LookWakes(true, -2.0f, 0.0f));
+    CHECK(!LookWakes(true, 0.0f, 2.0f) && !LookWakes(true, 2.0f, 2.0f) && !LookWakes(true, 2.999f, 0.0f));
+    CHECK(LookWakes(true, 3.0f, 0.0f) && LookWakes(true, -3.0f, 0.0f) && LookWakes(true, 0.0f, -3.0f));
+    CHECK(LookWakes(true, 3.0f, 2.0f) && LookWakes(true, 80.0f, -20.0f));
+    CHECK(!LookWakes(true, std::numeric_limits<float>::quiet_NaN(), 100.0f));
+    CHECK(!LookWakes(true, 100.0f, -std::numeric_limits<float>::infinity()));
+    CHECK(!LookWakeRecent(1000, 0) && !LookWakeRecent(1000, 2000) && LookWakeRecent(1000, 1000));
+    CHECK(LookWakeRecent(1000 + 150'000'000, 1000) && !LookWakeRecent(1000 + 150'000'001, 1000));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -1216,10 +1229,35 @@ void TestSteerSettingDefault() {
     CHECK(bool(exposure) && text.str().find("0.20 s to full lock") != std::string::npos);
 }
 
+void TestIdleWakeWiring() {
+    std::string here = __FILE__;
+    const auto slash = here.find_last_of("/\\");
+    here = slash == std::string::npos ? "" : here.substr(0, slash + 1);
+    const auto text_of = [&](const char* name) {
+        std::ifstream in(here + name, std::ios::binary);
+        std::stringstream text;
+        text << in.rdbuf();
+        CHECK(bool(in));
+        return text.str();
+    };
+    const std::string camera = text_of("../camera/camera_look.cpp");
+    const std::string trace = text_of("steering_trace.cpp");
+    const std::string look = text_of("mouse_look.cpp");
+    CHECK(camera.find("larecomp::mouselook::LookWakes(active, dx, dy)") != std::string::npos &&
+          camera.find("larecomp::mouselook::NoteLookWake()") != std::string::npos);
+    CHECK(trace.find("larecomp::mouselook::LookWakeFresh()") != std::string::npos &&
+          trace.find("larecomp::guest::Call<uint32_t>(__imp__rex_sub_822A3998, players, 0u)") != std::string::npos);
+    CHECK(trace.find("ReadGuestU32(base, player + kControlOffset)") != std::string::npos &&
+          trace.find("WriteGuestF32(base, control + kIdleTimer, 0.0f)") != std::string::npos &&
+          trace.find("KeepAwakeFromMouse(base, ctx.r3.u32)") != std::string::npos);
+    CHECK(look.find("void NoteLookWake() {") != std::string::npos && look.find("bool LookWakeFresh() {") != std::string::npos && look.find("g_look_wake_ns.store") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
     TestCaptureFocus();
+    TestLookWakes();
     TestDeltaSum();
     TestSensitivityRule();
     TestLookAngles();
@@ -1245,6 +1283,7 @@ int main() {
     TestSteerAxis();
     TestSteerGateBehavior();
     TestSteerSettingDefault();
+    TestIdleWakeWiring();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

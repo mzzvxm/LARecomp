@@ -43,6 +43,21 @@ inline bool CaptureFocus(bool focused, bool test_focus, bool menu_camera) {
   return focused || (test_focus && menu_camera);
 }
 
+// The game's idle camera: when no throttle, brake or handbrake was touched for a while, the local control's idle
+// timer reaches the game's threshold and the camera drifts to its idle shot. A real turn of the road camera with the
+// mouse counts as player input for that timer, the way the right stick does. A mouse at rest can report a count or
+// two of noise now and then, so a turn is at least kIdleWakeCounts on one axis; those little deltas do not count.
+inline constexpr float kIdleWakeCounts = 3.0f;
+inline constexpr int64_t kIdleWakeFreshNs = 150'000'000;
+inline bool LookWakes(bool engaged, float dx, float dy) {
+  if (!engaged || !std::isfinite(dx) || !std::isfinite(dy)) return false;
+  return std::max(std::fabs(dx), std::fabs(dy)) >= kIdleWakeCounts;
+}
+// True while a wake noted at `wake_ns` still applies (the local control update may run before the camera tick in a frame).
+inline bool LookWakeRecent(int64_t now_ns, int64_t wake_ns) {
+  return wake_ns > 0 && now_ns >= wake_ns && now_ns - wake_ns <= kIdleWakeFreshNs;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------------
 // The raw delta sum
 // ---------------------------------------------------------------------------------------------------------------------------------------
