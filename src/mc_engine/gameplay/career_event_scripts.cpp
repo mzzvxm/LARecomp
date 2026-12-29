@@ -11,8 +11,8 @@
 //   at the start of a race can't start its script, and nobody tells the camera that the scene is ready: it stays in
 //   the air over the city and the race never starts.
 //
-// Here neither the list nor an event starts a script that already runs under the same parent. A save that already has
-// copies loads with one, and the next save writes one.
+// The list and mission events skip repeated starts with no arguments under the same parent.
+// A saved script with arguments can represent a separate job.
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include <cstdint>
 #include <cstring>
@@ -84,9 +84,10 @@ bool RunsUnder(const uint8_t* base, uint32_t parent, uint32_t name) {
 
 }  // namespace
 
-// 0x826C1440 and 0x826C1568 in sub_826C0E08: the save starts one script of its list. r3 = name, r4 = parent.
+// 0x826C1440 and 0x826C1568 in sub_826C0E08: the save starts one script of its list. r3 = name, r4 = parent, r7 = argument bytes.
 // True: it already runs, go on to the next one.
-bool CareerScripts_LoadRepeated(PPCRegister& r3, PPCRegister& r4) {
+bool CareerScripts_LoadRepeated(PPCRegister& r3, PPCRegister& r4, PPCRegister& r7) {
+    if (r7.u32) return false;
     const uint8_t* base = larecomp::guest::Membase();
     if (!base || !RunsUnder(base, r4.u32, r3.u32)) return false;
     LARECOMP_APP_INFO("[career] {} already runs, the save's copy stays out", reinterpret_cast<const char*>(base + r3.u32));
@@ -105,6 +106,6 @@ bool CareerScripts_EventRepeated(PPCRegister& r3) {
 
 #else
 #include <rex/ppc/context.h>
-bool CareerScripts_LoadRepeated(PPCRegister&, PPCRegister&) { return false; }
+bool CareerScripts_LoadRepeated(PPCRegister&, PPCRegister&, PPCRegister&) { return false; }
 bool CareerScripts_EventRepeated(PPCRegister&) { return false; }
 #endif
