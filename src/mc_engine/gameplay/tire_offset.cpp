@@ -2,6 +2,7 @@
 #include "tire_offset.h"
 #include "tire_camber.h"
 #include "wheel_matrices.h"
+#include "wheel_shift.h"
 
 #include "mc_engine/core/logging.h"
 
@@ -47,8 +48,8 @@
 // build per guess; bit 0 (the tyre) is the one confirmed above.
 //
 // Direction is taken from the matrices themselves, not from a wheel-side table:
-// row0 is the axle axis, and its sign against (wheel - centre of the four
-// wheels) says whether it points outward. Mirrored wheels therefore both move
+// row0 is the axle axis, and its sign against (wheel - other wheel of the same
+// axle) says whether it points outward. Mirrored wheels therefore both move
 // out on a positive value without a per-side sign to get wrong.
 //
 // Physics is untouched: contact patches, suspension and collision keep running
@@ -70,61 +71,6 @@ constexpr uint32_t kReflTireOffset  = 2040;  // +0 front, +1 rear
 uint8_t* GetMembase() {
     auto* rt = REX_RUNTIME();
     return rt ? rt->GetMembase().GetBase() : nullptr;
-}
-
-// Shifts one block of four wheel matrices. front/rear are the raw notch values.
-void ShiftBlock(uint8_t* base, uint32_t model, const WheelBlock& block,
-                int front, int rear, float step) {
-    uint32_t row0_ea[kNumWheels];
-    uint32_t row3_ea[kNumWheels];
-    Vec3 axis[kNumWheels];
-    Vec3 pos[kNumWheels];
-    bool valid[kNumWheels];
-
-    Vec3 centre{0.0f, 0.0f, 0.0f};
-    int count = 0;
-
-    for (int i = 0; i < kNumWheels; ++i) {
-        const uint32_t m = model + block.base + block.stride * uint32_t(i);
-        row0_ea[i] = m + kMatrixRow0;
-        row3_ea[i] = m + kMatrixRow3;
-        axis[i] = ReadVec3(base, row0_ea[i]);
-        pos[i] = ReadVec3(base, row3_ea[i]);
-
-        // A bike leaves the unused wheel slots untouched, so only count the
-        // ones that hold a usable transform.
-        valid[i] = Finite(axis[i]) && Finite(pos[i]) && Dot(axis[i], axis[i]) > 1e-12f;
-        if (valid[i]) {
-            centre.x += pos[i].x;
-            centre.y += pos[i].y;
-            centre.z += pos[i].z;
-            ++count;
-        }
-    }
-
-    if (count < 2) return;
-    centre.x /= float(count);
-    centre.y /= float(count);
-    centre.z /= float(count);
-
-    for (int i = 0; i < kNumWheels; ++i) {
-        if (!valid[i]) continue;
-
-        const int notches = (i < 2) ? front : rear;
-        if (!notches) continue;
-
-        const float len = std::sqrt(Dot(axis[i], axis[i]));
-        if (!(len > 1e-6f)) continue;
-
-        const Vec3 outward{pos[i].x - centre.x, pos[i].y - centre.y,
-                           pos[i].z - centre.z};
-        const float sign = (Dot(axis[i], outward) >= 0.0f) ? 1.0f : -1.0f;
-        const float amount = float(notches) * step * sign / len;
-
-        WriteBEFloat(base, row3_ea[i] + 0, pos[i].x + axis[i].x * amount);
-        WriteBEFloat(base, row3_ea[i] + 4, pos[i].y + axis[i].y * amount);
-        WriteBEFloat(base, row3_ea[i] + 8, pos[i].z + axis[i].z * amount);
-    }
 }
 
 }  // namespace

@@ -771,6 +771,9 @@ target_compile_features(larecomp_local_date_test PRIVATE cxx_std_20)
 #   cmake --build <build dir> --target larecomp_own_hardtop_test, then run <build dir>/larecomp_own_hardtop_test (exit 0 = passed).
 add_executable(larecomp_own_hardtop_test EXCLUDE_FROM_ALL src/mc_engine/gameplay/own_hardtop_rules_test.cpp)
 target_compile_features(larecomp_own_hardtop_test PRIVATE cxx_std_20)
+# The garage's TIRE OFFSET moves a wheel away from the car at every steering angle (src/mc_engine/gameplay/wheel_shift.h, no game).
+add_executable(larecomp_wheel_shift_test EXCLUDE_FROM_ALL src/mc_engine/gameplay/wheel_shift_test.cpp)
+target_compile_features(larecomp_wheel_shift_test PRIVATE cxx_std_20)
 # A file the game cannot unpack (src/mc_engine/hooks/damaged_file_core.h): a damaged stream the test builds itself is noticed, and the
 # file and the mod behind its bytes are found.
 #   cmake --build <build dir> --target larecomp_damaged_file_test, then run <build dir>/larecomp_damaged_file_test (exit 0 = passed).
