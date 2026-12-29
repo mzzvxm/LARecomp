@@ -150,8 +150,18 @@ int main() {
         Tables t;
         for (uint64_t h = 1; h <= 30; ++h) t.Join(h);
         t.room = kRooms + kSessionBytes;
+        Check(t.Admit(5), "the host can reuse a connection from another session");
+        Check(!t.Admit(99), "the host still needs a connection for a new player");
         Check(t.Place_(5), "a player of the other session fits in the new one");
         Check(!t.Place_(99), "an unknown one does not");
+        t.SetRegistered(31);
+        Check(t.Admit(5), "the host can reuse both a connection and a registered gamer");
+        t.W32(kConnections + kSlots + 5 * kSlotBytes + kSlotGamer, 0);
+        Check(!t.Admit(5), "a known gamer without a connection still needs one");
+        t.m[kConnections + kSlots + 5 * kSlotBytes + kSlotFlags] = 0xCD;
+        Check(t.Admit(5), "a known gamer can take the last connection");
+        t.AddMember(99);
+        Check(!t.Admit(5), "a waiting member keeps priority for the last connection");
     }
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed != 0;

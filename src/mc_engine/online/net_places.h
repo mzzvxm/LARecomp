@@ -149,10 +149,13 @@ inline uint32_t Waiting(const uint8_t* base, uint32_t session) {
 // the race takes the place kept for it.
 inline bool MayAdmit(const uint8_t* base, uint32_t net, uint32_t session, uint64_t handle) {
     if (InRoom(base, session, handle)) return true;
-    const uint32_t entries = FreeEntries(base, session), objects = FreeObjects(base, net), slots = FreeSlots(base, net);
-    uint32_t places = entries < objects ? entries : objects;
-    if (slots < places) places = slots;
-    return places > Waiting(base, session);
+    const uint32_t waiting = Waiting(base, session);
+    if (FreeEntries(base, session) <= waiting) return false;
+    // As in HasPlace, another session may already hold the object or both
+    // the object and the connection. Reserve only what the join will use.
+    const uint32_t gamer = FindRemote(base, net, handle);
+    if (!gamer && FreeObjects(base, net) <= waiting) return false;
+    return HasSlot(base, net, gamer) || FreeSlots(base, net) > waiting;
 }
 
 }  // namespace larecomp::net_places
