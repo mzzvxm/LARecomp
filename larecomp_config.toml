@@ -29445,3 +29445,9 @@ address = 0x826C1440
 name = "CareerScripts_LoadRepeated"
 registers = ["r3", "r4"]
 jump_address_on_true = 0x826C1444
+
+[[midasm_hook]]
+address = 0x826C1568
+name = "CareerScripts_LoadRepeated"
+registers = ["r3", "r4"]
+jump_address_on_true = 0x826C156C
