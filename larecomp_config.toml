@@ -29438,3 +29438,10 @@ jump_address_on_true = 0x821D3538
 address = 0x821D3494
 name = "Hook_StreamLowestWaiting"
 registers = ["r31", "f31"]
+
+# One of each career event script, however many times the save is loaded (src/mc_engine/gameplay/career_event_scripts.cpp).
+[[midasm_hook]]
+address = 0x826C1440
+name = "CareerScripts_LoadRepeated"
+registers = ["r3", "r4"]
+jump_address_on_true = 0x826C1444

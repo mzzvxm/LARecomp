@@ -406,6 +406,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/input/impulse_triggers.cpp
     src/mc_engine/input/impulse_wgi.cpp
     src/mc_engine/gameplay/wheel_slip.cpp
+    src/mc_engine/gameplay/career_event_scripts.cpp
     src/mc_engine/gameplay/cutscene_gallery.cpp
     src/mc_engine/core/texture_dump.cpp
     src/mc_engine/core/boot_progress.cpp
