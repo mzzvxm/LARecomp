@@ -124,7 +124,9 @@ void Act(uint8_t* base, Step step) {
 
 }  // namespace
 
-bool AmendPauseMenu(std::string& text) { return mc::player_save::AmendPauseMenu(text); }
+bool AmendPauseMenu(std::string& text, std::string* missing) {
+    return mc::player_save::AmendPauseMenu(text, missing);
+}
 
 bool PlayerSaveEvent(uint8_t* base, uint32_t name) {
     const char* want = mc::player_save::kPauseSaveEvent;
@@ -198,7 +200,7 @@ extern "C" REX_FUNC(rex_sub_822003A8) {
 }
 
 #else
-bool AmendPauseMenu(std::string&) { return false; }
+bool AmendPauseMenu(std::string&, std::string*) { return false; }
 bool PlayerSaveEvent(uint8_t*, uint32_t) { return false; }
 void PlayerSaveRequest(uint8_t*, bool, void (*)()) {}
 void PlayerSaveTick(uint8_t*) {}

@@ -35,6 +35,7 @@
 
 #include "larecomp_guest.h"
 #include "larecomp_log.h"
+#include "mc_engine/hooks/menu_xml_rules.h"
 #include "mc_engine/menus/pause_menu.h"
 #include "mc_engine/online/online_common.h"
 #include "mc_engine/online/system_link.h"
@@ -145,28 +146,18 @@ extern "C" REX_FUNC(rex_sub_82288040) {
     __imp__rex_sub_82288040(ctx, base);
 }
 
-bool AmendGamerList(std::string& text) {
-    const size_t prompts = text.find("<state id=\"OLPL_PromptMap\"");
-    if (prompts == std::string::npos) return false;
-    const size_t card = text.find("id=\"OLPLPrompt_Card\"", prompts);
-    if (card == std::string::npos) return false;
-    constexpr std::string_view kClose = "</state>";
-    const size_t at = text.find(kClose, card);
-    const size_t list = text.find("<state id=\"GPSPlayerList\"");
-    const size_t list_body = list == std::string::npos ? list : text.find('>', list);
-    if (at == std::string::npos || list_body == std::string::npos || list_body > prompts) return false;
-    PauseMenuSetGameString(kPromptText, "VOTE TO KICK");
-    text.insert(at + kClose.size(), std::string("\r\n        <state id=\"") + kPromptState + "\" desc=\"" + kPromptText +
-                                        "\"><data name=\"fs_iconID\" expr=\"3\"></data></state>");
-    // Before that place in the file, so it is still right. The lobby's list has the same line.
-    text.insert(list_body + 1,
-                "\r\n            <transition event=\"net.gamerListChange\" "
-                "target=\"nav.SetPrompt(OLPL_PromptMap)\"></transition>");
-    return true;
+bool AmendGamerList(std::string& text, std::string* missing) {
+    mc::menu_xml::GamerWords words;
+    words.prompt_state = kPromptState;
+    words.prompt_key = kPromptText;
+    const mc::menu_xml::GamerResult result = mc::menu_xml::AddGamerList(text, words);
+    if (missing) *missing = result.missing;
+    if (result.changed() || result.already) PauseMenuSetGameString(kPromptText, "VOTE TO KICK");
+    return result.changed();
 }
 
 #else  // REXGLUE_HAS_XEO3_TARGET
 
-bool AmendGamerList(std::string&) { return false; }
+bool AmendGamerList(std::string&, std::string*) { return false; }
 
 #endif  // REXGLUE_HAS_XEO3_TARGET

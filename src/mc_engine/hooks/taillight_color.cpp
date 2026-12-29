@@ -44,10 +44,13 @@
 #include <cstring>
 #include <iterator>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "hooks_internal.h"
 #include "livery_input.h"
 #include "larecomp_guest.h"
+#include "menu_xml_rules.h"
 #include "mc_engine/menus/pause_menu.h"
 
 REX_EXTERN(__imp__rex_sub_826A33E0);
@@ -396,37 +399,21 @@ void TaillightPrompts(PPCContext& ctx, uint8_t* base) {
     ctx.r5.u64 = 3;
 }
 
-bool AmendPaintMenu(std::string& text) {
-    constexpr const char* kLastOnEnter = "garage.MatchStateColorsToSavegame(PickColorB,6)\"></onenter>";
-    constexpr const char* kLastRow = "<include src=\"elements/PaintColor.sc\" count=\"40\"></include>";
-    constexpr const char* kClose = "</state>";
-    const size_t enter = text.find(kLastOnEnter);
-    const size_t second = text.find("id=\"PickColorB\"");
-    if (enter == std::string::npos || second == std::string::npos) return false;
-    const size_t include = text.find(kLastRow, second);
-    if (include == std::string::npos) return false;
-    size_t after = text.find(kClose, include);
-    if (after == std::string::npos) return false;
-    after += std::strlen(kClose);
-    std::string states, rows, onenter;
+bool AmendPaintMenu(std::string& text, std::string* missing) {
+    std::vector<mc::menu_xml::PaintRowXml> rows;
+    rows.reserve(std::size(kRows));
     for (const Row& row : kRows) {
         // The row's name must be in the string table before the menu is built from this text.
         PauseMenuSetGameString(row.label_key, row.label);
-        states += PickerState(row);
-        rows += RowStates(row);
-        onenter += "\n<onenter expr=\"garage.MatchStateColorsToSavegame(" + std::string(row.name) + "_Open," + std::to_string(row.color_id) + ")\"></onenter>\n"
-                   "<onenter expr=\"garage.MatchMiscColor(" + std::to_string(row.color_id) + ")\"></onenter>";
+        rows.push_back(
+            {row.label, std::string(row.name) + "_Closed", PickerState(row), RowStates(row),
+             "\n<onenter expr=\"garage.MatchStateColorsToSavegame(" + std::string(row.name) + "_Open," +
+                 std::to_string(row.color_id) + ")\"></onenter>\n"
+                 "<onenter expr=\"garage.MatchMiscColor(" + std::to_string(row.color_id) + ")\"></onenter>"});
     }
-    const size_t picker = text.find("id=\"ColorPicker\"", after);
-    if (picker == std::string::npos) return false;
-    size_t picker_end = text.find(kClose, picker);
-    if (picker_end == std::string::npos) return false;
-    picker_end += std::strlen(kClose);
-    // Back to front, so the earlier positions still hold.
-    text.insert(picker_end, states);
-    text.insert(after, rows);
-    text.insert(enter + std::strlen(kLastOnEnter), onenter);
-    return true;
+    const mc::menu_xml::PaintResult result = mc::menu_xml::AddPaintRows(text, rows);
+    if (missing) *missing = result.missing;
+    return result.changed;
 }
 
 extern "C" REX_FUNC(rex_sub_826A33E0) {
@@ -547,5 +534,5 @@ extern "C" REX_FUNC(rex_sub_826A43D0) {
 void TaillightPromptBegin(PPCContext&) {}
 void TaillightPromptEnd() {}
 void TaillightPrompts(PPCContext&, uint8_t*) {}
-bool AmendPaintMenu(std::string&) { return false; }
+bool AmendPaintMenu(std::string&, std::string*) { return false; }
 #endif  // REXGLUE_HAS_XEO3_TARGET

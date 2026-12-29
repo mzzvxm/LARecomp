@@ -34,6 +34,7 @@
 #include <system_error>
 
 #include "hooks_internal.h"
+#include "menu_xml_rules.h"
 #include "photo_folder.h"
 #include "larecomp_guest.h"
 #include "larecomp_log.h"
@@ -327,21 +328,11 @@ void PhotoStillTick(PPCContext& ctx, uint8_t* base) {
 }
 
 // Adds the export's message box to the photo album's dialogs.
-bool AmendPhotoDialog(std::string& text) {
-    const size_t at = text.rfind("</scxml>");
-    if (at == std::string::npos) return false;
-    const std::string box =
-        std::string("   <state id=\"") + kNoticeState + "\" class=\"UIMessageBox\">"
-        "\r\n      <transition event=\"uinput.cancel_pressed\"></transition>"
-        "\r\n      <data name=\"title\" expr=\"" + kNoticeTitleKey + "\"></data>"
-        "\r\n      <data name=\"description\" expr=\"" + kNoticeTextKey + "\"></data>"
-        "\r\n      <state id=\"" + kNoticeState + "_Ok\" desc=\"Common_Ok\" class=\"UIComponent\">"
-        "\r\n         <transition event=\"uinput.action_pressed\">"
-        "\r\n            <action expr=\"game.playSound('UI_MENU_SELECT')\"></action>"
-        "\r\n            <action expr=\"UI.DeactivateAndUnfocus(" + kNoticeState + ")\"></action>"
-        "\r\n         </transition>\r\n      </state>\r\n   </state>\r\n\r\n";
-    text.insert(at, box);
-    return true;
+bool AmendPhotoDialog(std::string& text, std::string* missing) {
+    const mc::menu_xml::PhotoResult result =
+        mc::menu_xml::AddPhotoBox(text, kNoticeState, kNoticeTitleKey, kNoticeTextKey);
+    if (missing) *missing = result.missing;
+    return result.added;
 }
 
 #else  // REXGLUE_HAS_XEO3_TARGET
@@ -352,5 +343,5 @@ bool AmendPhotoDialog(std::string& text) {
 void PhotoStillPrompts(PPCContext&, uint8_t*) {}
 void PhotoStillOnEvent(PPCContext&, uint8_t*) {}
 void PhotoStillTick(PPCContext&, uint8_t*) {}
-bool AmendPhotoDialog(std::string&) { return false; }
+bool AmendPhotoDialog(std::string&, std::string*) { return false; }
 #endif  // REXGLUE_HAS_XEO3_TARGET

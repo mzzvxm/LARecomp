@@ -6,7 +6,7 @@
 #include <string>
 
 // The pause menu's save row, amended as the menu file is opened.
-bool AmendPauseMenu(std::string& text);
+bool AmendPauseMenu(std::string& text, std::string* missing = nullptr);
 // Game thread, an event about to be posted (`name`, a guest string). True: it
 // was that row's own, and there is nothing to post.
 bool PlayerSaveEvent(uint8_t* base, uint32_t name);
