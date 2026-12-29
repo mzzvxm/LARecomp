@@ -29484,3 +29484,26 @@ address = 0x826D3A94
 name = "CareerScripts_EventRepeated"
 registers = ["r3"]
 jump_address_on_true = 0x826D3AB8
+
+# Out-of-range neon colour/intensity limit (src/mc_engine/hooks/neon_limit.cpp):
+# driver interior neon (sub_823CFCE0), exterior underglow + bounce tubes (sub_823553F8),
+# and exterior/interior glow volumes (sub_823523C0).
+[[midasm_hook]]
+address = 0x823D0078
+name = "Hook_DriverNeonLimit"
+registers = ["r5", "r25", "r27"]
+
+[[midasm_hook]]
+address = 0x82355BB8
+name = "Hook_ExtNeonFadeCapture"
+registers = ["f0"]
+
+[[midasm_hook]]
+address = 0x82356084
+name = "Hook_ExtNeonLimit"
+registers = ["r31", "r29"]
+
+[[midasm_hook]]
+address = 0x823527EC
+name = "Hook_GlowVolumeNeonLimit"
+registers = ["r31", "r30"]

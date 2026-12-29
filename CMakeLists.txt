@@ -279,6 +279,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/livery_input.cpp
     src/mc_engine/hooks/neon_pulse.cpp
     src/mc_engine/hooks/neon_light.cpp
+    src/mc_engine/hooks/neon_limit.cpp
     src/mc_engine/hooks/taillight_color.cpp
     src/mc_engine/hooks/inflate_fast.cpp
     src/mc_engine/hooks/host_helpers.cpp
@@ -1007,6 +1008,12 @@ target_include_directories(larecomp_livery_input_test PRIVATE src/mc_engine/hook
 add_executable(larecomp_neon_pulse_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/neon_pulse_test.cpp)
 target_include_directories(larecomp_neon_pulse_test PRIVATE src/mc_engine/hooks)
+
+# Out-of-range neon colour/intensity limiter (src/mc_engine/hooks/neon_limit.h):
+#   cmake --build <build dir> --target larecomp_neon_limit_test, then run <build dir>/larecomp_neon_limit_test.
+add_executable(larecomp_neon_limit_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/neon_limit_test.cpp)
+target_include_directories(larecomp_neon_limit_test PRIVATE src/mc_engine/hooks)
 
 # The water buoyancy sample grid (src/mc_engine/hooks/water_grid.h: the 64 points sub_82562AB0 builds from the car's bound box, and the boxes that are refused) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_water_grid_test, then run <build dir>/larecomp_water_grid_test (exit 0 = passed).
