@@ -773,6 +773,13 @@ target_compile_features(larecomp_own_hardtop_test PRIVATE cxx_std_20)
 # A file the game cannot unpack (src/mc_engine/hooks/damaged_file_core.h): a damaged stream the test builds itself is noticed, and the
 # file and the mod behind its bytes are found.
 #   cmake --build <build dir> --target larecomp_damaged_file_test, then run <build dir>/larecomp_damaged_file_test (exit 0 = passed).
+add_executable(larecomp_test_drive_test EXCLUDE_FROM_ALL
+    src/mc_engine/modloader/test_drive_test.cpp
+    src/mc_engine/modloader/rpf3.cpp
+    src/mc_engine/modloader/aes256.cpp
+    src/mc_engine/modloader/texture.cpp)
+target_compile_features(larecomp_test_drive_test PRIVATE cxx_std_20)
+
 add_executable(larecomp_damaged_file_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/damaged_file_test.cpp
     src/mc_engine/modloader/rpf3.cpp
