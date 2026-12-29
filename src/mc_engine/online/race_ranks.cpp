@@ -9,7 +9,6 @@
 //
 // Here both loops go on to the next player when this one has no entry, the way they do for an empty place.
 #ifndef REXGLUE_HAS_XEO3_TARGET
-#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -19,6 +18,7 @@
 
 #include "larecomp_guest.h"
 #include "larecomp_log.h"
+#include "race_ranks.h"
 
 REX_EXTERN(rex_sub_822051A0);  // signed gamer attribute
 
@@ -27,7 +27,6 @@ namespace {
 constexpr uint32_t kAttrRacerIndex = 7;
 constexpr uint32_t kRacerCount = 3080;  // in the race data
 constexpr int32_t kEntries = 16;        // the race data always has these
-constexpr int32_t kSessionPlayers = 31;
 
 std::atomic<bool> g_logged{false};
 
@@ -43,9 +42,13 @@ bool RaceRanks_NoEntry(PPCRegister& r31, PPCRegister& r29) {
     uint32_t racers;
     std::memcpy(&racers, base + race_data + kRacerCount, sizeof(racers));
     racers = __builtin_bswap32(racers);
-    const int32_t entries = std::clamp(int32_t(racers), kEntries, kSessionPlayers);
     const int32_t index = int32_t(larecomp::guest::Call<uint32_t>(rex_sub_822051A0, player, kAttrRacerIndex));
-    if (index >= 0 && index < entries) return false;
+    auto occupied = [&](int32_t slot) {
+        uint32_t racer;
+        std::memcpy(&racer, base + race_data + 8 + 192 * slot, sizeof(racer));
+        return racer != 0;
+    };
+    if (larecomp::race_ranks::HasRacer(index, racers, kEntries, occupied)) return false;
     if (!g_logged.exchange(true, std::memory_order_relaxed))
         LARECOMP_APP_INFO("[online] race over: a player with no place in the race (index {}) gets no rank", index);
     return true;

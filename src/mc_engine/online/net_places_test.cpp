@@ -1,6 +1,7 @@
 // Host check of the place rules (net_places.h) on a small copy of the game's tables. Build larecomp_net_places_test
 // and run it; exit 0 = passed.
 #include "net_places.h"
+#include "race_ranks.h"
 
 #include <cstdio>
 #include <vector>
@@ -97,6 +98,21 @@ struct Tables {
 }  // namespace
 
 int main() {
+    {
+        using larecomp::race_ranks::HasRacer;
+        int reads = 0;
+        auto occupied = [&](int32_t i) {
+            ++reads;
+            return i == 0 || i == 15;
+        };
+        Check(!HasRacer(-1, 2, 16, occupied) && !HasRacer(16, 16, 16, occupied) &&
+              !HasRacer(0x7fffffff, 2, 16, occupied) && reads == 0, "reject bad indices before lookup");
+        Check(!HasRacer(0, 17, 16, occupied), "rank calculation must not walk past the array");
+        Check(!HasRacer(2, 2, 16, occupied), "a slot never filled has no racer");
+        Check(!HasRacer(1, 2, 16, occupied), "a cleared slot inside the count has no racer");
+        Check(HasRacer(15, 15, 16, occupied), "a departed racer can still own the last slot");
+        Check(HasRacer(0, 16, 16, occupied), "a full race keeps its first racer");
+    }
     {
         Tables t;
         Check(t.Place_(kMe), "the local player always has a place");
