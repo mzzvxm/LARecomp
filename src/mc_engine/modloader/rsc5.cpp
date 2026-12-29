@@ -2240,61 +2240,6 @@ bool MeasureTemplateBounds(const Rsc5View& view, const std::vector<uint8_t>& dat
     return any;
 }
 
-// Slides a wheel out along its axle until its face meets the shipped wheel's.
-//
-// X is the axle: every shipped rim measures half a unit across it against a full
-// unit of diameter. What the box does not say is that the wheel is not centred in
-// it -- the hub and spokes sit between about -0.25 and -0.15, and the only thing
-// out at +0.25 is the thin lip where the barrel ends. Measured across fourteen of
-// them the hub is at negative X every time, from -0.02 on a flat face to -0.30 on
-// a deep dish. So centring a replacement in the box, which is what fitting does,
-// buries a bare rim half a unit inside the tyre.
-//
-// The correction is to put the mod's own outer face on the template's outermost
-// plane. Which end of the mod that face is on is not something a modeller can be
-// asked to get right, so it is read off the mesh: the hub end is the one with
-// geometry near the axle, since a wheel is open at the back and solid at the
-// centre of its face. If the mod came in facing the other way it is turned around
-// first.
-void AlignMeshToAxle(Mesh& mesh, float target_min_x) {
-    if (mesh.vertices.empty()) return;
-
-    auto hub_and_extremes = [&](float& hub, float& min_x, float& max_x) {
-        min_x = max_x = mesh.vertices.front().px;
-        float radius_max = 0.0f;
-        for (const MeshVertex& vertex : mesh.vertices) {
-            min_x = std::min(min_x, vertex.px);
-            max_x = std::max(max_x, vertex.px);
-            radius_max = std::max(radius_max,
-                                  std::sqrt(vertex.py * vertex.py + vertex.pz * vertex.pz));
-        }
-        // Everything within a quarter of the disc's radius counts as the hub.
-        const float limit = radius_max * 0.25f;
-        double sum = 0.0;
-        size_t count = 0;
-        for (const MeshVertex& vertex : mesh.vertices) {
-            if (std::sqrt(vertex.py * vertex.py + vertex.pz * vertex.pz) > limit) continue;
-            sum += vertex.px;
-            ++count;
-        }
-        // A rim with an open centre has no hub to read; its own midpoint is then
-        // as good a guess as any, and the flip below simply does not trigger.
-        hub = count ? static_cast<float>(sum / static_cast<double>(count))
-                    : (min_x + max_x) * 0.5f;
-    };
-
-    float hub = 0.0f, min_x = 0.0f, max_x = 0.0f;
-    hub_and_extremes(hub, min_x, max_x);
-
-    if (hub > (min_x + max_x) * 0.5f) {
-        TransformMesh(mesh, 180.0f, 0.0f, 0.0f, 1.0f);
-        hub_and_extremes(hub, min_x, max_x);
-    }
-
-    const float shift = target_min_x - min_x;
-    for (auto& vertex : mesh.vertices) vertex.px += shift;
-}
-
 // ---------------------------------------------------------------------------
 // Diagnostics.
 //

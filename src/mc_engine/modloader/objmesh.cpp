@@ -452,6 +452,65 @@ void TransformMesh(Mesh& mesh, float yaw, float pitch, float roll, float scale) 
     }
 }
 
+// Slides a wheel out along its axle until its face meets the shipped wheel's.
+//
+// X is the axle: every shipped rim measures half a unit across it against a full
+// unit of diameter. What the box does not say is that the wheel is not centred in
+// it -- the hub and spokes sit between about -0.25 and -0.15, and the only thing
+// out at +0.25 is the thin lip where the barrel ends. Measured across fourteen of
+// them the hub is at negative X every time, from -0.02 on a flat face to -0.30 on
+// a deep dish. So centring a replacement in the box, which is what fitting does,
+// buries a bare rim half a unit inside the tyre.
+//
+// A deep dish can put the hub behind the midpoint. For one-sided spokes
+// the winding tells us which end faces out, even on a wheel with no hub.
+void AlignMeshToAxle(Mesh& mesh, float target_min_x) {
+    if (mesh.vertices.empty()) return;
+
+    float min[3], max[3];
+    mesh.Bounds(min, max);
+    const auto radius = [](const MeshVertex& v) { return std::hypot(v.py, v.pz); };
+    float outer = 0;
+    for (const auto& v : mesh.vertices) outer = std::max(outer, radius(v));
+
+    // Measure projected area between the hub and barrel. Counting triangles
+    // instead would give small bevels more say than a broad spoke.
+    double positive = 0, negative = 0;
+    for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+        if (mesh.indices[i] >= mesh.vertices.size() || mesh.indices[i + 1] >= mesh.vertices.size() ||
+            mesh.indices[i + 2] >= mesh.vertices.size()) continue;
+        const auto& a = mesh.vertices[mesh.indices[i]];
+        const auto& b = mesh.vertices[mesh.indices[i + 1]];
+        const auto& c = mesh.vertices[mesh.indices[i + 2]];
+        const float r = (radius(a) + radius(b) + radius(c)) / 3;
+        if (r < outer * 0.30f || r > outer * 0.70f) continue;
+        const float area = (b.py - a.py) * (c.pz - a.pz) - (b.pz - a.pz) * (c.py - a.py);
+        if (area > 0) positive += area;
+        else negative -= area;
+    }
+
+    bool flip;
+    if (std::max(positive, negative) > 9 * std::min(positive, negative) &&
+        positive + negative > 0.1 * outer * outer) {
+        flip = positive > negative;
+    } else {
+        // Closed spokes show both sides. Keep the hub end on the outside.
+        double sum = 0;
+        size_t count = 0;
+        for (const auto& v : mesh.vertices) {
+            if (radius(v) > outer * 0.25f) continue;
+            sum += v.px;
+            ++count;
+        }
+        flip = count && sum / count > (min[0] + max[0]) * 0.5f;
+    }
+    if (flip) {
+        TransformMesh(mesh, 180.0f, 0.0f, 0.0f, 1.0f);
+        mesh.Bounds(min, max);
+    }
+    for (auto& vertex : mesh.vertices) vertex.px += target_min_x - min[0];
+}
+
 void SplitRimZones(Mesh& mesh, float hub, float lip) {
     if (mesh.vertices.empty() || mesh.skinned()) return;
 
