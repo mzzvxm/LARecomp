@@ -1156,6 +1156,7 @@
 {"single_tile", "MCLA/Performance"},
 {"skip_intro", "MCLA/Patches"},
 {"skip_save_import", "MCLA"},
+{"post_clearance", "MCLA/Physics"},
 {"smooth_bike_gyro", "MCLA/Physics"},
 {"smooth_camera_transitions", "MCLA/Camera"},
 {"smooth_chase_cam", "MCLA/Camera"},

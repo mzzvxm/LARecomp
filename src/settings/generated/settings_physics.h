@@ -15,6 +15,8 @@ class PhysicsSettings final : public rex::SettingOwner {
  public:
   PhysicsSettings() : SettingOwner("larecomp") {}
 
+  REX_SETTING(bool, post_clearance, true, "Fix: Stop posts below an overpass from steering cars on the road above.", rex::kDebugOnly);
+
   REX_SETTING(bool, smooth_bike_gyro, true, "Fix: Step the motorcycle gyro's smoothing in continuous time, so bikes lean and settle "
     "the same at any frame rate.", rex::kDebugOnly);
 
@@ -29,6 +31,7 @@ class PhysicsSettings final : public rex::SettingOwner {
 inline larecomp::StaticImmortal<PhysicsSettings> g_physics_storage;
 inline constexpr PhysicsSettings& g_physics = g_physics_storage.value;
 
+constinit inline auto& post_clearance = g_physics.post_clearance;
 constinit inline auto& smooth_bike_gyro = g_physics.smooth_bike_gyro;
 constinit inline auto& smooth_chassis_depth = g_physics.smooth_chassis_depth;
 constinit inline auto& smooth_vehicle_physics = g_physics.smooth_vehicle_physics;

@@ -10008,6 +10008,17 @@
   ],
   "pp_depth": 0
  },
+ "post_clearance": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Physics",
+  "help": "\"Fix: Stop posts below an overpass from steering cars on the road above.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "smooth_bike_gyro": {
   "type": "bool",
   "default": "true",

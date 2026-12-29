@@ -915,6 +915,9 @@ target_compile_features(larecomp_state_watch_test PRIVATE cxx_std_23)
 add_executable(larecomp_bound_node_guard_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/bound_node_guard_test.cpp)
 target_include_directories(larecomp_bound_node_guard_test PRIVATE src/mc_engine/hooks)
+
+add_executable(larecomp_post_clearance_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/post_clearance_test.cpp)
 # The guard of the game's small-block pools (src/mc_engine/hooks/small_pool_guard.h), without the game:
 #   cmake --build <build dir> --target larecomp_small_pool_guard_test, then run <build dir>/larecomp_small_pool_guard_test (exit 0 = passed).
 add_executable(larecomp_small_pool_guard_test EXCLUDE_FROM_ALL src/mc_engine/hooks/small_pool_guard_test.cpp)

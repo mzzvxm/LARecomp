@@ -15,6 +15,45 @@
 #include "larecomp_log.h"
 #include "larecomp_guest.h"
 #include "police_sound_guard.h"
+#include "post_clearance.h"
+#include "native_gfx/guest/guest_resources.h"
+
+bool MCLA_ClearsPost(PPCRegister& post, PPCRegister& cached, PPCRegister& vehicle) {
+    if (!larecomp::settings::post_clearance.Get()) return false;
+    using namespace mcla::hooks;
+    using mcla::native_gfx::IsGuestRangeReadable;
+    const auto* base = larecomp::guest::Membase();
+    if (!base) return false;
+    const auto word = [&](uint32_t addr) { return ReadGuestU32(base, addr); };
+    const auto value = [&](uint32_t addr) { return ReadGuestF32(base, addr); };
+    const auto vector = [&](uint32_t addr) { return Axis{value(addr), value(addr + 4), value(addr + 8)}; };
+    const auto projection = [&](uint32_t matrix) {
+        return VerticalProjection{{value(matrix + 4), value(matrix + 20), value(matrix + 36)}, value(matrix + 52)};
+    };
+
+    // Limit the check to paired capsules. Other props keep their usual response.
+    const uint32_t composite = word(word(post.u32 + 4) + 12);
+    const uint32_t children = word(composite + 128);
+    const uint32_t transforms = word(composite + 132);
+    if (base[composite + 4] != 12 || (word(composite + 144) & 0xffff) != 2 ||
+        !IsGuestRangeReadable(transforms, 128)) return false;
+    const uint32_t outer = word(children);
+    const uint32_t solid = word(children + 4);
+    if (!IsGuestRangeReadable(outer, 20) || base[outer + 4] != 1 || base[solid + 4] != 1) return false;
+    const float radius = value(solid + 16);
+    const float height = value(solid + 20);
+    if (!(radius > 0 && height >= radius && value(outer + 16) > radius)) return false;
+
+    // Use the solid capsule and the whole vehicle box. A low corner on a
+    // slope still counts as overlap, even when the centre clears the post.
+    const uint32_t child = transforms + 64;
+    const float top = projection(post.u32 + 16).CapsuleTop(vector(child + 48), vector(child + 16), radius, height);
+    const uint32_t instance = word(vehicle.u32 + 28);
+    const uint32_t matrix = cached.u32 ? vehicle.u32 + 272 : instance + 16;
+    const uint32_t box = word(word(instance + 4) + 12);
+    const float bottom = projection(matrix).BoxBottom(vector(box + 32), vector(box + 16));
+    return ClearsPost(bottom, top);
+}
 
 // Mid-function hook for the places where the game looks a vehicle up again and uses
 // the answer without testing it (the MCLA_SkipMissingVehicle entries in
@@ -332,6 +371,7 @@ void MCLATireSlipSmoothing(PPCRegister& f0) {
 #include <rex/ppc/context.h>
 
 bool Patch_PhysicsCollision() { return false; }
+bool MCLA_ClearsPost(PPCRegister&, PPCRegister&, PPCRegister&) { return false; }
 bool MCLA_SkipMissingVehicle(PPCRegister&) { return false; }
 bool MCLA_SkipPoliceSoundWithoutCar(PPCRegister&, PPCRegister&) { return false; }
 void Patch_RideHeightFit(PPCRegister& f30) {}

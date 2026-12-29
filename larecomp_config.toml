@@ -27515,6 +27515,12 @@ address = 0x82574FF8
 registers = ["r3", "r4"]
 return_on_true = true
 
+[[midasm_hook]]
+name = "MCLA_ClearsPost"
+address = 0x823349F0
+registers = ["r28", "r30", "r31"]
+jump_address_on_true = 0x82334DA0
+
 # sub_824DF200(owner, type, name, &field, ...) -- every tune field registration.
 # Diagnostic, gated on the tune_field_probe cvar (off by default).
 [[midasm_hook]]
