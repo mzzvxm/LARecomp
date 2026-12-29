@@ -1,0 +1,28 @@
+// Windows version resource for one server program, filled in by CMake.
+1 VERSIONINFO
+FILEVERSION @LARECOMP_SERVER_RC_FILE_VERSION@
+PRODUCTVERSION @LARECOMP_SERVER_RC_FILE_VERSION@
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "LARecomp Team"
+            VALUE "FileDescription", "@LARECOMP_SERVER_RC_DESCRIPTION@"
+            VALUE "FileVersion", "@LARECOMP_SERVER_RC_VERSION@"
+            VALUE "InternalName", "@LARECOMP_SERVER_RC_NAME@"
+            VALUE "OriginalFilename", "@LARECOMP_SERVER_RC_NAME@.exe"
+            VALUE "ProductName", "LARecomp"
+            VALUE "ProductVersion", "@LARECOMP_SERVER_RC_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

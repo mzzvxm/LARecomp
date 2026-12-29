@@ -1,4 +1,19 @@
 cmake_minimum_required(VERSION 3.25)
+# Pick llvm-rc beside clang-cl before project() enables the RC language.
+if(CMAKE_HOST_WIN32 AND NOT DEFINED CMAKE_RC_COMPILER AND DEFINED CMAKE_CXX_COMPILER
+   AND CMAKE_CXX_COMPILER MATCHES "clang-cl")
+  set(_larecomp_clang_cl "${CMAKE_CXX_COMPILER}")
+  if(NOT IS_ABSOLUTE "${_larecomp_clang_cl}")
+    find_program(_larecomp_clang_cl NAMES "${_larecomp_clang_cl}")
+  endif()
+  if(_larecomp_clang_cl)
+    get_filename_component(_larecomp_llvm_bin "${_larecomp_clang_cl}" DIRECTORY)
+    find_program(LARECOMP_LLVM_RC NAMES llvm-rc HINTS "${_larecomp_llvm_bin}")
+    if(LARECOMP_LLVM_RC)
+      set(CMAKE_RC_COMPILER "${LARECOMP_LLVM_RC}" CACHE FILEPATH "RC compiler" FORCE)
+    endif()
+  endif()
+endif()
 project(larecomp_servers LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
@@ -16,10 +31,74 @@ set(LARECOMP_TEST_SERVER_VERSION "${LARECOMP_SERVER_VERSION}" CACHE STRING
 
 find_package(Threads QUIET)
 
+if(WIN32)
+  enable_language(RC)
+  # lld-link takes the source commit time from SOURCE_DATE_EPOCH.
+  if(DEFINED ENV{SOURCE_DATE_EPOCH} AND NOT "$ENV{SOURCE_DATE_EPOCH}" STREQUAL "")
+    if(NOT "$ENV{SOURCE_DATE_EPOCH}" MATCHES "^[0-9]+$" OR NOT "$ENV{SOURCE_DATE_EPOCH}" LESS_EQUAL 4294967295)
+      message(FATAL_ERROR "SOURCE_DATE_EPOCH must be whole seconds that fit a PE timestamp")
+    endif()
+    if(NOT MINGW AND (CMAKE_CXX_COMPILER_LINKER_ID STREQUAL "LLD" OR CMAKE_LINKER MATCHES "lld-link"))
+      add_link_options("LINKER:/timestamp:$ENV{SOURCE_DATE_EPOCH}")
+    endif()
+  endif()
+endif()
+
 set(LARECOMP_ONLINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../src/mc_engine/online")
 set(LARECOMP_MONOCYPHER "${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/monocypher/monocypher.c")
 set(LARECOMP_SQLITE "${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/sqlite/sqlite3.c")
 set(LARECOMP_ABUSE_CORE "${LARECOMP_ONLINE_DIR}/server_abuse/server_abuse.cpp")
+
+function(larecomp_server_file_version out version)
+  # The leading dotted digits of the version text, padded to four numbers;
+  # a commit or a test name has no leading digits and gives 0,0,0,0.
+  set(${out} "0,0,0,0" PARENT_SCOPE)
+  string(REGEX MATCH "^[0-9]+(\\.[0-9]+)*" leading "${version}")
+  if(leading STREQUAL "")
+    return()
+  endif()
+  string(REPLACE "." ";" parts "${leading}")
+  list(LENGTH parts count)
+  if(count GREATER 4)
+    list(SUBLIST parts 0 4 parts)
+  endif()
+  set(numbers "")
+  foreach(part IN LISTS parts)
+    string(REGEX REPLACE "^0+" "" part "${part}")
+    if(part STREQUAL "")
+      set(part 0)
+    endif()
+    string(LENGTH "${part}" digits)
+    if(digits GREATER 5 OR part GREATER 65535)
+      return()
+    endif()
+    list(APPEND numbers "${part}")
+  endforeach()
+  list(LENGTH numbers count)
+  while(count LESS 4)
+    list(APPEND numbers 0)
+    math(EXPR count "${count} + 1")
+  endwhile()
+  list(JOIN numbers "," joined)
+  set(${out} "${joined}" PARENT_SCOPE)
+endfunction()
+
+function(larecomp_server_windows_details name description)
+  if(NOT WIN32)
+    return()
+  endif()
+  larecomp_server_file_version(file_version "${LARECOMP_SERVER_VERSION}")
+  set(LARECOMP_SERVER_RC_NAME "${name}")
+  set(LARECOMP_SERVER_RC_DESCRIPTION "${description}")
+  set(LARECOMP_SERVER_RC_FILE_VERSION "${file_version}")
+  set(LARECOMP_SERVER_RC_VERSION "${LARECOMP_SERVER_VERSION}")
+  configure_file(
+      "${CMAKE_CURRENT_SOURCE_DIR}/server_version.rc.in"
+      "${CMAKE_CURRENT_BINARY_DIR}/${name}_version.rc"
+      @ONLY NEWLINE_STYLE LF)
+  target_sources(${name} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/${name}_version.rc")
+endfunction()
+
 # SQLite is vendored as C and linked only into the server programs and their
 # tests. See the root CMakeLists.txt comment for the compile options.
 add_library(larecomp_sqlite3 OBJECT "${LARECOMP_SQLITE}")
@@ -65,6 +144,7 @@ larecomp_servers_target(larecomp_relay_server
     "${LARECOMP_ABUSE_CORE}"
     "${LARECOMP_MONOCYPHER}"
 )
+larecomp_server_windows_details(larecomp_relay_server "LARecomp relay server")
 larecomp_servers_target(larecomp_master_server
     "${LARECOMP_ONLINE_DIR}/master_server/master_server_main.cpp"
     "${LARECOMP_ONLINE_DIR}/master_server/identity_registry.cpp"
@@ -73,6 +153,7 @@ larecomp_servers_target(larecomp_master_server
     "${LARECOMP_ABUSE_CORE}"
     "${LARECOMP_MONOCYPHER}"
 )
+larecomp_server_windows_details(larecomp_master_server "LARecomp master server")
 larecomp_servers_target(larecomp_master_server_test
     "${LARECOMP_ONLINE_DIR}/master_server/master_server_test.cpp"
     "${LARECOMP_ONLINE_DIR}/master_server/identity_registry.cpp"
@@ -92,6 +173,7 @@ larecomp_servers_target(larecomp_rmr_server
     "${LARECOMP_ABUSE_CORE}"
     "${LARECOMP_MONOCYPHER}"
 )
+larecomp_server_windows_details(larecomp_rmr_server "LARecomp Rate My Ride and leaderboards server")
 larecomp_servers_target(larecomp_rmr_server_test
     "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_server_test.cpp"
     "${LARECOMP_ONLINE_DIR}/rate_my_ride/rmr_protocol.cpp"
