@@ -10,15 +10,24 @@
 //   objects taken as well, sub_82271118 reads address 0x10 as soon as the player arrives.
 //   The game's own room of 16 has the same tables (31 places), so it never ran out.
 //
-// Here the host counts the places that are really free, and answers "the room is full" the way the game does.
+// Here:
+//   - the host counts the places that are really free, and answers "the room is full" the way the game does;
+//   - a member there is no place for (the host is an older version, or became the host during the race and never knew
+//     the racers who left) is not half added: it stays in the room's member list only, so nothing looks for a slot
+//     when it leaves.
+// All of it runs on the thread that updates the net manager.
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include <cstdint>
 
 #include <rex/ppc/context.h>
+#include <rex/ppc/recompiled_code.h>
 
 #include "larecomp_guest.h"
 #include "larecomp_log.h"
 #include "net_places.h"
+
+REX_EXTERN(__imp__rex_sub_82297B68);  // game session, event: a player was added to the room
+REX_EXTERN(rex_sub_82297B68);         // replaced below; without C linkage the game would keep calling its own
 
 namespace {
 
@@ -26,9 +35,24 @@ namespace places = larecomp::net_places;
 
 constexpr uint32_t kNetGlobal = 0x8286D800;
 
+// In the event sub_82485668 raises for a new member.
+constexpr uint32_t kEventInfo = 16;
+
 bool g_refused_logged = false;
 
 }  // namespace
+
+REX_FUNC(rex_sub_82297B68) {
+    const uint32_t net = places::Load32(base, kNetGlobal);
+    const uint64_t handle = places::Load64(base, ctx.r4.u32 + kEventInfo + places::kInfoHandle);
+    if (net && !places::HasPlace(base, net, ctx.r3.u32, handle)) {
+        LARECOMP_APP_WARN(
+            "[online] a player joined while racers who left still hold their places: there is none for this one");
+        ctx.r3.u64 = 0;
+        return;
+    }
+    __imp__rex_sub_82297B68(ctx, base);
+}
 
 // 0x82488B94 in sub_824889B8: the member count left room for the player who asks. r30 = member list, the player's
 // gamer info is at r1+744. True goes to the game's own "the room is full" answer at 0x82488B74.
