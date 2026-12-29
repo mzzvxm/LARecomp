@@ -103,6 +103,9 @@ void FitMeshToBox(Mesh& mesh, const float target_min[3], const float target_max[
 // game on which way is forward.
 void TransformMesh(Mesh& mesh, float yaw, float pitch, float roll, float scale);
 
+// After fitting, turn the face toward negative X and line up the outer lip.
+void AlignMeshToAxle(Mesh& mesh, float target_min_x);
+
 // Removes the vertices whose position is not a finite number, and the triangles
 // that use them: sorting by position is undefined with them. A normal or UV that
 // is not finite gets the default. Both loaders end with it.

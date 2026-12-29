@@ -412,6 +412,26 @@ void SimplifiedMesh() {
           "simplify: zone and colour are kept");
 }
 
+void RecessedRim() {
+    using namespace mc::modloader;
+    Mesh wheel;
+    // Front lip at -0.4, open back at +0.4, hub behind the midpoint.
+    wheel.vertices = {{-0.4f, 1, 0}, {0.4f, -1, 0}, {0.06f, 0, 0},
+                      {0.1f, 0.3f, -0.2f}, {0.1f, 0.3f, 0.2f}, {0.1f, 0.7f, 0}};
+    wheel.indices = {3, 4, 5};
+    for (bool reversed : {false, true}) {
+        Mesh rim = wheel;
+        if (reversed) TransformMesh(rim, 180, 0, 0, 1);
+        SplitRimZones(rim, 0.30f, 0.84f);
+        AlignMeshToAxle(rim, -0.25f);
+        Check(std::abs(rim.vertices[0].px + 0.25f) < 1e-5f && rim.vertices[3].pz < 0,
+              "recessed spokes face outward from either starting orientation");
+    }
+    wheel.indices.insert(wheel.indices.end(), {3, 5, 4});
+    AlignMeshToAxle(wheel, -0.25f);
+    Check(std::abs(wheel.vertices[1].px + 0.25f) < 1e-5f, "two-sided spokes still use the hub");
+}
+
 void PurchaseBits() {
     Check(rules::HasPurchaseBit(149, 150), "bought: the last wheel with a bit");
     Check(!rules::HasPurchaseBit(150, 150) && !rules::HasPurchaseBit(400, 150),
@@ -542,6 +562,7 @@ int main() {
     BadIndices();
     VertexColours();
     SimplifiedMesh();
+    RecessedRim();
     GtrTune();
     RepeatedNames();
     CatalogNames();
