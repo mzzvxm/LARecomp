@@ -26081,6 +26081,19 @@ address = 0x824CDD14
 name = "Hook_JoinAnswerClose"
 registers = ["r11", "r5", "r1"]
 
+# The end of an online race: a player with no place in it gets no rank (src/mc_engine/online/race_ranks.cpp).
+[[midasm_hook]]
+address = 0x8229C7CC
+name = "RaceRanks_NoEntry"
+registers = ["r31", "r29"]
+jump_address_on_true = 0x8229C884
+
+[[midasm_hook]]
+address = 0x8229C96C
+name = "RaceRanks_NoEntry"
+registers = ["r31", "r29"]
+jump_address_on_true = 0x8229C99C
+
 [[midasm_hook]]
 address = 0x82488B0C
 name = "Hook_JoinRequestSeen"
