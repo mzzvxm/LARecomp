@@ -2581,7 +2581,7 @@ void PartProbeLoop() {
         // manager (dword_8286CE50 + 6212) -- the one sign a part waits because
         // the heap had no room for it.
         const uint32_t streamer = view.TryLoad<uint32_t>(0x8286CE50u).value_or(0);
-        const int alloc_failed = ProbeAddress(streamer) ? std::atomic_ref<const uint8_t>(base[streamer + 6212]).load() : -1;
+        const int alloc_failed = ProbeAddress(streamer) ? std::atomic_ref<uint8_t>(const_cast<uint8_t&>(base[streamer + 6212])).load() : -1;
         const std::string report =
             std::format("car 0x{:08X} reattach pending {} all-ready {} blocked 0x{:08X} "
                         "detail {} lod {}{} front bumper {} streamer alloc-failed {} -- {}",
