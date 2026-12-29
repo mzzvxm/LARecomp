@@ -11,8 +11,8 @@
 //   at the start of a race can't start its script, and nobody tells the camera that the scene is ready: it stays in
 //   the air over the city and the race never starts.
 //
-// The list and mission events skip repeated starts with no arguments under the same parent.
-// A saved script with arguments can represent a separate job.
+// The list skips a live copy only when the saved arguments match. Mission events start
+// without arguments and check the name under their own parent.
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include <cstdint>
 #include <cstring>
@@ -61,35 +61,45 @@ bool SameName(const uint8_t* base, uint32_t a, uint32_t b) {
     return true;
 }
 
-bool ThreadRuns(const uint8_t* base, uint32_t id) {
+bool ThreadRuns(const uint8_t* base, uint32_t id, uint32_t args, uint32_t bytes) {
     const uint32_t table = Load32(base, kThreads);
     if (!id || !table) return false;
     const uint32_t count = Load32(base, kThreadCount) >> 16;
     for (uint32_t i = 0; i < count; ++i) {
         const uint32_t thread = Load32(base, table + 4 * i);
-        if (thread && Load32(base, thread + kThreadId) == id) return Load32(base, thread + kThreadState) != kThreadEnded;
+        if (!thread || Load32(base, thread + kThreadId) != id) continue;
+        if (Load32(base, thread + kThreadState) == kThreadEnded) return false;
+        if (!bytes) return true;
+        // The save includes the declared arguments even when the event used
+        // defaults. Compare the same range the save writer copies.
+        const uint32_t stack = Load32(base, thread + 80);
+        const uint32_t words = Load32(base, thread + 64);
+        const uint32_t first = Load32(base, thread + 92);
+        if (!stack || !args || bytes != Load32(base, thread + 88) || first >= words ||
+            bytes > uint64_t(words - first) * 4) return false;
+        return std::memcmp(base + stack + 4ull * first, base + args, bytes) == 0;
     }
     return false;
 }
 
-bool RunsUnder(const uint8_t* base, uint32_t parent, uint32_t name) {
+bool RunsUnder(const uint8_t* base, uint32_t parent, uint32_t name, uint32_t args = 0, uint32_t bytes = 0) {
     if (!parent || !name) return false;
     uint32_t node = Load32(base, parent + kNodeChild);
     for (uint32_t i = 0; node && i < kMaxNodes; ++i, node = Load32(base, node + kNodeNext)) {
         const uint32_t node_name = Load32(base, node + kNodeName);
-        if (node_name && SameName(base, node_name, name) && ThreadRuns(base, Load32(base, node + kNodeThread))) return true;
+        if (node_name && SameName(base, node_name, name) &&
+            ThreadRuns(base, Load32(base, node + kNodeThread), args, bytes)) return true;
     }
     return false;
 }
 
 }  // namespace
 
-// 0x826C1440 and 0x826C1568 in sub_826C0E08: the save starts one script of its list. r3 = name, r4 = parent, r7 = argument bytes.
+// 0x826C1440 and 0x826C1568 in sub_826C0E08: the save starts one script of its list. r3 = name, r4 = parent, r6/r7 = arguments and size.
 // True: it already runs, go on to the next one.
-bool CareerScripts_LoadRepeated(PPCRegister& r3, PPCRegister& r4, PPCRegister& r7) {
-    if (r7.u32) return false;
+bool CareerScripts_LoadRepeated(PPCRegister& r3, PPCRegister& r4, PPCRegister& r6, PPCRegister& r7) {
     const uint8_t* base = larecomp::guest::Membase();
-    if (!base || !RunsUnder(base, r4.u32, r3.u32)) return false;
+    if (!base || !RunsUnder(base, r4.u32, r3.u32, r6.u32, r7.u32)) return false;
     LARECOMP_APP_INFO("[career] {} already runs, the save's copy stays out", reinterpret_cast<const char*>(base + r3.u32));
     return true;
 }
@@ -106,6 +116,6 @@ bool CareerScripts_EventRepeated(PPCRegister& r3) {
 
 #else
 #include <rex/ppc/context.h>
-bool CareerScripts_LoadRepeated(PPCRegister&, PPCRegister&, PPCRegister&) { return false; }
+bool CareerScripts_LoadRepeated(PPCRegister&, PPCRegister&, PPCRegister&, PPCRegister&) { return false; }
 bool CareerScripts_EventRepeated(PPCRegister&) { return false; }
 #endif
