@@ -26,6 +26,10 @@ namespace {
 // would be a flash of a window nobody can read.
 constexpr auto kShowAfter = std::chrono::milliseconds(400);
 
+// What the popup needs under the bars besides the list: the line above it, the row with
+// CANCEL and the frame.
+constexpr float kBelowTheList = 92.0f;
+
 // What the shader build asks of the popup (SetBootBuildHeading), and what the popup tells the
 // build back (the player pressed CANCEL, or the app is closing).
 std::mutex g_heading_lock;
@@ -141,11 +145,18 @@ class BootProgressDialog final : public ui::ImGuiDialog {
             // longer than the popup, so it is cut instead of being allowed to
             // stretch the window from one frame to the next.
             const std::vector<std::string> recent = mc::boot::Recent();
-            if (!recent.empty()) {
+            // Only the lines that fit: in a low window the list would push the CANCEL
+            // row out of the popup. The bars above and that row always stay whole.
+            ImGui::PushFont(nullptr, mcla::ui::kSmallSize);
+            const float line_height = ImGui::GetTextLineHeightWithSpacing();
+            ImGui::PopFont();
+            const size_t lines = mc::boot::LinesThatFit(
+                recent.size(), io.DisplaySize.y - ImGui::GetCursorPosY() - kBelowTheList, line_height);
+            if (lines > 0) {
                 ImGui::Separator();
                 ImGui::Dummy(ImVec2(0.0f, 4.0f));
                 ImGui::PushFont(nullptr, mcla::ui::kSmallSize);
-                for (size_t i = 0; i < recent.size(); ++i) {
+                for (size_t i = recent.size() - lines; i < recent.size(); ++i) {
                     std::string line = recent[i];
                     if (line.size() > 52) line = line.substr(0, 49) + "...";
                     // The newest one is the one being worked on; the rest are
