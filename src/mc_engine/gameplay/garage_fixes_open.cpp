@@ -25,9 +25,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "settings/larecomp_settings.h"
@@ -46,7 +49,7 @@ constexpr uint32_t kStreamOpen = 0x821BDF20;
 constexpr uint32_t kStreamClose = 0x821BE610;
 constexpr uint32_t kDeviceRead = 24;        // vtable offset
 constexpr uint32_t kChunk = 4096;
-constexpr size_t kMaxText = 128 * 1024;     // the largest is Vinyls.sc.xml, ~62 KB
+constexpr size_t kMaxText = 4 * 1024 * 1024;  // the game's largest is ~62 KB; a mod's menu can be long
 constexpr const char* kVinylMenu = "tune/ui/garage/vinyls.sc.xml";
 constexpr const char* kPhotoDialog = "tune/ui/photo/dialog.sc.xml";
 constexpr const char* kPaintMenu = "tune/ui/garage/paint.sc.xml";
@@ -60,6 +63,7 @@ struct Served {
 
 std::mutex g_mutex;
 std::map<std::string, Served>& g_served = larecomp::Leak<std::map<std::string, Served>>();     // by archive path
+std::set<std::string>& g_told = larecomp::Leak<std::set<std::string>>();  // mod files already told about
 uint32_t g_scratch = 0;                     // read buffer, kChunk bytes
 
 std::string Lower(std::string s) {
@@ -132,6 +136,28 @@ bool IsPauseMenu(const uint8_t* base, uint32_t name, uint32_t ext) {
     return full == "pausemenu.sc" || full == "pausemenu.sc.xml";
 }
 
+// The folder of the mod a file of the mod archive came from (modloader/<mod>/files/...).
+std::string ModName(const std::filesystem::path& file) {
+    for (std::filesystem::path at = file; at.has_parent_path() && at != at.parent_path();
+         at = at.parent_path()) {
+        if (Lower(at.filename().string()) != "files") continue;
+        const auto name = at.parent_path().filename().u8string();
+        return std::string(name.begin(), name.end());
+    }
+    return "a mod";
+}
+
+// The paint shop's two additions, each made on its own when its place is there.
+bool AmendPaint(std::string& text, std::string* missing) {
+    std::string paint_missing, carbon_missing;
+    const bool paint = AmendPaintMenu(text, &paint_missing);
+    const bool carbon = AmendCarbonMenu(text, &carbon_missing);
+    if (missing)
+        for (const std::string* part : {&paint_missing, &carbon_missing})
+            if (!part->empty()) *missing += (missing->empty() ? "" : ", ") + *part;
+    return paint || carbon;
+}
+
 // Calls a guest function on the thread's own register file, which comes back as
 // it was (larecomp_guest.h: a copy of the context is not safe on this SDK).
 PPCFunc* GuestFunction(uint32_t address) {
@@ -197,9 +223,13 @@ extern "C" REX_FUNC(rex_sub_821CA6A8) {
         : larecomp::settings::garage_menu_fixes.Get() && read_only
             ? WantedFix(base, ctx.r4.u32, ctx.r5.u32)
             : std::string();
-    // A file a mod ships is the mod's to keep. The pause menu is amended anyway:
-    // only the game's own save row is touched.
-    if (path.empty() || (!pause_menu && !mc::modloader::ModRawFile(path).empty())) {
+    // A file a mod ships is the mod's to keep, except the menus above: our own
+    // additions go in where the mod's copy still has their places, and the
+    // WantedFix files stay the mod's own.
+    const std::filesystem::path mod_file =
+        path.empty() ? std::filesystem::path() : mc::modloader::ModRawFile(path);
+    const bool menu_additions = vinyl_menu || photo_dialog || paint_menu || online_map || pause_menu;
+    if (path.empty() || (!menu_additions && !mod_file.empty())) {
         __imp__rex_sub_821CA6A8(ctx, base);
         return;
     }
@@ -217,7 +247,7 @@ extern "C" REX_FUNC(rex_sub_821CA6A8) {
     const bool new_file = !amends && mc::garage_fixes::IsNewFile(path);
     if (new_file ? original != 0 : original == 0) return;
 
-    std::string text;
+    std::string text, missing;
     bool amended = false;
     if (new_file) {
         amended = mc::garage_fixes::Apply(path, text);
@@ -225,28 +255,56 @@ extern "C" REX_FUNC(rex_sub_821CA6A8) {
         if (auto* memory = larecomp::guest::AddressSpace(); !g_scratch && memory)
             g_scratch = memory->SystemHeapAlloc(kChunk, 0x10);
         if (!g_scratch) return;  // the original is untouched, hand it over
-        amended = ReadAll(base, original, text) &&
-                  (vinyl_menu     ? AmendVinylMenu(text)
-                   : photo_dialog ? AmendPhotoDialog(text)
-                   : paint_menu   ? (AmendPaintMenu(text) | AmendCarbonMenu(text)) != 0
-                   : online_map   ? AmendGamerList(text)
-                   : pause_menu   ? AmendPauseMenu(text)
+        const bool read = ReadAll(base, original, text);
+        if (!read) missing = "everything (the file cannot be read, or is over 4 MB)";
+        amended = read &&
+                  (vinyl_menu     ? AmendVinylMenu(text, &missing)
+                   : photo_dialog ? AmendPhotoDialog(text, &missing)
+                   : paint_menu   ? AmendPaint(text, &missing)
+                   : online_map   ? AmendGamerList(text, &missing)
+                   : pause_menu   ? AmendPauseMenu(text, &missing)
                                   : mc::garage_fixes::Apply(path, text));
         // Read or not, this stream has moved: it is not handed to the game.
         CallGuest(kStreamClose, original);
     }
 
-    if (amended && Keep(base, path, text)) {
-        ctx.r3.u64 = OpenServed(g_served[path]);
-        if (ctx.r3.u32) {
-            LARECOMP_APP_INFO("[garage-fix] {} served amended ({} bytes)", path,
-                              text.size());
+    const bool mod_menu = !mod_file.empty() && menu_additions;
+    const bool kept = amended && Keep(base, path, text);
+    if (kept) {
+        const uint32_t served = OpenServed(g_served[path]);
+        ctx.r3.u64 = served;
+        if (served) {
+            if (mod_menu) {
+                const std::string note = missing.empty() ? std::string() : "; " + missing;
+                LARECOMP_APP_INFO("[garage-fix] mod {}'s {} served amended ({} bytes){}",
+                                  ModName(mod_file), path, text.size(), note);
+            } else {
+                LARECOMP_APP_INFO("[garage-fix] {} served amended ({} bytes)", path, text.size());
+            }
             return;
         }
         g_served.erase(path);
-        LARECOMP_APP_WARN("[garage-fix] {}: the memory device refused it", path);
+        if (mod_menu) {
+            if (g_told.insert(path).second)
+                LARECOMP_APP_WARN(
+                    "[garage-fix] mod {}'s {}: the memory device refused it; served as the mod ships it",
+                    ModName(mod_file), path);
+        } else {
+            LARECOMP_APP_WARN("[garage-fix] {}: the memory device refused it", path);
+        }
     } else {
-        LARECOMP_APP_INFO("[garage-fix] {}: nothing to change", path);
+        if (mod_menu) {
+            if (g_told.insert(path).second) {
+                const std::string why =
+                    amended ? std::string("the amended text could not be kept in memory")
+                            : (missing.empty() ? std::string("already there or no place") : missing);
+                LARECOMP_APP_WARN(
+                    "[garage-fix] mod {}'s {} could not be extended ({}); served as the mod ships it",
+                    ModName(mod_file), path, why);
+            }
+        } else {
+            LARECOMP_APP_INFO("[garage-fix] {}: nothing to change", path);
+        }
     }
 
     if (!new_file) {  // give the game a fresh stream of its own file

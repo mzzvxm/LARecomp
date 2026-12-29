@@ -281,6 +281,21 @@ int main() {
         std::string mod = "<state id=\"PM_Save\"></state>" + row.substr(row.find("<transition"));
         const std::string before = mod;
         Check(!mc::player_save::AmendPauseMenu(mod) && mod == before, "a row without the save is left alone");
+
+        // A mod's pause menu: Unix line ends, extra rows around the save row.
+        std::string lf = "<scxml>\n"
+                         "<state id=\"PM_Else\"><transition event=\"uinput.action_pressed\" "
+                         "target=\"stackPush(Other)\"></transition></state>\n"
+                         "<state id=\"PM_Save\" desc=\"Save\">\n"
+                         "<transition event=\"uinput.action_pressed\" "
+                         "target=\"game.sendMcEvent('CAREER_AUTOSAVE')\" ></transition>\n"
+                         "</state>\n</scxml>\n";
+        std::string why;
+        Check(mc::player_save::AmendPauseMenu(lf, &why) && why.empty() &&
+                  lf.find("RX_PAUSE_SAVE") != std::string::npos,
+              "a mod's pause menu with LF line ends is amended");
+        Check(!mc::player_save::AmendPauseMenu(lf, &why) && !why.empty(),
+              "an amended pause menu says why it is left alone");
     }
 
     {

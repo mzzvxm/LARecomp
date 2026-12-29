@@ -26,6 +26,7 @@
 #include "hooks_internal.h"
 #include "larecomp_log.h"
 #include "../menus/menu_items.h"
+#include "menu_xml_rules.h"
 #include "owned_cars.h"  // ShowroomGrowMenuElements
 #include "vehicle_rename_ui.h"
 #include "../online/online_common.h"  // shared guest-memory helpers (IsGuestPtr, ...)
@@ -843,7 +844,7 @@ bool ReadVgp(const std::filesystem::path& file, VgpPackage& out) {
 //                 Vinyl_Preset_Selection state per package (the game's own, then
 //                 the save's three). The XML holds 50 of them, and the game's
 //                 packages take most: AmendVinylMenu adds kExtraRows as the
-//                 game reads tune/ui/garage/Vinyls.sc.xml at boot
+//                 game reads tune/ui/garage/Vinyls.sc.xml, the game's or a mod's
 //                 (gameplay/garage_fixes_open.cpp). The garage movie draws 70
 //                 rows of a list until its array is grown.
 //   sub_826A2520  LoadPresetVinyl: reads the highlighted row's "userdefined"
@@ -906,6 +907,7 @@ constexpr uint32_t kStateShow = 96;
 
 // Game thread only.
 std::vector<VgpPackage> g_packages;
+uint32_t g_list_rows = kListRows;  // more when a mod's package list is longer than the game's
 uint32_t g_row_keys = 0;
 uint32_t g_block = 0;
 
@@ -989,11 +991,11 @@ void AppendVgpRows(PPCContext& ctx, uint8_t* base) {
     if (!files.empty()) {
         static_assert(kListRows > kMovieRows);
         const auto r3 = ctx.r3.u64;
-        const int32_t elements = ShowroomGrowMenuElements(ctx, base, "GARAGEMOVIE", kListRows);
+        const int32_t elements = ShowroomGrowMenuElements(ctx, base, "GARAGEMOVIE", g_list_rows);
         ctx.r3.u64 = r3;
-        if (elements < int32_t(kListRows))
+        if (elements < int32_t(g_list_rows))
             LARECOMP_APP_ERROR("[Vinyl] Package list: the movie holds {} rows of {}.", elements,
-                               kListRows);
+                               g_list_rows);
     }
     size_t left_out = 0;
     for (const auto& file : files) {
@@ -1214,63 +1216,15 @@ void VinylExportTick(uint8_t* base) {
     }
 }
 
-// Appends kExtraRows copies of the list's last row to the menu's XML, each with
-// the next index. False, and nothing changed, if the text is not the game's.
-bool AmendVinylMenu(std::string& text) {
-    const size_t list = text.find("id=\"Vinyl_Preset_Selection\"");
-    if (list == std::string::npos) return false;
-    const std::string last = "garage.SetVinylPresetIndex(" + std::to_string(kXmlRows - 1) + ")";
-    const size_t row = text.find(last, list);
-    if (row == std::string::npos) return false;
-    constexpr const char* kClose = "</state>";
-    size_t at = text.find(kClose, row);
-    if (at == std::string::npos) return false;
-    at += std::strlen(kClose);
-
-    // "Save Preset": a fourth row with its own accept, without the overwrite box.
-    const size_t third = text.find("id=\"UserPreset3\"");
-    if (third != std::string::npos) {
-        const size_t end = text.find(kClose, third);
-        if (end != std::string::npos && end < list) {
-            const std::string row_xml =
-                "\r\n    <state id=\"UserPresetFile\" desc=\"" + std::string(kExportKey) +
-                "\">\r\n      <onenter expr=\"garage.SetVinylPresetIndex(" +
-                std::to_string(kExportPreset) +
-                ")\"></onenter>\r\n      <transition event=\"uinput.action_pressed\">"
-                "\r\n        <action expr=\"game.playSound('UI_MENU_SELECT')\"></action>"
-                "\r\n        <action expr=\"garage.SavePresetVinyl()\"></action>"
-                "\r\n      </transition>\r\n    </state>";
-            text.insert(end + std::strlen(kClose), row_xml);
-            at = text.find(kClose, text.find(last, text.find("id=\"Vinyl_Preset_Selection\""))) +
-                 std::strlen(kClose);
-        }
-    }
-
-    // The export's message box, beside the game's own vinyl error boxes.
-    const size_t box = text.find("<state id=\"VinylPasteError\"");
-    if (box != std::string::npos) {
-        const std::string box_xml =
-            std::string("<state id=\"") + kNoticeState + "\" class=\"UIMessageBox\">"
-            "\r\n    <transition event=\"uinput.cancel_pressed\"></transition>"
-            "\r\n    <data name=\"title\" expr=\"" + kNoticeTitleKey + "\"></data>"
-            "\r\n    <data name=\"description\" expr=\"" + kNoticeTextKey + "\"></data>"
-            "\r\n    <state id=\"" + kNoticeState + "_Ok\" desc=\"Common_Ok\" class=\"UIComponent\">"
-            "\r\n      <transition event=\"uinput.action_pressed\">"
-            "\r\n        <action expr=\"game.playSound('UI_MENU_SELECT')\"></action>"
-            "\r\n        <action expr=\"UI.DeactivateAndUnfocus(" + kNoticeState + ")\"></action>"
-            "\r\n      </transition>\r\n    </state>\r\n  </state>\r\n\r\n  ";
-        text.insert(box, box_xml);
-        at = text.find(kClose, text.find(last, text.find("id=\"Vinyl_Preset_Selection\""))) +
-             std::strlen(kClose);
-    }
-
-    std::string rows;
-    for (uint32_t i = kXmlRows; i < kListRows; ++i)
-        rows += "\r\n    <state type=\"Dynamic\">\r\n      <onenter expr=\"garage.SetVinylPresetIndex(" +
-                std::to_string(i) +
-                ")\"></onenter>\r\n      <data name=\"userdefined\" expr=\"-1\"></data>\r\n    </state>";
-    text.insert(at, rows);
-    return true;
+// The package rows and the export row (menu_xml_rules.h). False, and nothing
+// changed, if the text has a place for neither; `missing` says what was not
+// found. Each part is added on its own when its place is there.
+bool AmendVinylMenu(std::string& text, std::string* missing) {
+    const mc::menu_xml::VinylResult result = mc::menu_xml::AmendVinyls(
+        text, {kExportKey, kExportPreset, kNoticeState, kNoticeTitleKey, kNoticeTextKey, kExtraRows});
+    if (result.rows) g_list_rows = std::max(kListRows, result.list_rows);
+    if (missing) *missing = result.missing;
+    return result.rows || result.exporting;
 }
 
 extern "C" REX_FUNC(rex_sub_8269C960) {

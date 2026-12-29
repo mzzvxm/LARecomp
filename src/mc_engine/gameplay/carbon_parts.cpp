@@ -10,6 +10,7 @@
 #include <string>
 
 #include "mc_engine/hooks/hooks_internal.h"
+#include "mc_engine/hooks/menu_xml_rules.h"
 #include "mc_engine/menus/pause_menu.h"
 #include "larecomp_guest.h"
 #include "settings/larecomp_settings.h"
@@ -605,26 +606,19 @@ constexpr const char* kOpenRow =
 
 }  // namespace
 
-bool AmendCarbonMenu(std::string& text) {
+bool AmendCarbonMenu(std::string& text, std::string* missing) {
     // ColorPicker is PartColorMenu's next sibling: the row goes last inside
     // PartColorMenu, the submenu right after it.
-    const size_t id = text.find("id=\"ColorPicker\"");
-    if (id == std::string::npos) return false;
-    const size_t picker = text.rfind("<state", id);
-    if (picker == std::string::npos) return false;
-    const size_t close = text.rfind("</state>", picker);
-    if (close == std::string::npos) return false;
-
+    const mc::menu_xml::CarbonResult result = mc::menu_xml::AddCarbonMenu(
+        text, "RxCarbonOpen", "RxCarbonMenu", kOpenRow, MenuState());
+    if (missing) *missing = result.missing;
+    if (!result.changed()) return false;
     // The labels must be in the string table before the menu is built.
     PauseMenuSetGameString("RxCarbonTitle", "CARBON FIBER");
     PauseMenuSetGameString("RxCarbonValuePaint", "PAINT");
     PauseMenuSetGameString("RxCarbonValueCarbon", "CARBON");
     for (const MenuRow& row : kMenuRows)
         PauseMenuSetGameString((std::string(row.state) + "Label").c_str(), row.label);
-
-    // Back to front, so the earlier position still holds.
-    text.insert(picker, MenuState());
-    text.insert(close, kOpenRow);
     return true;
 }
 
@@ -668,7 +662,7 @@ bool Hook_CarbonToggle(PPCRegister& r11) { return false; }
 void Hook_CarbonTrunkSplit(const PPCRegister& r1, PPCRegister& r8, PPCRegister& r31) {}
 void Hook_CarbonTrunkPush(const PPCRegister& r1, PPCRegister& r31) {}
 void Hook_CarbonTrunkPop() {}
-bool AmendCarbonMenu(std::string&) { return false; }
+bool AmendCarbonMenu(std::string&, std::string*) { return false; }
 bool CarbonMenuCommand(uint8_t*, uint32_t, uint32_t, uint32_t) { return false; }
 void CustomDataStoreInOwnedRecord(uint32_t, uint32_t, uint32_t) {}
 uint8_t CarbonBitForSlot(int slot) { return 0; }

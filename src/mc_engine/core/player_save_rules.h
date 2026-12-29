@@ -19,18 +19,24 @@ inline constexpr const char* kPauseSaveEvent = "RX_PAUSE_SAVE";
 
 // Makes the save row of tune/ui/pausemenu.sc.xml send both. False, with the
 // text untouched, when the row is not the game's own (a mod's, or amended).
-inline bool AmendPauseMenu(std::string& text) {
+inline bool AmendPauseMenu(std::string& text, std::string* missing = nullptr) {
+    const auto miss = [&](const char* why) {
+        if (missing) *missing = why;
+        return false;
+    };
     const size_t row = text.find("id=\"PM_Save\"");
-    if (row == std::string::npos) return false;
+    if (row == std::string::npos) return miss("the SAVE GAME row (no PM_Save)");
     const size_t row_end = text.find("</state>", row);
     const size_t start = text.find("<transition", row);
-    if (row_end == std::string::npos || start == std::string::npos || start > row_end) return false;
+    if (row_end == std::string::npos || start == std::string::npos || start > row_end)
+        return miss("the SAVE GAME row transition");
     constexpr const char* kEnd = "</transition>";
     const size_t end = text.find(kEnd, start);
-    if (end == std::string::npos || end > row_end) return false;
+    if (end == std::string::npos || end > row_end) return miss("the SAVE GAME row transition");
     const std::string old = text.substr(start, end - start);
     const std::string send = "target=\"game.sendMcEvent('CAREER_AUTOSAVE')\"";
-    if (old.find(send) == std::string::npos || old.find("<action") != std::string::npos) return false;
+    if (old.find(send) == std::string::npos || old.find("<action") != std::string::npos)
+        return miss("the SAVE GAME row (missing or already changed)");
     const std::string repl = std::string("<transition event=\"uinput.action_pressed\">") +
         "<action expr=\"game.sendMcEvent('" + kPauseSaveEvent + "')\"></action>" +
         "<action expr=\"game.sendMcEvent('CAREER_AUTOSAVE')\"></action>";

@@ -677,6 +677,11 @@ add_executable(larecomp_player_save_test EXCLUDE_FROM_ALL
     src/mc_engine/core/player_save_test.cpp)
 target_include_directories(larecomp_player_save_test PRIVATE src/mc_engine/core)
 target_compile_features(larecomp_player_save_test PRIVATE cxx_std_20)
+# Our rows in the garage's menu files, the game's or a mod's (src/mc_engine/hooks/menu_xml_rules.h): no game, no SDK.
+add_executable(larecomp_menu_xml_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/menu_xml_rules_test.cpp)
+target_include_directories(larecomp_menu_xml_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_menu_xml_test PRIVATE cxx_std_20)
 # The mark an owned car needs for the garage to keep it (src/mc_engine/hooks/owned_car_mark.h): no game, no SDK.
 add_executable(larecomp_owned_car_mark_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/owned_car_mark_test.cpp)
