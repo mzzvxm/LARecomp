@@ -144,6 +144,15 @@ inline uint32_t MemberAt(const uint8_t* base, uint32_t session, uint32_t i) {
     return Load32(base, session + kMembers + kMemberPointers + 4 * i);
 }
 
+inline bool StillWaiting(const uint8_t* base, uint32_t net, uint32_t session, uint64_t handle) {
+    if (!GameSession(base, net, session + kMembers) || InRoom(base, session, handle)) return false;
+    for (uint32_t i = 0, count = MemberCount(base, session); i < count; ++i) {
+        const uint32_t member = MemberAt(base, session, i);
+        if (member && Load64(base, member + kInfoHandle) == handle) return true;
+    }
+    return false;
+}
+
 // Members the room's list has and the game's tables do not: they wait for a place.
 inline uint32_t Waiting(const uint8_t* base, uint32_t session) {
     uint32_t n = 0;
