@@ -99,6 +99,18 @@ struct Tables {
 
 int main() {
     {
+        Tables t;
+        for (uint32_t i = 0; i < 4; ++i) {
+            const auto room = kRooms + i * kSessionBytes;
+            Check(GameSession(t.base(), kNet, room + kMembers) == room, "recognize each game room");
+        }
+        Check(!GameSession(t.base(), kNet, kRooms + kMembers + 4), "require the exact member list");
+        Check(!GameSession(t.base(), kNet, kRooms + 4 * kSessionBytes + kMembers), "no fifth session");
+        Check(!GameSession(t.base(), kNet, 0x8286F458), "leave standalone lists to the game");
+        t.W32(kNet + kNetSessions, 0);
+        Check(!GameSession(t.base(), kNet, kRooms + kMembers), "no session table");
+    }
+    {
         using larecomp::race_ranks::HasRacer;
         int reads = 0;
         auto occupied = [&](int32_t i) {

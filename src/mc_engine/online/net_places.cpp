@@ -162,7 +162,8 @@ bool NetPlaces_82488B94(PPCRegister& r30, const PPCRegister& r1) {
     if (!base) return false;
     const uint32_t net = places::Load32(base, kNetGlobal);
     if (!net) return false;
-    const uint32_t session = r30.u32 - places::kMembers;
+    const uint32_t session = places::GameSession(base, net, r30.u32);
+    if (!session) return false;
     const uint64_t handle = places::Load64(base, r1.u32 + 744 + places::kInfoHandle);
     if (places::MayAdmit(base, net, session, handle)) {
         g_refused_logged = false;
