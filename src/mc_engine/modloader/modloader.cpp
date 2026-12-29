@@ -1,3 +1,5 @@
+#include "test_drive.h"
+#include <optional>
 #include "modloader.h"
 #include "mod_session_setting.h"
 #include "mod_session_active.h"
@@ -7834,6 +7836,28 @@ void Init() {
     const std::filesystem::path game_root = runtime->GetTitlePaths().game_root.Get();
     gtr::Prepare(game_root,
                  g_mod_archive_ready ? game_root / kModArchiveName : std::filesystem::path());
+}
+
+const char* CheckTestDrive(std::string_view name, uint64_t capacity) {
+    if (!g_mod_archive_ready) return nullptr;
+    // The mounted archives are fixed for the session. Read their indexes once,
+    // without unpacking a car or guessing what a conversion put in the cache.
+    static auto& mods = larecomp::Leak<Rpf3Reader>();
+    static auto& stock = larecomp::Leak<Rpf3Reader>();
+    static const bool opened = mods.Open(g_mod_archive_path) &&
+                               stock.Open(g_mod_archive_path.parent_path() / kSourceArchiveName);
+    if (!opened) return nullptr;
+    const auto shipped = [](const std::string& path) {
+        Rpf3Entry entry;
+        return stock.Find(path, entry) || InstalledDlc().Has(path);
+    };
+    return CheckShowroomModel(name, capacity, shipped, [](const std::string& path) -> std::optional<uint32_t> {
+        Rpf3Entry entry;
+        if (mods.Find(path, entry)) return entry.flag;
+        if (InstalledDlc().Has(path)) return 0u;  // present, size unknown
+        if (stock.Find(path, entry)) return entry.flag;
+        return std::nullopt;
+    });
 }
 
 std::vector<std::string> ModsWithData(std::span<const uint8_t> bytes) {

@@ -97,6 +97,14 @@
 #include "mc_engine/core/logging.h"
 #include "photo_album_rules.h"
 
+#include "larecomp_guest.h"
+#include "mc_engine/modloader/modloader.h"
+#include <rex/kernel/function_dispatcher.h>
+
+REX_EXTERN(__imp__rex_sub_8268DA78);
+REX_EXTERN(__imp__rex_sub_82396FB8);
+REX_EXTERN(__imp__rex_sub_8238F1E8);
+
 REX_EXTERN(__imp__rex_sub_8263CB78);  // snapshot vhsm update
 REX_EXTERN(__imp__rex_sub_8263C9C8);  // decode a slot's photo into PreviewPicture
 REX_EXTERN(__imp__rex_sub_8263C8B0);  // decode the new snapshot into PreviewPicture
@@ -269,6 +277,48 @@ bool NoisyEvent(const std::string& ev) {
            ev == "uinput.cancel" || ev.find(".#") != std::string::npos;
 }
 
+// The showroom's X transition hides the movie and sets EXITGARAGE_TESTDRIVE.
+// Consume a refused press before either action runs. A later refusal would
+// leave the pause menu and the garage script in different modes.
+bool RefuseTestDrive(const uint8_t* base, uint32_t machine, uint32_t obj, uint32_t index) {
+    if (!obj || !index || R32(base, machine - 4 + kNavLayerCount)) return false;
+    const uint32_t i = R32(base, index) & 0xFFFFu;
+    const uint32_t events = R32(base, obj + 12);
+    if (!events || i >= 128 || GuestString(base, R32(base, events + i * 4)) != "x_pressed" ||
+        GuestString(base, R32(base, obj + 4)) != "uinput") return false;
+    const uint32_t menu = FindState(base, machine, "GarageShowroom");
+    if (!menu || !(R32(base, menu + kStateFlags) & kStateActive)) return false;
+
+    // Follow Garage_TransitionToTestDrive (826A6330) from the current row
+    // through its data value to the selected stock config.
+    using larecomp::guest::Call;
+    auto* runtime = REX_RUNTIME();
+    const uint32_t vt = R32(base, menu);
+    if (!runtime || !vt) return false;
+    auto* current = runtime->FindFunction(R32(base, vt + 328)).value_or(nullptr);
+    const uint32_t row = Call<uint32_t>(current, menu);
+    if (!row) return false;
+    const uint32_t value = Call<uint32_t>(__imp__rex_sub_8268DA78, row, 0x820B9190u, 0u);
+    if (!value) return false;
+    const uint32_t record = Call<uint32_t>(__imp__rex_sub_82396FB8, R32(base, value + 4));
+    const uint32_t config = record ? R32(base, record + 100) : 0;
+    if (!config) return false;
+
+    // As in the car loader, resolve the config to a roster index first.
+    constexpr uint32_t roster = 0x828CD0A8;
+    const uint32_t model = Call<uint32_t>(__imp__rex_sub_8238F1E8, config);
+    const uint32_t entries = R32(base, roster);
+    if (!entries || model >= R16(base, roster + 4)) return false;
+    const auto name = GuestString(base, R32(base, entries + model * 104), 32);
+    const auto capacity = [base](uint32_t heap) {
+        return uint64_t(R32(base, heap + 16)) * R32(base, heap + 24);
+    };
+    const char* problem = mc::modloader::CheckTestDrive(name, capacity(0x82830B50) + capacity(0x82830C10));
+    if (!problem) return false;
+    MC_WARN("[car-wait] cannot test drive {}: {}. Staying in the showroom", name, problem);
+    return true;
+}
+
 }  // namespace
 
 // TakePicture (phase 6) until the grab is done (phase 3).
@@ -429,6 +479,10 @@ extern "C" REX_FUNC(rex_sub_8221F160) {
         const std::string ev = EventName(base, ctx.r4.u32, idx);
         if (!NoisyEvent(ev))
             MC_INFO("[photo-ui] dispatch {} layers={}", ev, LayerFifo(base, machine - 4));
+    }
+    if (int8_t(ctx.r7.u8) == 0 && RefuseTestDrive(base, ctx.r3.u32, ctx.r4.u32, ctx.r6.u32)) {
+        ctx.r3.u64 = 1;
+        return;
     }
     if (int8_t(ctx.r7.u8) == 0) VehicleSortOnEvent(ctx, base);
     if (int8_t(ctx.r7.u8) == 0) PhotoStillOnEvent(ctx, base);

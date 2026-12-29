@@ -70,6 +70,7 @@ void PromoteModArchives(uint32_t manager);
 // Scans the mod folder, builds xarchive_mods.rpf and prepares the archive list the
 // engine will mount. Call once at startup, before guest code runs.
 void Init();
+const char* CheckTestDrive(std::string_view name, uint64_t capacity);
 
 // The file on disk that went into the mod archive for `archive_path` (a raw file a mod ships as
 // modloader/<mod>/files/<archive_path>, e.g. "ui/mc4stringtable.strtbl"; compared case-insensitively),
