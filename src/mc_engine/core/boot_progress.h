@@ -9,6 +9,8 @@
 // knows about ImGui -- the overlay reads a snapshot and draws it.
 #pragma once
 
+#include <algorithm>
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -42,6 +44,16 @@ std::vector<Phase> Read();
 // count alone says nothing about WHICH song or file is going in -- and the one
 // that is missing afterwards is the interesting one.
 std::vector<std::string> Recent();
+
+// How many of those lines a popup has room for: none when the room is used up.
+constexpr size_t LinesThatFit(size_t lines, float room, float line_height) {
+    if (!(room > 0.0f) || !(line_height > 0.0f)) return 0;
+    return std::min(lines, static_cast<size_t>(room / line_height));
+}
+static_assert(LinesThatFit(6, 400.0f, 24.0f) == 6);
+static_assert(LinesThatFit(6, 71.0f, 24.0f) == 2);
+static_assert(LinesThatFit(6, 23.0f, 24.0f) == 0);
+static_assert(LinesThatFit(6, -40.0f, 24.0f) == 0);
 
 // Whether anything has been declared at all. Cheap enough to poll.
 bool Any();
