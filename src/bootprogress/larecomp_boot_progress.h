@@ -11,7 +11,7 @@ namespace larecomp {
 
 // Starts `work` -- the host-side content build: mod archive and custom music --
 // on a worker thread and returns at once. A small progress popup comes up in the
-// bottom-right corner of the game window if the build is still going after a
+// middle of the game window if the build is still going after a
 // moment, so a boot with nothing to do still looks the way it always did. When
 // the work is done, `then` runs on the UI thread.
 //
