@@ -419,6 +419,8 @@ void RecessedRim() {
     wheel.vertices = {{-0.4f, 1, 0}, {0.4f, -1, 0}, {0.06f, 0, 0},
                       {0.1f, 0.3f, -0.2f}, {0.1f, 0.3f, 0.2f}, {0.1f, 0.7f, 0}};
     wheel.indices = {3, 4, 5};
+    wheel.vertices[3].nx = -0.6f;
+    wheel.vertices[3].ny = 0.8f;
     for (bool reversed : {false, true}) {
         Mesh rim = wheel;
         if (reversed) TransformMesh(rim, 180, 0, 0, 1);
@@ -426,6 +428,12 @@ void RecessedRim() {
         AlignMeshToAxle(rim, -0.25f);
         Check(std::abs(rim.vertices[0].px + 0.25f) < 1e-5f && rim.vertices[3].pz < 0,
               "recessed spokes face outward from either starting orientation");
+        const auto& spoke = rim.vertices[3];
+        Check(spoke.px < -0.1f && spoke.px > -0.25f &&
+              std::abs(rim.vertices[1].px - 0.55f) < 1e-5f,
+              "the face clears the brake without moving the back of the barrel");
+        Check(spoke.nx < -0.6f && std::abs(std::hypot(spoke.nx, spoke.ny) - 1) < 1e-5f,
+              "the spoke normal follows the change in depth");
     }
     wheel.indices.insert(wheel.indices.end(), {3, 5, 4});
     AlignMeshToAxle(wheel, -0.25f);
