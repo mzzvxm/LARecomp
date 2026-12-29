@@ -26085,6 +26085,14 @@ registers = ["r11", "r5", "r1"]
 address = 0x82488B0C
 name = "Hook_JoinRequestSeen"
 
+# The member count left room for the player who asks: true = no place in the tables, the game's "room is full" answer
+# (src/mc_engine/online/net_places.cpp).
+[[midasm_hook]]
+address = 0x82488B94
+name = "NetPlaces_82488B94"
+registers = ["r30", "r1"]
+jump_address_on_true = 0x82488B74
+
 [[midasm_hook]]
 address = 0x82486CD8
 name = "Hook_JoinRefusalSent"
