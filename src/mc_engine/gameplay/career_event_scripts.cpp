@@ -82,7 +82,7 @@ bool RunsUnder(const uint8_t* base, uint32_t parent, uint32_t name) {
 
 }  // namespace
 
-// 0x826C1440 in sub_826C0E08: the save starts one script of its list. r3 = name, r4 = parent.
+// 0x826C1440 and 0x826C1568 in sub_826C0E08: the save starts one script of its list. r3 = name, r4 = parent.
 // True: it already runs, go on to the next one.
 bool CareerScripts_LoadRepeated(PPCRegister& r3, PPCRegister& r4) {
     const uint8_t* base = larecomp::guest::Membase();
