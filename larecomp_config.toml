@@ -27165,6 +27165,11 @@ name = "MCLAChassisPushbackAccel"
 address = 0x82563850
 registers = ["f1"]
 
+[[midasm_hook]]
+name = "MCLATireDeflection"
+address = 0x825669DC
+registers = ["r11", "f0", "f2", "f31"]
+
 # Motorcycle gyro, continuous-time filters. sub_823688B8 is mcBikeGyro::Update,
 # slot 2 of the vtable at 0x820488C0; cars run mcCarGyro::Update instead.
 # 0x8236895C: where the <60 / >=60 FPS paths rejoin; f13 = smoothed-position

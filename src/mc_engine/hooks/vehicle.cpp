@@ -4,6 +4,7 @@
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "settings/larecomp_settings.h"
+#include "tire_deflection.h"
 #include <rex/kernel/title_runtime.h>
 #include <algorithm>
 #include <cmath>
@@ -324,6 +325,12 @@ void MCLAChassisPushbackAccel(PPCRegister& f1) {
     f1.f64 = static_cast<double>(clamped_a * dt_scale);
 }
 
+// Only the static branch above optimum slip supplies a remaining distance.
+void MCLATireDeflection(PPCRegister& sticking, PPCRegister& remaining, PPCRegister& travel, PPCRegister& dt) {
+    if (sticking.u32 == 1 && mc::ReachesSlidingLimit(remaining.f64, travel.f64, dt.f64))
+        sticking.u64 = 0;
+}
+
 // Motorcycle gyro: mcBikeGyro::Update (sub_823688B8, slot 2 of the vtable at
 // 0x820488C0). It runs only for bikes; cars use mcCarGyro::Update, which already
 // steps with dt. Each call lerps a smoothed position and a smoothed velocity by
@@ -383,6 +390,7 @@ void MCLAChassisGroundPushbackDamper(PPCRegister& f0, PPCRegister& f3) {}
 void MCLAChassisPushbackAccel(PPCRegister& f1) {}
 void MCLABikeGyroPositionFilter(PPCRegister& f13) {}
 void MCLABikeGyroVelocityFilter(PPCRegister& f0) {}
+void MCLATireDeflection(PPCRegister&, PPCRegister&, PPCRegister&, PPCRegister&) {}
 void MCLATireSlipSmoothing(PPCRegister& f0) {}
 void MCLA_TrafficChassisBound_8232D048(PPCRegister& r9, PPCRegister& r11) {}
 void MCLA_TrafficChassisBound_8232D900(PPCRegister& r3, PPCRegister& r11) {}
