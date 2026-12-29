@@ -349,7 +349,114 @@ int main(int argc, char** argv) {
     Check(merge::KindOf("UI/mc4stringtable.strtbl") == merge::Kind::kStringTable, "kind strtbl");
     Check(merge::KindOf("tune/vehicle/car_performance_sample_3.lst") == merge::Kind::kSampleList,
           "kind samples");
-    Check(merge::KindOf("tune/vehicle/vehicle0003.lst") == merge::Kind::kNone, "kind other");
+    Check(merge::KindOf("tune/vehicle/Vehicle0003.lst") == merge::Kind::kVehicleList &&
+              merge::KindOf("tune/vehicle/vehicle.lst") == merge::Kind::kVehicleList,
+          "kind vehicles");
+    Check(merge::KindOf("tune/vehicle/vehicle0009.lst") == merge::Kind::kNone &&
+              merge::VehicleListNumber("tune/vehicle/vehicle0009.lst") == 9, "kind unread list");
+    Check(merge::KindOf("tune/vehicle/wheel_models0003.list") == merge::Kind::kNone &&
+              merge::VehicleListNumber("tune/vehicle/vehicle_x.lst") == -1, "kind other");
+
+    {
+        const auto bytes = [](const std::string& text) { return Bytes(text.begin(), text.end()); };
+        const auto car = [](const std::string& name, int price) {
+            return "Vehicle\r\n{\r\n\tName\t\t" + name + "\r\n\tPrice\t" + std::to_string(price) +
+                   "\r\n}\r\n";
+        };
+        const auto text = [](const Bytes& list) { return std::string(list.begin(), list.end()); };
+        const auto has = [&](const Bytes& list, const std::string& part) {
+            return text(list).find(part) != std::string::npos;
+        };
+        std::vector<std::string> names;
+        using Names = std::vector<std::string>;
+        const std::string maker = "Manufacturer\n{\n\tName\tZender\n}\n";
+
+        Check(!merge::VehicleNames(bytes("Vehicle { Name a }" + std::string(1024 * 1024, ' ')),
+                                   names, error), "vehicles: refuse oversized lists");
+        Check(!merge::VehicleNames(bytes(std::string("Vehicle { Name a }") + char(0) + car("vp_b", 1)), names, error),
+              "vehicles: do not silently truncate a list");
+        Check(merge::MergeVehicleList(nullptr, bytes(car("vp_a", 1) + car("vp_a", 2)), {},
+                                      out, error) &&
+                  merge::VehicleNames(out, names, error) && names == Names{"vp_a"},
+              "vehicles: repeats in the lower list");
+
+        const auto vehicle = [](std::string name, std::string maker) {
+            return "Vehicle { Name " + name + " Manufacturer " + maker + " }\n";
+        };
+        merge::VehicleLists base, result;
+        base[0] = bytes("Manufacturer { Name first }\n" + vehicle("original", "first"));
+        std::vector<merge::VehicleInput> mods{
+            {3, bytes(vehicle("same", "first"))},
+            {4, bytes("Manufacturer { Name second }\n" + vehicle("same", "first"))},
+            {5, bytes(vehicle("later", "second"))},
+            {2, bytes(vehicle("early", "second"))},
+            {9, bytes(vehicle("late", "unknown"))},
+            {0, bytes("Manufacturer { Name first Flag 1 }" + vehicle("original", "unknown"))},
+            {6, bytes("opaque")},
+            {7, bytes("opaque")},
+            {7, bytes(vehicle("ok", "first"))},
+            {8, bytes(vehicle("missing", "first"))},
+        };
+        Check(merge::BuildVehicleLists(base, mods, result,
+                                       [](const auto& name) { return name != "missing"; },
+                                       false, error), "vehicles: plan all lists");
+        Check(has(result[4], "second") && !has(result[4], "same") && has(result[5], "later"),
+              "vehicles: a later car needs the maker of a repeated car");
+        Check(result[2].empty() && result[8].empty() && has(result[0], "first") &&
+                  !has(result[0], "unknown"), "vehicles: maker must already exist");
+        Check(has(result[0], "Flag 1"), "vehicles: keep maker edits");
+        Check(mods[6].passthrough && !mods[7].passthrough && has(result[7], "ok"),
+              "vehicles: preserve a lone unreadable file and ignore a broken shared copy");
+        Check(!mods[9].warning.empty(), "vehicles: missing model omitted");
+
+        std::string many;
+        for (int i = 0; i < 255; ++i)
+            many += "Manufacturer { Name m" + std::to_string(i) + " }\n";
+        many += vehicle("excluded", "m254");
+        for (int i = 0; i < 1000; ++i) many += vehicle("v" + std::to_string(i), "first");
+        mods = {{3, bytes(many)}, {4, bytes(vehicle("extra", "first"))}};
+        Check(merge::BuildVehicleLists(base, mods, result, {}, false, error) &&
+                  merge::VehicleNames(result[3], names, error) && names.size() == 999 &&
+                  !has(result[3], "excluded") && !has(result[3], "m254") && result[4].empty(),
+              "vehicles: count the game and all mods against both limits");
+        Check(merge::BuildVehicleLists(base, mods, result, {}, true, error) &&
+                  merge::VehicleNames(result[3], names, error) && names.size() == 998,
+              "vehicles: leave room for restoration");
+
+        // Two mods on one list: both cars, and the maker the second brought is
+        // ahead of every vehicle.
+        Check(merge::MergeVehicleList(nullptr, bytes(maker + car("vp_b", 2)), bytes(car("vp_a", 1)),
+                                      out, error) &&
+                  merge::VehicleNames(out, names, error) && names == Names{"vp_b", "vp_a"},
+              "vehicles: both mods' cars");
+        Check(merge::MergeVehicleList(nullptr, bytes(car("vp_b", 2)), bytes(maker + car("vp_a", 1)),
+                                      out, error) &&
+                  text(out).starts_with("Manufacturer"), "vehicles: manufacturers go first");
+
+        // The same car in both: the upper one. A shipped car only one changed:
+        // that change, whichever side it is on.
+        Check(merge::MergeVehicleList(nullptr, bytes(car("VP_A", 2)), bytes(car("vp_a", 1)), out,
+                                      error) &&
+                  has(out, "Price\t1") && !has(out, "Price\t2"), "vehicles: the first mod's car");
+        const Bytes stock = bytes(car("vp_s", 5));
+        Check(merge::MergeVehicleList(&stock, bytes(car("vp_s", 9)),
+                                      bytes("Vehicle { Name vp_s Price 5 }"), out, error) &&
+                  has(out, "Price\t9"), "vehicles: a repeated shipped entry changes nothing");
+        Check(merge::MergeVehicleList(&stock, stock, bytes(car("vp_s", 7)), out, error) &&
+                  has(out, "Price\t7"), "vehicles: a changed shipped entry stays changed");
+
+        Check(merge::RemoveVehicles(bytes(maker + car("vp_a", 1) + car("Vp_B", 2)), {"vp_b"}, out,
+                                    error) &&
+                  merge::VehicleNames(out, names, error) && names == Names{"vp_a"} &&
+                  has(out, "Zender"), "vehicles: removed one");
+
+        Check(merge::VehicleNames(bytes("\xEF\xBB\xBF" "Vehicle\n{\nName vp_a\n"), names, error) &&
+                  names == Names{"vp_a"}, "vehicles: last block not closed");
+        Check(!merge::VehicleNames(bytes("Vehicle { Name a Vehicle { Name b }"), names, error) &&
+                  !merge::VehicleNames(bytes("Vehicle { Price 1 }"), names, error) &&
+                  !merge::VehicleNames(bytes("sample { name a }"), names, error),
+              "vehicles: a broken list is refused");
+    }
 
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

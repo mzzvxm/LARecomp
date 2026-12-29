@@ -305,6 +305,289 @@ bool MergeSampleList(const Bytes& under, const Bytes& over, Bytes& out, std::str
     return true;
 }
 
+namespace {
+
+struct VehicleBlock {
+    bool vehicle = false;  // else a manufacturer
+    std::string name;      // lowercased
+    std::string maker;
+    std::string text;      // the keyword to the closing brace
+    std::string words;     // the same with the spacing evened out, to compare
+};
+
+bool ParseVehicleList(const Bytes& data, std::vector<VehicleBlock>& out, std::string& error) {
+    if (data.size() > kMaxVehicleListBytes) {
+        error = "vehicle list exceeds 1 MiB";
+        return false;
+    }
+    constexpr const char* kSpace = " \t\r\n";
+    std::string text(data.begin(), data.end());
+    if (text.find_first_not_of('\0', text.find('\0')) != std::string::npos) {
+        error = "text after a null byte";
+        return false;
+    }
+    text.resize(std::min(text.size(), text.find('\0')));
+    if (text.starts_with("\xEF\xBB\xBF")) text.erase(0, 3);
+    out.clear();
+    for (size_t at = 0;;) {
+        const size_t begin = text.find_first_not_of(kSpace, at);
+        if (begin == std::string::npos) return true;
+        const size_t open = text.find('{', begin);
+        if (open == std::string::npos) {
+            error = "text outside a block";
+            return false;
+        }
+        std::istringstream head(text.substr(begin, open - begin));
+        std::string keyword, more;
+        head >> keyword;
+        keyword = Lower(keyword);
+        if ((keyword != "vehicle" && keyword != "manufacturer") || head >> more) {
+            error = "not a list of Vehicle and Manufacturer blocks";
+            return false;
+        }
+        const size_t close = text.find('}', open);
+        // The last block may end with the file.
+        const size_t end = std::min(close, text.size());
+        if (text.substr(open + 1, end - open - 1).find('{') != std::string::npos) {
+            error = "a block that is not closed";
+            return false;
+        }
+        VehicleBlock block;
+        block.vehicle = keyword == "vehicle";
+        block.text = text.substr(begin, end - begin) + "}";
+        std::string fields = text.substr(open + 1, end - open - 1);
+        for (size_t pos = 0; (pos = fields.find(';', pos)) != std::string::npos;) {
+            const size_t stop = std::min(fields.find('\n', pos), fields.size());
+            std::fill(fields.begin() + pos, fields.begin() + stop, ' ');
+            pos = stop;
+        }
+        std::istringstream body(fields);
+        for (std::string word; body >> word;) {
+            if (block.vehicle && Lower(word) == "manufacturer") {
+                if (!(body >> more) || !block.maker.empty()) {
+                    error = "missing or repeated manufacturer";
+                    return false;
+                }
+                block.maker = Lower(more);
+                word += ' ' + block.maker;
+            } else if (block.name.empty() && Lower(word) == "name" && body >> more) {
+                block.name = Lower(more);
+                word += ' ' + block.name;
+            }
+            block.words += word + ' ';
+        }
+        if (block.name.size() > 255 || block.maker.size() > 255) {
+            error = "vehicle or manufacturer name is too long";
+            return false;
+        }
+        if (block.name.empty()) {
+            error = "a block with no name";
+            return false;
+        }
+        if (out.size() >= 4096) {
+            error = "too many vehicle list blocks";
+            return false;
+        }
+        out.push_back(std::move(block));
+        if (close == std::string::npos) return true;
+        at = close + 1;
+    }
+}
+
+Bytes WriteVehicleList(const std::vector<VehicleBlock>& blocks) {
+    std::string text;
+    for (const bool vehicles : {false, true})
+        for (const VehicleBlock& block : blocks)
+            if (block.vehicle == vehicles) text += block.text + "\r\n";
+    return Bytes(text.begin(), text.end());
+}
+
+}  // namespace
+
+bool MergeVehicleList(const Bytes* stock, const Bytes& under, const Bytes& over, Bytes& out,
+                      std::string& error) {
+    std::vector<VehicleBlock> shipped, below, above;
+    if ((stock && !ParseVehicleList(*stock, shipped, error)) ||
+        !ParseVehicleList(under, below, error) || !ParseVehicleList(over, above, error))
+        return false;
+    using Key = std::pair<bool, std::string>;
+    std::map<Key, size_t> index;
+    std::map<Key, std::string> originals;
+    for (auto& block : shipped)
+        originals.emplace(Key{block.vehicle, block.name}, std::move(block.words));
+    std::vector<VehicleBlock> merged;
+    for (auto* layer : {&below, &above}) {
+        for (auto& block : *layer) {
+            const Key key{block.vehicle, block.name};
+            const auto [it, added] = index.emplace(key, merged.size());
+            if (added) {
+                merged.push_back(std::move(block));
+            } else if (layer == &above) {
+                const auto original = originals.find(key);
+                if (original == originals.end() || original->second != block.words)
+                    merged[it->second] = std::move(block);
+            }
+        }
+    }
+    out = WriteVehicleList(merged);
+    return true;
+}
+
+bool VehicleNames(const Bytes& list, std::vector<std::string>& names, std::string& error) {
+    std::vector<VehicleBlock> blocks;
+    names.clear();
+    if (!ParseVehicleList(list, blocks, error)) return false;
+    for (VehicleBlock& block : blocks)
+        if (block.vehicle) names.push_back(std::move(block.name));
+    return true;
+}
+
+bool RemoveVehicles(const Bytes& in, const std::set<std::string>& names, Bytes& out,
+                    std::string& error) {
+    std::vector<VehicleBlock> blocks;
+    if (!ParseVehicleList(in, blocks, error)) return false;
+    std::erase_if(blocks, [&](const VehicleBlock& b) { return b.vehicle && names.contains(b.name); });
+    out = WriteVehicleList(blocks);
+    return true;
+}
+
+bool BuildVehicleLists(const VehicleLists& game, std::vector<VehicleInput>& mods,
+                       VehicleLists& out, const std::function<bool(const std::string&)>& installed,
+                       bool reserve_gtr, std::string& error) {
+    using Blocks = std::vector<VehicleBlock>;
+    std::array<Blocks, kLastVehicleList + 1> lists;
+    std::array<size_t, kLastVehicleList + 1> copies{};
+    std::map<std::string, std::pair<int, size_t>> makers;
+    std::set<std::string> changed_makers;
+    std::map<std::string, std::pair<int, size_t>> cars;
+    size_t car_count = 0, maker_count = 0;
+    out = {};
+    for (int n = 0; n <= kLastVehicleList; ++n) {
+        if (!ParseVehicleList(game[n], lists[n], error)) return false;
+        for (size_t i = 0; i < lists[n].size(); ++i) {
+            const auto& b = lists[n][i];
+            if (b.vehicle) {
+                cars.try_emplace(b.name, n, i);
+                ++car_count;
+            } else {
+                makers.try_emplace(b.name, n, i);
+                ++maker_count;
+            }
+        }
+    }
+    // The restore runs after the mod archives have been mounted.
+    if (reserve_gtr && !cars.contains("vp_nsn_gtr_08")) ++car_count;
+    for (auto& mod : mods) {
+        if (mod.number < 0) {
+            error = "invalid vehicle list number";
+            return false;
+        }
+        mod.warning.clear();
+        mod.passthrough = false;
+        ++copies[std::min(mod.number, kLastVehicleList)];
+    }
+    std::vector<Blocks> parsed(mods.size());
+    for (size_t i = 0; i < mods.size(); ++i) {
+        auto& mod = mods[i];
+        const int n = std::min(mod.number, kLastVehicleList);
+        if (!ParseVehicleList(mod.data, parsed[i], mod.warning)) {
+            parsed[i].clear();
+            mod.passthrough = mod.number == n && copies[n] == 1 &&
+                              mod.data.size() <= kMaxVehicleListBytes;
+        }
+    }
+
+    // The game reads makers before cars within each list. Keep declarations
+    // even when every car from the same file has already been supplied.
+    for (int n = 0; n <= kLastVehicleList; ++n) {
+        for (size_t i = 0; i < mods.size(); ++i) {
+            auto& mod = mods[i];
+            if (std::min(mod.number, kLastVehicleList) != n) continue;
+            for (auto& b : parsed[i]) {
+                if (b.vehicle || changed_makers.contains(b.name)) continue;
+                if (const auto found = makers.find(b.name); found != makers.end()) {
+                    if (found->second.first == n) {
+                        auto& original = lists[n][found->second.second];
+                        if (original.words != b.words) {
+                            changed_makers.insert(b.name);
+                            original = std::move(b);
+                        }
+                    }
+                    continue;
+                }
+                if (maker_count >= 255) {
+                    mod.warning = "manufacturer limit reached";
+                    continue;
+                }
+                makers.try_emplace(b.name, n, lists[n].size());
+                changed_makers.insert(b.name);
+                ++maker_count;
+                lists[n].push_back(std::move(b));
+            }
+        }
+    }
+
+    std::set<std::string> changed;
+    for (size_t i = 0; i < mods.size(); ++i) {
+        auto& mod = mods[i];
+        const int n = std::min(mod.number, kLastVehicleList);
+        for (auto& b : parsed[i]) {
+            if (!b.vehicle || changed.contains(b.name)) continue;
+            const auto existing = cars.find(b.name);
+            if (existing != cars.end() && existing->second.first != n) continue;
+            const auto maker = makers.find(b.maker);
+            if (maker == makers.end() || maker->second.first > n) {
+                mod.warning = "undeclared manufacturer for " + b.name;
+                continue;
+            }
+            if (existing != cars.end()) {
+                auto& original = lists[n][existing->second.second];
+                if (original.words == b.words) continue;
+                changed.insert(b.name);
+                original = std::move(b);
+                continue;
+            }
+            if (installed && !installed(b.name)) {
+                mod.warning = "no installed vehicle for " + b.name;
+                continue;
+            }
+            const bool restored = reserve_gtr && b.name == "vp_nsn_gtr_08";
+            if (!restored && car_count >= 1000) {
+                mod.warning = "vehicle limit reached";
+                continue;
+            }
+            if (!restored) ++car_count;
+            changed.insert(b.name);
+            lists[n].push_back(std::move(b));
+        }
+    }
+    for (int n = 0; n <= kLastVehicleList; ++n) {
+        if (!copies[n]) continue;
+        out[n] = WriteVehicleList(lists[n]);
+        if (out[n].size() > kMaxVehicleListBytes) {
+            error = "combined vehicle list exceeds 1 MiB";
+            return false;
+        }
+    }
+    return true;
+}
+
+int VehicleListNumber(const std::string& archive_path) {
+    constexpr std::string_view kPrefix = "tune/vehicle/vehicle", kSuffix = ".lst";
+    const std::string path = Lower(archive_path);
+    if (!path.starts_with(kPrefix) || !path.ends_with(kSuffix)) return -1;
+    const size_t digits = path.size() - kPrefix.size() - kSuffix.size();
+    if (digits == 0) return 0;
+    if (digits != 4) return -1;
+    int number = 0;
+    for (size_t i = 0; i < digits; ++i) {
+        const char c = path[kPrefix.size() + i];
+        if (c < '0' || c > '9') return -1;
+        number = number * 10 + (c - '0');
+    }
+    return number == 0 ? -1 : number;
+}
+
 bool FillEmptyPortuguese(const Bytes& in, Bytes& out, std::string& error) {
     constexpr size_t kEnglish = 0, kPortuguese = 5;
     error.clear();
@@ -644,7 +927,21 @@ Kind KindOf(const std::string& archive_path) {
     if (path.starts_with("ui/") && path.ends_with(".strtbl")) return Kind::kStringTable;
     if (path.starts_with("tune/vehicle/car_performance_sample") && path.ends_with(".lst"))
         return Kind::kSampleList;
+    const int list = VehicleListNumber(path);
+    if (list >= 0 && list <= kLastVehicleList) return Kind::kVehicleList;
     return Kind::kNone;
+}
+
+bool Merge(Kind kind, const Bytes* stock, const Bytes& under, const Bytes& over, Bytes& out,
+           std::string& error) {
+    switch (kind) {
+        case Kind::kStringTable: return MergeStringTable(stock, under, over, out, error);
+        case Kind::kSampleList: return MergeSampleList(under, over, out, error);
+        case Kind::kVehicleList: return MergeVehicleList(stock, under, over, out, error);
+        case Kind::kNone: break;
+    }
+    error = "no merge for this kind of file";
+    return false;
 }
 
 }  // namespace mc::modloader::merge
