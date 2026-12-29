@@ -57,6 +57,15 @@ inline uint32_t SessionAt(const uint8_t* base, uint32_t net, uint32_t i) {
     return sessions ? sessions + kSessionBytes * i : 0;
 }
 
+// The join handler also serves standalone member lists with no game room.
+inline uint32_t GameSession(const uint8_t* base, uint32_t net, uint32_t members) {
+    for (uint32_t i = 0; i < kSessions; ++i) {
+        const uint32_t room = SessionAt(base, net, i);
+        if (room && room + kMembers == members) return room;
+    }
+    return 0;
+}
+
 // Does the room already hold this player, present or gone during the race?
 inline bool InRoom(const uint8_t* base, uint32_t session, uint64_t handle) {
     for (uint32_t i = 0; i < kEntries; ++i) {
