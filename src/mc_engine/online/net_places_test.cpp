@@ -100,6 +100,17 @@ struct Tables {
 int main() {
     {
         Tables t;
+        t.AddMember(1);
+        t.AddMember(2);
+        Check(StillWaiting(t.base(), kNet, t.room, 1), "keep the waiting player's join data");
+        Check(!StillWaiting(t.base(), kNet, t.room + kSessionBytes, 1), "another session has no such member");
+        t.RemoveMember(1);
+        Check(!StillWaiting(t.base(), kNet, t.room, 1), "forget a member who left");
+        t.Place(2);
+        Check(!StillWaiting(t.base(), kNet, t.room, 2), "forget a member who got a place");
+    }
+    {
+        Tables t;
         for (uint32_t i = 0; i < 4; ++i) {
             const auto room = kRooms + i * kSessionBytes;
             Check(GameSession(t.base(), kNet, room + kMembers) == room, "recognize each game room");

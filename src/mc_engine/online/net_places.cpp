@@ -61,6 +61,7 @@ constexpr uint32_t kFrameSize = kFrameData + kMaxJoinData + 16;
 
 // The join data of a member with no place: the game keeps it only while it handles the event.
 struct JoinData {
+    uint32_t session;
     uint64_t handle;
     std::vector<uint8_t> bytes;
 };
@@ -74,11 +75,11 @@ void Store32(uint8_t* base, uint32_t ea, uint32_t v) {
     std::memcpy(base + ea, &v, sizeof(v));
 }
 
-void KeepJoinData(const uint8_t* base, uint64_t handle, uint32_t event) {
-    std::erase_if(g_join_data, [&](const JoinData& d) { return d.handle == handle; });
+void KeepJoinData(const uint8_t* base, uint32_t session, uint64_t handle, uint32_t event) {
+    std::erase_if(g_join_data, [&](const JoinData& d) { return d.session == session && d.handle == handle; });
     const uint32_t data = places::Load32(base, event + kEventData);
     const uint32_t size = places::Load32(base, event + kEventDataSize);
-    if (data && size && size <= kMaxJoinData) g_join_data.push_back({handle, {base + data, base + data + size}});
+    if (data && size && size <= kMaxJoinData) g_join_data.push_back({session, handle, {base + data, base + data + size}});
 }
 
 // Adds a member that waited, from a frame of its own that holds the event.
@@ -97,7 +98,7 @@ void AddMember(PPCContext& ctx, uint8_t* base, uint32_t session, uint32_t member
     std::memcpy(base + event + kEventJoinTime, base + peer + kPeerJoinTime, 8);
     std::memcpy(base + event + kEventSlotType, base + member + kMemberSlotType, 4);
     for (const JoinData& d : g_join_data) {
-        if (d.handle != handle) continue;
+        if (d.session != session || d.handle != handle) continue;
         const uint32_t data = ctx.r1.u32 + kFrameData;
         std::memcpy(base + data, d.bytes.data(), d.bytes.size());
         Store32(base, event + kEventData, data);
@@ -141,7 +142,7 @@ REX_FUNC(rex_sub_82297B68) {
     const uint64_t handle = places::Load64(base, ctx.r4.u32 + kEventInfo + places::kInfoHandle);
     if (net && !places::HasPlace(base, net, ctx.r3.u32, handle)) {
         g_waiting = true;
-        KeepJoinData(base, handle, ctx.r4.u32);
+        KeepJoinData(base, ctx.r3.u32, handle, ctx.r4.u32);
         LARECOMP_APP_WARN(
             "[online] a player joined while racers who left still hold their places; added when the race is over");
         ctx.r3.u64 = 0;
@@ -152,7 +153,12 @@ REX_FUNC(rex_sub_82297B68) {
 
 REX_FUNC(rex_sub_82272370) {
     __imp__rex_sub_82272370(ctx, base);
-    if (g_waiting) PlaceWaiting(ctx, base);
+    if (!g_waiting) return;
+    PlaceWaiting(ctx, base);
+    const uint32_t net = places::Load32(base, kNetGlobal);
+    std::erase_if(g_join_data, [&](const JoinData& d) {
+        return !net || !places::StillWaiting(base, net, d.session, d.handle);
+    });
 }
 
 // 0x82488B94 in sub_824889B8: the member count left room for the player who asks. r30 = member list, the player's
