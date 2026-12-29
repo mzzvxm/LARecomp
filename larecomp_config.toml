@@ -29507,3 +29507,15 @@ registers = ["r31", "r29"]
 address = 0x823527EC
 name = "Hook_GlowVolumeNeonLimit"
 registers = ["r31", "r30"]
+
+# Non-finite and out-of-range window/glass tint limit (src/mc_engine/hooks/window_tint_limit.cpp):
+# sub_82357DC0 before uploading TintColors (0x823580A8) and BumpedTintColors (0x823580B4).
+[[midasm_hook]]
+address = 0x823580A8
+name = "Hook_TintColorsLimit"
+registers = ["r4"]
+
+[[midasm_hook]]
+address = 0x823580B4
+name = "Hook_TintColorsLimit"
+registers = ["r4"]
