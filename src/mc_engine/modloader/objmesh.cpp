@@ -475,7 +475,7 @@ void AlignMeshToAxle(Mesh& mesh, float target_min_x) {
 
     // Measure projected area between the hub and barrel. Counting triangles
     // instead would give small bevels more say than a broad spoke.
-    double positive = 0, negative = 0;
+    double positive = 0, negative = 0, positive_x = 0, negative_x = 0;
     for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
         if (mesh.indices[i] >= mesh.vertices.size() || mesh.indices[i + 1] >= mesh.vertices.size() ||
             mesh.indices[i + 2] >= mesh.vertices.size()) continue;
@@ -485,14 +485,23 @@ void AlignMeshToAxle(Mesh& mesh, float target_min_x) {
         const float r = (radius(a) + radius(b) + radius(c)) / 3;
         if (r < outer * 0.30f || r > outer * 0.70f) continue;
         const float area = (b.py - a.py) * (c.pz - a.pz) - (b.pz - a.pz) * (c.py - a.py);
-        if (area > 0) positive += area;
-        else negative -= area;
+        const double x = (a.px + b.px + c.px) / 3;
+        if (area > 0) {
+            positive += area;
+            positive_x += area * x;
+        } else {
+            negative -= area;
+            negative_x -= area * x;
+        }
     }
 
     bool flip;
+    float dish = 0;
     if (std::max(positive, negative) > 9 * std::min(positive, negative) &&
         positive + negative > 0.1 * outer * outer) {
         flip = positive > negative;
+        dish = flip ? max[0] - static_cast<float>(positive_x / positive)
+                    : static_cast<float>(negative_x / negative) - min[0];
     } else {
         // Closed spokes show both sides. Keep the hub end on the outside.
         double sum = 0;
@@ -507,6 +516,26 @@ void AlignMeshToAxle(Mesh& mesh, float target_min_x) {
     if (flip) {
         TransformMesh(mesh, 180.0f, 0.0f, 0.0f, 1.0f);
         mesh.Bounds(min, max);
+    }
+    // A face behind the axle centre runs through the brake. Bring it halfway
+    // from the lip to the centre, keeping both ends of the barrel in place.
+    const float width = max[0] - min[0];
+    if (target_min_x < 0 && dish >= -target_min_x && width - dish > 1e-6f) {
+        const float depth = -target_min_x * 0.5f;
+        const float front = depth / dish;
+        const float back = (width - depth) / (width - dish);
+        for (auto& v : mesh.vertices) {
+            const float x = v.px - min[0];
+            const float scale = x <= dish ? front : back;
+            v.px = min[0] + depth + (x - dish) * scale;
+            v.nx /= scale;
+            const float length = std::hypot(v.nx, v.ny, v.nz);
+            if (length > 0) {
+                v.nx /= length;
+                v.ny /= length;
+                v.nz /= length;
+            }
+        }
     }
     for (auto& vertex : mesh.vertices) vertex.px += target_min_x - min[0];
 }
