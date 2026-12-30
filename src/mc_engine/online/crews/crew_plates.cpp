@@ -2,10 +2,12 @@
 //
 // A list (`playerlist` in navsys.xsf) has one sprite per row and column,
 // slotsA.slotN for the name, and that sprite holds one text field, `slot`. The plate
-// is one more child of the row's sprite, so the row's place and fade are its own:
+// is two more children of the row's sprite, so the row's place and fade are its own:
 //   - a shape: the rounded plate in the crew's color. A swfSHAPE
 //     is plain data, a list of filled triangles (command 7 of sub_82608548, the one
-//     every shape of the movies uses), and is built here in guest memory.
+//     every shape of the movies uses), and is built here in guest memory;
+//   - a text field with the tag, a copy of the row's own (same font) whose default
+//     text is the tag. An instance with no text of its own draws that (sub_82605B28).
 // The text on the row says whose row it is, whatever moved the list.
 //
 // Widths come from the font's advances (font +20 per glyph, +24 the glyph of a
@@ -42,8 +44,9 @@ namespace {
 
 constexpr uint32_t kShapeVtable = 0x820884E4u;
 constexpr uint32_t kInstChar = 4, kInstText = 72;
-constexpr uint32_t kTextFont = 28, kTextSize = 30;
-constexpr uint16_t kPlateDepth = 0x7100;
+constexpr uint32_t kTextString = 12, kTextVariable = 16, kTextFont = 28, kTextSize = 30;
+constexpr uint32_t kTextBytes = 128;
+constexpr uint16_t kPlateDepth = 0x7100, kTagDepth = 0x7101;
 
 // The plate as built, in the movie's units. A list scales it.
 constexpr float kHeight = 20.0f, kTagSize = 17.0f;
@@ -65,6 +68,7 @@ struct Crew {
     Look look;
     uint32_t shape = 0;
     float width = 0;                 // of the plate as built
+    uint32_t text[2] = {}, file[2] = {};  // the letters, per list, and the movie they are for
 };
 
 // Game thread only.
@@ -72,7 +76,7 @@ std::shared_ptr<const List> g_list = std::make_shared<const List>();
 std::unordered_map<std::string, Crew*> g_of_player;  // text on a row -> its crew, or none
 std::deque<Crew> g_crews;
 
-// Written by the game thread, read by whoever draws a character: a shape per look.
+// Written by the game thread, read by whoever draws a character: a shape and two texts per look.
 std::array<std::atomic<uint32_t>, 900> g_owned{};
 std::atomic<size_t> g_owned_count{0};
 std::atomic<uint32_t> g_owned_lo{~0u}, g_owned_hi{0};
@@ -183,13 +187,27 @@ bool BuildShape(uint8_t* b, Crew& crew) {
     return true;
 }
 
-// The plate of a crew, as wide as the tag in the font of the movie whose name field is `field`.
-bool Ready(uint8_t* b, Crew& crew, const swf::Movie& movie, uint32_t field) {
+// The plate and the letters of a crew for the movie whose name field is `field`.
+bool Ready(uint8_t* b, Crew& crew, int list, const swf::Movie& movie, uint32_t field) {
+    if (crew.text[list] && crew.file[list] == movie.file) return true;
     const uint32_t font = ReadGuestU32(b, ReadGuestU32(b, movie.file + 24) + 4u * R16(b, field + kTextFont));
     if (!crew.shape) {
         crew.width = kTagX + Advance(b, font, crew.look.tag.c_str()) * kTagSize + kRightPad;
         if (!BuildShape(b, crew)) return false;
     }
+    if (!crew.text[list]) {
+        crew.text[list] = Allocate(kTextBytes + 16);
+        if (!crew.text[list]) return false;
+        Own(crew.text[list], kTextBytes);
+    }
+    const uint32_t text = crew.text[list], string = text + kTextBytes;
+    std::memcpy(b + text, b + field, kTextBytes);
+    std::memset(b + string, 0, 16);
+    std::memcpy(b + string, crew.look.tag.data(), std::min<size_t>(crew.look.tag.size(), 8));
+    WriteGuestU32(b, text + 4, 0);
+    WriteGuestU32(b, text + kTextString, string);
+    WriteGuestU32(b, text + kTextVariable, string + 12);  // no variable: ""
+    crew.file[list] = movie.file;
     return true;
 }
 
@@ -210,18 +228,22 @@ void Row(uint8_t* b, int l, const swf::Movie& movie, uint32_t row) {
     const uint32_t name = swf::FindChild(b, row, "slot");
     if (!name) return;
     uint32_t plate = swf::ChildAtDepth(b, row, kPlateDepth);
+    uint32_t tag = swf::ChildAtDepth(b, row, kTagDepth);
     const uint32_t field = ReadGuestU32(b, name + kInstChar);
     const std::string text = TextOf(b, name);
     Crew* crew = CrewOf(text);
-    if (!crew || !Plausible(field) || b[field + 8] != 7 || !Ready(b, *crew, movie, field)) {
+    if (!crew || !Plausible(field) || b[field + 8] != 7 || !Ready(b, *crew, l, movie, field)) {
         if (plate) swf::SetVisible(b, plate, false);
+        if (tag) swf::SetVisible(b, tag, false);
         return;
     }
-    if (!plate || ReadGuestU32(b, plate + kInstChar) != crew->shape) {
+    if (!plate || !tag || ReadGuestU32(b, plate + kInstChar) != crew->shape ||
+        ReadGuestU32(b, tag + kInstChar) != crew->text[l]) {
         swf::Bind bind(b, movie.ctx);
         if (!bind.ok()) return;
         plate = swf::Place(b, row, kPlateDepth, crew->shape);
-        if (!plate) return;
+        tag = swf::Place(b, row, kTagDepth, crew->text[l]);
+        if (!plate || !tag) return;
     }
     const float k = list.height / kHeight;
     const uint32_t font = ReadGuestU32(b, ReadGuestU32(b, movie.file + 24) + 4u * R16(b, field + kTextFont));
@@ -230,8 +252,14 @@ void Row(uint8_t* b, int l, const swf::Movie& movie, uint32_t row) {
     const float width = Advance(b, font, text.c_str()) * float(R16(b, field + kTextSize)) / 20.0f;
     const float x = nm[4] + width + kGap * k, y = list.center - list.height / 2;
     swf::SetMatrix(b, plate, k, 0, 0, k, x, y);
-    swf::KeepDrawn(b, plate);
-    swf::SetVisible(b, plate, true);
+    // The letters keep the size of the name's field, one the font has, and are scaled.
+    const float t = k * kTagSize * 20.0f / float(R16(b, field + kTextSize));
+    swf::SetMatrix(b, tag, t, 0, 0, t, x + kTagX * k, list.center - 0.43f * kTagSize * k);
+    swf::SetTint(b, tag, kInk);
+    for (uint32_t inst : {plate, tag}) {
+        swf::KeepDrawn(b, inst);
+        swf::SetVisible(b, inst, true);
+    }
 }
 
 void Rows(uint8_t* base, int l, const swf::Movie& movie) {
