@@ -1,6 +1,6 @@
 // The crew tag beside a player's name in the game's own player lists.
 //
-// A list (`playerlist` in navsys.xsf) has one sprite per row and column,
+// A list (`playerlist` in navsys.xsf and hud.xsf) has one sprite per row and column,
 // slotsA.slotN for the name, and that sprite holds one text field, `slot`. The plate
 // is two more children of the row's sprite, so the row's place and fade are its own:
 //   - a shape: the rounded plate in the crew's color and the symbol, dark. A swfSHAPE
@@ -39,6 +39,8 @@
 #include "mc_engine/menus/swf_dom.h"
 #include "mc_engine/menus/swf_import.h"
 
+REX_EXTERN(__imp__rex_sub_8223D648);  // the HUD manager's update: steps its movies
+
 namespace larecomp::crew {
 namespace {
 
@@ -62,6 +64,7 @@ struct Place {
 };
 constexpr Place kLists[] = {
     {"NAVSYSMOVIE", "connection_icons", 16, 21.0f, 15.4f, 282.0f},
+    {"HUD", "requestList", 10, 15.0f, 12.9f, 0.0f},
 };
 constexpr float kGap = 7.0f;
 
@@ -314,6 +317,21 @@ void Rows(uint8_t* base, int l, const swf::Movie& movie) {
     }
 }
 
+// The HUD's movies are not in the UI manager's map: its own manager holds them,
+// +8 the entries, +12 how many.
+void HudRows(uint8_t* base, uint32_t manager) {
+    const uint32_t entries = ReadGuestU32(base, manager + 8);
+    for (uint32_t i = 0; Plausible(entries) && i < R16(base, manager + 12); ++i) {
+        swf::Movie movie;
+        movie.entry = ReadGuestU32(base, entries + 4 * i);
+        movie.ctx = Plausible(movie.entry) ? ReadGuestU32(base, movie.entry + 56) : 0;
+        if (!Plausible(movie.ctx)) continue;
+        movie.file = ReadGuestU32(base, movie.ctx + 28);
+        movie.root = ReadGuestU32(base, movie.ctx + 32);
+        if (Plausible(movie.file) && Plausible(movie.root)) Rows(base, 1, movie);
+    }
+}
+
 }  // namespace
 
 bool OwnsCharacter(uint32_t character) {
@@ -333,6 +351,12 @@ void PlatesTick(uint8_t* base) {
 }
 
 }  // namespace larecomp::crew
+
+extern "C" REX_FUNC(rex_sub_8223D648) {
+    const uint32_t manager = ctx.r3.u32;
+    __imp__rex_sub_8223D648(ctx, base);
+    if (larecomp::crew::g_drawn) larecomp::crew::HudRows(base, manager);
+}
 
 #else
 namespace larecomp::crew {
