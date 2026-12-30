@@ -698,6 +698,10 @@ add_executable(larecomp_rim_own_ride_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/rim_own_ride_test.cpp)
 target_include_directories(larecomp_rim_own_ride_test PRIVATE src/mc_engine/hooks)
 target_compile_features(larecomp_rim_own_ride_test PRIVATE cxx_std_20)
+# Rate My Ride's words for an empty list while online is off (rmr_offline_words.h): no game, no SDK.
+add_executable(larecomp_rmr_offline_words_test EXCLUDE_FROM_ALL
+    src/mc_engine/online/rate_my_ride/rmr_offline_words_test.cpp)
+target_compile_features(larecomp_rmr_offline_words_test PRIVATE cxx_std_20)
 add_executable(larecomp_vinyl_finalize_guard_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/vinyl_finalize_guard_test.cpp)
 target_include_directories(larecomp_vinyl_finalize_guard_test PRIVATE src/mc_engine/hooks)

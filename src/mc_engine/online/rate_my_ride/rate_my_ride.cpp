@@ -56,6 +56,8 @@
 
 #include "rmr_client.h"
 #include "rmr_protocol.h"
+#include "rmr_offline_words.h"
+#include "mc_engine/menus/menu_items.h"
 #include "../known_players.h"
 #include "../tournament.h"
 #include "larecomp_guest.h"
@@ -427,6 +429,11 @@ void Begin(Memory* mem, rmr::Request&& req, Pending&& p) {
 }
 
 void Apply(Memory* mem, const Pending& p, const rmr::Response& resp) {
+  // In the game's string table before the mode can act on an empty answer. Again with every reply: a
+  // language change rebuilds the table.
+  mcla_menu::SetGameText(rmr::offline_words::kKey, rmr::offline_words::kWords);
+  rmr::offline_words::g_ready = true;
+
   const char* op = rmr::OpName(p.op);
   if (resp.err != rmr::kOk) {
     LARECOMP_APP_WARN("[rmr] {} failed (code {})", op, resp.err);

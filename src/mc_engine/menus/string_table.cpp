@@ -19,6 +19,8 @@
 #include "string_table_rules.h"
 #include "settings/immortal.h"
 #include "mc_engine/core/logging.h"
+#include "mc_engine/online/online_enabled.h"
+#include "mc_engine/online/rate_my_ride/rmr_offline_words.h"
 
 #include <atomic>
 #include <chrono>
@@ -380,6 +382,14 @@ extern "C" REX_FUNC(rex_sub_82218268) {
         const PPCContext saved = ctx;
         RunPending(ctx, base);
         ctx = saved;
+    }
+    // Show the local-list explanation only when no server was queried.
+    namespace words = rmr::offline_words;
+    static const uint32_t no_records = rules::KeyHash(words::kGameKey);
+    if (ctx.r4.u32 == no_records) {
+        static const uint32_t own = rules::KeyHash(words::kKey);
+        ctx.r4.u64 = words::LookupKey(no_records, no_records, own, words::g_ready, larecomp::OnlineEnabled(),
+                                      larecomp::settings::rmr_server.Get());
     }
     __imp__rex_sub_82218268(ctx, base);
 }
