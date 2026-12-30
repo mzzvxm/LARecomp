@@ -4920,6 +4920,21 @@ void ContactFactorPerChannel() {
   Check(worst_luma < 1e-5, Num("red, green (derived) and blue chroma keep the luma at 1: worst %.2g", worst_luma));
 }
 
+// The Classic Cars garage's light, as the renderer reads it: an olive ambient under a grey key light. A shadow there keeps the floor's colour.
+void GarageShadowKeepsTheFloorsColour() {
+  const float ambient[3] = {0.03529f, 0.05098f, 0.02745f}, sun[3] = {0.01961f, 0.01961f, 0.01961f};
+  const float la = LumaOf(ambient), ls = LumaOf(sun);
+  for (const float lit : {0.2f, 0.55f, 1.0f}) {
+    const Rgb by_channel = ContactFactorRgb(SunShareRgb(la, ls, ShadowChroma(ambient, sun, false), lit), 1.0f, 0.0f);
+    Check(by_channel.g > by_channel.r + 0.01f && by_channel.g > by_channel.b + 0.02f,
+          Num("by channel the olive ambient would leave a green shadow (red %.3f, green %.3f)", double(by_channel.r), double(by_channel.g)));
+    const Rgb factor = ContactFactorRgb(SunShareRgb(la, ls, ShadowChroma(ambient, sun, true), lit), 1.0f, 0.0f);
+    Check(factor.r < 1.0f && factor.g == factor.r && factor.b == factor.r,
+          Num("the garage's shadow darkens and tints nothing (red %.3f, green %.3f)", double(factor.r), double(factor.g)));
+  }
+  Check(ShadowChroma(ambient, sun, false) == PackChroma(ambient, sun), "outdoors the shadow still takes the sun's colour away");
+}
+
 void ChromaShaderText(const std::string& dir) {
   std::string apply;
   if (!ReadFile(dir + "/ao_apply_ps.hlsl", &apply)) {
@@ -4934,7 +4949,7 @@ void ChromaShaderText(const std::string& dir) {
   Check(apply.find("g_push.shape.w, fade_end") == std::string::npos, "ao_apply_ps.hlsl no longer reads shape.w as the fade's start");
   std::string host;
   if (ReadFile(dir + "/../ao.cpp", &host)) {
-    Check(host.find("push.shape[3] = std::bit_cast<float>(") != std::string::npos && host.find("contact_trace::PackChroma(ambient, sun)") != std::string::npos,
+    Check(host.find("push.shape[3] = std::bit_cast<float>(") != std::string::npos && host.find("contact_trace::ShadowChroma(ambient, sun, garage)") != std::string::npos,
           "ao.cpp packs the lights' chroma into the apply's shape.w");
   }
 }
@@ -4973,6 +4988,7 @@ int main(int argc, char** argv) {
   Check(mcla::gpu::contact_trace::LightStrength(0.5f, 0.5f, 0.25f, false) == 0.0625f &&
         mcla::gpu::contact_trace::LightStrength(1.0f, 1.0f, 0.0f, false) == 0.0f, "outdoor contact still respects elevation and rain");
   if (argc > 2 && std::string(argv[2]) == "chroma") {  // only the per channel contact factor and the shaders' text
+    GarageShadowKeepsTheFloorsColour();
     ContactFactorPerChannel();
     ChromaShaderText(argv[1]);
     ShaderConstantsMatch(argv[1]);

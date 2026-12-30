@@ -4496,7 +4496,7 @@ void AmbientOcclusion::PlanContact(Plan* plan, bool stencil_available) {
   // its term; a missing stencil image, however, cannot identify any caster.
   contact_pass::SetUnderVehicleWeight(c, terms, active, stencil_available);
   c.under_vehicle_stand_aside = terms.under_vehicle_stand_aside;
-  c.light_chroma = contact_trace::PackChroma(ambient, sun);  // the shadow takes the sun's colour away, not a grey share of it (contact_trace.h)
+  c.light_chroma = contact_trace::ShadowChroma(ambient, sun, garage);  // outdoors the sun's colour, in a garage a grey share (contact_trace.h)
   c.fast = larecomp::settings::mcla_gpu_contact_shadows_fast.Get();
   finish();
 }

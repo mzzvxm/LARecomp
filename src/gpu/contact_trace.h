@@ -1645,6 +1645,13 @@ inline uint32_t PackChroma(const float ambient[3], const float sun[3]) {
   return kChromaMarker | ChromaByte(ambient[0], la) | (ChromaByte(ambient[2], la) << 7) | (ChromaByte(sun[0], ls) << 14) | (ChromaByte(sun[2], ls) << 21);
 }
 
+// The chroma a frame's shadow is taken away with. Outdoors the two constants are what lights the road. Indoors they are not what lights the floor:
+// the Classic Cars garage's ambient is olive (0.035, 0.051, 0.027) under a grey key light, and a shadow taken by channel left the floor under
+// the car green. A garage shadow takes a grey share of the light, so it keeps the colour of the floor beside it.
+inline uint32_t ShadowChroma(const float ambient[3], const float sun[3], bool garage) {
+  return garage ? kNeutralChroma : PackChroma(ambient, sun);
+}
+
 // A light's chroma (channel / luma for the three channels) from its red and blue bytes; the green follows from the luma weights.
 inline Rgb ChromaRgb(uint32_t red_byte, uint32_t blue_byte) {
   const float r = float(red_byte) * (1.0f / kChromaScale);
