@@ -652,6 +652,9 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
         target_compile_options(larecomp_texture_endian_test PRIVATE -msse4.1)
     endif()
 endif()
+add_executable(larecomp_draw_slicing_test EXCLUDE_FROM_ALL
+    src/native_gfx/draw_slicing_test.cpp src/native_gfx/draw_slicing.cpp)
+
 # guest::Call with a hook's own registers, and the test of a bought part (src/mc_engine/hooks/part_bought.h): no game.
 #   cmake --build <build dir> --target larecomp_guest_call_test, then run it (exit 0 = passed).
 add_executable(larecomp_guest_call_test EXCLUDE_FROM_ALL src/guest_call_test.cpp)
