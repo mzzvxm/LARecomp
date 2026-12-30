@@ -1083,7 +1083,7 @@ bool ScriptObjectExists(const char* name) {
 // to build the VM's argument frame at all:
 //
 //   CineScript_Characters_AssignNameToSlot -> loc_823C08F0:
-//       r3 = argv[0] (name), r4 = argv[1] (slot), b sub_823BC4E0
+//       r3 = argv[0] (name), r4 = argv[1] (slot), branch to sub_823BC4E0
 //       sub_823BC4E0(const char* name, int slot) writes
 //       mgr+1232+slot*64 = "character/<name>" and mgr+2512+slot*64 = "<name>"
 //
@@ -1106,7 +1106,7 @@ bool ScriptObjectExists(const char* name) {
 // with nothing on screen.
 //
 //   CineScript_Special_GetPlayerCoordSysBinding -> sub_823BED50:
-//       r3 = argv[0]; bl sub_823BDD90; return (bool)
+//       r3 = argv[0]; call to sub_823BDD90; return (bool)
 //       so sub_823BDD90(dst) fills dst with the player's binding.
 //   CineScript_SetGameCoordSysBinding -> loc_823BE558, no inner function:
 //       copies 6 dwords from argv[0] to mgr + 0x3C.

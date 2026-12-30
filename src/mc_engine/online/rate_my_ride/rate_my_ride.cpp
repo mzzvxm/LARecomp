@@ -544,7 +544,7 @@ Memory* ForRmr(uint32_t table) {
 //
 // Each hook sits on the first instruction of the task-creating function, so
 // r1 is still the caller's stack pointer (stack arguments at r1+0x54 and up)
-// and returning true is the function's blr with r3 = 1 ("task queued"). Bad
+// and returning true is the function's return with r3 = 1 ("task queued"). Bad
 // arguments fall through to the original, which rejects them the same way
 // without queueing anything.
 

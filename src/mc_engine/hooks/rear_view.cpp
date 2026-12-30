@@ -72,7 +72,7 @@
 //
 //   rearview_cars_max, rearview_cars_lod  Patch_RearViewCarPhase, below.
 //   rearview_every                     Patch_RearViewCadence, at the phase loop's start (0x822E6634, after
-//                                      `and r21,r17,r11`): on a held frame the mirror's bit leaves r17,
+//                                      the phase mask intersection in r21): on a held frame the mirror's bit leaves r17,
 //                                      r21 and renderer+364, which is everything the begin steps, the
 //                                      clients and the phase's end test, so no part of the phase runs;
 //                                      Patch_RearViewPhaseEnd (0x822E6908, every phase, r30 = the phase)
@@ -774,8 +774,8 @@ void Patch_RearViewDiag() {
     LARECOMP_APP_INFO("[RearView] diag at mirror phase begin:{}", out);
 }
 
-// Hooked at 0x82308120, the `bl sub_8217D460` in sub_82307F28 (f1 = the camera's field of view, [pass+20]: the VERTICAL field in DEGREES, as the main camera's call from sub_822E5E10
-// passes it; f2 = the aspect, the stamp's w/h, `fdivs f2,f10,f9` of the rectangle's ints [pass+8] / [pass+12]; f3 = the near plane and f4 = the far plane, the main camera's, `lfs f3/f4,704/708`
+// Hooked at 0x82308120, the call to sub_8217D460 in sub_82307F28 (f1 = the camera's field of view, [pass+20]: the VERTICAL field in DEGREES, as the main camera's call from sub_822E5E10
+// passes it; f2 = the aspect, the stamp's w/h, float division in f2 of the rectangle's ints [pass+8] / [pass+12]; f3 = the near plane and f4 = the far plane, the main camera's, float read in f3/f4,704/708
 // of the camera object at 0x82839704). sub_82307F28 is the mirror's camera step, run from the phase callback sub_82306500 at the colour pass's begin whenever the mirror is requested;
 // sub_8217D460 stores the four into the camera (+696 .. +708) and builds its frustum (sub_8217CB68: tan(f1 x half-angle constant) = the half height, x f2 = the half width), which is all the
 // game's own culling of the mirror's phase has to go by. The registers hold single floats as doubles.
@@ -788,10 +788,10 @@ void Patch_RearViewDiag() {
 // (it would break the host's math); rearview_far still is (it changes what is drawn, not the picture's geometry).
 // Without the guest half: rearview_fov_scale narrows f1 and rearview_far pulls in f4 (rear_view_cheap.h), and both leave the registers alone while off.
 //
-// CHECK: that f1 is the vertical field in DEGREES that sub_8217CB68 halves and takes the tangent of (the constant at 0x820086A8, read by `lfs f0,-31064(r11)`, should be pi / 360; the
+// CHECK: that f1 is the vertical field in DEGREES that sub_8217CB68 halves and takes the tangent of (the constant at 0x820086A8, read by float read from r11-31064 into f0, should be pi / 360; the
 // main camera's field is in degrees by its callers' own notes: menu_camera.cpp, the Vert+ hook at 0x822E5E68), and that the factor between [cam+712] and [cam+716] is f2 times the constant at
-// 0x827D4390 (`lfs f0,17296(r10)`, should be 1.0); the log's "[RearView] camera" line says what the game's own field was and what was applied. The game's default field is the float at
-// 0x82007F9C that the pass object's constructor (sub_82307D68, `lfs f0,32668(r10)` then `stfs f0,20(r31)`) stores: its value is CHECK 11 of the design.
+// 0x827D4390 (float read from r10+17296 into f0, should be 1.0); the log's "[RearView] camera" line says what the game's own field was and what was applied. The game's default field is the float at
+// 0x82007F9C that the pass object's constructor (sub_82307D68, float read from r10+32668 into f0 then float write to r31+20) stores: its value is CHECK 11 of the design.
 void Patch_RearViewCamera(PPCRegister& f1, PPCRegister& f2, PPCRegister& f4) {
     const mc::guest_timing::Scope timing(mc::guest_timing::Section::kMirrorHooks);
     const double fov_scale = larecomp::settings::rearview_fov_scale.Get();
@@ -853,8 +853,8 @@ void Patch_RearViewCabinEye(PPCRegister& r4) {
     vlink::g_phase_cabin_offset = tag;
 }
 
-// Hooked at 0x82307F8C, the first `bl sub_82178C40` of sub_82307F28 (the mirror's camera step, called from the colour pass's begin): a D3D Clear(1, &rect, colour + depth + stencil flags) of
-// the rectangle at [pass+0..12] (r3 = x, r4 = y, r5 = w, r6 = h, flags r7 = 1, r9 = 1 and the stack byte 87 = 1, f1 = the depth 0.0 from `lfs f31,3796(r11)`, r8 = 0xFFFF0000) into the MAIN
+// Hooked at 0x82307F8C, the first call to sub_82178C40 of sub_82307F28 (the mirror's camera step, called from the colour pass's begin): a D3D Clear(1, &rect, colour + depth + stencil flags) of
+// the rectangle at [pass+0..12] (r3 = x, r4 = y, r5 = w, r6 = h, flags r7 = 1, r9 = 1 and the stack byte 87 = 1, f1 = the depth 0.0 read from r11+3796 into f31, r8 = 0xFFFF0000) into the MAIN
 // target, before the main world draws. True jumps to 0x82307F90, past the call. The phase's own clear is the second sub_82178C40 call, in sub_82308178, with black and depth 1.0.
 // With the guest half on and the host redirecting the phase (SkipCameraClear) the call is skipped: the rectangle of the main target is not the phase's any more (the HUD stamp covers its
 // colour, and a clear left under it would leave depth 0 there for the host's effects). A visible HUD mirror falling back to the game still gets its own clear.
@@ -867,7 +867,7 @@ bool Patch_RearViewCameraClear() {
     return shared::SkipCameraClear(SharedViewOn(), vlink::CurrentRequest());
 }
 
-// Hooked at 0x822D5704, the `bl sub_822D7120` in the city's per-sector walk (sub_822D5618; f1 = the sector's hi detail radius, mcCity+36 x mcCity+24, 300 m times the
+// Hooked at 0x822D5704, the call to sub_822D7120 in the city's per-sector walk (sub_822D5618; f1 = the sector's hi detail radius, mcCity+36 x mcCity+24, 300 m times the
 // scale of lod_city_scale and a speed factor). Inside the mirror's phase (Patch_RearViewDiag .. Patch_RearViewPhaseEnd) rearview_lod_distance cuts it, so a sector
 // beyond that is the coarse one-model-a-sector city. A flag of the phase loop's own thread (the game's update thread walks the sectors for the main view and must not see it),
 // not a write to the game's float, so nothing has to be put back. Called for every sector of every walk: one flag test while it is down.
@@ -897,7 +897,7 @@ static void PutHeldMirrorBitBack(uint8_t* base) {
     g_masked_renderer = 0;
 }
 
-// Hooked at 0x822E6634 in the renderer's phase loop (sub_822E6408), the `cmpwi cr6,r10,0` right after `and r21,r17,r11` (r17 = [r27+364], the phases the renderer
+// Hooked at 0x822E6634 in the renderer's phase loop (sub_822E6408), the comparison of r10 with 0 right after the phase mask intersection in r21 (r17 = [r27+364], the phases the renderer
 // may run; r21 = r17 & the requested ones; r27 = the renderer). Once a frame, before the first phase. With rearview_every above 1 the frames in between the mirror's
 // turns are held: the mirror's bit leaves r17 and r21 (the clients' test) and renderer+364 (the begin steps' test, sub_82306500 for 0x10000 and 0x1000000), so no
 // part of the phase runs; Patch_RearViewPhaseEnd puts +364 back. A rig change, camera cut or newly visible reader redraws immediately.
@@ -1022,11 +1022,11 @@ void Patch_WorldOffPhases(PPCRegister& r3) {
 //
 // mcRearView::update (sub_82233C18) asks the widget whether it is visible twice, through
 // vtbl+60 (flags+16 & 0x20), and uses only the low byte of r3 each time:
-//   0x82233C54  bctrl                  the ramp test: visible = alpha up and the 0x1000000
-//   0x82233C58  lis r11,-32256   <--   phase requested; hidden = alpha down and the phase
+//   0x82233C54  indirect call                  the ramp test: visible = alpha up and the 0x1000000
+//   0x82233C58  upper half assignment from -32256 into r11   <--   phase requested; hidden = alpha down and the phase
 //                                      dropped
-//   0x82233CE4  bctrl                  the consumer's active byte (sub_82308298 stores
-//   0x82233CE8  mr r4,r3         <--   r4's low byte at [pass + 32])
+//   0x82233CE4  indirect call                  the consumer's active byte (sub_82308298 stores
+//   0x82233CE8  copy of r3 into r4         <--   r4's low byte at [pass + 32])
 // Hooked before the instruction after each call, r3 = the answer.
 //
 // The HUD form's refresh (sub_82652860) can set the bit between TickRearView's frame-start
@@ -1057,7 +1057,7 @@ void Patch_RearViewUpdateActive(PPCRegister& r3) {
     if (visible != game_visible) r3.u64 = visible ? 1 : 0;
 }
 
-// Hooked at 0x82234148, the `fcmpu cr6, f13, f0` of sub_82234128 (called from sub_82227428,
+// Hooked at 0x82234148, the float comparison in f13 of sub_82234128 (called from sub_82227428,
 // the HUD draw, with r3 = the mcRearView). The wrapper draws the frame when the option is on
 // and alpha ([r3+1216], in f13) > 0 -- it never looks at the visible bit. Off, alpha reads 0
 // (f0 is 0.0 there), so the wrapper returns before the frame's meshes and their render

@@ -412,7 +412,7 @@ extern "C" REX_FUNC(rex_sub_8262FFE0) {
 
 // --- midasm hooks (larecomp_config.toml) -------------------------------------
 
-// ListOwnedVehicles, before `lwz r3,arg(r1)`: r15 = the row, r30 = its CarConfig
+// ListOwnedVehicles, before word read from r1+arg into r3: r15 = the row, r30 = its CarConfig
 // and r29 = the config's name.
 void VehicleSort_826A7378(PPCRegister& r15, PPCRegister& r29, PPCRegister& r30) {
     if (!g_listing || g_order.empty()) return;
@@ -422,7 +422,7 @@ void VehicleSort_826A7378(PPCRegister& r15, PPCRegister& r29, PPCRegister& r30) 
     r29.u64 = rec + kConfigName;
 }
 
-// The two `lwz r11,0x540` there: the current slot, compared with the row. The
+// The two word read from 0x540 into r11 there: the current slot, compared with the row. The
 // first marks the current car's row; the second picks the row to put the cursor on.
 void VehicleSort_826A73B0(PPCRegister& r11) {
     if (g_listing) r11.u64 = vehicle_sort::RowOfSlot(g_order, r11.u32);

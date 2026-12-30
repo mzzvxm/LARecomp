@@ -66,16 +66,9 @@ inline constexpr uint32_t kDevFetchShadowOffset = 1152;
 // Per-sampler CURRENT TEXTURE pointer array in the guest D3DDevice: one dword
 // per sampler at dev + 12544 + 4 * sampler.
 //
-// From D3DDevice_SetTexture (sub_82410F88 in the MCLA xex), at instruction
-// level, not from a decompiler guess:
-//
-//   addi  r11, r4, 0xC40      ; sampler + 3136
-//   slwi  r29, r11, 2         ; * 4
-//   lwzx  r28, r29, r31       ; old texture pointer
-//   cmplwi cr6, r5, 0         ; the NEW texture
-//   beq   cr6, loc_8241108C   ; NULL -> skip the fetch-constant write entirely
-//   addi  r11, r4, 0x30       ; sampler + 48
-//   mulli r11, r11, 0x18      ; * 24  -> dev + 1152 + 24 * sampler
+// D3DDevice_SetTexture (sub_82410F88) checks the new pointer before
+// updating the 24-byte fetch group at device offset 1152 + 24 * sampler.
+// A null binding skips that update at 0x8241108C.
 //
 // So binding NULL to a sampler clears only this pointer and LEAVES the fetch
 // constant group at kDevFetchShadowOffset holding whatever the previous pass
@@ -195,9 +188,8 @@ ShaderUcodeRef ReadVertexShaderUcode(const uint8_t* base, uint32_t obj_ea, uint3
 // the draw uses variant 1 yields an entirely UNPATCHED shader (every vfetch
 // with format/stride/offset zero), which is exactly how this was found.
 //
-// Selection, verbatim from sub_82424670:
-//   variant = (no pixel shader bound && (u32(vs_obj + 872) & 0x20)) ? 1 : 0
-// i.e. depth-only passes use variant 1 when the shader provides one.
+// sub_82424670 selects variant 1 for a depth-only pass when bit 5
+// at vertex shader offset 872 is set.
 uint32_t SelectVertexShaderVariant(const uint8_t* base, uint32_t vs_obj, uint32_t ps_obj);
 
 }  // namespace mcla::native_gfx

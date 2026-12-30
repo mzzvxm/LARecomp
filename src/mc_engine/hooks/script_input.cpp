@@ -199,7 +199,7 @@ void ActionAnswered(Native native, PPCRegister& r3) {
 
 }  // namespace
 
-// 0x822C8B34 in sub_822C8AF8 (IS_PAD_BUTTON_DOWN), the `cntlzw r6,r8` that turns the
+// 0x822C8B34 in sub_822C8AF8 (IS_PAD_BUTTON_DOWN), the leading zero count in r6 that turns the
 // press into the answer: r8 = the press (the button's bit of old ^ new, and new; nonzero
 // = pressed in this update, and the hook may set it), r5 = the button, r3 = the pad's
 // new button mask, r6 = the pad (the script's number).
@@ -210,7 +210,7 @@ void Hook_ScriptPadRead(PPCRegister& r8, PPCRegister& r5, PPCRegister& r3, PPCRe
 }
 
 // 0x822C8030 in sub_822C7FC8 (IS_BUTTON_DOWN(player, button) = sub_822C8AB0 -> this), the
-// same test after the modal-scene check, the `cntlzw r11,r3`: r3 = the press (nonzero = pressed;
+// same test after the modal-scene check, the leading zero count in r11: r3 = the press (nonzero = pressed;
 // the hook may set it), r30 = the button, r7 = the pad's new button mask, r11 = the pad record.
 void Hook_ScriptButtonRead(PPCRegister& r3, PPCRegister& r30, PPCRegister& r7, PPCRegister& r11) {
     const uint32_t button = r30.u32;
@@ -218,12 +218,12 @@ void Hook_ScriptButtonRead(PPCRegister& r3, PPCRegister& r30, PPCRegister& r7, P
     AnswerButton(kPlayerButton, r11.u32, button, down, true, r3);
 }
 
-// 0x822C7FF4 in sub_822C7FC8, the `li r3,0` taken while a modal scene blocks input.
+// 0x822C7FF4 in sub_822C7FC8, the assignment of 0 to r3 taken while a modal scene blocks input.
 void Hook_ScriptButtonRefused() {
     ScriptRefused();
 }
 
-// 0x8220782C in sub_822077F0 (UILogic_IsPressed(player, action)): the `bl sub_822A4CE0`;
+// 0x8220782C in sub_822077F0 (UILogic_IsPressed(player, action)): the call to sub_822A4CE0;
 // r3 = the controls object, r4 = the action. 0x82207830, the instruction after it: r3 = the
 // answer (the hook may set it to 1).
 void Hook_ScriptUiPressedAsk(PPCRegister& r3, PPCRegister& r4) {
@@ -235,7 +235,7 @@ void Hook_ScriptUiPressedAnswer(PPCRegister& r3) {
 }
 
 // 0x822A6DC8 in sub_822A6D48 (Player_FlashingHighbeams(player) = sub_822A7348 -> this; the
-// action is 9): the `bl sub_822A4CE0`, as above. 0x822A6DCC after it. 0x822A6DD4, the `li r3,0`
+// action is 9): the call to sub_822A4CE0, as above. 0x822A6DCC after it. 0x822A6DD4, the assignment of 0 to r3
 // that every refusal (no car, no racer to challenge) jumps to.
 void Hook_ScriptHighbeamsAsk(PPCRegister& r3, PPCRegister& r4) {
     ActionAsked(r3, r4);

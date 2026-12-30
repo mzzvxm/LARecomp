@@ -80,7 +80,7 @@ namespace {
 constexpr uint32_t kPlayerVehicle = 0x8288DCF8;
 // vehicle+0x14 = the entity; entity+0x90 is its world Matrix44 and entity+0xD0
 // the alternate (previous-frame) one. Read off the rigid part draw at
-// 0x8235DF78: `lwz r11, 0x14(r31); addi r5, r11, 0xD0; ... addi r5, r11, 0x90`.
+// 0x8235DF78: word read from r31+0x14 into r11; offset 0xD0 from r11; ... offset 0x90 from r11.
 constexpr uint32_t kEntityOffset = 0x14;
 constexpr uint32_t kEntityMatrix = 0x90;
 // The game's allocator, same entry point pause_menu.cpp uses for guest strings.

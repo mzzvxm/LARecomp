@@ -2,7 +2,7 @@
 //
 // Every colored thing the game's Flash player (rage::swf*) draws -- vector
 // fills, line strokes, static text runs, dynamic text -- ends in one of five
-// instructions, `stw r11, dword_828396F4@l(rX)`, that publish the final ARGB
+// instructions, word write to rX+dword_828396F4@l, that publish the final ARGB
 // (fill style color x the instance color transform, already clamped) as the
 // immediate-mode vertex color the draw that follows consumes:
 //

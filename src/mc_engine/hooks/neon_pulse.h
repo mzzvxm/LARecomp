@@ -56,8 +56,8 @@ inline float StdSine(float x) { return static_cast<float>(std::sin(static_cast<d
 // and returns the sine rounded to a float.
 template <typename SineFn>
 inline float PulseOf(int8_t rate, float clock_seconds, SineFn&& sine) {
-    const float a = static_cast<float>(rate) * clock_seconds;  // fmuls f10,f11,f0
-    const float arg = a * kRadiansPerRateUnit;                 // fmuls f1,f10,f30
+    const float a = static_cast<float>(rate) * clock_seconds;  // float product in f10
+    const float arg = a * kRadiansPerRateUnit;                 // float product in f1
     const float s = sine(arg);                                 // bl sin; frsp
     return (s + 1.0f) * kPulseHalf;                            // fadds, fmuls
 }

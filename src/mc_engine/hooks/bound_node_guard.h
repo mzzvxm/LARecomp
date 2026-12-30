@@ -4,7 +4,7 @@
 // Pure: no guest, no SDK; bound_node_guard_test.cpp checks it.
 // ===========================================================================
 // sub_82574FF8(r3 = the query, r4 = a node of the game's bound pool, r5 = a mask) tests the query's box against the node: it reads the node's matrix
-// at +16 and its bound through two pointers, `lwz r9, 4(r4)` then `lwz r4, 12(r9)`, on both of its paths (the sphere test and the box test). Its
+// at +16 and its bound through two pointers, word read from r4+4 into r9 then word read from r9+12 into r4, on both of its paths (the sphere test and the box test). Its
 // callers (sub_8256CF78, and sub_8256CEC8 which walks the node's chain until one test answers yes) take the node from the pool by index. A node whose
 // pointer at +4 is 0 is a node that has been dropped or is not filled yet (inferred: the thread that drops it was not seen): the first read then lands
 // at guest address 0xC and can crash the game.

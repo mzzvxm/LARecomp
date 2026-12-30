@@ -37,7 +37,7 @@
 //               calls the native.) A world key holds a setting through the same list as a `set` key and lets go of it when the key does.
 //   police      PoliceManager_SetAllPoliceActive (a native: no byte to read back).
 //   timescale   MCLATimeScaleOverride (the global function at the end of this file, a midasm hook in larecomp_config.toml): after
-//               `lfs f13,84(r3)` in the engine timer sub_821BDA90 it puts the scene's scale into f13, the register the timer
+//               float read from r3+84 into f13 in the engine timer sub_821BDA90 it puts the scene's scale into f13, the register the timer
 //               multiplies the frame's step by. The word at timer + 0x54 (0x827D7554) is NOT the control, it is a copy: the main
 //               loop (sub_822C1FA8) overwrites it every frame with the game's global 0x827E1C34 (floor 0.1 from the image
 //               0x82004288; forced back to 1.0 when sub_82387A18 is true, probably a network game [CHECK]; the time-warp
@@ -1785,9 +1785,9 @@ void SetSceneSoftReload(bool on) {
 
 }  // namespace mc::cinematic
 
-// A running scene's time scale, put into the engine timer. Midasm hook after the instruction at 0x821BDAB4 (`lbz r7,56(r3)`, the one
-// after the `subf r8,r10,r11` that MCLAFrameDelta follows) in sub_821BDA90: f13 holds the scale loaded by `lfs f13,84(r3)` and is not
-// touched again until the `fmuls f6,f13,f8` that makes timer + 0x60 and the `fmuls f0,f7,f13` that makes the scaled step (timer + 0x08).
+// A running scene's time scale, put into the engine timer. Midasm hook after the instruction at 0x821BDAB4 (byte read from r3+56 into r7, the one
+// after the difference in r8 that MCLAFrameDelta follows) in sub_821BDA90: f13 holds the scale loaded by float read from r3+84 into f13 and is not
+// touched again until the float product in f6 that makes timer + 0x60 and the float product in f0 that makes the scaled step (timer + 0x08).
 // Without a scene's time scale it is one atomic load. The timer has callers on more than one thread; all of them get the scale.
 void MCLATimeScaleOverride(PPCRegister& f13) {
     const float scale = mc::cinematic::g_timescale_override.load(std::memory_order_relaxed);

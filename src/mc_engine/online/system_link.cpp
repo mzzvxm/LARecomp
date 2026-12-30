@@ -69,7 +69,7 @@ bool Patch_BypassContentCheck(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5)
     }
     if (!larecomp::settings::online_ignore_content_check.Get()) return false;
     r3.u64 = 1;
-    return true;  // jump to the blr at 0x823882E4
+    return true;  // jump to the return at 0x823882E4
 }
 
 // Diagnostic: dump the session-settings blob the join content check reads.

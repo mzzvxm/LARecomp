@@ -98,10 +98,8 @@ struct UnsuppliedAttribute {
 // The shader still supplies the layout; only the stream's address, size,
 // stride and endianness come from here.
 //
-// Values taken verbatim from the packet sub_8241CD88 builds:
-//   dword0 = (((v >> 20) + 512) & 0x1000) + (v & 0x1FFFFFFF) | 3   type = 3
-//   dword1 = (4 * dwords) & 0x3FFFFFC | 0x10000002                 endian = 2
-// so the endianness is k8in32, matching DecodeVertexFetch's `dword1 & 3`.
+// sub_8241CD88 emits a type 3 vertex fetch with a page-adjusted address,
+// a length in bytes and k8in32 byte order (endian field 2).
 struct InlineGeometry {
   uint32_t address = 0;  // guest byte address, page fixup already applied
   uint32_t size_bytes = 0;

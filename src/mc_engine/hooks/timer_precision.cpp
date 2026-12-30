@@ -94,7 +94,7 @@ void MCLATimeAccumGame(PPCRegister& r3, PPCRegister& f0) {
     AdvanceTimerField(r3, f0, g_game_time, 0x18);
 }
 
-// After `stfs f0,-12492(r9)` in sub_821E63F0: r9 is the high half of the clock's address,
+// After float write to r9-12492 in sub_821E63F0: r9 is the high half of the clock's address,
 // f0 the new sum (which the next instructions turn into milliseconds, so it is replaced
 // too), r29 the engine timer, whose [+0x60] was just added.
 void MCLAAudioClockAccum(PPCRegister& r9, PPCRegister& r29, PPCRegister& f0) {
@@ -110,7 +110,7 @@ void MCLAAudioClockAccum(PPCRegister& r9, PPCRegister& r29, PPCRegister& f0) {
     }
 }
 
-// Before `fctiwz f13,f0` in sub_82256220: f0 is the frame time in milliseconds, which the
+// Before `integer conversion in f13` in sub_82256220: f0 is the frame time in milliseconds, which the
 // conversion would cut to a whole number. Hands it the whole part of this frame's time and
 // what was left over by the frames before, and keeps the rest for the next one. r11 is the
 // clock before the add. Only reached on frames the clock runs.

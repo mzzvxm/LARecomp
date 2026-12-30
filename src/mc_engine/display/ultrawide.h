@@ -175,7 +175,7 @@ double MapVisibleHalfFov();
 //
 // The engine's own cutscenes (not movies) are taken by sub_822C0320 from the cutscene director's camera,
 // whose angle is a horizontal one in radians that the game turns into the vertical angle by dividing
-// by the viewport's aspect ratio (0x822C04E8, `fdivs f12,f28,f1`). The viewport's aspect ratio is the
+// by the viewport's aspect ratio (0x822C04E8, float division in f12). The viewport's aspect ratio is the
 // widened one, so the vertical angle would shrink and the picture would zoom into the middle. The hook
 // Patch_CutsceneFovAspect_822C04E8 (ultrawide.cpp) gives the division kBaseAspect while the picture is
 // not 16:9: the vertical angle is the 16:9 one and the sides show more, as in gameplay (in a tall picture

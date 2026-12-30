@@ -25132,7 +25132,7 @@ name = "MCLASceneSuppressPoliceActivation"
 registers = ["r16"]
 jump_address_on_true = 0x827091B4
 
-# 0x821315E4: `bl sub_822E5B00` in sub_82131508, reached with r4 = -1 when there is
+# 0x821315E4: call to sub_822E5B00 in sub_82131508, reached with r4 = -1 when there is
 # no legals object. -1 sets bit 24 of the render pass mask at mgr+364, which every
 # other caller (sub_821F9918, sub_821FCED8) leaves clear via 0xFEFFFFFF. The extra
 # pass draws with an unprepared stage and corrupts the frame. See hooks/ui.cpp.
@@ -25142,7 +25142,7 @@ name = "MCLA_SkipIntroRenderPassMask"
 registers = ["r4"]
 
 # Display gamma (hooks/display_gamma.cpp). sub_82426B68 builds the table that the device's gamma
-# ramp is converted through; 0x82426B98 follows its `bl VdGetCurrentDisplayGamma`, which wrote the
+# ramp is converted through; 0x82426B98 follows its call to VdGetCurrentDisplayGamma, which wrote the
 # display type at r1+84 (1 sRGB, 2 TV). With display_gamma = pc the hook writes 1 where the call
 # wrote 2.
 [[midasm_hook]]
@@ -25159,14 +25159,14 @@ name = "MCLAFrameStart"
 address = 0x821BDA90
 
 # BadassBaboon's Recomp Adjustments: Core 60 FPS Engine Timing Pipeline
-# 0x821BDAB0: subf r8,r10,r11 in sub_821BDA90 (elapsed frame ticks clamp & limiter)
+# 0x821BDAB0: difference in r8 in sub_821BDA90 (elapsed frame ticks clamp & limiter)
 [[midasm_hook]]
 name = "MCLAFrameDelta"
 address = 0x821BDAB0
 after_instruction = true
 registers = ["r8"]
 
-# 0x821BDB58: `lis r11, flt_82000ED4@ha`, head of the fixed-timestep block. It
+# 0x821BDB58: upper half assignment from flt_82000ED4@ha into r11, head of the fixed-timestep block. It
 # loads [r3+0x20] and, when the real delta is at least that big, writes the fixed
 # value over the unscaled delta at [r3+0x58] and game_dt at [r3+8]
 # (0x821BDB84/0x821BDB88). Jumping to loc_821BDC34 skips it; the +0x14/+0x18
@@ -25180,8 +25180,8 @@ jump_address_on_true = 0x821BDC34
 # 0x821BDB90 (loc_821BDB90): the OTHER fixed-timestep path, taken from
 # 0x821BDB1C / 0x821BDB28 when [r3+0x3A] or [r3+0x3C] is set. It sits before the
 # block above, so the jump there never covers it. Hooked after
-# `lfs f11, 0x20(r3)`; f11 then feeds `stfs f11, 0x58(r3)` and
-# `fmuls f0, f11, f13` -> `stfs f0, 8(r3)`, so swapping f11 for [r3+0x58]
+# float read from r3+0x20 into f11; f11 then feeds float write to r3+0x58 and
+# float product in f0 -> float write to r3+8, so swapping f11 for [r3+0x58]
 # publishes the measured delta down this path too.
 [[midasm_hook]]
 name = "MCLAFixedStepPath"
@@ -25190,9 +25190,9 @@ after_instruction = true
 registers = ["r3", "f11"]
 
 # A running scene's time scale (trailer toolkit, cinematic/scene_runtime.cpp). 0x821BDAB4 is the
-# `lbz r7, 56(r3)` right after the `subf r8, r10, r11` above; f13 holds the scale that
-# `lfs f13, 84(r3)` (0x821BDAAC) loaded from the timer's word, and is not used again until the
-# `fmuls f6, f13, f8` / `fmuls f0, f7, f13` that make timer + 0x60 and the scaled step (+ 0x08).
+# byte read from r3+56 into r7 right after the difference in r8 above; f13 holds the scale that
+# float read from r3+84 into f13 (0x821BDAAC) loaded from the timer's word, and is not used again until the
+# float product in f6 / float product in f0 that make timer + 0x60 and the scaled step (+ 0x08).
 # The word itself is only a copy: the main loop (sub_822C1FA8) rewrites it every frame from the
 # game's own global 0x827E1C34 (floor 0.1), so writing it from outside never reached the timer.
 # The hook is one atomic load unless a scene's time scale is on.
@@ -25202,8 +25202,8 @@ address = 0x821BDAB4
 after_instruction = true
 registers = ["f13"]
 
-# A scene ambient car's paint (cinematic/cars.cpp, scene_seed.h). sub_826DF260 gives a spawn request out of the ambient manager's queue (mgr + 8800): at 0x826DF2DC `stw r3,832(r31)`
-# stores the 31-bit number it drew from the game's generator (clrlwi r3,r11,1 at 0x826DF2D0) in the entry; the number is the seed of the new car's own generator (the request's word +288
+# A scene ambient car's paint (cinematic/cars.cpp, scene_seed.h). sub_826DF260 gives a spawn request out of the ambient manager's queue (mgr + 8800): at 0x826DF2DC word write to r31+832
+# stores the 31-bit number it drew from the game's generator (high bit mask in r3 at 0x826DF2D0) in the entry; the number is the seed of the new car's own generator (the request's word +288
 # at entry + 544). Before that store r3 is replaced, for the entry of one of the scene's own layout items, with the seed of the car's paint: the car's own random numbers (its look and its
 # driving personality) are the same in every run. One atomic load when no scene car has a paint.
 [[midasm_hook]]
@@ -25386,7 +25386,7 @@ registers = ["r11"]
 jump_address_on_true = 0x822E4B84
 
 # BadassBaboon's Recomp Adjustments: Foliage imposter shadow bypass
-# 0x8230C874: lwz r11,0xC4(r31) in sub_8230C860. Forcing r11 = 0 makes the
+# 0x8230C874: word read from r31+0xC4 into r11 in sub_8230C860. Forcing r11 = 0 makes the
 # cmplwi that follows take the beq to loc_8230CA3C, i.e. the whole imposter
 # shadow submission is skipped.
 [[midasm_hook]]
@@ -25488,7 +25488,7 @@ registers = ["f1", "f2"]
 
 # Ultrawide markers (mc_engine/ultrawide.h). sub_82289530 puts the floating gamertag of a car (a
 # Flash clip of the HUD movie) at the car's projected position: f9 = (ndc_x + 1) * 0.5, f13 = 1280,
-# `fmuls f7,f9,f13` at 0x82289808 is the clip's x on the 1280 stage, stored right after as
+# float product in f7 at 0x82289808 is the clip's x on the 1280 stage, stored right after as
 # "gamertag_x". The hook moves it so the squeezed UI still lands it on the car in a wide picture.
 [[midasm_hook]]
 address = 0x82289808
@@ -25496,7 +25496,7 @@ name = "Patch_UiMarkerX_82289808"
 registers = ["f7"]
 after_instruction = true
 
-# The same tag's y for a tall picture (the UI is squeezed vertically there): `fmuls f8,f10,f12` at 0x82289810 is
+# The same tag's y for a tall picture (the UI is squeezed vertically there): float product in f8 at 0x82289810 is
 # the clip's y on the 720 stage, stored right after as "gamertag_y".
 [[midasm_hook]]
 address = 0x82289810
@@ -25506,7 +25506,7 @@ after_instruction = true
 
 # sub_82236558 draws the queue of world icons (96 bytes an entry, a 3D movie each with the camera's
 # own view and projection) in the UI pass. The renderer must not squeeze these draws: a hook at the
-# function's first instruction and one at its last (0x822365B0 `b 0x823d924c`, every path ends
+# function's first instruction and one at its last (0x822365B0 branch to 0x823d924c, every path ends
 # there) bracket them for it.
 [[midasm_hook]]
 address = 0x82236558
@@ -25517,7 +25517,7 @@ address = 0x822365B0
 name = "Patch_UiWorldIcons_End"
 
 # The HUD's corner pieces (mc_engine/ultrawide.h, hud_width). sub_825FB348 is the Flash player's draw of one
-# instance (r3) and, recursively, its children; every path ends at 0x825FB698 (`addi r1,r1,144`, the first
+# instance (r3) and, recursively, its children; every path ends at 0x825FB698 (`offset 144 from r1`, the first
 # instruction of the epilogue) with r30 still the instance. The two hooks tell the renderer which draws are
 # the whole of one piece of the HUD (a child of the clip named "HUD" in hud.swf or hudmap.swf, by its name),
 # so that it can move them as one. A no-op unless hud_width comes to more than 0 and the picture is not 16:9.
@@ -25541,7 +25541,7 @@ name = "Patch_MapVisibleAspect_82620700"
 registers = ["f27"]
 jump_address_on_true = 0x82620704
 
-# The same function's half vertical field of view, `lfs f31,-21408(r11)` at 0x82620708 (0.218166): for a tall
+# The same function's half vertical field of view, float read from r11-21408 into f31 at 0x82620708 (0.218166): for a tall
 # picture it grows with the camera's (Vert+), and with it the depth of the ground the cursor's box covers.
 [[midasm_hook]]
 address = 0x82620708
@@ -25551,7 +25551,7 @@ after_instruction = true
 
 # sub_822C0320 (the scene camera update) builds an orthographic camera instead of the perspective one
 # when the developer variable "orthoheight" is set (default -1: never in play): half width = half
-# height * 1.77778, loaded at 0x822C0918 (`lfs f0,-28432(r8)`, 0x820390F0). The hook gives it the
+# height * 1.77778, loaded at 0x822C0918 (float read from r8-28432 into f0, 0x820390F0). The hook gives it the
 # picture's aspect ratio, like the four perspective camera hooks above.
 [[midasm_hook]]
 address = 0x822C0918
@@ -25611,7 +25611,7 @@ name = "Patch_RideHeightFit"
 registers = ["f30"]
 
 # Full wheel sizing range. 0x82392FFC is the first of the three fit comparisons
-# in sub_82392F68; 0x823930FC is its "fits" tail (li r3, 0). Jumping there makes
+# in sub_82392F68; 0x823930FC is its "fits" tail (assignment of 0 to r3). Jumping there makes
 # every rim size / tire profile / tire width / ride height combination pass, so
 # the shop stops reverting the pick and shows the complete stock tables.
 [[midasm_hook]]
@@ -25632,28 +25632,16 @@ name = "Patch_BypassVehicleDLC"
 registers = ["r30"]
 after_instruction = false
 
-# 0x821C06EC: the `blr` of sub_821C06C8, the dev command-line option registrar.
-#
-# The ~540 option registration stubs at 0x827A76E0..0x827B8598 are ordinary guest
-# static initializers and they DO run — they just tail-branch here, and this
-# function clears the value slot on its way through:
-#
-#   821C06D4  stw r5, 0(r3)      node+0    = name
-#   821C06DC  stw r9, 4(r3)      node+4    = 0
-#   821C06E8  stw r3, 0x59E4(r10) list head = node
-#   821C06EC  blr
-#
-# That is why writing node+4 from InitHooks did nothing: guest static init runs
-# after it and wipes the slot. Hooking the blr, with r3 still pointing at the
-# freshly built node, is the one point that is past the wipe and ahead of every
-# consumer (all of which read node+4 once, at init or level load).
+# At 0x821C06EC the registrar sub_821C06C8 has stored the name at
+# node+0, cleared node+4 and linked the node. Apply requests here while
+# r3 still points to the node, before the first consumer reads its value.
 [[midasm_hook]]
 address = 0x821C06EC
 name = "Patch_DevOptionRegistered"
 registers = ["r3"]
 after_instruction = false
 
-# 0x822340F4: the `lwzx r3, r9, r31` in mcRearView::Draw (sub_82233E18) that loads the
+# 0x822340F4: the `indexed word read in r3` in mcRearView::Draw (sub_82233E18) that loads the
 # frame mesh (rear_view_1bg) for its vtbl+32 draw at 0x82234104. True jumps to
 # 0x82234108, past the draw -- the frame is skipped and the mirror's scene viewport,
 # a separate phase, is untouched. See hooks/rear_view.cpp (rearview_frame).
@@ -25680,7 +25668,7 @@ name = "Patch_RearViewUpdateActive"
 registers = ["r3"]
 after_instruction = false
 
-# 0x82234148: the `fcmpu cr6, f13, f0` in sub_82234128, the wrapper the HUD draw
+# 0x82234148: the float comparison in f13 in sub_82234128, the wrapper the HUD draw
 # (sub_82227428) calls for the mirror's frame. It draws when the option is on and the
 # widget's alpha (f13, [widget+1216]) is above 0, and never looks at the visible bit. While
 # `rearview` is off the hook reads alpha as 0 so the wrapper returns before any mesh.
@@ -25691,7 +25679,7 @@ name = "Patch_RearViewDrawAlpha"
 registers = ["f13"]
 after_instruction = false
 
-# 0x8236051C: the `bl __savegprlr_14` of mcCarModel's draw (sub_82360518), r4 = the
+# 0x8236051C: the call to __savegprlr_14 of mcCarModel's draw (sub_82360518), r4 = the
 # phase (the entry itself, 0x82360518, already carries Hook_SquashSelectVehicle and the
 # recompiler takes one hook per address). It knows the colour pass 0x10000 but not the
 # mirror's 0x1000000, for which it draws nothing; the hook passes it 0x10000 in the
@@ -25709,7 +25697,7 @@ address = 0x82308178
 name = "Patch_RearViewDiag"
 after_instruction = false
 
-# 0x8235F9EC: right after `bl sub_82175F20` in sub_8235F738 (a car's visibility prep), r3 =
+# 0x8235F9EC: right after call to sub_82175F20 in sub_8235F738 (a car's visibility prep), r3 =
 # the result. That query tests the car against the main view's frustums and prep zeroes the
 # car's visible word on the "outside"/"occluded" bits. SelectMirrorCars filters candidates
 # by range and budget; the guest's prep performs the mirror-camera test. During mirror prep,
@@ -25746,7 +25734,7 @@ after_instruction = false
 # The rear-view mirror's cheaper options use hooks/rear_view.cpp and hooks/rear_view_cheap.h. Four hooks; every one is a
 # few compares while its debug setting is off.
 #
-# 0x82308120: the `bl sub_8217D460` in sub_82307F28, the mirror's camera step (run from the phase callback sub_82306500 at phase 0x10000's begin): f1 = the
+# 0x82308120: the call to sub_8217D460 in sub_82307F28, the mirror's camera step (run from the phase callback sub_82306500 at phase 0x10000's begin): f1 = the
 # field of view ([pass+20]: the vertical field in degrees), f2 = the aspect (the stamp's w/h), f3 and f4 = the near and far planes (the main camera's), all set by the
 # instructions before it. The hook narrows f1 (rearview_fov_scale) and pulls in f4 (rearview_far); with the shared view's guest half on (mcla_gpu_mirror_view) it sets f1 and
 # f2 to the field the host asks for and tells the host the game's own. The camera's frustum, which the game's culling of the mirror's phase uses, is built from them.
@@ -25764,7 +25752,7 @@ name = "Patch_RearViewCabinEye"
 registers = ["r4"]
 after_instruction = false
 
-# 0x82307F8C: the first `bl sub_82178C40` (a D3D Clear of the mirror's rectangle in the MAIN target: colour 0xFFFF0000, depth 0.0, stencil) in sub_82307F28, the mirror's camera step at the
+# 0x82307F8C: the first call to sub_82178C40 (a D3D Clear of the mirror's rectangle in the MAIN target: colour 0xFFFF0000, depth 0.0, stencil) in sub_82307F28, the mirror's camera step at the
 # colour pass's begin. True jumps to 0x82307F90, past the call: with the shared view's guest half on and the host redirecting the mirror's phase the rectangle is not the phase's any more
 # (the phase's own clear is the second sub_82178C40 call, in sub_82308178). Off, the game's own clear runs. hooks/rear_view.cpp.
 [[midasm_hook]]
@@ -25772,7 +25760,7 @@ address = 0x82307F8C
 name = "Patch_RearViewCameraClear"
 jump_address_on_true = 0x82307F90
 
-# 0x822D5704: the `bl sub_822D7120` in the city's per-sector walk (sub_822D5618): f1 = the sector's hi detail radius (mcCity+36 x mcCity+24, set by the `fmuls`
+# 0x822D5704: the call to sub_822D7120 in the city's per-sector walk (sub_822D5618): f1 = the sector's hi detail radius (mcCity+36 x mcCity+24, set by the `fmuls`
 # before it). Inside the mirror's phase the hook cuts it (rearview_lod_distance), so a sector beyond it is the coarse one-model-a-sector city.
 [[midasm_hook]]
 address = 0x822D5704
@@ -25780,7 +25768,7 @@ name = "Patch_RearViewCityLod"
 registers = ["f1"]
 after_instruction = false
 
-# 0x822E6634: the `cmpwi cr6,r10,0` right after `and r21,r17,r11` in the renderer's phase loop (sub_822E6408), once a frame before the first phase: r17 = [r27+364]
+# 0x822E6634: the comparison of r10 with 0 right after the phase mask intersection in r21 in the renderer's phase loop (sub_822E6408), once a frame before the first phase: r17 = [r27+364]
 # (the phases the renderer may run), r21 = r17 & the requested ones, r27 = the renderer. With rearview_every above 1 a held frame takes the mirror's bit out of r17,
 # r21 and renderer+364, so no part of the phase runs (the picture is not held yet: the main view shows in the rectangle). A camera cut draws at once.
 [[midasm_hook]]
@@ -25840,7 +25828,7 @@ name = "Patch_WorldOffPhases"
 registers = ["r3"]
 after_instruction = false
 
-# 0x8236066C: the `cmplwi cr6,r11,0` after `lbz r11,594(r30)` in mcCarModel's draw (sub_82360518),
+# 0x8236066C: the comparison of r11 with 0 after byte read from r30+594 into r11 in mcCarModel's draw (sub_82360518),
 # on the way to the sun shadow phases (0x20 0x40 0x80 0x100 the cascades). This is the item draw of the
 # renderer's mcCarModelClass client, the player's and the racers' cars (TRAFFIC is NOT here: see the two
 # hooks below). +594 is set by the vehicle constructor for the player's car only, so the game draws no
@@ -25855,7 +25843,7 @@ name = "Patch_TrafficCascadeGate"
 registers = ["r11", "r13", "r28", "r30"]
 after_instruction = false
 
-# 0x822E6870: `and r10,r11,r30` in sub_822E6408 (the render phase loop), at the test `client mask & phase`
+# 0x822E6870: the phase mask intersection in r10 in sub_822E6408 (the render phase loop), at the test `client mask & phase`
 # (r11 = [client+4], r30 = the phase, r31 = the client, one of the 13 at renderer+128). TRAFFIC cars are the
 # items of slot 9, mcAmbientCarRenderClass (vtable 0x820D8C0C, mask 0x01118002: no sun cascade), so the loop
 # never calls that client in a cascade. For that one client, in a cascade phase and with TRAFFIC SHADOWS on,
@@ -25882,7 +25870,7 @@ name = "Patch_AmbientCascadeDraw"
 registers = ["r3", "r4", "r13"]
 after_instruction = false
 
-# 0x827917C0: the `bl sub_8217D918` in sub_827914B8 (the body draw of mcAmbientCarRenderClass's model, vtbl+28), the call that
+# 0x827917C0: the call to sub_8217D918 in sub_827914B8 (the body draw of mcAmbientCarRenderClass's model, vtbl+28), the call that
 # makes the four rows at r1+144 the current viewport's World matrix. The rows are the unit axes and the item's root translation
 # ([block+16]; r18 = the block, r27 = the item): a pure translation, because the game's cars carry their heading in the bone
 # matrices of the block (block+32, 48 bytes a bone) which the colour pass's vertex shader applies and the shadow technique of every
@@ -25896,7 +25884,7 @@ name = "Patch_AmbientCascadeWorld"
 registers = ["r3", "r18", "r27"]
 after_instruction = false
 
-# 0x82793608: the `bl sub_82795960` of sub_82793360 in phase 0x10000, which makes the car's soft decal from the matrix at r1+160 (the
+# 0x82793608: the call to sub_82795960 of sub_82793360 in phase 0x10000, which makes the car's soft decal from the matrix at r1+160 (the
 # body bone's axes as rows, the position in row 3; r4 = that matrix, r31 = the item). Log only (mcla_gpu_traffic_shadows_log): the
 # decal's heading against the body's. Writes nothing. traffic_shadow.cpp.
 [[midasm_hook]]
@@ -25940,7 +25928,7 @@ registers = ["r14"]
 after_instruction = false
 jump_address_on_true = 0x8237B170
 
-# 0x823126A4: `bl sub_8230D988` in the sun-cascade shadow phase of sub_823120C8.
+# 0x823126A4: call to sub_8230D988 in the sun-cascade shadow phase of sub_823120C8.
 #
 # sub_8230D988 hunts for the next impostor to refresh with two nested loops that
 # have no iteration bound, and the caller only checks the array exists with a
@@ -26052,7 +26040,7 @@ registers = ["r20"]
 # = falso, e o jogo exige uma DLC que ninguém tem. Bit 2 = South Central
 # (sub_821EF310 libera as músicas "SC_" pelo mesmo bit).
 #
-# Força sub_823882B8 a responder "compatível": r3=1 e pula direto pro blr em
+# Força sub_823882B8 a responder "compatível": r3=1 e pula direto pro return em
 # 0x823882E4. Só é alcançada por sub_8238B7E0, então não afeta o singleplayer.
 # Fix definitivo é transportar o payload de QoS de verdade.
 [[midasm_hook]]
@@ -26200,7 +26188,7 @@ registers = ["r30"]
 
 # Wheelspin and brake lock-up of the player's car for the trigger effects (mc_engine/wheel_slip.cpp).
 # 0x82567154 is the epilogue of sub_825666A0, the wheel update (one call per wheel and physics step,
-# one exit): `addi r1,r1,432`. r31 = the wheel, whose ground speed (+296), slip speed (+304) and
+# one exit): `offset 432 from r1`. r31 = the wheel, whose ground speed (+296), slip speed (+304) and
 # ground contact (+529) the step has just set.
 [[midasm_hook]]
 address = 0x82567154
@@ -26400,7 +26388,7 @@ name = "Hook_ClockResolveOwner"
 registers = ["r3"]
 after_instruction = false
 
-# after_instruction so r7 already holds the `li r7, 0xA` (channel 10); reading it
+# after_instruction so r7 already holds the channel number (channel 10); reading it
 # before the instruction printed a stale register.
 [[midasm_hook]]
 address = 0x8226D21C
@@ -26447,7 +26435,7 @@ name = "Hook_PMLodTrafficClick"
 registers = ["r3", "r31"]
 jump_address_on_true = 0x82668704
 
-# In sub_822C0320, right after `bl sub_822AFA30` has returned the player camera's field of view and before it is stored at r1+80:
+# In sub_822C0320, right after call to sub_822AFA30 has returned the player camera's field of view and before it is stored at r1+80:
 # *(r31 + 880) is that camera. Patch_FOVScale needs the class of its active state, and for a move between states what it moves between.
 [[midasm_hook]]
 address = 0x822C0580
@@ -26492,7 +26480,7 @@ registers = ["r3", "r30", "r11"]
 jump_address_on_true = 0x82410E48
 
 # Throttle the D3D poll predicate / fence wait spin loop (sub_82412F98).
-# The guest executes 32 PowerPC pipeline-throttle NOPs (mr r31, r31) in a tight
+# The guest executes 32 PowerPC pipeline-throttle NOPs (copy of r31 into r31) in a tight
 # loop. On host x86, this burns ~40% of the Render Thread while waiting for GPU Commands.
 # This hook yields the host processor and jumps past the loop to 0x82412FD8.
 [[midasm_hook]]
@@ -26538,7 +26526,7 @@ registers = ["r11"]
 jump_address_on_true = 0x8238DE58
 
 # The radar detector's speed-limit sign, the same speed_units switch. sub_822068F8 tests bit 0x80
-# of mcUILogic+0x515B0 here (cmplwi cr6,r8,0) to pick mph or its own km/h branch, which the game
+# of mcUILogic+0x515B0 here (comparison of r8 with 0) to pick mph or its own km/h branch, which the game
 # never takes. Runs before the compare: r8 is set from the cvar (hooks/ui.cpp).
 [[midasm_hook]]
 address = 0x82206E94
@@ -26556,7 +26544,7 @@ registers = ["r8"]
 # mcUIManager's ctor (sub_821FDED8) creates that variant with a hard-coded 0 and
 # writes value (+0x58) and "%d" text (+0x5C) before stamping type=3. Hook fires
 # at 0x821FE230, one instruction after the text is formatted and while r27 still
-# holds the entry, and rewrites both fields. Void hook: the original `lis r6`
+# holds the entry, and rewrites both fields. Void hook: the original upper half assignment in r6
 # still runs. The same ctor loads raceeditor/garage/policecam/credits right
 # after, which is why this cannot wait for the per-frame tick.
 [[midasm_hook]]
@@ -26565,7 +26553,7 @@ name = "Hook_PlatformVarInit"
 registers = ["r27"]
 
 # Second writer: sub_821F8038 pushes aspect/lang/zone/platform into a movie as
-# it is created. Replaces the `li r5, 0` that feeds the platform push; returning
+# it is created. Replaces the assignment of 0 to r5 that feeds the platform push; returning
 # true skips it and resumes at 0x821F8164. Measured: sub_822C2EA8 only calls it
 # once at boot, for the intro movie.
 [[midasm_hook]]
@@ -26593,7 +26581,7 @@ name = "Hook_SwfContextEnter"
 registers = ["r3"]
 
 # Race countdown clock (hooks/ui.cpp, ui_countdown_fix). 0x822124DC is
-# `addi r4,r8,-9924` in sub_82212298 (the HUD's update), right after `fmr f1,f31`.
+# `offset -9924 from r8` in sub_82212298 (the HUD's update), right after copy of f31 into f1.
 # r3 is the HUD gauge movie's swf context and f1 the value the next call
 # (sub_825EE188) gives its ActionScript variable `countdownUpdate`: this update's
 # elapsed time. The movie adds it to the race countdown's clock on every step, so
@@ -26605,7 +26593,7 @@ registers = ["r3", "f1"]
 
 # Police dots' flash (hooks/ui.cpp, map_blink.h). sub_82235068 (the map's update, once
 # a UI update, f31 = its unscaled seconds) adds one to the counter at r31+452, which a
-# pursuing police car's dot takes its color from, modulo 6. 0x82235120 is `stw r9,452(r31)`,
+# pursuing police car's dot takes its color from, modulo 6. 0x82235120 is word write to r31+452,
 # r11 = the old count, r9 = old + 1; the hook replaces r9 so that the counter advances 30
 # times a second at any frame rate.
 [[midasm_hook]]
@@ -26617,8 +26605,8 @@ registers = ["r9", "r11", "f31"]
 # draw walk over the display tree (r3 = the node, r4 = the parent's state block, whose
 # world matrix is at +24 and world colour transform at +56). It computes the node's
 # world matrix (0x825FB38C-0x825FB454) and then its world colour transform
-# (`bl sub_825F8B20` at 0x825FB480) from the node's local ones, then draws the node or
-# walks its children. 0x825FB484 is `lhz r9,170(r30)`, right after both are computed:
+# (call to sub_825F8B20 at 0x825FB480) from the node's local ones, then draws the node or
+# walks its children. 0x825FB484 is halfword read from r30+170 into r9, right after both are computed:
 # r30 = the node, r31 = the parent's state block. The hook redoes the node's world
 # values from local values blended between the last two steps.
 [[midasm_hook]]
@@ -26632,7 +26620,7 @@ registers = ["r30", "r31"]
 # sub_82722440 reads an array of three numbers from a script object (r30 = the object,
 # r31 = where the numbers go; the property's name is the pointer saved at 96(r1));
 # sub_827222F0 reads one number the same way (name saved at 80(r1)). Both hooks sit on
-# `li r3,1`, the success path, after the numbers are stored.
+# assignment of 1 to r3, the success path, after the numbers are stored.
 [[midasm_hook]]
 address = 0x82722524
 name = "Hook_UiSceneVec"
@@ -26643,7 +26631,7 @@ address = 0x82722374
 name = "Hook_UiSceneFloat"
 registers = ["r1", "r30", "r31"]
 
-# sub_82724CF0 draws a movie's 3D scene (r3 = its swf context): the entry, and `b 0x823d9230`
+# sub_82724CF0 draws a movie's 3D scene (r3 = its swf context): the entry, and branch to 0x823d9230
 # at its end, which every way out passes. Only reads inside them are the panels'.
 [[midasm_hook]]
 address = 0x82724CF0
@@ -26656,9 +26644,9 @@ name = "Hook_UiSceneLeave"
 
 # sub_827238B0 is the advance of the UI movies' swf context (vtable 0x820CACB8, slot +4):
 # the movie's step, then `player0_cam_ctrl` (the blend between the game's view and the
-# menu's) and, when it is not 0, the camera (sub_82723570). 0x827238F8 is `lfs f0,80(r1)`,
+# menu's) and, when it is not 0, the camera (sub_82723570). 0x827238F8 is float read from r1+80 into f0,
 # f0 = that blend (r31 = the context); the hook, placed after the instruction, can replace
-# it. 0x82723934 is `ld r31,-16(r1)`, where the function's every way out passes.
+# it. 0x82723934 is doubleword read from r1-16 into r31, where the function's every way out passes.
 [[midasm_hook]]
 address = 0x827238F8
 name = "Hook_UiCamCtrl"
@@ -26676,7 +26664,7 @@ name = "Hook_UiCamDone"
 # control-scheme table by the highlighted row, which our row has no entry in,
 # so this hook takes them over when it is the selected one. Placed after the
 # prologue at 0x8264D0E4 (r3/r4 still the arguments, frame already pushed);
-# returning true jumps to loc_8264D2B4, the function's own `li r3, 1` exit.
+# returning true jumps to loc_8264D2B4, the function's own assignment of 1 to r3 exit.
 [[midasm_hook]]
 address = 0x8264D0E4
 name = "Hook_ControllerMenuKey"
@@ -26727,7 +26715,7 @@ jump_address_on_true = 0x822C260C
 # verdict - without routing DbgPrint, which at the observed 160k interrupts per
 # second would bury the log.
 #
-# Hooked after `mr r31, r4` so r31 already holds user_data.
+# Hooked after copy of r4 into r31 so r31 already holds user_data.
 [[midasm_hook]]
 name = "MCLA_GuestInterruptProbe"
 address = 0x82411484
@@ -26739,9 +26727,9 @@ registers = ["r3", "r31"]
 # sub_82661210 loads the list's table-source pointer from [list+0xC0] and
 # immediately dereferences it at +0xC with no null check:
 #
-#   0x82661268  lwz r30, 0xC0(r31)
-#   0x8266126C  mr  r3, r31
-#   0x82661270  lwz r29, 0xC(r30)     <-- faults when r30 == 0
+#   0x82661268  word read from r31+0xC0 into r30
+#   0x8266126C  copy of r31 into r3
+#   0x82661270  word read from r30+0xC into r29     <-- faults when r30 == 0
 #
 # While a RexGlue submenu is open the native rows are installed by clearing
 # both higher-priority row sources (+0xC0 table, +0xC4 vhsm state) so the
@@ -26749,7 +26737,7 @@ registers = ["r3", "r31"]
 # null, and this per-frame menu update path then crashes on it - observed as
 # "read of guest 0x0000000C" with sub_82661210 at the top of the stack.
 #
-# 0x82661290 is the function's OWN `li r3, 0` early-out, taken when nothing is
+# 0x82661290 is the function's OWN assignment of 0 to r3 early-out, taken when nothing is
 # selected. Jumping there is the same "nothing to do" exit the game already
 # uses, and the stack frame is intact because the prologue has run.
 [[midasm_hook]]
@@ -26778,7 +26766,7 @@ jump_address_on_true = 0x82220318
 
 # Hook sub_82218A38 (string table SetLanguage) one instruction past the
 # prologue -- at 0x82218A44 r4 still holds the language index, and the copy
-# that takes it out of r4 (mr r29, r4) is the very next instruction. Rewrites
+# that takes it out of r4 (copy of r4 into r29) is the very next instruction. Rewrites
 # r4 from the `language` cvar so the boot load already picks the right block
 # out of ui/mc4stringtable*.strtbl. Always returns false.
 [[midasm_hook]]
@@ -26816,7 +26804,7 @@ jump_address_on_true = 0x82631FE0
 # Options > Game screen has no tab strip in front of its list, which is why
 # its `< >` rows work. Placed after the prologue, where r31 = container,
 # r28 = key, r27 = dispatch arg. Returning true jumps to loc_82630A98, the
-# "consumed" exit (li r3, 1).
+# "consumed" exit (assignment of 1 to r3).
 [[midasm_hook]]
 address = 0x82630A14
 name = "Hook_MenuKeyDispatch"
@@ -26837,7 +26825,7 @@ after_instruction = false
 
 # A no SYSTEM LINK: sub_8263B9A0 (tratador de eventos do UIMenu, vtable
 # 0x82020654 +0x124), já sabendo que o evento vem da entrada de menu. r30 =
-# menu, r28 = evento (código 52 = A). true sai por loc_8263BBC0 (li r3, 1:
+# menu, r28 = evento (código 52 = A). true sai por loc_8263BBC0 (assignment of 1 to r3:
 # tratado) com o quadro já montado.
 [[midasm_hook]]
 address = 0x8263B9F0
@@ -26846,11 +26834,11 @@ registers = ["r30", "r28"]
 jump_address_on_true = 0x8263BBC0
 
 # LZX streaming decompression probe (lzx_stats cvar). Brackets the
-# XMemDecompressStream call (bl sub_8244FF20 at 0x821D5EB8) inside
+# XMemDecompressStream call (call to sub_8244FF20 at 0x821D5EB8) inside
 # zlibInflater::InflateBegin (sub_821D5E10), which runs on the two
 # "[RAGE] pgStreamer::Worker" threads. Pre fires just before the call setup
 # finishes (0x821D5EB4), Post on the first instruction after the call returns
-# (0x821D5EBC, mr r4, r3 — r3 still holds the XMem status). The wrapper's
+# (0x821D5EBC, copy of r3 into r4 — r3 still holds the XMem status). The wrapper's
 # stack slots [r1+0x50]/[r1+0x54] hold src-consumed/dst-produced after the
 # call. Both hooks are pure observers (void, no jump).
 [[midasm_hook]]
@@ -26906,10 +26894,10 @@ registers = ["r3"]
 # separate model — the only reason it is hood-only is the hardcoded slot test
 # in the part draw loop sub_8235D500:
 #
-#   8235DED0  cmpwi r27, 2 / cmpwi r27, 0x28   ; slots "hood" / "hood_wide"
-#   8235DEE4  lbz   r10, 0x898(r11)            ; CustomData carbon flag
-#   8235DF00  bl    sub_82377C30               ; force group
-#   8235E068  bl    sub_82377C50               ; restore (-1)
+#   8235DED0  comparison of r27 with 2 / comparison of r27 with 0x28   ; slots "hood" / "hood_wide"
+#   8235DEE4  byte read from r11+0x898 into r10            ; CustomData carbon flag
+#   8235DF00  call to sub_82377C30               ; force group
+#   8235E068  call to sub_82377C50               ; restore (-1)
 #
 # Both hooks swallow the whole original block (jump to the join label) and
 # redo the decision natively against a per-part bitmask stored in that same
@@ -27076,7 +27064,7 @@ name = "MCLA_DriverAnimName"
 registers = ["r1"]
 
 # BadassBaboon's Recomp Adjustments: Continuous-time exponential decay camera smoothing
-# 0x82320468: addi r9, r1, 0x50 in sub_82320298 -- camBoomCS::Update, slot 10 of the
+# 0x82320468: offset 0x50 from r1 in sub_82320298 -- camBoomCS::Update, slot 10 of the
 # camBoomCS vtable at 0x82044DB4. That vtable is untyped in the IDB, so the only xref IDA
 # shows is the .pdata entry; it IS the gameplay camera: mcPlayerCamera (sub_822B1B58) owns
 # six camBoomCS (bumper, POV, boom1-3, reverse) and camViewCS::Update calls slot 10.
@@ -27086,14 +27074,14 @@ name = "MCLACameraPosSmoothing"
 address = 0x82320468
 registers = ["f13"]
 
-# 0x823204F4: li r9, 0x120 in sub_82320298 (camBoomCS::Update).
+# 0x823204F4: assignment of 0x120 to r9 in sub_82320298 (camBoomCS::Update).
 # f0 is the AccelFilter tune factor (tune+228), halved by the game below 60 FPS.
 [[midasm_hook]]
 name = "MCLACameraLookAtSmoothing"
 address = 0x823204F4
 registers = ["f0"]
 
-# 0x8231D820: fsubs f8, f10, f13 in sub_8231D3A8, the frame build camBoomCS::Update
+# 0x8231D820: float difference in f8 in sub_8231D3A8, the frame build camBoomCS::Update
 # (sub_82320298) calls once per update. f13 is the OrientationFilter tune factor
 # (tune+216, the up vector), f9 the DirectionFilter (tune+220, the heading); both
 # were just loaded and are about to be blended with the snap argument. f1 is the
@@ -27113,7 +27101,7 @@ address = 0x82321014
 registers = ["r31", "f26", "v0", "v13", "v63"]
 
 # BadassBaboon's Recomp Adjustments: Continuous camera shake amplitude scaling
-# 0x82315188: lfs f29, 0x200+var_190(r1) in sub_82315000 (after rotational angles loaded).
+# 0x82315188: float read from r1+0x200+var_190 into f29 in sub_82315000 (after rotational angles loaded).
 # Scales discrete PRNG shake amplitude to eliminate violent vibrating during drifts, burnouts, and crashes.
 [[midasm_hook]]
 name = "MCLACameraShakeFilter"
@@ -27141,7 +27129,7 @@ registers = ["f31", "r31"]
 
 
 # BadassBaboon's Recomp Adjustments: Vehicle chassis suspension damping & ground depth filter continuous-time scaling
-# 0x82563720: lis r11, flt_82001D14@ha in sub_82563298.
+# 0x82563720: upper half assignment from flt_82001D14@ha into r11 in sub_82563298.
 # f0 is the chassis ground depth filter coefficient alpha (0.10 at 30 FPS, 0.05 at 60 FPS).
 [[midasm_hook]]
 name = "MCLAChassisDepthSmoothing"
@@ -27149,7 +27137,7 @@ address = 0x82563720
 registers = ["f0"]
 
 # BadassBaboon's Recomp Adjustments: Suspension ground pushback damper velocity authority expansion
-# 0x8256384C: before bl sub_825A3D90 in sub_82563298.
+# 0x8256384C: before call to sub_825A3D90 in sub_82563298.
 # f0 = unclamped penetration velocity, f3 = velocity clamped to [-2.5, +2.5].
 # Expands velocity clamp to [-12.0, +12.0] so the critically-damped PD solver retains full damping authority under high Gs.
 [[midasm_hook]]
@@ -27158,7 +27146,7 @@ address = 0x8256384C
 registers = ["f0", "f3"]
 
 # BadassBaboon's Recomp Adjustments: Suspension ground pushback acceleration limiter
-# 0x82563850: entry after bl sub_825A3D90 in sub_82563298.
+# 0x82563850: entry after call to sub_825A3D90 in sub_82563298.
 # f1 = pushback acceleration. Clamps excessive impulses to prevent explosive kicks off the pavement.
 [[midasm_hook]]
 name = "MCLAChassisPushbackAccel"
@@ -27230,7 +27218,7 @@ registers = ["f0"]
 # sub_826D8E70 builds the 31 zones (manager + 56476, stride 1484 dwords) by
 # calling sub_826F5CB0 per zone, so the constructor is the per-zone entry point.
 #
-# This hook used to sit at 0x826F4E3C (`mr r3, r29`, just after the
+# This hook used to sit at 0x826F4E3C (copy of r29 into r3, just after the
 # density_tuning.xml parse in sub_826F4CB8) on the theory that the parse
 # overwrites whatever the constructor set. IDA disproves it: sub_826F4CB8 is
 # reached only from sub_826D89F0, NOT from sub_826D8E70, and sub_826F5CB0
@@ -27238,10 +27226,10 @@ registers = ["f0"]
 # gameplay session logged zero firings, while the midnightclub fork, which
 # hooks the constructor, reports real values every run.
 #
-# 0x826F5CA0 is in the epilogue of sub_826F5B18, after `mr r3, r31` at
+# 0x826F5CA0 is in the epilogue of sub_826F5B18, after copy of r31 into r3 at
 # 0x826F5C80 has put the object in r3 and after the last field write
-# (`stfs f0, 0x98(r31)` at 0x826F5C90). __restfpr_25 touches only FPRs and
-# `ld r31` comes later, so r3 still holds the instance here.
+# (float write to r31+0x98 at 0x826F5C90). __restfpr_25 touches only FPRs and
+# doubleword read in r31 comes later, so r3 still holds the instance here.
 [[midasm_hook]]
 name = "MCLAAmbientDensityTuning"
 address = 0x826F5CA0
@@ -27251,7 +27239,7 @@ registers = ["r3"]
 
 # Custom MP3 radio (mc_engine/mp3custom).
 #
-# 0x821EFF4C: `bl sub_821EED18` (RebuildShuffle) at the tail of the
+# 0x821EFF4C: call to sub_821EED18 (RebuildShuffle) at the tail of the
 # mcMusicManager ctor sub_821EFB98. r31 is the manager. Both AddSong passes
 # (sub_821EF450) have already filled the per-genre atArrays, and the shuffle
 # tables have not been built yet, so custom rows appended here are counted by
@@ -27261,7 +27249,7 @@ name = "MCLA_CustomMusic_Install"
 address = 0x821EFF4C
 registers = ["r31"]
 
-# 0x821EFB5C: `bl sub_821F4E78` inside mcMusicManager::StartCurrentSong
+# 0x821EFB5C: call to sub_821F4E78 inside mcMusicManager::StartCurrentSong
 # (sub_821EF950), the call that hands the current song's cue to the audio
 # engine. r31 is the manager, and mgr+68 is the song entry about to start.
 # Custom tracks have no cue in music.rpf, so for those rows the call is skipped
@@ -27295,7 +27283,7 @@ name = "MCLA_CustomMusic_SelectSong"
 address = 0x821F0600
 registers = ["r3"]
 
-# 0x821F06F0: the tail of the same GotoSong, at its own `bl nullsub_1` for
+# 0x821F06F0: the tail of the same GotoSong, at its own call to nullsub_1 for
 # "[mcMusicManager] Current Song: \"%s\"". By here mgr+68 already holds the new
 # song and r4 is that song's name field (entry[2], a string-table key) -- the
 # game loaded it for the log it no longer prints.
@@ -27310,7 +27298,7 @@ name = "MCLA_CustomMusic_Announce"
 address = 0x821F06F0
 registers = ["r4"]
 
-# 0x82146030, audStreamingWaveSlot::RequestLoad (sub_82145F28): the `stw r3,
+# 0x82146030, audStreamingWaveSlot::RequestLoad (sub_82145F28): the `word write in r3,
 # 0x30(r31)` that stores the result of the file open. r3 is the handle (-1 when
 # the bank could not be opened) and r31 is the slot, whose +0x42 holds the bank
 # id -- an index into the sounds.dat string table. The game's own logging for
@@ -27321,21 +27309,21 @@ name = "MCLA_Audio_BankOpened"
 address = 0x82146030
 registers = ["r3", "r31"]
 
-# 0x821461F4, the `bl nullsub_1` on RequestLoad's failure tail ("Error loading
+# 0x821461F4, the call to nullsub_1 on RequestLoad's failure tail ("Error loading
 # Wave Bank %s"). r4 already points at the assembled "Sfx/<BANK>" path.
 [[midasm_hook]]
 name = "MCLA_Audio_BankError"
 address = 0x821461F4
 registers = ["r4", "r31"]
 
-# 0x82725100, the `bl sub_825EF9F0` inside sub_827250A8, the per-movie lighting
+# 0x82725100, the call to sub_825EF9F0 inside sub_827250A8, the per-movie lighting
 # pass (mode 6, reached from the scene loop in sub_821FB1C8). The game looks the
 # "lights" node up and then uses the result with no check at all:
 #
-#   827250FC  bl sub_825ED480      r3 = movie member "lights", 0 if absent
-#   82725100  bl sub_825EF9F0      reads r3[2]            <- faults on 0
-#   82725104  mr r26, r3
-#   82725108  lwz r10, 0(r26)      reads r26[0]           <- faults on 0 as well
+#   827250FC  call to sub_825ED480      r3 = movie member "lights", 0 if absent
+#   82725100  call to sub_825EF9F0      reads r3[2]            <- faults on 0
+#   82725104  copy of r3 into r26
+#   82725108  word read from r26+0 into r10      reads r26[0]           <- faults on 0 as well
 #
 # sub_825EF9F0 is `return a1[2] == 5 ? *a1 : 0`, so there are two ways to reach a
 # null here: the movie has no "lights" member yet (sub_825ED480 returns 0 when
@@ -27345,7 +27333,7 @@ registers = ["r4", "r31"]
 # `read of guest 0x00000008` in sub_825EF9F0.
 #
 # The hook answers the same question sub_825EF9F0 would and skips the lighting
-# block when the answer is null, landing on the `li r3, 1` that feeds the
+# block when the answer is null, landing on the assignment of 1 to r3 that feeds the
 # sub_8217D928 call closing the scope. Nothing in the tail reads what the block
 # produced: r26/r25 are dead after it, r30 still carries the string the
 # "__hud_map" compare wants, and the stack object built at 0x82725124 is
@@ -27476,19 +27464,19 @@ jump_address_on_true = 0x826FDAE4
 # sites are every place that does it; they substitute the root when it is not a
 # composite, and are a no-op for stock player cars. See hooks/vehicle.cpp.
 
-# 0x8232D048 in sub_8232CFF0, before `addi r6, r11, 0x10`. r9 = root + 0x80.
+# 0x8232D048 in sub_8232CFF0, before `offset 0x10 from r11`. r9 = root + 0x80.
 [[midasm_hook]]
 name = "MCLA_TrafficChassisBound_8232D048"
 address = 0x8232D048
 registers = ["r9", "r11"]
 
-# 0x8232D900 in sub_8232D8C8 (hull-index search), after `lwz r11, 0(r11)`.
+# 0x8232D900 in sub_8232D8C8 (hull-index search), after word read from r11+0 into r11.
 [[midasm_hook]]
 name = "MCLA_TrafficChassisBound_8232D900"
 address = 0x8232D900
 registers = ["r3", "r11"]
 
-# 0x8232E274 in sub_8232E238 (suspension deform), after `lwz r31, 0(r10)`. This is
+# 0x8232E274 in sub_8232E238 (suspension deform), after word read from r10+0 into r31. This is
 # the site that crashed on purchase.
 [[midasm_hook]]
 name = "MCLA_TrafficChassisBound_8232E274"
@@ -27513,7 +27501,7 @@ jump_address_on_true = 0x8259AA90
 # loading the group from the object again before every call. When a car is set up
 # on another thread (sub_82353568 -> sub_82377B88 sets both pending bytes and zeroes
 # both group fields) in the middle of that, a later call gets group 0 and
-# sub_82193AF8's lhz r27, 12(r3) reads guest 0xC. Three guards, no setting:
+# sub_82193AF8's halfword read from r3+12 into r27 reads guest 0xC. Three guards, no setting:
 #  - a lookup in no group finds nothing: the entry of sub_82193AF8 returns 0 at once;
 #  - a bind whose group is gone does not clear its pending byte (the `stb` that does
 #    is skipped, to the epilogue), so the car binds again on the next update. Every
@@ -27526,14 +27514,14 @@ address = 0x82193AF8
 registers = ["r3"]
 return_on_true = true
 
-# 0x82379548 in sub_823794E0, before `stb r9, 267(r31)`; the epilogue is 0x8237954C.
+# 0x82379548 in sub_823794E0, before byte write to r31+267; the epilogue is 0x8237954C.
 [[midasm_hook]]
 name = "MCLA_CarShaderBindDone_82379548"
 address = 0x82379548
 registers = ["r31"]
 jump_address_on_true = 0x8237954C
 
-# 0x823794C8 in sub_823793E8, before `stb r11, 266(r31)`; the epilogue is 0x823794CC.
+# 0x823794C8 in sub_823793E8, before byte write to r31+266; the epilogue is 0x823794CC.
 [[midasm_hook]]
 name = "MCLA_CarShaderBindDone_823794C8"
 address = 0x823794C8
@@ -27570,7 +27558,7 @@ name = "MCLA_StreamBufferProbe"
 address = 0x821BE250
 registers = ["r3"]
 
-# One instruction after `bl sub_821BCE68` in sub_821E2940 (pgStreamer::Open, the
+# One instruction after call to sub_821BCE68 in sub_821E2940 (pgStreamer::Open, the
 # call that turns a resource path into a handle). The resolved path is still the
 # stack buffer at r1+0x60 and r3 is the handle, -1 when the archive did not have
 # the file. Pure observer, gated on the stream_trace cvar.
@@ -27598,7 +27586,7 @@ name = "MCLA_ResourceFixupError"
 address = 0x821D2378
 registers = ["r3", "r4", "r5"]
 
-# 0x821E5908 in sub_821E58F0, one instruction after `bl sub_821E57B8` -- which is
+# 0x821E5908 in sub_821E58F0, one instruction after call to sub_821E57B8 -- which is
 # what fills the segment table, so the entry of the function is too early and
 # sees nothing but the zeroed counts sub_821E25B0 left. Here r31 is the table:
 # two 16-bit counts, then twelve-byte entries of {address built for, destination,
@@ -27623,7 +27611,7 @@ name = "MCLA_InflateStep"
 address = 0x821D5E10
 registers = ["r3", "r4"]
 
-# One instruction after `bl sub_821BDF20` in sub_821CA6A8, fiDevice's plain-file
+# One instruction after call to sub_821BDF20 in sub_821CA6A8, fiDevice's plain-file
 # open. Every tune, camera and garage file goes through here and through none of
 # the resource streamer above. r1+0x50 is the path, r3 the stream (zero = miss).
 [[midasm_hook]]
@@ -27698,7 +27686,7 @@ name = "Hook_PromptDropped"
 registers = []
 after_instruction = false
 
-# 0x82302814: one instruction into the cone drawer sub_82302810. The first instruction is mflr r12.
+# 0x82302814: one instruction into the cone drawer sub_82302810. The first instruction is return address save in r12.
 # The hook reads no registers and leaves the entry address free for a separate hook.
 # The per-frame list of spot lamps (guest 0x8288B8D8: AddLight sub_823029D0 appends
 # the lamps within 300 m of the eye, this drawer sorts the list, draws a cone mesh per record in rain only, and empties it) is COMPLETE here: mean 64 lamps,
@@ -27746,7 +27734,7 @@ name = "MCLA_CamEventQueued"
 address = 0x823C3CA4
 registers = ["r3", "r4"]
 
-# 0x823BEF54: right after `bl sub_823BBB98` in sub_823BEEB0, with f1 holding the
+# 0x823BEF54: right after call to sub_823BBB98 in sub_823BEEB0, with f1 holding the
 # time the queue walker picked -- the earliest "CineEvents" instance of id 72, 73
 # or 58. The caller schedules the cut for that time (mgr+0x134) and marks
 # mgr+0x13C, which is what ended the replay after four frames once the gate was
@@ -27757,7 +27745,7 @@ name = "MCLA_CineEventWalk"
 address = 0x823BEF4C
 registers = ["r31"]
 
-# 0x823BEF5C is `fcmpu cr6, f1, f0`, two instructions past the call, so f1 still
+# 0x823BEF5C is float comparison in f1, two instructions past the call, so f1 still
 # holds the walker's result -- and it avoids hooking the slot right after a bl.
 [[midasm_hook]]
 name = "MCLA_CineEventTime"
@@ -27808,7 +27796,7 @@ registers = ["r4"]
 #   0x823D25C8  r11 = whether sub_823D1F48 bound the animation
 # sub_8265F008 calls vfunc 162 through a menu list's vtable with no null check.
 # After a cutscene replay that vtable is zero and reopening the pause menu dies
-# there; true jumps past the call, to the instruction after the bctrl.
+# there; true jumps past the call, to the instruction after the indirect call.
 [[midasm_hook]]
 address = 0x8265F0F0
 name = "MCLA_PauseListVtableGuard"
@@ -27865,7 +27853,7 @@ name = "MCLA_GameCamActive"
 address = 0x822C0478
 registers = ["r11"]
 
-# 0x823CEBE8 is one instruction past `lwz r3,8(r3)` in sub_823CEBD8, so r3 is
+# 0x823CEBE8 is one instruction past word read from r3+8 into r3 in sub_823CEBD8, so r3 is
 # the mcCineCamera itself: +120 its clock, +116 the clip, +64 the translation
 # row of the matrix it just built.
 [[midasm_hook]]
@@ -27887,8 +27875,8 @@ registers = ["r3", "r4", "r5"]
 # 127.5), applies the deadzone and hands the result to sub_82629910, which
 # moves the cursor, and sub_82629BA0, which pans the view.
 #
-# Hooked at 0x8262A6AC, which is after the prologue and the `mr r31, r3` that
-# parks the screen in r31, and one instruction before `lbz r11, 0x593(r31)` --
+# Hooked at 0x8262A6AC, which is after the prologue and the copy of r3 into r31 that
+# parks the screen in r31, and one instruction before byte read from r31+0x593 into r11 --
 # so the input-enabled flag has not been tested yet and the hook still runs on
 # the frames where the map is fading. That matters: the hook is also what tells
 # the OS-cursor handling that the map is on screen at all.
@@ -27898,7 +27886,7 @@ registers = ["r3", "r4", "r5"]
 # stands; a stick outside it overwrites us for that frame and the pad wins.
 # Nothing has to arbitrate.
 #
-# f1 is still the frame delta here -- the prologue's `fmr f27, f1` at
+# f1 is still the frame delta here -- the prologue's copy of f1 into f27 at
 # 0x8262A6A0 has copied it but not consumed it -- and the cursor step is sized
 # from it (see StepCursorTowards).
 [[midasm_hook]]
@@ -27908,18 +27896,11 @@ registers = ["r31", "f1"]
 
 # Full map: suppress the cursor magnet while a mouse is driving.
 #
-# 0x8262A90C opens the block
-#
-#   bl   sub_82387A18                ; mode gate
-#   beq  loc_8262A95C
-#   lbz  r11, 0x275(r31)             ; screen+629, an icon is selected
-#   beq  loc_8262A95C
-#   lwz  r3,  0x258(r31)             ; screen+600, the icon
-#   beq  loc_8262A95C
-#   ...  vfunc548(icon) -> position
-#   bl   sub_826263C0                ; snap the cursor onto it
-#
-# which runs every frame an icon is selected. With a stick that is welcome
+# At 0x8262A90C, sub_82387A18 checks the mode. If the selection flag
+# at screen+629 and the icon at screen+600 are present, the icon supplies
+# its position through vfunc548 and sub_826263C0 snaps the cursor to it.
+# Otherwise the game skips to 0x8262A95C. This runs every selected frame.
+# With a stick that is welcome
 # stickiness; with a pointer it means the first waypoint the mouse brushes
 # captures the cursor and never gives it back, because this runs after the
 # hook that placed it.
@@ -27995,15 +27976,15 @@ jump_address_on_true = 0x82628244
 # sub_82621FF8 test resolves which side of the node the segment crosses. The
 # caller initialises that pointer to zero and never rechecks it:
 #
-#   0x82625418  bl   sub_82624EC8
-#   0x8262541C  lwz  r25, 0x50(r1)      ; node
-#   0x82625420  lwz  r31, 0x54(r1)      ; neighbour -- may still be 0
+#   0x82625418  call to sub_82624EC8
+#   0x8262541C  word read from r1+0x50 into r25      ; node
+#   0x82625420  word read from r1+0x54 into r31      ; neighbour -- may still be 0
 #   0x82625448  lvx128 v53, r0, r31     ; read of guest 0
 #
 # The stick cannot hit it, because it moves the cursor by velocity * dt and
 # every segment is short and starts on the walk. A mouse can, and did.
 #
-# 0x826253F4 is the function's own epilogue -- `addi r1, r1, 0xF0`, restore
+# 0x826253F4 is the function's own epilogue -- `offset 0xF0 from r1`, restore
 # v127, `b __restgprlr_24` -- reached from the "the two positions are equal"
 # early-out just above. Jumping there is safe after the call in a way jumping
 # to that early-out's store is not: the store reads v62, which the call is free
@@ -28030,11 +28011,11 @@ jump_address_on_true = 0x826253F4
 #
 # sub_822C0320 is the camera system tick, and it certainly executes: it is
 # where Patch_DebugCamGate (0x822C0644) and Patch_DebugCam (0x822C0668) live,
-# and the free-fly camera works. `mr r20, r3` at 0x822C0338 makes r20 the
+# and the free-fly camera works. copy of r3 into r20 at 0x822C0338 makes r20 the
 # camera system for the rest of the function.
 #
 # 0x822C0614 is loc_822C0614, the join both sides of the branch above it fall
-# into, one instruction after `mr r24, r11`. r20 is the camera system and r24
+# into, one instruction after copy of r11 into r24. r20 is the camera system and r24
 # is the camera rig the system settled on this frame.
 [[midasm_hook]]
 address = 0x822C0614
@@ -28043,7 +28024,7 @@ registers = ["r20", "r24"]
 
 # Gameplay camera: apply the free look to the finished camera matrix.
 #
-# 0x822C0970 is sub_822C0320's single epilogue -- `addi r1, r1, 0x190` before
+# 0x822C0970 is sub_822C0320's single epilogue -- `offset 0x190 from r1` before
 # the register restores -- so the camera tick has done all of its work and r20
 # is still the camera system.
 #
@@ -28060,13 +28041,13 @@ registers = ["r20"]
 # Gameplay camera: the earlier of the two free-look apply sites.
 #
 # 0x822C0790 sits in the gameplay path of sub_822C0320 (the branch through
-# loc_822C076C), immediately before the `bl sub_8220AA68` at 0x822C07A4 that is
+# loc_822C076C), immediately before the call to sub_8220AA68 at 0x822C07A4 that is
 # handed five stack out-params. That call comes right after the camera update
 # and has the shape of whatever reads the finished camera out, which makes it
 # the best candidate for the consumer that beats a write at the epilogue.
 #
 # r20 is the camera system throughout the function; it is callee-saved and set
-# by `mr r20, r3` in the prologue.
+# by copy of r3 into r20 in the prologue.
 #
 # Which of the two sites actually applies is chosen at runtime by
 # cam_look_phase, so this and Hook_CameraPostUpdate are both always emitted.
@@ -28077,7 +28058,7 @@ registers = ["r20"]
 
 # Gameplay camera: turn the view, on the matrix that is actually the view.
 #
-# sub_8220AA68 receives the frame's camera matrix in r4 and `mr r30, r4` at
+# sub_8220AA68 receives the frame's camera matrix in r4 and copy of r4 into r30 at
 # 0x8220AA84 parks it in r30. 0x8220AA88 is the next instruction, before any of
 # it has been read.
 #
@@ -28114,9 +28095,9 @@ registers = ["r30"]
 # are named in the .rdata block beside the vtable -- CollideType,
 # CollideMinDist, CollideFudge, CollideHeight.
 #
-# 0x8231CEB0 is `lwz r7, 0x1E0(r31)`, the first instruction after the
-# `bl sub_823228F0` and before either of those two passes, with r31 = the camera
-# state (`mr r31, r3` in the prologue, callee-saved). Rotating there is the
+# 0x8231CEB0 is word read from r31+0x1E0 into r7, the first instruction after the
+# call to sub_823228F0 and before either of those two passes, with r31 = the camera
+# state (copy of r3 into r31 in the prologue, callee-saved). Rotating there is the
 # whole reason free look stops walking through walls: Hook_CameraMatrixPublish
 # turns the finished matrix, which is downstream of all of this.
 #
@@ -28133,14 +28114,14 @@ registers = ["r31"]
 
 # Gameplay camera: the mouse look inside camBoomCS::Update (sub_82320298), about the game's own pivot.
 #
-# 0x82321274 is `addi r11, r30, 0x30`, just after the rate limit has stored the camera position (v127 -> cs+416) and the
+# 0x82321274 is `offset 0x30 from r30`, just after the rate limit has stored the camera position (v127 -> cs+416) and the
 # look-at target (v62 -> cs+432). Both are still live in v127 and v62 (and at r1+0x70 / r1+0x80) and nothing has read them
 # yet: next come the transform by the car frame at cs+256 into cs+64, sub_82202EC0 (the view matrix) and sub_8231FD60 (the
 # camera collision). Turning both registers about the car here gives the orbit the car's real middle (*(car+368)+32, or the
 # camera itself when cs+668 says the boom is mounted) and the boom's real distance, leaves the collision to the game, and keeps
 # the turn out of the rate limit: the limiter compares against cs+416, which stays the game's own unturned camera, so a fast
 # mouse is not slowed down to the limiter's speed nor dragged on a straight line through the car.
-# r31 = the boom (`mr r31, r3` in the prologue).
+# r31 = the boom (copy of r3 into r31 in the prologue).
 [[midasm_hook]]
 address = 0x82321274
 name = "Hook_CameraBoomLook"
@@ -28212,7 +28193,7 @@ jump_address_on_true = 0x8248C324
 
 # XSessionCreate's guest wrapper sub_8274B440 (every online session, System Link
 # and LIVE, host and joiner) stores XAM's session object into the request at
-# 0x8274B584 (`stw r11, buffer+0`). XAM's object is a placeholder (0xDEADF00D)
+# 0x8274B584 (word write to buffer+0). XAM's object is a placeholder (0xDEADF00D)
 # and the 0xB0010 handler writes 0xDEADF00D at that address, which lands in the
 # game's heap through another view of the same physical page (0xBEADF00D).
 # Hook_SessionCreateObject (online/xbox_live.cpp) sends 0 instead.
@@ -28239,7 +28220,7 @@ after_instruction = false
 
 # Leaderboards (online/leaderboards/leaderboards.cpp). sub_8252C658 flushes a
 # gamer's queued leaderboard updates at the end of a LIVE session through
-# XSessionWriteStats; at the `bl sub_8274BDA0` r25 = the gamer's session record
+# XSessionWriteStats; at the call to sub_8274BDA0 r25 = the gamer's session record
 # (gamer id at +8), r5 = view count, r6 = XSESSION_VIEW_PROPERTIES[]. Read-only:
 # the local player's own views go to the leaderboard backend.
 [[midasm_hook]]
@@ -28250,7 +28231,7 @@ after_instruction = false
 
 # UI theme (hooks/ui_theme.cpp). The five places the game's Flash player
 # (swfTEXT, swfEDITTEXT, swfSHAPE fill/line) publish the final ARGB vertex color
-# of whatever it draws next: `stw r11, dword_828396F4@l(rX)`. The hook runs
+# of whatever it draws next: word write to rX+dword_828396F4@l. The hook runs
 # BEFORE the store, so editing r11 recolors the draw. r11 = 0xAARRGGBB.
 [[midasm_hook]]
 address = 0x82603E18
@@ -28308,7 +28289,7 @@ registers = ["r31"]
 # above 30 FPS, so a press can fall between two looks. Each hook is where the native has the answer;
 # the script is told a press it missed once, at its next look.
 #
-# IS_PAD_BUTTON_DOWN (sub_822C8AF8), at the `cntlzw r6,r8` that makes the answer: r8 = the press
+# IS_PAD_BUTTON_DOWN (sub_822C8AF8), at the leading zero count in r6 that makes the answer: r8 = the press
 # (nonzero = pressed in this update; the hook may set it), r5 = the button, r3 = the pad's new
 # button mask, r6 = the pad.
 [[midasm_hook]]
@@ -28316,7 +28297,7 @@ address = 0x822C8B34
 name = "Hook_ScriptPadRead"
 registers = ["r8", "r5", "r3", "r6"]
 
-# IS_BUTTON_DOWN (sub_822C8AB0) -> sub_822C7FC8, at the same `cntlzw r11,r3` after the check that
+# IS_BUTTON_DOWN (sub_822C8AB0) -> sub_822C7FC8, at the same leading zero count in r11 after the check that
 # no modal scene blocks input: r3 = the press (the hook may set it), r30 = the button, r7 = the
 # pad's new button mask, r11 = the pad record (0x82905388 + 64 * pad).
 [[midasm_hook]]
@@ -28324,14 +28305,14 @@ address = 0x822C8030
 name = "Hook_ScriptButtonRead"
 registers = ["r3", "r30", "r7", "r11"]
 
-# ... and the `li r3,0` of that check (0x822C7FF4): the script was refused, it is not polling now.
+# ... and the assignment of 0 to r3 of that check (0x822C7FF4): the script was refused, it is not polling now.
 [[midasm_hook]]
 address = 0x822C7FF4
 name = "Hook_ScriptButtonRefused"
 
 # UILogic_IsPressed(player, action) = sub_822077F0 and Player_FlashingHighbeams(player) = sub_822A7348
 # -> sub_822A6D48 (action 9: the high beams that challenge a racer) both answer with sub_822A4CE0,
-# the test of an action record of the player's controls. The first hook is on the `bl sub_822A4CE0`
+# the test of an action record of the player's controls. The first hook is on the call to sub_822A4CE0
 # (r3 = the controls object, r4 = the action; both are gone when it returns), the second on the
 # instruction after it (r3 = the answer; the hook may set it to 1).
 [[midasm_hook]]
@@ -28354,7 +28335,7 @@ address = 0x822A6DCC
 name = "Hook_ScriptHighbeamsAnswer"
 registers = ["r3"]
 
-# ... and the `li r3,0` of sub_822A6D48 (0x822A6DD4) that every refusal (no car, no racer) jumps to.
+# ... and the assignment of 0 to r3 of sub_822A6D48 (0x822A6DD4) that every refusal (no car, no racer) jumps to.
 [[midasm_hook]]
 address = 0x822A6DD4
 name = "Hook_ScriptHighbeamsRefused"
@@ -28373,7 +28354,7 @@ registers = ["r1", "r31", "r27"]
 # The smoke of a closed race checkpoint (hooks/checkpoint_effect_fade.cpp): the game lets go of the checkpoint's
 # smoke effect after writing dt * 25 into its +468, a multiplier applied at every update, which made the smoke last
 # half a second at the console's 30 updates a second and 90 ms at 60 FPS. Each hook is just before one of the three
-# `stfs f13,468(rX)`; f13 = dt * 25 as the game made it, and the hook gives it (25 / 30) ^ (dt * 30).
+# float write to rX+468; f13 = dt * 25 as the game made it, and the hook gives it (25 / 30) ^ (dt * 30).
 [[midasm_hook]]
 address = 0x82264EE4
 name = "Hook_CheckpointFadeDeactivate"
@@ -28392,7 +28373,7 @@ registers = ["f13"]
 # Options > Controller > Customize: the "press a button" capture (sub_82727010) only looks at
 # the raw pad, so with a keyboard it never finishes and swallows every key. After its
 # prologue (r28 = out type ptr, r24 = out value ptr), a key that just went down answers it:
-# type 0 (keyboard), value r11, then the function's own tail `stw r11,0(r24); li r3,1; ret`.
+# type 0 (keyboard), value r11, then the function's own tail word write to r24+0; assignment of 1 to r3; ret.
 [[midasm_hook]]
 address = 0x82727044
 name = "Hook_ControlCaptureKey"
@@ -28401,7 +28382,7 @@ jump_address_on_true = 0x8272737C
 
 # Custom Controls row label (sub_82679678(type, value, &isIcon), a leaf with no prologue). A
 # keyboard binding (type 0) came back empty; the hook answers with a key cap iconID or the
-# name of the key and returns through the own blr of the function.
+# name of the key and returns through the normal function exit.
 [[midasm_hook]]
 address = 0x82679678
 name = "Hook_ControlLabel"
@@ -28409,7 +28390,7 @@ registers = ["r3", "r4", "r5"]
 jump_address_on_true = 0x82679BD4
 
 # Controller vibration (hooks/vibration.cpp). sub_8275CB88 is where the game sets a pad's rumble
-# (called from the per-pad update when it changed); this is its `bl XamInputSetState`, the only
+# (called from the per-pad update when it changed); this is its call to XamInputSetState, the only
 # call of it. r3 = the user, r5 = the two 16-bit motor speeds on the stack (left first, big-endian).
 # With controller_vibration off the hook zeroes the speeds, so the drivers get a stop.
 [[midasm_hook]]
@@ -28488,7 +28469,7 @@ name = "Hook_NetBigSessionTrafficRow"
 registers = ["r11"]
 
 # The frame-pacing thread woken when the main thread waits for it (hooks/pump_wake.cpp).
-# 0x82148AB0: `li r3,0` ahead of the Sleep(0) in sub_82148A10, the main thread's wait for a free
+# 0x82148AB0: assignment of 0 to r3 ahead of the Sleep(0) in sub_82148A10, the main thread's wait for a free
 # slot of the draw command ring (r31 = the context, r30 = the rings at 0x82836814, r29 = the word
 # at +4 as the loop last read it, r26 = the loop's deadline and r3 = its last clock reading, in
 # microseconds). True skips the Sleep(0) and goes on at the `lbz` after it (0x82148AB8).
@@ -28498,16 +28479,16 @@ name = "Hook_PumpWakeRingWait"
 registers = ["r31", "r30", "r29", "r26", "r3"]
 jump_address_on_true = 0x82148AB8
 
-# 0x82160140: `stw r11,4(r6)` in sub_82160088, which frees a slot of the first ring (the only
+# 0x82160140: word write to r6+4 in sub_82160088, which frees a slot of the first ring (the only
 # store to the word at +4). Hooked after the store: wakes a main thread asleep in its ring wait.
 [[midasm_hook]]
 address = 0x82160140
 name = "Hook_PumpWakeSlotFreed"
 after_instruction = true
 
-# 0x821449C8: `lwz r3,84(r1)` in sub_82144888, the loop of the thread that frees the ring's
+# 0x821449C8: word read from r1+84 into r3 in sub_82144888, the loop of the thread that frees the ring's
 # slots; r3 is the milliseconds of the Sleep that ends each round. True skips that Sleep (the
-# `bl` at 0x821449CC) and goes on at the `addi r1,r1,160` after it.
+# `bl` at 0x821449CC) and goes on at the `offset 160 from r1` after it.
 [[midasm_hook]]
 address = 0x821449C8
 name = "Hook_PumpWake"
@@ -28515,7 +28496,7 @@ after_instruction = true
 registers = ["r3"]
 jump_address_on_true = 0x821449D0
 
-# 0x823EC978: `bl KeSetEvent` in sub_823EC8C8, with which the audio mixer thread reports a
+# 0x823EC978: call to KeSetEvent in sub_823EC8C8, with which the audio mixer thread reports a
 # frame done (the watchdog of the above).
 [[midasm_hook]]
 address = 0x823EC978
@@ -28523,8 +28504,7 @@ name = "Hook_PumpWakeMixerDone"
 
 # The parts-bought table of the player profile (LocalOptions +246640, 77 records of 84 bytes,
 # one per roster vehicle) moved to a block sized to the roster: vehicle_records.cpp. Each hook
-# follows the instruction that forms the table's address - `ori rX,rY,0xC3xx` after `lis rY,3`
-# or `addi rX,rX,-0x3C90` after `addis rX,rP,4` - and moves that register to the new block.
+# redirects the computed table offset or record pointer to the new block.
 [[midasm_hook]]
 address = 0x8238ACB8
 name = "VehicleRecords_8238ACB8"
@@ -28683,7 +28663,7 @@ address = 0x8269381C
 name = "ShowroomRows_8269381C"
 registers = ["r1"]
 
-# `addi r15,r14,0x6C` in mcGarage::ListShowroomVehicles: the pointer into the garage's name pool
+# `offset 0x6C from r14` in mcGarage::ListShowroomVehicles: the pointer into the garage's name pool
 # that the loop walks, moved to a block sized to the roster.
 [[midasm_hook]]
 address = 0x826A9EA8
@@ -28695,8 +28675,8 @@ after_instruction = true
 # nothing): the game's own car draw in the wet-road reflection phase 0x2. In Vehicle::Draw (sub_82360518, r30 = the
 # vehicle, r28 = the phase) the phase-2 branch (0x82360694) draws the car through sub_8235FB78 with a mirrored
 # camera, but only if vehicle byte +593 and the global byte 0x82908D5D are both non-zero (the global is 0 on the
-# street). The three hooks change registers only. 0x823606A0 is the `lbz r11,593(r30)` (decides per vehicle),
-# 0x823606B4 the `cmplwi cr6,r10,0` after the gate byte was loaded into r10, 0x8236076C the `lfs f0,332(r9)` that
+# street). The three hooks change registers only. 0x823606A0 is the byte read from r30+593 into r11 (decides per vehicle),
+# 0x823606B4 the comparison of r10 with 0 after the gate byte was loaded into r10, 0x8236076C the float read from r9+332 into f0 that
 # reads the mirror plane (hooked after it, f0 = -the player's ground height). None of the three addresses is a
 # branch target, and none carries another hook.
 [[midasm_hook]]
@@ -28717,8 +28697,8 @@ after_instruction = true
 
 # The title screen's road reflection plane (hooks/title_road_plane.cpp). sub_822F3918 builds gReflectionParams (VS c43) every frame; its z is the player's
 # ground height, and with no player view (the front end: title, boot menus) loc_822F3AF4 stores f31 = 1.0, a plane at sea level, under roads that lie tens of
-# metres higher: in rain the wet road's reflection is then the picture of nothing, flat white blocks. 0x822F3AF4 is `stfs f31,88(r1)` (the z, reached only
-# without a player), 0x822F3AF8 `stfs f31,92(r1)` (the w, reached by both paths). The first sets f31 to the plane the camera's ground says, the second puts
+# metres higher: in rain the wet road's reflection is then the picture of nothing, flat white blocks. 0x822F3AF4 is float write to r1+88 (the z, reached only
+# without a player), 0x822F3AF8 float write to r1+92 (the w, reached by both paths). The first sets f31 to the plane the camera's ground says, the second puts
 # f31 back. Both addresses are branch targets of the function's own jumps.
 [[midasm_hook]]
 address = 0x822F3AF4
@@ -29121,7 +29101,7 @@ name = "OwnedCars_Gate_826B00DC"
 registers = ["r11"]
 jump_address_on_true = 0x826B00F0
 
-# `addi r21,r28,108` in mcGarage::ListOwnedVehicles (sub_826A7170): the pointer into the garage's
+# `offset 108 from r28` in mcGarage::ListOwnedVehicles (sub_826A7170): the pointer into the garage's
 # name pool the loop walks, moved to a block of its own when the owned-car cap passes 120
 # (owned_cars_ui.cpp). The owned lists' row counts are raised from ShowroomRows_8269381C.
 [[midasm_hook]]
@@ -29315,7 +29295,7 @@ registers = ["r28"]
 
 # car_guard.cpp: broken vinyl layers (NaN halves, shapes not in the catalog) in a
 # car that comes from outside. mcCarConfig::Import (sub_82390940) right after the
-# bitstream read (bl sub_82395A50): r30 = the CarConfig being filled.
+# bitstream read (call to sub_82395A50): r30 = the CarConfig being filled.
 [[midasm_hook]]
 address = 0x82390984
 name = "Hook_CarGuardImport"
@@ -29332,7 +29312,7 @@ return = true
 
 # Wheel catalog past 255 rims (hooks/rim_index.cpp): the reads of CarConfig+0x844
 # join it with the two spare bytes before it; the setter's callers truncate to a
-# byte with `clrlwi r4,rX,24`, which these undo.
+# byte with high bit mask in r4, which these undo.
 [[midasm_hook]]
 address = 0x823535AC
 name = "RimIndex_823535AC"

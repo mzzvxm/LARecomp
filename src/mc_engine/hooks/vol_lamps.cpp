@@ -9,7 +9,7 @@
 //
 // The hook sits at 0x82302814, one instruction past entry. This leaves the entry address free for an independent probe because
 // the SDK keys a mid-assembly hook by its address.
-// The instruction at 0x82302810 is mflr r12. The hook reads the list at a fixed address and needs no register values.
+// The instruction at 0x82302810 is return address save in r12. The hook reads the list at a fixed address and needs no register values.
 //
 // A record is 128 bytes (vol_lamp_list.h): +0 the distance to the eye, +16 the game's unpacked 96-byte light (position, colour, direction, intensity,
 // cone angle, cone spread, type, on), +112 AddLight's scale. The header at 0x8288B8D8 is {u32 array pointer, u16 count, u16 capacity}. The array is read

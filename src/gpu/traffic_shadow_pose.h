@@ -12,7 +12,7 @@
 //   block + 32   the bone matrices, 48 bytes each, three rows of four floats (a row is an output component, the fourth
 //                float its translation); bone 0 is the body. The palette is world space minus the root translation: the
 //                car's heading is IN THE BONES.
-// sub_827914B8 sets the viewport's World matrix first (0x827917C0: `bl sub_8217D918`, r3 = r1 + 144, which is
+// sub_827914B8 sets the viewport's World matrix first (0x827917C0: call to sub_8217D918, r3 = r1 + 144, which is
 // sub_8217C088 = copy four rows into the current viewport's world matrix and rebuild WorldViewProj): rows 0 to 2 are the
 // unit axes, row 3 is block + 16. So World is a pure translation. The colour pass (VSAmbientBumpSpec and its sisters) skins
 // every vertex by gCarMtxBuffer(bone) and THEN multiplies by gWorldViewProj, so the car turns. The shadow technique of every

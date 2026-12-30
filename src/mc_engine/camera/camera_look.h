@@ -73,7 +73,7 @@ void CameraLookOnTuneField(const char* name, uint32_t owner, uint32_t field_addr
 void TickCameraLook();
 
 // sub_822C0320 @0x822C0614 -- the camera system tick, with r20 = the camera
-// system (set by `mr r20, r3` in its prologue) and r24 = the camera rig the
+// system (set by copy of r3 into r20 in its prologue) and r24 = the camera rig the
 // system settled on this frame.
 //
 // Two earlier hooks were aimed at what looked like the gameplay camera and
@@ -103,7 +103,7 @@ int32_t CurrentCameraRig();
 void Hook_CameraPostUpdate(PPCRegister& r20);
 
 // sub_822C0320 @0x822C0790 -- in the gameplay path, immediately before the
-// `bl sub_8220AA68` at 0x822C07A4 that takes five stack out-params. r20 is
+// call to sub_8220AA68 at 0x822C07A4 that takes five stack out-params. r20 is
 // still the camera system.
 //
 // Applying at the epilogue was tried and the write does land: the position
@@ -116,7 +116,7 @@ void Hook_CameraPostUpdate(PPCRegister& r20);
 void Hook_CameraPrePublish(PPCRegister& r20);
 
 // sub_8220AA68 @0x8220AA88 -- r30 is the camera matrix itself, one instruction
-// after `mr r30, r4` and before a single byte of it has been read. THE place
+// after copy of r4 into r30 and before a single byte of it has been read. THE place
 // to turn the view.
 //
 // Everything written to before this was a copy. sub_823CC2E8 turned out to be
@@ -135,7 +135,7 @@ void Hook_CameraPrePublish(PPCRegister& r20);
 void Hook_CameraMatrixPublish(PPCRegister& r30);
 
 // sub_8231CE30 @0x8231CEB0 -- r31 is the camera state, one instruction after
-// `bl sub_823228F0` and before the game resolves the camera against the world.
+// call to sub_823228F0 and before the game resolves the camera against the world.
 // The site that makes free look collide.
 //
 // sub_8231CE30 is the shared body of the camera-state update (mcTrackCS and

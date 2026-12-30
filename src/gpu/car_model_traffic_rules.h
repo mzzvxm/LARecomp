@@ -11,14 +11,14 @@
 //   renderer R = [0x8287E064];  client C = [R + 128 + 4 * 9]  (its first word is the vtable 0x820D8C0C)
 //   THE LIST IS TWO LEVELS (found 2026-11-19 from the first check's "41 render items, 41 with no readable car"): C + 8 is the list of the client's MODEL nodes (one a car type: the
 //              object whose vtable is 0x820D9084, vtbl+8 = sub_822E6CB8 = the generic "draw my children"), next at +12; a model node's +16 is its parent, the client; a model node's
-//              +20 is the head of ITS ITEMS (the cars of that type), the next sibling of an item at +8 (sub_822E6CB8: `lwz r31,20(r3)` ... `lwz r31,8(r31)`, calling vtbl+8 of each
+//              +20 is the head of ITS ITEMS (the cars of that type), the next sibling of an item at +8 (sub_822E6CB8: word read from r3+20 into r31 ... word read from r31+8 into r31, calling vtbl+8 of each
 //              child = the item draw sub_82793360). The first version took the model nodes for items and read a car out of the client (+16) of each: every one failed.
 //   item I     +8   the next item of the same model   +16  the car object (mcAmbientCar)         +20  the MODEL (the node it hangs under)          +24  -> the item's blocks table
 //              +28  i32 lod: negative = outside the main view or deeper than 500 m (the draw skips it); 0..2; 2 = the coarsest (the body phase returns)
 //              +32  float: the view depth + the car's radius (the lod update's frustum test)   +36 u8 enabled   +52 u16 colour index (into the model's palette)
 //   car        +128 the world Matrix44, the update copy (rows right, up, back, position; row 3 at +176); the render thread's copy is at +(buffer + 4) * 64
 //              +448 the car's type   +492 float radius   +500 u8 flags: 0x40 set, 0x20 and 0x80 clear for a car the draw takes (gpu/traffic_shadow.h AmbientRejectBits)
-//   model M    +160 + 4 lod   -> a holder whose +0 is the lod's DRAWABLE (asm sub_827914B8: lwz r9,(40+lod)*4(r31); lwz r25,0(r9)); the drawable's +8 is the LOD object as for a
+//   model M    +160 + 4 lod   -> a holder whose +0 is the lod's DRAWABLE (asm sub_827914B8: holder lookup in r9; word read from r9+0 into r25); the drawable's +8 is the LOD object as for a
 //              racer's part (L -> models -> geometries: the same walk, detail::WalkLod); a holder may carry the placed bits at +8 as a table entry does
 //              +172 the type object (a shader group)   +236..+252 the paint palette: float scale at +240, an array of vec4 at +244 indexed by the item's colour index
 //   THE POSE    block B = [[I + 24] + 4 * (buffer + 2)], buffer = [0x827E5640] (0..2); B + 16 a vec4: the car's ROOT translation; B + 32 + 48 b the bone b's 3 x 4 matrix, a row an

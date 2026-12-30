@@ -600,13 +600,9 @@ void NotifyResolve(const uint8_t* base, uint32_t dev, uint32_t flags, uint32_t d
   if (!fetch.type_valid || fetch.width == 0 || fetch.height == 0) {
     return;
   }
-  // The address the GPU actually writes — and therefore the address a later
-  // fetch constant carries — is not the texture base: the guest adds a 4 KiB
-  // page depending on bits 20+ before storing it in RB_COPY_DEST_BASE. From
-  // sub_82420BA8 verbatim:
-  //
-  //   v64 = (((v54 >> 20) + 512) & 0x1000) + (v54 & 0x1FFFFFFF)
-  //
+  // sub_82420BA8 adjusts the texture base for RB_COPY_DEST_BASE. The
+  // upper address bits select a 4 KiB page offset. Use that same address
+  // when matching the destination to a subsequent texture fetch.
   // For the shadow atlas that is 0xE6E64000 -> 0x06E64000 + 0x1000 =
   // 0x06E65000, which is exactly the address slot 15 samples in every
   // material shader. Without this the registration misses by one page and

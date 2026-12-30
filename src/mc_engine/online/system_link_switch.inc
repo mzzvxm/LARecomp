@@ -249,7 +249,7 @@ bool SystemLinkOnlineSettingCvar() { return t_setting_cvar; }
 bool SystemLinkClientGaveUp() { return g_client_gave_up.load(); }
 
 // 0x82500FC8 in sub_82500F98, reached while the net hardware is up (state !=
-// 0), right after `bl sub_8244A680`: r3 is XNetGetEthernetLinkStatus. A zero
+// 0), right after call to sub_8244A680: r3 is XNetGetEthernetLinkStatus. A zero
 // here is the game's own cable-unplugged path -- sub_82500EA0 drops the state
 // to 0 and sub_824FB560 closes every socket in this same update.
 void Hook_NetLinkWhileUp(PPCRegister& r3) {
@@ -340,7 +340,7 @@ void Hook_NetLinkWhileUp(PPCRegister& r3) {
 }
 
 // 0x82500FEC in sub_82500F98, reached while the net hardware is down (state
-// 0), right after the second `bl sub_8244A680`. Every socket is closed at this
+// 0), right after the second call to sub_8244A680. Every socket is closed at this
 // point and this update brings the link back, so this is where online goes
 // off: the reopen two updates later binds with it off, and the player records
 // are rebuilt from the offline address.

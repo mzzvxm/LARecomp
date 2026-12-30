@@ -247,10 +247,10 @@ void Patch_FOVScale(PPCRegister& f1, PPCRegister& r24) {
 // The engine ALREADY halves this factor itself when the frame rate is under
 // 60, at 0x82320460:
 //
-//   82320454  cmpwi cr6, r11, 0x3C     ; r11 = round(1/dt), the frame rate
-//   8232045c  lfs   f13, 0xE0(r11)     ; f13 = the raw tune value
-//   82320460  bge   cr6, loc_82320468  ; >= 60 fps? leave it alone
-//   82320464  fmuls f13, f13, f30      ; else f13 = tune * 0.5
+//   82320454  comparison of r11 with 0x3C     ; r11 = round(1/dt), the frame rate
+//   8232045c  float read from r11+0xE0 into f13     ; f13 = the raw tune value
+//   82320460  branch to loc_82320468  ; >= 60 fps? leave it alone
+//   82320464  float product in f13      ; else f13 = tune * 0.5
 //   82320468  <-- both camera hooks land here
 //
 // So the value arriving in the hook is the raw tune above 60 fps and half the
@@ -307,10 +307,10 @@ void MCLACameraLookAtSmoothing(PPCRegister& f0) {
 // below 60 FPS: on the console they ran at k per frame at 30 FPS, so that is
 // the curve used here, the same one as the two factors above.
 //
-//   8231D814  lfs   f13, 216(r10)  ; OrientationFilter
-//   8231D81C  lfs   f9,  220(r10)  ; DirectionFilter
-//   8231D820  fsubs f8, f10, f13   ; <-- hook; f8 = 1 - k, then f5 = f8 * snap + k
-//   8231D824  fsubs f7, f10, f9
+//   8231D814  float read from r10+216 into f13  ; OrientationFilter
+//   8231D81C  float read from r10+220 into f9  ; DirectionFilter
+//   8231D820  float difference in f8   ; <-- hook; f8 = 1 - k, then f5 = f8 * snap + k
+//   8231D824  float difference in f7
 //
 // The function takes a snap argument (0 in a normal update, up to 1.0 to put the
 // states on their targets). Replacing k before the game blends it with the snap

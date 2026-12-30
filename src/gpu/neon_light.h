@@ -122,7 +122,7 @@ struct NeonCar {
 // the colour: the game's arithmetic, and the check against it
 // ---------------------------------------------------------------------------
 
-// sub_823553F8's colour in the game's order, single precision (fmuls f11 = intensity x pulse, fmuls f10 = that x f0 where f0 is the fade with its day or night constant, vmulfp128
+// sub_823553F8's colour in the game's order, single precision (float product in f11 = intensity x pulse, float product in f10 = that x f0 where f0 is the fade with its day or night constant, vmulfp128
 // colour x splat(f10)). `fade` is f0.
 inline void GameColour(const float cfg_rgb[3], float intensity, float pulse, float fade, float out[3]) {
   const float scale = (intensity * pulse) * fade;

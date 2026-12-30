@@ -63,7 +63,7 @@ static bool GetAspectRatio(double& out_val) {
 
 
 // The ortho viewport sub_82233E18 makes for the rear-view mirror: its width is f30 (the height, 720 as a
-// float) times the aspect ratio (`fmuls f31,f30,f0` at 0x82233EB8), so a wide picture makes it wider and the
+// float) times the aspect ratio (float product in f31 at 0x82233EB8), so a wide picture makes it wider and the
 // squeeze of the picture squeezes the mirror with it (Hor+). In a TALL picture the width must stay the game's
 // 16:9 one and the HEIGHT grow, which is the same thing turned round: f30 (read after this, as the ortho's
 // height) is given 16:9 over the aspect ratio times its value and f0 the aspect ratio, so that f30 * f0 is the
@@ -86,7 +86,7 @@ bool Patch_AspectRatio_82214BB8(PPCRegister& f10) {
 // its blend): the one place the game's cameras get their perspective. A wide picture keeps the vertical field
 // of view (Hor+: the aspect ratio alone widens the view). A TALL one keeps the game's HORIZONTAL field of view
 // and grows the vertical one (Vert+, mc::frame::VertPlusFov): f30 is rewritten before it goes to
-// grcViewport::Perspective (`fmr f1,f30` at 0x822E5E94), so the projection, the frustum the game culls with and
+// grcViewport::Perspective (copy of f30 into f1 at 0x822E5E94), so the projection, the frustum the game culls with and
 // everything read from the viewport's stored angle (+696) follow. The blend applies to the aspect ratio only,
 // so the angle does not depend on it. Patch_FOVScale (the player's FOV setting) has run before: the setting
 // scales the 16:9 angle and Vert+ keeps that horizontal one.
@@ -165,7 +165,7 @@ bool Patch_DisableMotionBlur(PPCRegister& r3) {
     if (mcla::gpu::Enabled()) return false;
 #endif
     if (larecomp::settings::disable_motion_blur.Get()) {
-        r3.u64 = 0; // li r3, 0
+        r3.u64 = 0;
         return true;
     }
     return false;
@@ -195,7 +195,7 @@ static bool MsaaOff() {
 
 bool Patch_DisableMSAA(PPCRegister& r11) {
     if (MsaaOff()) {
-        r11.u64 = 1; // li r11, 1
+        r11.u64 = 1;
         return true;
     }
     return false;
@@ -204,7 +204,7 @@ bool Patch_DisableMSAA(PPCRegister& r11) {
 // BadassBaboon's Recomp Adjustments: Foliage imposter shadow bypass
 bool Patch_DisableImposterShadows(PPCRegister& r11) {
     if (larecomp::settings::disable_imposter_shadows.Get()) {
-        r11.u64 = 0; // li r11, 0
+        r11.u64 = 0;
         return true;
     }
     return false;

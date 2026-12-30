@@ -29,7 +29,7 @@
 // either side reads the object, so the buffer goes out with 0 instead.
 //
 // Registered as a midasm hook in larecomp_config.toml:
-//   0x8274B584  `stw r11, buffer+0` (r11 = obj, r31 = flags)   Hook_SessionCreateObject
+//   0x8274B584  word write to buffer+0 (r11 = obj, r31 = flags)   Hook_SessionCreateObject
 //
 
 #include "online_common.h"

@@ -80,10 +80,10 @@ void MCLA_SkipIntroRenderPassMask(PPCRegister& r4) {
 // 0x82725100, in sub_827250A8's per-movie lighting pass. The game asks the movie
 // for its "lights" node and then uses the answer without checking it:
 //
-//   827250FC  bl sub_825ED480      r3 = the member, 0 when the movie has none
-//   82725100  bl sub_825EF9F0      `return a1[2] == 5 ? *a1 : 0`  -- reads a1[2]
-//   82725104  mr r26, r3
-//   82725108  lwz r10, 0(r26)      -- and reads r26[0]
+//   827250FC  call to sub_825ED480      r3 = the member, 0 when the movie has none
+//   82725100  call to sub_825EF9F0      `return a1[2] == 5 ? *a1 : 0`  -- reads a1[2]
+//   82725104  copy of r3 into r26
+//   82725108  word read from r26+0 into r10      -- and reads r26[0]
 //
 // Either read faults on a null. sub_825ED480 returns 0 while the movie's member
 // table at +128 is still null, which is the state a movie is in before it has
@@ -93,7 +93,7 @@ void MCLA_SkipIntroRenderPassMask(PPCRegister& r4) {
 // game simply does not have.
 //
 // So answer the question sub_825EF9F0 would have answered, and when the answer
-// is null skip the block it feeds -- the hook jumps to 0x82725144, the `li r3, 1`
+// is null skip the block it feeds -- the hook jumps to 0x82725144, the assignment of 1 to r3
 // that closes the scope. A movie with no lights node has nothing to light.
 bool MCLA_UI_SkipMissingLights(PPCRegister& r3) {
     const auto* base = larecomp::guest::Membase();
@@ -222,8 +222,8 @@ void TickButtonPrompts() {
 
 // mcUIManager ctor, right after the "platform" mcVariant has been created and
 // its value/text written with 0 — r27 is the entry, still live for the game's
-// own `stw r23, 0x9C(r27)` (type = 3) on the next instruction. Void hook: the
-// original `lis r6` still runs. Applying here rather than waiting for the tick
+// own word write to r27+0x9C (type = 3) on the next instruction. Void hook: the
+// original upper half assignment in r6 still runs. Applying here rather than waiting for the tick
 // matters, because the same ctor goes on to load raceeditor/garage/policecam/
 // credits a few instructions later.
 void Hook_PlatformVarInit(PPCRegister& r27) {
@@ -239,7 +239,7 @@ void Hook_PlatformVarInit(PPCRegister& r27) {
 }
 
 // sub_821F8038 pushes aspect/lang/zone/platform into a movie as it is created.
-// Replaces the `li r5, 0` at 0x821F8160 that feeds the platform push; returning
+// Replaces the assignment of 0 to r5 at 0x821F8160 that feeds the platform push; returning
 // true skips it and resumes at 0x821F8164. Measured: sub_822C2EA8 calls this
 // once at boot for the intro movie only, so it is not the path the menus use —
 // see Hook_SwfContextEnter below for those.
@@ -633,7 +633,7 @@ void ReportPacing(const uint8_t* base, int64_t now) {
 }  // namespace
 
 // Mid-asm hook at 0x822124DC in sub_82212298 (the HUD's update), right after
-// `fmr f1,f31` and before `bl sub_825EE188` sets the ActionScript variable
+// copy of f31 into f1 and before call to sub_825EE188 sets the ActionScript variable
 // `countdownUpdate` from f1. r3 is the gauge movie's swf context and f1 this update's
 // elapsed time. Gives the variable the time since the movie's last step: at least this
 // update's, at most one engine frame's worth. A movie stepped on every update is given
@@ -657,7 +657,7 @@ void Hook_UiCountdownDt(PPCRegister& r3, PPCRegister& f1) {
 }
 
 // Mid-asm hook at 0x82235120 in sub_82235068 (the map's update, once a UI update), before
-// `stw r9,452(r31)`: r11 is the flash counter as it was, r9 the value about to be stored (one
+// word write to r31+452: r11 is the flash counter as it was, r9 the value about to be stored (one
 // more) and f31 the update's length, unscaled seconds. The counter picks a pursuing police
 // dot's color, so it advances by the console's updates, not by ours (map_blink.h).
 void Hook_UiMapBlinkStep(PPCRegister& r9, PPCRegister& r11, PPCRegister& f31) {

@@ -806,14 +806,14 @@ void TickCustomMusic() {
 
 // ── Midasm hooks ──────────────────────────────────────────────────────
 
-// 0x821EFF4C, `bl sub_821EED18` at the tail of the mcMusicManager ctor. r31 is
+// 0x821EFF4C, call to sub_821EED18 at the tail of the mcMusicManager ctor. r31 is
 // the manager; both AddSong passes have already run, RebuildShuffle has not.
 void MCLA_CustomMusic_Install(PPCRegister& r31) {
     DumpRadio(static_cast<uint32_t>(r31.u32));
     InstallTracks(static_cast<uint32_t>(r31.u32));
 }
 
-// 0x821EFB5C, the `bl sub_821F4E78` inside mcMusicManager::StartCurrentSong
+// 0x821EFB5C, the call to sub_821F4E78 inside mcMusicManager::StartCurrentSong
 // (sub_821EF950) that hands the current song's cue to the audio engine. r31 is
 // the manager. Returning true jumps to loc_821EFB78, which is the same tail the
 // "music volume is off" path takes: the callback pair at +376/+380 is still
@@ -932,7 +932,7 @@ void MCLA_CustomMusic_Pause(PPCRegister& r3) {
     mp3custom::PlayerPause(true);
 }
 
-// 0x821F06F0, the `bl nullsub_1` at the tail of mcMusicManager::GotoSong. r4 is
+// 0x821F06F0, the call to nullsub_1 at the tail of mcMusicManager::GotoSong. r4 is
 // the newly selected song's name field (entry[2]); mgr+68 already points at it.
 void MCLA_CustomMusic_Announce(PPCRegister& r4) {
     AnnounceSongByKey(static_cast<uint32_t>(r4.u32));

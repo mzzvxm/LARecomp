@@ -58,7 +58,7 @@ using larecomp::settings::ParseStepCapMs;
 // BadassBaboon's Recomp Adjustments: Throttle the D3D poll predicate / fence spin-wait.
 //
 // In sub_82412F98 (called by D3DDevice_BlockOnFence at 0x82411F34 and sub_82411180),
-// the guest executes a tight loop of 32 `mr r31, r31` instructions meant to pause
+// the guest executes a tight loop of 32 copy of r31 into r31 instructions meant to pause
 // PowerPC in-order hardware execution pipelines.
 // On host x86, those NOPs compile to an unconstrained busy-wait loop that burns ~40%
 // of the Render Thread (XThread4918 at ~98% CPU) while waiting for GPU Commands.
@@ -175,7 +175,7 @@ static void HoldUntimedSwap(bool timed) {
     last_swap = Clock::now();
 }
 
-// Swap-interval patch at 0x82419AA0 ("li r11, 2"): the game always requests
+// Swap-interval patch at 0x82419AA0 ("assignment of 2 to r11"): the game always requests
 // D3D interval TWO (30 FPS); replacing with 1 requests 60 Hz. Note the current
 // RexGlue command processor ignores the guest swap interval (host vblank is a
 // fixed 60 Hz timer), so this is kept only for correctness of the swap packet.
@@ -213,7 +213,7 @@ bool Patch_60FPS_Byte(PPCRegister& r11) {
     mc::pacing::OnGuestSwap();
     mc::camtrace::OnGuestSwap(timed);
     if (larecomp::settings::real_frame_delta.Get()) {
-        r11.u64 = 1; // Replaces the original value with 1 (li r11, 1)
+        r11.u64 = 1; // Replaces the original value with 1 (assignment of 1 to r11)
         return true; // Skips the original instruction
     }
     return false;
@@ -347,7 +347,7 @@ static void EnforceFrameLimit(bool xell_paced) {
 }
 
 // BadassBaboon's Recomp Adjustments: Core 60 FPS Clock Delta Pipeline
-// 0x821BDAB0: runs after subf r8,r10,r11 in sub_821BDA90.
+// 0x821BDAB0: runs after difference in r8 in sub_821BDA90.
 // Clamps max ticks and runs precision limiter.
 //
 // The step cap: the upper bound on a single frame's delta, in guest timebase ticks.
@@ -642,8 +642,8 @@ bool MCLAUseRealDelta() {
     return larecomp::settings::real_frame_delta.Get() || mc::cinematic::FixedStepActive();
 }
 
-// 0x821BDB90, after `lfs f11, 0x20(r3)` has loaded the fixed timestep. f11 feeds
-// both `stfs f11, 0x58(r3)` and `fmuls f0, f11, f13` -> `stfs f0, 8(r3)`, so
+// 0x821BDB90, after float read from r3+0x20 into f11 has loaded the fixed timestep. f11 feeds
+// both float write to r3+0x58 and float product in f0 -> float write to r3+8, so
 // replacing it with [r3+0x58] (the measured unscaled delta stored at 0x821BDAF8)
 // publishes the real frame time down this path too.
 void MCLAFixedStepPath(PPCRegister& r3, PPCRegister& f11) {

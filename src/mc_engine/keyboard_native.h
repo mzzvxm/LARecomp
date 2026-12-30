@@ -71,7 +71,7 @@
 #include "mc_engine/ui/shortcut_lookup.h"
 #include "gpu/pause_world_fx.h"
 
-// Before `lis r30` at 0x82614CFC: the end of the keystroke poll, reached on every
+// Before upper half assignment in r30 at 0x82614CFC: the end of the keystroke poll, reached on every
 // path out of sub_82614C70, ahead of the memcpy that publishes the key table.
 void Hook_KeyboardFeed();
 
@@ -92,7 +92,7 @@ bool Hook_ControlCaptureKey(PPCRegister& r11, PPCRegister& r28);
 
 // Entry of sub_82679678 (the Custom Controls row label of a binding: type, value, out isIcon):
 // a keyboard binding gets a key cap glyph, or its name. Returning true jumps to the
-// function own `blr` at 0x82679BD4 with r3 = the label string.
+// function own `return` at 0x82679BD4 with r3 = the label string.
 bool Hook_ControlLabel(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5);
 
 // ── What mouse look and the steering ramp need from the keyboard layer ─────────────────────────────────────

@@ -65,13 +65,13 @@ constexpr int kPoolItems = 30;
 
 }  // namespace
 
-// 0x82279D50 (after li r4,15) in sub_82279CC8: r4 = capacity passed to
+// 0x82279D50 (after assignment of 15 to r4) in sub_82279CC8: r4 = capacity passed to
 // sub_82278620, which allocates r4 * 22304 bytes.
 void NetPool_82279D50(PPCRegister& r4) {
     r4.u64 = uint64_t(kPoolItems);
 }
 
-// 0x82279D58 (before b 0x82279D60) in sub_82279CC8: r3 = the pool header that
+// 0x82279D58 (before branch to 0x82279D60) in sub_82279CC8: r3 = the pool header that
 // sub_82278620 just built. Logs what the game allocated.
 void NetPool_82279D58(PPCRegister& r3) {
     const uint8_t* b = larecomp::guest::Membase();
@@ -86,7 +86,7 @@ void NetPool_82279D58(PPCRegister& r3) {
                       capacity, kItemBytes, buffer, (capacity * kItemBytes) >> 10);
 }
 
-// 0x8227CD50 (before lwz r6,0(r31)) in sub_8227CD20: r31 = free-list head,
+// 0x8227CD50 (before word read from r31+0 into r6) in sub_8227CD20: r31 = free-list head,
 // already copied to r3. Returning true jumps to 0x8227CD6C (the epilogue), so
 // an empty pool returns null without touching the free count or the head.
 bool NetPool_8227CD50(PPCRegister& r31) {

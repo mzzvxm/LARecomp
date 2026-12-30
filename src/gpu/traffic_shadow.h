@@ -7,7 +7,7 @@
 // Why it is not [guest code, read from the recompiled functions; CHECK in a run]: Vehicle::Draw (0x82360518,
 // the draw of every vehicle: world, garage, reflection) draws a vehicle into the four sun shadow cascades
 // (render phases 0x20, 0x40, 0x80, 0x100; 0x1000 is the shadow collector that reads the atlas) only when
-// the vehicle's byte +594 is set (0x82360668: `lbz r11,594(r30)`, `cmplwi cr6,r11,0`, `beq` over the call of
+// the vehicle's byte +594 is set (0x82360668: byte read from r30+594 into r11, comparison of r11 with 0, `beq` over the call of
 // sub_8235FA90, the routine that draws a car at the forced low LOD into the current phase). The constructor
 // (0x8235AF90) writes the two bytes from its 4th argument (r6, the vehicle's slot):
 //     +593 = (slot != -1)      the car takes part in the side views and the shadow phases at all
@@ -274,7 +274,7 @@ constexpr uint32_t VehicleRejectBits(const VehicleFlags& f) {
 // 0x12E183F3: the player's and the racers' cars; the shadow collector 0x1000 is not in its mask either). Traffic
 // cars are the items of slot 9, mcAmbientCarRenderClass: its object's vtable is 0x820D8C0C, its phase mask
 // 0x01118002 (0x2 0x8000 0x10000 0x100000 and the mirror's 0x1000000) has no sun cascade, so the phase loop
-// (sub_822E6408, 0x822E6870: `and r10,r11,r30` with r11 = the client's mask, r30 = the phase) never calls it in
+// (sub_822E6408, 0x822E6870: the phase mask intersection in r10 with r11 = the client's mask, r30 = the phase) never calls it in
 // one, and its item draw (sub_82793360: r3 = the item, r4 = the phase) would draw nothing in a phase it does not
 // know. That is why the hook in Vehicle::Draw never saw a traffic car (in free roam it sees the player's car only,
 // with +594 set, and returns at its first test).

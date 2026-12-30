@@ -7,8 +7,8 @@
 //   sub_822A39C0(holder)    tail-calls sub_821E80F8(holder, 0): "player slot 0 has a view". holder = dword_82874374 (the player manager).
 //   with a player view      the height is the y of the matrix sub_822A8108(sub_822A39C8(holder)) returns (+52): the player's ground.
 //   without one (the front end: title, boot menus)
-//                           loc_822F3AF4: `stfs f31,88(r1)` stores f31, which holds the float at 0x82001D14 = 1.0: a plane at sea level.
-//                           loc_822F3AF8: `stfs f31,92(r1)` stores the same f31 as the vector's w.
+//                           loc_822F3AF4: float write to r1+88 stores f31, which holds the float at 0x82001D14 = 1.0: a plane at sea level.
+//                           loc_822F3AF8: float write to r1+92 stores the same f31 as the vector's w.
 //
 //   0x822F3AF4  Hook_TitlePlaneZ  (f31)  reached only by the no-player path: f31 = the plane the camera's ground says, for the store at +88
 //   0x822F3AF8  Hook_TitlePlaneW  (f31)  reached by both paths: puts f31 back when the hook above changed it (the w component stays the game's)
@@ -182,7 +182,7 @@ void LogPlane(State& s, float plane, size_t ground, size_t rays, bool known) {
 
 }  // namespace
 
-// 0x822F3AF4 in sub_822F3918, before `stfs f31,88(r1)`. Only the path without a player view gets here.
+// 0x822F3AF4 in sub_822F3918, before float write to r1+88. Only the path without a player view gets here.
 void Hook_TitlePlaneZ(PPCRegister& f31) {
   State& s = t_state;
   s.pending = false;
@@ -212,7 +212,7 @@ void Hook_TitlePlaneZ(PPCRegister& f31) {
   f31.f64 = double(tp::Chosen(true, s.plane, s.saved_f31));
 }
 
-// 0x822F3AF8 in sub_822F3918, before `stfs f31,92(r1)`: both paths arrive here; the w component is the game's constant.
+// 0x822F3AF8 in sub_822F3918, before float write to r1+92: both paths arrive here; the w component is the game's constant.
 void Hook_TitlePlaneW(PPCRegister& f31) {
   State& s = t_state;
   if (!s.pending) return;

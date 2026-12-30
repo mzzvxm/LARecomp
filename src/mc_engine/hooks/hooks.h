@@ -26,7 +26,7 @@ bool Patch_AspectRatio_822E5E68(PPCRegister& f12, PPCRegister& f30);
 bool Patch_AspectRatio_8223E5E0(PPCRegister& f13);
 
 // Ultrawide markers (mc_engine/display/ultrawide.h). The floating gamertag's Flash x, after
-// `fmuls f7,f9,f13` in sub_82289530; the two ends of the queued world icons' draw, sub_82236558.
+// float product in f7 in sub_82289530; the two ends of the queued world icons' draw, sub_82236558.
 void Patch_UiMarkerX_82289808(PPCRegister& f7);
 void Patch_UiMarkerY_82289810(PPCRegister& f8);
 void Patch_UiWorldIcons_Begin();
@@ -47,7 +47,7 @@ void Patch_MapVisibleHalfFov_82620708(PPCRegister& f31);
 // The orthographic debug camera's width (sub_822C0320), the load of 1.77778 at 0x822C0918.
 bool Patch_AspectRatio_822C0918(PPCRegister& f0);
 
-// The cutscene camera's vertical field of view (sub_822C0320): f1 is the divisor of `fdivs f12,f28,f1` at 0x822C04E8.
+// The cutscene camera's vertical field of view (sub_822C0320): f1 is the divisor of float division in f12 at 0x822C04E8.
 void Patch_CutsceneFovAspect_822C04E8(PPCRegister& f1);
 
 bool Patch_DisableDoF();
@@ -245,7 +245,7 @@ void MCLAAudioClockAccum(PPCRegister& r9, PPCRegister& r29, PPCRegister& f0);
 void MCLAGameClockCarry(PPCRegister& r11, PPCRegister& f0);
 
 // A running scene's time scale (cinematic/scene_runtime.cpp): after the instruction at 0x821BDAB4 in sub_821BDA90, f13 is the scale
-// `lfs f13,84(r3)` loaded; the hook replaces it while a scene's time scale is on and leaves it alone otherwise.
+// float read from r3+84 into f13 loaded; the hook replaces it while a scene's time scale is on and leaves it alone otherwise.
 void MCLATimeScaleOverride(PPCRegister& f13);
 
 // A scene ambient car's paint (cinematic/cars.cpp, scene_seed.h): before the instruction at 0x826DF2DC in sub_826DF260, r3 is the number the game drew for the car's own generator and

@@ -62,7 +62,7 @@ std::atomic<uint64_t> g_frame_heartbeat{0};
 // The operating system's id of the thread that bumps it (0 until the first frame): the thread the watchdog's thread report marks.
 std::atomic<uint32_t> g_frame_thread_id{0};
 
-// 0x823126A4: `bl sub_8230D988` inside the sun-cascade shadow phase (phase bit
+// 0x823126A4: call to sub_8230D988 inside the sun-cascade shadow phase (phase bit
 // 0x20) of sub_823120C8, with r3 already loaded from dword_8288D0A0.
 //
 // sub_8230D988 picks the next impostor to refresh with an unbounded round-robin
@@ -115,10 +115,10 @@ bool Patch_ImpostorShadowGuard(PPCRegister& r3) {
 // perf_no_shadows reproduces what the game's own `noshadows` switch does inside
 // the renderer constructor sub_822E47E0:
 //
-//   822e49c8  lwz    r11, 0x1C0(r31)
-//   822e49cc  rlwinm r10, r11, 0,27,22   ; clears 0x20 0x40 0x80 0x100
-//   822e49d0  rlwinm r10, r10, 0,19,16   ; clears 0x2000 0x4000
-//   822e49d4  stw    r10, 0x1C0(r31)
+//   822e49c8  word read from r31+0x1C0 into r11
+//   822e49cc  rotate and mask in r10   ; clears 0x20 0x40 0x80 0x100
+//   822e49d0  rotate and mask in r10   ; clears 0x2000 0x4000
+//   822e49d4  word write to r31+0x1C0
 //
 // Doing it here instead of through the dev switch means it does not depend on
 // hitting the one instant between the node being registered and the constructor

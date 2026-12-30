@@ -140,12 +140,12 @@ uint32_t ShownIndex(uint8_t* base, uint32_t block) {
 
 // ── Reads. Each runs after (or in place of) the game's lbz. ──
 
-// sub_82353568, rim streaming request: `lbz r11,0x844(r29)`, r29 = config.
+// sub_82353568, rim streaming request: byte read from r29+0x844 into r11, r29 = config.
 void RimIndex_823535AC(PPCRegister& r11, PPCRegister& r29) {
     r11.u64 = ShownIndex(larecomp::guest::Membase(), r29.u32 + kBlockInConfig);
 }
 
-// sub_82390768, the range check: `lbz r10,0x844(r31)`, r31 = config.
+// sub_82390768, the range check: byte read from r31+0x844 into r10, r31 = config.
 void RimIndex_82390784(PPCRegister& r10, PPCRegister& r31) {
     uint8_t* base = larecomp::guest::Membase();
     r10.u64 = ReadIndex(base, r31.u32 + kBlockInConfig);
@@ -159,31 +159,31 @@ void RimIndex_82390784(PPCRegister& r10, PPCRegister& r31) {
     }
 }
 
-// sub_8269A5F0, "is it already on the car": `lbz r10,0x844(r10)` overwrites its
+// sub_8269A5F0, "is it already on the car": byte read from r10+0x844 into r10 overwrites its
 // own base; r3 already holds config+0x40.
 void RimIndex_8269A630(PPCRegister& r10, PPCRegister& r3) {
     r10.u64 = ShownIndex(larecomp::guest::Membase(), r3.u32);
 }
 
-// sub_826A49F8, the TIS Modular rims unlock check: `cmpwi cr6,r3,0` at
+// sub_826A49F8, the TIS Modular rims unlock check: comparison of r3 with 0 at
 // 0x826A4A54 after reading career stat tREW[1]. Answer unlocked without
 // writing tREW[1] into the save.
 void TisRimsUnlock_826A4A54(PPCRegister& r3) {
     r3.u64 = mcla::hooks::TisRimsUnlockStatValue(r3.u32);
 }
 
-// sub_826A49F8, the menu's current value: `lbz r9,0x804(r31)`, r31 = block.
+// sub_826A49F8, the menu's current value: byte read from r31+0x804 into r9, r31 = block.
 void RimIndex_826A4A98(PPCRegister& r9, PPCRegister& r31) {
     r9.u64 = ShownIndex(larecomp::guest::Membase(), r31.u32);
 }
 
-// sub_826A77D8, the rim list's cursor: `lbz r31,0x844(r31)` replaced whole.
+// sub_826A77D8, the rim list's cursor: byte read from r31+0x844 into r31 replaced whole.
 bool RimIndex_826A7840(PPCRegister& r31) {
     r31.u64 = ShownIndex(larecomp::guest::Membase(), r31.u32 + kBlockInConfig);
     return true;
 }
 
-// ── The setter's callers: put back the bits `clrlwi r4,rX,24` dropped. ──
+// ── The setter's callers: put back the bits high bit mask in r4 dropped. ──
 
 void RimSet_8238FA80(PPCRegister& r4, PPCRegister& r31) { r4.u64 = r31.u32; }
 void RimSet_8269A64C(PPCRegister& r4, PPCRegister& r11) { r4.u64 = r11.u32; }

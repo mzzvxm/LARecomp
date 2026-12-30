@@ -286,7 +286,7 @@ int MaxPlayers() {
 bool MaxPlayersChanged() { return MaxPlayers() != kGameMax; }
 }  // namespace net_limits
 
-// 0x8227D3D4 (after lwz r3,80(r1)) in sub_8227D3B0: r3 = netMaxPlayers.
+// 0x8227D3D4 (after word read from r1+80 into r3) in sub_8227D3B0: r3 = netMaxPlayers.
 void MaxPlayers_8227D3D4(PPCRegister& r3) {
     if (!net_limits::MaxPlayersChanged()) return;
     r3.u64 = uint64_t(net_limits::MaxPlayers());
@@ -301,7 +301,7 @@ void MaxPlayers_8265A68C(PPCRegister& r4, PPCRegister& r5, PPCRegister& r29) {
     r5.u64 = uint64_t(SpinnerCount(cap));
 }
 
-// 0x826586F4 (before rlwinm r11,r3,31,1,31) in sub_826583C0: r3 = initial
+// 0x826586F4 (before rotate and mask in r11) in sub_826583C0: r3 = initial
 // MaxPlayers value; the index becomes ceil(r3/2) - 1 so an odd value finds
 // its own entry.
 void MaxPlayers_826586F4(PPCRegister& r3) {
@@ -309,28 +309,28 @@ void MaxPlayers_826586F4(PPCRegister& r3) {
     if (r3.u32 & 1) r3.u64 = uint64_t(r3.u32 + 1);
 }
 
-// 0x82656AA8 (after addi r4,r11,27920) in sub_82656A88: r4 = 0x82906D10, the
+// 0x82656AA8 (after offset 27920 from r11) in sub_82656A88: r4 = 0x82906D10, the
 // 10-entry private-slots buffer; the list can now hold up to 17 entries.
 void MaxPlayers_82656AA8(PPCRegister& r4) {
     if (!net_limits::MaxPlayersChanged() || !EnsureTables()) return;
     r4.u64 = g_private_buf;
 }
 
-// 0x82656AC0 (after addi r10,r10,28076) in sub_82656A88: r10 = off_82826DAC,
+// 0x82656AC0 (after offset 28076 from r10) in sub_82656A88: r10 = off_82826DAC,
 // the values copied between "Public Event" and "Private Event".
 void MaxPlayers_82656AC0(PPCRegister& r10) {
     if (!net_limits::MaxPlayersChanged() || !EnsureTables()) return;
     r10.u64 = g_value_table;
 }
 
-// 0x8265DEA4 (after rlwinm r8,r9,1,0,30) in sub_8265DBF8: r8 = 2*(idx+1), the
+// 0x8265DEA4 (after rotate and mask in r8) in sub_8265DBF8: r8 = 2*(idx+1), the
 // MaxPlayers stored at settings+680.
 void MaxPlayers_8265DEA4(PPCRegister& r8) {
     if (!net_limits::MaxPlayersChanged()) return;
     r8.u64 = uint64_t(std::min<int>(r8.s32, net_limits::MaxPlayers()));
 }
 
-// 0x8265DFB0 (before stw r7,756(r9)) in sub_8265DBF8: r7 = 2*private_idx, the
+// 0x8265DFB0 (before word write to r9+756) in sub_8265DBF8: r7 = 2*private_idx, the
 // NumPrivateSlots; "Private Event" with an odd MaxPlayers would give N+1.
 void MaxPlayers_8265DFB0(PPCRegister& r7, PPCRegister& r9) {
     if (!net_limits::MaxPlayersChanged()) return;
@@ -338,7 +338,7 @@ void MaxPlayers_8265DFB0(PPCRegister& r7, PPCRegister& r9) {
     if (r7.s32 > max_players) r7.u64 = uint64_t(max_players);
 }
 
-// 0x822859BC (before cmpwi r11,16) in sub_822855D8: r11 = finishing position;
+// 0x822859BC (before comparison of r11 with 16) in sub_822855D8: r11 = finishing position;
 // above 16 the game prints RACE_RESULT_DNF. Positions up to MaxPlayers take the
 // "%d" + "th" path instead (the game already turns 32+ into 32 = DNF).
 void MaxPlayers_822859BC(PPCRegister& r11) {
@@ -346,7 +346,7 @@ void MaxPlayers_822859BC(PPCRegister& r11) {
     if (r11.s32 > kGameMax && r11.s32 <= net_limits::MaxPlayers()) r11.u64 = kGameMax;
 }
 
-// 0x82631B1C (before mr r5,r3) in sub_82631A20: r3 = the text sub_82218310
+// 0x82631B1C (before copy of r3 into r5) in sub_82631A20: r3 = the text sub_82218310
 // looked up for value r31 of row r30, keys[stride * r31] of the row's string
 // list. A value string of this file's table above 16 has no string-table key,
 // so the row shows the number itself.

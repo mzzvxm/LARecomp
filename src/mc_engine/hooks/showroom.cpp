@@ -16,7 +16,7 @@
 //   list and has room for at most 120 entries - the part list keeps its own
 //   field at garage+20268 - so a roster past 120 would write the names over the
 //   rest of the garage. Here the listing writes them into a block of its own,
-//   sized to the roster: a hook after `addi r15,r14,0x6C` (the pointer the loop
+//   sized to the roster: a hook after `offset 0x6C from r14` (the pointer the loop
 //   walks) moves r15 there.
 //
 // - The Flash side. garage.xsf builds the garage menu's `_global.menu.elements`

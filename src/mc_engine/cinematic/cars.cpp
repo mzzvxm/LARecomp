@@ -2106,7 +2106,7 @@ std::vector<SceneRouteInfo> ListSceneRoutes() {
 
 }  // namespace mc::cinematic
 
-// An ambient car's own random seed (the paint, scene_seed.h). Midasm hook BEFORE the instruction at 0x826DF2DC (`stw r3,832(r31)` in sub_826DF260, the queue's give-out of a spawn
+// An ambient car's own random seed (the paint, scene_seed.h). Midasm hook BEFORE the instruction at 0x826DF2DC (word write to r31+832 in sub_826DF260, the queue's give-out of a spawn
 // request): r3 is the 31-bit number the game drew from its generator for the car, r31 the queue entry. For the entry of one of the scene's layout items the number becomes the
 // paint's seed. One atomic load when no scene car has a paint.
 void MCLAAmbientCarSeed(PPCRegister& r3, PPCRegister& r31) {

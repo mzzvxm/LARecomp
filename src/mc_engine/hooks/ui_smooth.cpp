@@ -10,10 +10,10 @@
 //     0x825FB38C-0x825FB454  world matrix  = local matrix x parent world matrix
 //                            (rows a b / c d / tx ty; node +8 local, +32 world;
 //                            parent block +24)
-//     0x825FB480  bl sub_825F8B20: world colour transform = local x parent world x
+//     0x825FB480  call to sub_825F8B20: world colour transform = local x parent world x
 //                            tint (node +56 local, +64 world; parent block +56, tint at
 //                            +68)
-//     0x825FB484  lhz r9,170(r30)  <- the hook: r30 = the node, r31 = the parent block
+//     0x825FB484  halfword read from r30+170 into r9  <- the hook: r30 = the node, r31 = the parent block
 //
 // For a node whose local values changed in the last step the hook redoes both world
 // values with the local values blended between the step before and the last one, by how
@@ -524,7 +524,7 @@ uint8_t* GuestBase() {
 }  // namespace
 
 // Entry of sub_82724CF0, the draw of a movie's 3D scene (r3 = its swf context), and the
-// instruction before its last jump (`b 0x823d9230` at 0x82724E64, which every way out
+// instruction before its last jump (branch to 0x823d9230 at 0x82724E64, which every way out
 // passes).
 void Hook_UiSceneEnter(PPCRegister& r3) { t_scene_ctx = r3.u32; }
 void Hook_UiSceneLeave() { t_scene_ctx = 0; }
@@ -560,7 +560,7 @@ void Hook_UiSceneFloat(const PPCRegister& r1, PPCRegister& r30, PPCRegister& r31
     if (SceneBlend(ctx, r30.u32, *spec, &v, 1)) PutF32(base, out, v);
 }
 
-// In sub_827238B0 right after `lfs f0,80(r1)`: f0 = the script's `player0_cam_ctrl` (r31
+// In sub_827238B0 right after float read from r1+80 into f0: f0 = the script's `player0_cam_ctrl` (r31
 // = the context). Its blend is the first thing of the camera's update; it also opens the
 // window in which the reads above are blended. A blend value of 0 ends the update's
 // camera work, so while the last step's glide to 0 is going on f0 is the glide's value.
@@ -571,7 +571,7 @@ void Hook_UiCamCtrl(PPCRegister& r31, PPCRegister& f0) {
     if (SceneBlend(ctx, ctx, CtrlSpec(), &v, 1)) f0.f64 = double(v);
 }
 
-// In sub_827238B0 before `ld r31,-16(r1)`, where every way out goes. Closes the window.
+// In sub_827238B0 before doubleword read from r1-16 into r31, where every way out goes. Closes the window.
 void Hook_UiCamDone() { t_scene_ctx = 0; }
 
 #endif  // REXGLUE_HAS_XEO3_TARGET

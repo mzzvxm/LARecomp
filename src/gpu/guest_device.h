@@ -29,7 +29,7 @@
 
 namespace mcla::gpu::guest {
 
-// --- dirty header (sub_8241D620 disassembly: ld r4,0(r31) .. ld r27,0x20(r31))
+// --- dirty header (sub_8241D620 disassembly: doubleword read from r31+0 into r4 .. doubleword read from r31+0x20 into r27)
 // Every draw builder flushes the parts these qwords name and writes them back
 // as zero, so they must be read BEFORE the original call.
 inline constexpr uint32_t kDevVsConstantDirty = 0;   // 1 bit = 64 B of the VS bank, MSB first
@@ -167,7 +167,7 @@ inline constexpr uint32_t kPsUcodeBase = 24;
 
 // D3DDevice_Resolve takes ClearStencil and pParameters on the caller's stack:
 // GPR argument slot k sits at sp + 0x14 + 8k (both EndTiling call sites:
-// stw r24, 0x5C(r1) / stw r23, 0x64(r1)).
+// word write to r1+0x5C / word write to r1+0x64).
 inline constexpr uint32_t kResolveStencilStackOffset = 0x5C;
 inline constexpr uint32_t kResolveParamsStackOffset = 0x64;
 

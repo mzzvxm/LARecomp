@@ -27,7 +27,7 @@
 // is cancelled, so it answers N instead.
 //
 // sub_82391EA8 has exactly one caller (0x8269CD00) and r20 is the line index at
-// that call in the recompiled code too (ctx.r20, loaded by `lwzx r20,r31,r26`).
+// that call in the recompiled code too (ctx.r20, loaded by `indexed word read in r20`).
 //
 
 #include "settings/larecomp_settings.h"

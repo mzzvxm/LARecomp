@@ -7,8 +7,8 @@
 // `speed_units` cvar already covers). It comes out of the HUD movie's own
 // ActionScript:
 //
-//     sub_822112A8 @0x822117FC   fsqrts f8, f9        ; |velocity| in m/s
-//                  @0x82211800   stfs   f8, 0(r4)     ; -> GFx var d_Speedvalue
+//     sub_822112A8 @0x822117FC   speed from squared velocity        ; |velocity| in m/s
+//                  @0x82211800   float write to r4+0     ; -> GFx var d_Speedvalue
 //
 //     hud.xsf, action block @0xb982:
 //         this.speedometer.speed.text = int(_global.d_Speedvalue * 2.237)

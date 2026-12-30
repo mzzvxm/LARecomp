@@ -16,7 +16,7 @@
 // re-syncs each race prop through that functor:
 //
 //   sub_82729D28 -> sub_82732AD8 -> sub_82735438 -> sub_8248AF18 ->
-//   sub_8248CE08 -> [functor] sub_82728BB8: lwz r11,16(r4); lfs f13,68(r11)
+//   sub_8248CE08 -> [functor] sub_82728BB8: word read from r4+16 into r11; float read from r11+68 into f13
 //
 // Measured 19/10/2026 on the Release build with the user's mods: inst
 // B2D5EAA0 (mcPropInst) alive, its owner BEADF000 alive, and the owner's +16
@@ -235,7 +235,7 @@ void Hook_PropOwnerFreed(PPCRegister& r31, const PPCRegister& r1) {
     g_freed[owner] = f;
 }
 
-// sub_8248CE08, before `bctrl` to the per-update owner functor:
+// sub_8248CE08, before `indirect call` to the per-update owner functor:
 // r31 = inst, r4 = *(inst + 0x8C). True jumps past the call (0x8248CE90).
 bool Patch_PropOwnerSyncGuard(PPCRegister& r31, PPCRegister& r4) {
     return OwnerBroken(r31.u32, r4.u32, "sync");

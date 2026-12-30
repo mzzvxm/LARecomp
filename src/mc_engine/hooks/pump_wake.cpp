@@ -199,8 +199,8 @@ bool WaitForSlot(PPCRegister& r31, PPCRegister& r30, PPCRegister& r29, PPCRegist
 
 }  // namespace
 
-// 0x82148AB0 in sub_82148A10: `li r3,0` ahead of the Sleep(0) in the main thread's wait for a
-// free slot. r31 = the context; its byte at +199 picks the ring (rlwinm r8,r11,30,2,28), and
+// 0x82148AB0 in sub_82148A10: assignment of 0 to r3 ahead of the Sleep(0) in the main thread's wait for a
+// free slot. r31 = the context; its byte at +199 picks the ring (rotate and mask in r8), and
 // the freeing thread only frees the first. r30 = 0x82836814, the rings (8 bytes each; the word
 // at +4 is the one the freeing thread stores), r29 = that word as the loop last read it, r26 =
 // the loop's deadline and r3 = its last clock reading, both in microseconds. It wakes the
@@ -218,14 +218,14 @@ bool Hook_PumpWakeRingWait(PPCRegister& r31, PPCRegister& r30, PPCRegister& r29,
     return WaitForSlot(r31, r30, r29, r26, r3);
 }
 
-// 0x82160140 in sub_82160088, after `stw r11,4(r6)` (r6 = 0x82836814): the freeing thread has
+// 0x82160140 in sub_82160088, after word write to r6+4 (r6 = 0x82836814): the freeing thread has
 // stored the word at +4 of the first ring, the only store to it. Wakes a main thread asleep in
 // its ring wait.
 void Hook_PumpWakeSlotFreed() {
     if (PollWait()) SetEvent(SlotFreedEvent());
 }
 
-// 0x821449C8 in sub_82144888, after `lwz r3,84(r1)`: r3 is the milliseconds of the Sleep that
+// 0x821449C8 in sub_82144888, after word read from r1+84 into r3: r3 is the milliseconds of the Sleep that
 // ends the freeing thread's round, and the `bl` after it is jumped over when the wait is done
 // here (nothing reads the Sleep's result).
 bool Hook_PumpWake(PPCRegister& r3) {
@@ -250,7 +250,7 @@ bool Hook_PumpWake(PPCRegister& r3) {
     return true;
 }
 
-// 0x823EC978 in sub_823EC8C8, the `bl KeSetEvent` with which the audio mixer thread reports a
+// 0x823EC978 in sub_823EC8C8, the call to KeSetEvent with which the audio mixer thread reports a
 // frame done. A gap of 40 ms or more since the previous one is the audio running dry. It is
 // logged (the first 50) with the wake on or off; with the wake on and a round that came early
 // within 2 s, it also trips the watchdog.

@@ -19,8 +19,8 @@
 //
 // Here the table gets a block of its own, sized from the roster, and every
 // access goes there. The game forms the table's address in 25 places, always in
-// one of two ways: `lis rY,3; ori rX,rY,0xC3xx` (an offset for an indexed load
-// or store) or `addis rX,rP,4; addi rX,rX,-0x3C90` (a record pointer). A hook
+// one of two ways: an offset in the 0x3C3xx range (an offset for an indexed load
+// or store) or a base adjustment of 0x3C370 (a record pointer). A hook
 // right after each of those instructions moves the register by the distance
 // from the profile's table to the new block. The constructor, the destructor and
 // the reset's memset still work on the profile's 77 slots, which now only feed

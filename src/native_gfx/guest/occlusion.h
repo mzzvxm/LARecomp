@@ -5,8 +5,8 @@
 // sub_82323808 whether the body is visible and skips the whole body block when
 // the answer is "no":
 //
-//   8235d754  bl sub_82323808
-//   8235d760  beq cr6, loc_8235D898   ; 0 -> the body is not submitted at all
+//   8235d754  call to sub_82323808
+//   8235d760  branch to loc_8235D898   ; 0 -> the body is not submitted at all
 //
 // The manager keeps one slot per object. With no slot it issues a query and
 // answers "draw"; with a slot it answers "occluded" and refreshes the slot's

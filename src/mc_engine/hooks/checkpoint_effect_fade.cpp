@@ -10,9 +10,9 @@
 // the instance to its rule (the effect keeps updating until its particles are gone). Before it lets go of the
 // +336 effect it writes two numbers into the instance, in three places:
 //   - sub_82264E80 (the checkpoint's set-position, called by Checkpoint_SetPosition 0x82267078; it lets go of the effects and
-//     makes them again at the new place), the `stfs f13,468(r6)` at 0x82264EE4
-//   - sub_822664F8, a slot that is open or opening when the checkpoint's flag +329 is set: the `stfs f13,468(r11)` at 0x8226685C
-//   - sub_822664F8, a slot that is closing or closed (or hidden): the `stfs f13,468(r11)` at 0x82266D6C
+//     makes them again at the new place), the float write to r6+468 at 0x82264EE4
+//   - sub_822664F8, a slot that is open or opening when the checkpoint's flag +329 is set: the float write to r11+468 at 0x8226685C
+//   - sub_822664F8, a slot that is closing or closed (or hidden): the float write to r11+468 at 0x82266D6C
 // (the second is the one a pickup runs: the deactivate native sets the state to 1 and the next update lets go)
 // +464 = dt * 1.0 (0x827DCEF8) and +468 = dt * 25.0 (0x827DCEFC), dt the engine's step (0x827D7508). The
 // instance's update (sub_8247A1B0) does `+488 += +464` (the effect's clock) and `+432 *= +468` (a strength
@@ -26,7 +26,7 @@
 // ^ (dt * 30) instead of 25 * dt. At 1/30 s that is the console's 25/30 and at every other step the same
 // decay per second; the effect's clock (+464) is the game's own dt and is not touched.
 //
-// The hook runs just before each `stfs f13,468(rX)`, where f13 = dt * 25 as the game made it. It checks that
+// The hook runs just before each float write to rX+468, where f13 = dt * 25 as the game made it. It checks that
 // f13 is that product of the two globals before it changes anything, so a hook that landed in the wrong place
 // (a different build of the game) leaves the game's own number. mcla_fix_checkpoint_fade turns it off (the
 // FIXES page of the debug menu) for a before and after picture.
@@ -83,12 +83,12 @@ void FadeStore(PPCRegister& f13, uint32_t site) {
 
 }  // namespace
 
-// sub_82264E80 (set-position), before the `stfs f13,468(r6)` at 0x82264EE4.
+// sub_82264E80 (set-position), before the float write to r6+468 at 0x82264EE4.
 void Hook_CheckpointFadeDeactivate(PPCRegister& f13) { FadeStore(f13, 0x82264EE4); }
 
-// sub_822664F8, before the `stfs f13,468(r11)` at 0x8226685C.
+// sub_822664F8, before the float write to r11+468 at 0x8226685C.
 void Hook_CheckpointFadeFlagged(PPCRegister& f13) { FadeStore(f13, 0x8226685C); }
 
-// sub_822664F8, before the `stfs f13,468(r11)` at 0x82266D6C (the block of a slot that is closing or closed).
+// sub_822664F8, before the float write to r11+468 at 0x82266D6C (the block of a slot that is closing or closed).
 void Hook_CheckpointFadeSlotEnd(PPCRegister& f13) { FadeStore(f13, 0x82266D6C); }
 #endif  // REXGLUE_HAS_XEO3_TARGET

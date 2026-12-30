@@ -140,7 +140,7 @@ bool OwnedCarsUi_RaiseIncludeCount(uint8_t* b, uint32_t src_addr, uint32_t count
     return false;
 }
 
-// `addi r21,r28,108` in ListOwnedVehicles: the pointer into the garage's name
+// `offset 108 from r28` in ListOwnedVehicles: the pointer into the garage's name
 // pool that the loop walks (+168 per slot) moves to the block of its own.
 void OwnedCarsUi_826A72E8(PPCRegister& r21) {
     const uint32_t names = g_names.load(std::memory_order_relaxed);

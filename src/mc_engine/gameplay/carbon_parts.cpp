@@ -39,12 +39,12 @@ REX_EXTERN(__imp__rex_sub_82187F40);  // grmShader: begin it
 //   group id of "carbonfiberhood" into dword_827E7614, and the part draw
 //   loop sub_8235D500 forces it around the part being drawn:
 //
-//     8235DED0  cmpwi r27, 2       ; slot 2  = "hood"
-//     8235DED8  cmpwi r27, 0x28    ; slot 40 = "hood_wide"
-//     8235DEE4  lbz   r10, 0x898(r11)
-//     8235DF00  bl    sub_82377C30 ; dword_827D5C60 = dword_827E7614
+//     8235DED0  comparison of r27 with 2       ; slot 2  = "hood"
+//     8235DED8  comparison of r27 with 0x28    ; slot 40 = "hood_wide"
+//     8235DEE4  byte read from r11+0x898 into r10
+//     8235DF00  call to sub_82377C30 ; dword_827D5C60 = dword_827E7614
 //     ...
-//     8235E068  bl    sub_82377C50 ; dword_827D5C60 = -1
+//     8235E068  call to sub_82377C50 ; dword_827D5C60 = -1
 //
 //   So the only thing keeping carbon off the trunk/roof/doors is the
 //   hardcoded `slot == 2 || slot == 40` test. Widening it needs no new art
@@ -390,9 +390,9 @@ bool Hook_CarbonToggle(PPCRegister& r11) {
 // sub_8235D500 draws the body in those two halves only for cars whose tune
 // flag asks for it (lbz 0xC8 at 0x8235D808), else in one call:
 //
-//     8235D810  cmplwi cr6, r8, 0      ; r8 = that flag
-//     8235D820  bl sub_823252B8        ; body, mask +1040
-//     8235D850  bl sub_823252B8        ; trunk lid, mask +1048
+//     8235D810  comparison of r8 with 0      ; r8 = that flag
+//     8235D820  call to sub_823252B8        ; body, mask +1040
+//     8235D850  call to sub_823252B8        ; trunk lid, mask +1048
 //
 // So with trunk carbon on the flag is raised, and the second call runs with
 // the carbon group forced. The lid's geometry can carry shaders without that

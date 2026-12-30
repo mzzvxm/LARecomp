@@ -105,25 +105,25 @@ static void SubstituteChassisBound(uint32_t root, PPCRegister& child) {
     if (base[root + 4] != 12) child.u64 = root;
 }
 
-// 0x8232D048 in sub_8232CFF0, before `addi r6, r11, 0x10`. r9 holds root + 0x80.
+// 0x8232D048 in sub_8232CFF0, before `offset 0x10 from r11`. r9 holds root + 0x80.
 void MCLA_TrafficChassisBound_8232D048(PPCRegister& r9, PPCRegister& r11) {
     SubstituteChassisBound(static_cast<uint32_t>(r9.u64) - 0x80u, r11);
 }
 
-// 0x8232D900 in sub_8232D8C8 (hull-index search), after `lwz r11, 0(r11)`. r3 is
+// 0x8232D900 in sub_8232D8C8 (hull-index search), after word read from r11+0 into r11. r3 is
 // still the root bound returned by sub_8255B9A8.
 void MCLA_TrafficChassisBound_8232D900(PPCRegister& r3, PPCRegister& r11) {
     SubstituteChassisBound(static_cast<uint32_t>(r3.u64), r11);
 }
 
-// 0x8232E274 in sub_8232E238 (suspension deform), after `lwz r31, 0(r10)`. r3 is
+// 0x8232E274 in sub_8232E238 (suspension deform), after word read from r10+0 into r31. r3 is
 // still the root bound. This is the site that actually crashed.
 void MCLA_TrafficChassisBound_8232E274(PPCRegister& r3, PPCRegister& r31) {
     SubstituteChassisBound(static_cast<uint32_t>(r3.u64), r31);
 }
 
 // 0x8259AA40, entry of sub_8259AA28 = phBoundComposite::ReleaseChildren, before
-// `lhz r11, 0x92(r30)`. mcCarSim's destructor (sub_8232CDA8) calls it on the bound
+// halfword read from r30+0x92 into r11. mcCarSim's destructor (sub_8232CDA8) calls it on the bound
 // unconditionally, and sub_8232CEB0 does the same before re-attaching one. On a
 // traffic car's bare geometry, +146 lands in the middle of the quantum-offset float
 // and +128 is m_Vertices, so it walks vertex data as a child pointer array. Returning
@@ -151,7 +151,7 @@ bool MCLA_TrafficBoundRelease_8259AA40(PPCRegister& r30) {
 // byte last. sub_82377B88 (called by sub_82353568 when a car is set up with a new model
 // handle: sub_823320C8 and sub_82335AA8) sets both pending bytes and zeroes both group
 // fields. When that lands between two of those calls on the other thread, the next call
-// gets a null group and sub_82193AF8's first instruction (lhz r27, 12(r3)) reads guest
+// gets a null group and sub_82193AF8's first instruction (halfword read from r3+12 into r27) reads guest
 // 0xC. Seen once in 1674 logged runs (m1c-roam, 2026-11-13, guest render thread, second
 // call of sub_823794E0, about 6 s after the first free-roam frame).
 //
@@ -173,7 +173,7 @@ static void NoteShaderBindRace(const char* where) {
 
 // 0x82193AF8, entry of sub_82193AF8 = look the variable `r4` up in the shader group
 // `r3` (r5 = 1 makes a miss fatal); the result is an index, 0 when nothing matched.
-// A null group has no variables. Returning true is a `blr` with r3 = 0, the answer the
+// A null group has no variables. Returning true is a `return` with r3 = 0, the answer the
 // function already gives for a miss.
 bool MCLA_ShaderGroupLookup_82193AF8(PPCRegister& r3) {
     if (static_cast<uint32_t>(r3.u64) != 0) return false;
@@ -182,7 +182,7 @@ bool MCLA_ShaderGroupLookup_82193AF8(PPCRegister& r3) {
     return true;
 }
 
-// 0x82379548 in sub_823794E0, before `stb r9, 267(r31)` that clears the brake bind's
+// 0x82379548 in sub_823794E0, before byte write to r31+267 that clears the brake bind's
 // pending byte. r31 is the cache. True jumps to the epilogue at 0x8237954C.
 bool MCLA_CarShaderBindDone_82379548(PPCRegister& r31) {
     const auto* base = larecomp::guest::Membase();
@@ -191,7 +191,7 @@ bool MCLA_CarShaderBindDone_82379548(PPCRegister& r31) {
     return true;
 }
 
-// 0x823794C8 in sub_823793E8, before `stb r11, 266(r31)` that clears the paint bind's
+// 0x823794C8 in sub_823793E8, before byte write to r31+266 that clears the paint bind's
 // pending byte. r31 is the cache. True jumps to the epilogue at 0x823794CC.
 bool MCLA_CarShaderBindDone_823794C8(PPCRegister& r31) {
     const auto* base = larecomp::guest::Membase();
@@ -205,7 +205,7 @@ bool MCLA_CarShaderBindDone_823794C8(PPCRegister& r31) {
 // yes) take the node from the pool by index. A node whose bound pointer is 0 (dropped, or not filled yet) makes the first read land on guest 0xC: the
 // null pointer would otherwise cause a fault during a race load.
 // The guard treats such a node as empty and returns false
-// (r3 = 0, then a `blr`) and the callers take the next node. It fires only where the title would have died. See hooks/bound_node_guard.h.
+// (r3 = 0, then a `return`) and the callers take the next node. It fires only where the title would have died. See hooks/bound_node_guard.h.
 static std::atomic<uint32_t> g_bound_node_races{0};
 
 bool MCLA_BoundNodeTest_82574FF8(PPCRegister& r3, PPCRegister& r4) {
@@ -220,7 +220,7 @@ bool MCLA_BoundNodeTest_82574FF8(PPCRegister& r3, PPCRegister& r4) {
     return true;
 }
 
-// Returns 'true' to inject a 'blr' (return from collision function)
+// Returns 'true' to inject a 'return' (return from collision function)
 bool Patch_PhysicsCollision() {
     return larecomp::settings::break_pairwise_collision.Get();
 }
@@ -278,7 +278,7 @@ void Patch_BypassVehicleDLC(PPCRegister& r30) {
 }
 
 // BadassBaboon's Recomp Adjustments: Vehicle chassis suspension damping & ground depth filter continuous-time scaling
-// 0x82563720: lis r11, flt_82001D14@ha in sub_82563298.
+// 0x82563720: upper half assignment from flt_82001D14@ha into r11 in sub_82563298.
 // f0 is the chassis ground depth filter coefficient alpha (0.10 at 30 FPS, 0.05 at 60 FPS).
 void MCLAChassisDepthSmoothing(PPCRegister& f0) {
     if (!larecomp::settings::smooth_chassis_depth.Get()) return;
@@ -293,7 +293,7 @@ void MCLAChassisDepthSmoothing(PPCRegister& f0) {
 }
 
 // BadassBaboon's Recomp Adjustments: Suspension ground pushback damper velocity authority expansion
-// 0x8256384C: before bl sub_825A3D90 in sub_82563298.
+// 0x8256384C: before call to sub_825A3D90 in sub_82563298.
 // f0 holds the true unclamped penetration velocity (x - x_prev) / dt.
 // f3 holds the velocity clamped to [-2.5, +2.5] by the original code.
 // Clamping to 2.5 m/s clips damping authority during high-G compression/rebound (sharp turns, burnouts),
@@ -306,7 +306,7 @@ void MCLAChassisGroundPushbackDamper(PPCRegister& f0, PPCRegister& f3) {
 }
 
 // BadassBaboon's Recomp Adjustments: Suspension ground pushback acceleration limiter and high-FPS impulse scaling
-// 0x82563850: entry after bl sub_825A3D90 in sub_82563298.
+// 0x82563850: entry after call to sub_825A3D90 in sub_82563298.
 // f1 is the acceleration returned by sub_825A3D90.
 // Limiting excessive pushback acceleration prevents single-frame spring spikes from kicking the chassis upward.
 // At > 60 FPS (e.g. 100, 120, 144, 240+ FPS uncapped), sub_82563298 executes 1/dt times per second instead of 60.

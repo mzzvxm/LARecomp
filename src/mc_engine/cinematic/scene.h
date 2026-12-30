@@ -237,7 +237,7 @@ int WeatherIndexFromName(std::string_view name);  // -1 when it is not one of th
 std::string CvarRefusal(std::string_view name);
 
 // The time scale of a scene as the engine timer is told it (the timer hook in scene_runtime.cpp replaces the scale the timer
-// reads, f13 after `lfs f13,84(r3)` in sub_821BDA90): the scene's value held to the range the parser takes (0..10);
+// reads, f13 after float read from r3+84 into f13 in sub_821BDA90): the scene's value held to the range the parser takes (0..10);
 // -1 when it is not a number, which means no override.
 double TimeScaleForEngine(double scene_value);
 // What the engine did with it: the frame's scaled step over its unscaled one (timer + 0x08 over + 0x58). 0 when there is no

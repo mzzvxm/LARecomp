@@ -21,7 +21,7 @@
 //   value instead: a start-up pin only, which a scene cannot use. A scene writes the state words instead.
 //
 //   The paint of an ambient car. A car of the traffic class is made on the ambient task from a spawn request that the manager's queue (mgr + 8800) holds. When the
-//   queue gives the request out (sub_826DF260, at 0x826DF2DC `stw r3,832(r31)`) it draws a 31-bit number from SIM and stores it in the queue entry's word +832, which is
+//   queue gives the request out (sub_826DF260, at 0x826DF2DC word write to r31+832) it draws a 31-bit number from SIM and stores it in the queue entry's word +832, which is
 //   the request's word +288 (the request sits at entry + 544): the seed of the car's own generator. [V] Cars of the same model made one after the other therefore have
 //   different generators, and a car's look follows from what it draws from its own (the first draws of sub_826EAD00 / sub_826E5788 / sub_826E86C8) and from SIM and VISUAL
 //   at the time.
@@ -59,7 +59,7 @@ inline constexpr uint32_t kScriptTable = 0x828DA3C8u;      // scrThread slot arr
 inline constexpr uint32_t kScriptThreadIdAt = 4u;           // zero for an inactive slot
 inline constexpr uint32_t kScriptVmAt = 48u;
 inline constexpr uint32_t kScriptGeneratorPtrAt = 20u;    // sub_8268D518
-inline constexpr uint32_t kQueueSeedStoreAddr = 0x826DF2DCu;  // `stw r3,832(r31)` in sub_826DF260: the hook is before it (larecomp_config.toml)
+inline constexpr uint32_t kQueueSeedStoreAddr = 0x826DF2DCu;  // word write to r31+832 in sub_826DF260: the hook is before it (larecomp_config.toml)
 inline constexpr uint32_t kQueueEntryItemAt = 560;            // the layout item of the request in the queue entry (entry + 544 + 16)
 inline constexpr uint32_t kQueueEntrySeedAt = 832;            // the request's word +288 (entry + 544 + 288)
 

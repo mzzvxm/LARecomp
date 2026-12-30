@@ -994,9 +994,9 @@ bool MCLA_MapCursorTickGuard(PPCRegister& r3, PPCRegister& r31) {
 
 bool MCLA_MapCursorSweepNullGuard(PPCRegister& r31, PPCRegister& r30,
                                   PPCRegister& r26) {
-    //   0x82625418  bl   sub_82624EC8
-    //   0x8262541C  lwz  r25, var_A0(r1)     ; the boundary node, always set
-    //   0x82625420  lwz  r31, var_9C(r1)     ; its neighbour, sometimes not
+    //   0x82625418  call to sub_82624EC8
+    //   0x8262541C  word read from r1+var_A0 into r25     ; the boundary node, always set
+    //   0x82625420  word read from r1+var_9C into r31     ; its neighbour, sometimes not
     //   0x82625424  <hook>
     //   ...
     //   0x82625448  lvx128 v53, r0, r31      ; faults on the zero

@@ -261,7 +261,7 @@ REX_HOOK(mc_Sleep, Sleep_hook);
 
 #elif defined(__linux__)
 
-// Sleep (0x8244FEC0), Linux. The guest's original is `li r4,0; b SleepEx`, which ends in the SDK's
+// Sleep (0x8244FEC0), Linux. The guest's original is assignment of 0 to r4; b SleepEx, which ends in the SDK's
 // KernelThread::Delay (KeDelayExecutionThread). What Linux needs of it:
 //   * Sleep(0) is a yield, as SwitchToThread is on Windows. Delay turns a zero interval into a 100 us
 //     sleep for every thread whose priority is at or below the host's "below normal" value, which is
@@ -295,7 +295,7 @@ REX_HOOK(mc_Sleep, Sleep_hook);
 //
 // FlushDataCache (0x821D5510), signature (addr, size, flush): walks the range
 // one 128-byte line at a time issuing `dcbf 0, r11` (flush=1) or `dcbst 0, r11`
-// (flush=0), then `blr` with r3 untouched.
+// (flush=0), then `return` with r3 untouched.
 //
 // On x86_64 host caches are coherent, but this call serves as a critical publication
 // point across audio/worker threads (XMA Decoder & Audio Worker). A single seq_cst

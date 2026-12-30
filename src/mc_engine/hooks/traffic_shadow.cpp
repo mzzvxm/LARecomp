@@ -7,9 +7,9 @@
 // 1. The racers (and the player's car, which the game casts itself): the hook at 0x8236066C in Vehicle::Draw
 //    (sub_82360518), the item draw of the renderer's mcCarModelClass client.
 //
-//   0x82360668  lbz   r11,594(r30)       r30 = the vehicle: the byte the constructor sets for the player's car only
-//   0x8236066C  cmplwi cr6,r11,0         <- the hook runs before this one; r11 = 1 makes the game draw the car
-//   0x82360670  beq   cr6,0x82360688        into the current phase (sub_8235FA90) instead of skipping it
+//   0x82360668  byte read from r30+594 into r11       r30 = the vehicle: the byte the constructor sets for the player's car only
+//   0x8236066C  comparison of r11 with 0         <- the hook runs before this one; r11 = 1 makes the game draw the car
+//   0x82360670  branch to 0x82360688        into the current phase (sub_8235FA90) instead of skipping it
 //
 //   This place is reached in the phases 0x20 0x40 0x80 0x100 (the four sun cascades; the client's mask has no
 //   0x1000) for a vehicle whose +593 is set (the branch at 0x82360664 skips the rest otherwise). Registers: r11 =
@@ -32,7 +32,7 @@
 //    raised traffic car was drawn into the cascades at its position but never turned. The hook at 0x827917C0 (the `bl
 //    sub_8217D918` that sets the World matrix in sub_827914B8; r3 = the four rows at r1+144, r18 = the item's block, r27 =
 //    the item) puts the body bone's rotation into that stack copy in a cascade phase. A debug log (mcla_gpu_traffic_shadows_log)
-//    prints the body's heading against the shadow's and, from the hook at 0x82793608 (the `bl sub_82795960` that makes the
+//    prints the body's heading against the shadow's and, from the hook at 0x82793608 (the call to sub_82795960 that makes the
 //    soft decal in phase 0x10000), against the decal's.
 //
 // Every test of the first two hooks has a counter (gpu/traffic_shadow_gates.h) and `[traffic-shadows] gates:` / `window:` /
@@ -433,7 +433,7 @@ void ReadBone(const uint8_t* base, uint32_t block, float bone[3][4]) {
 }  // namespace
 #endif
 
-// 0x8236066C, before `cmplwi cr6,r11,0` in sub_82360518 (the item draw of mcCarModelClass: the player's and the
+// 0x8236066C, before comparison of r11 with 0 in sub_82360518 (the item draw of mcCarModelClass: the player's and the
 // racers' cars).
 void Patch_TrafficCascadeGate(PPCRegister& r11, PPCRegister& r13, PPCRegister& r28, PPCRegister& r30) {
     const mc::guest_timing::Scope timing(mc::guest_timing::Section::kTrafficShadowHooks);
@@ -559,7 +559,7 @@ void Patch_TrafficCascadeGate(PPCRegister& r11, PPCRegister& r13, PPCRegister& r
 #endif
 }
 
-// 0x822E6870, before `and r10,r11,r30` in sub_822E6408 (the phase loop's test of a client's phase mask): r11 = the
+// 0x822E6870, before the phase mask intersection in r10 in sub_822E6408 (the phase loop's test of a client's phase mask): r11 = the
 // client's mask, r30 = the phase, r31 = the client. For the traffic client (mcAmbientCarRenderClass) in a sun
 // cascade the mask gets the phase, so the client is called in it. Nothing is written into the client.
 void Patch_AmbientCascadeClient(PPCRegister& r11, PPCRegister& r30, PPCRegister& r31) {
@@ -933,7 +933,7 @@ void Patch_AmbientCascadeDraw(PPCRegister& r3, PPCRegister& r4, PPCRegister& r13
 #endif
 }
 
-// 0x827917C0, the `bl sub_8217D918` of sub_827914B8 (the traffic model's body draw, model vtbl+28): sub_8217D918 sets the current
+// 0x827917C0, the call to sub_8217D918 of sub_827914B8 (the traffic model's body draw, model vtbl+28): sub_8217D918 sets the current
 // viewport's World matrix from the four rows r3 points at (r1+144: the unit axes and block+16, a pure translation), r18 = the item's
 // block, r27 = the item. In a sun cascade phase (which only the TRAFFIC SHADOWS hook above makes this draw run in) the rows get the
 // body bone's rotation, because the ambient cars' shadow shader has no bone matrices (gpu/traffic_shadow_pose.h). The rows are the
@@ -1013,7 +1013,7 @@ void Patch_AmbientCascadeWorld(PPCRegister& r3, PPCRegister& r18, PPCRegister& r
 #endif
 }
 
-// 0x82793608, the `bl sub_82795960` of sub_82793360 in phase 0x10000: the soft decal under a car is made from the matrix at r1+160
+// 0x82793608, the call to sub_82795960 of sub_82793360 in phase 0x10000: the soft decal under a car is made from the matrix at r1+160
 // (r4: the bone 0 axes as rows, the position in row 3; r31 = the item). The log line only (mcla_gpu_traffic_shadows_log): the decal's
 // heading against the body's, so a run can say whether the game's own decal turns with the car.
 void Patch_AmbientDecalPose(PPCRegister& r4, PPCRegister& r31) {

@@ -619,12 +619,12 @@ void CardCameraFov(PPCRegister& f1, const PPCRegister& f2) {
 }  // namespace
 
 // sub_82725B20 (draws a Flash movie on a card in a 3D view): the two calls of grcViewport::Perspective, one
-// for each way the movie is drawn (0x82725E2C and 0x82725F28, `bl sub_8217D460`).
+// for each way the movie is drawn (0x82725E2C and 0x82725F28, call to sub_8217D460).
 void Patch_CardCameraFov_82725E2C(PPCRegister& f1, PPCRegister& f2) { CardCameraFov(f1, f2); }
 void Patch_CardCameraFov_82725F28(PPCRegister& f1, PPCRegister& f2) { CardCameraFov(f1, f2); }
 
 // sub_82289530 (the floating gamertag over a car, a Flash clip of the HUD movie): after
-// `fmuls f7,f9,f13` (0x82289808) f7 is the clip's x on the 1280 stage, (ndc_x + 1) * 0.5 * 1280 from
+// float product in f7 (0x82289808) f7 is the clip's x on the 1280 stage, (ndc_x + 1) * 0.5 * 1280 from
 // the player camera's projected position; the next instruction stores it as the movie's
 // "gamertag_x". The y needs nothing: the UI squeeze is horizontal.
 // CHECK: the stage is the game's 1280-wide screen with x from the left edge, so that the clip is
@@ -636,7 +636,7 @@ void Patch_UiMarkerX_82289808(PPCRegister& f7) {
   }
 }
 
-// The same tag's y, in a TALL picture: sub_82289530 stores the clip's y as `fmuls f8,f10,f12` at 0x82289810
+// The same tag's y, in a TALL picture: sub_82289530 stores the clip's y as float product in f8 at 0x82289810
 // (f10 = 1 - (ndc_y + 1) * 0.5, f12 = 720), the next instruction stores it as "gamertag_y". The UI is squeezed
 // vertically there, so the tag is given the y the squeeze maps back onto the car (MarkerStageY).
 // CHECK: a name tag over a car at the top or the bottom of a 4:3 or 16:10 picture (online or LAN only).
@@ -658,7 +658,7 @@ void Patch_UiWorldIcons_End() { mc::ultrawide::NoteWorldIcons(false); }
 
 // sub_825FB348 (the Flash player's draw of one instance and, recursively, its children, ultrawide.h "the HUD's
 // corner pieces"): the entry hook (r3 = the instance) and the one at the exit, 0x825FB698, the label every path
-// of the function ends at (the instance is `mr r30,r3` all through, and the exit's `addi r1,r1,144` is the
+// of the function ends at (the instance is copy of r3 into r30 all through, and the exit's `offset 144 from r1` is the
 // first instruction of the epilogue). The hot path is the first line of NoteUiPiece: it runs for every instance
 // the player draws, a few hundred a frame in the menus.
 // CHECK: that r30 still holds the instance at 0x825FB698 on every path (the code reads it so), and that
@@ -667,7 +667,7 @@ void Patch_UiPiece_Begin(PPCRegister& r3) { mc::ultrawide::NoteUiPiece(r3.u32, t
 void Patch_UiPiece_End(PPCRegister& r30) { mc::ultrawide::NoteUiPiece(r30.u32, false); }
 
 // sub_826206B0 (the nav map: the ground the map camera sees, as a box in world x and z for the cursor
-// and the map's edges): 0x82620700 is `lfs f27,-1336(r11)`, the load of the map's 16:9 aspect ratio
+// and the map's edges): 0x82620700 is float read from r11-1336 into f27, the load of the map's 16:9 aspect ratio
 // (0x8201FAC8) on the widescreen branch; the 4:3 default at 0x826206E0 stays. f27 is the only place
 // the function uses the aspect ratio: half width = tan(f27 * 12.5 degrees) * distance * 0.85.
 // CHECK: that the nav map's cursor reaches the left and right edges of a 2560x1080 and a 3840x1080
@@ -680,7 +680,7 @@ bool Patch_MapVisibleAspect_82620700(PPCRegister& f27) {
   return true;
 }
 
-// The same function's half vertical field of view: 0x82620708 is `lfs f31,-21408(r11)`, 12.5 degrees in radians
+// The same function's half vertical field of view: 0x82620708 is float read from r11-21408 into f31, 12.5 degrees in radians
 // (0.218166), which the box's depth is worked from (tan(tilt +- f31) times the distance, and f27 * f31 for its
 // width). In a TALL picture the camera's half angle grows (Vert+), so this does too, and the hook above gave
 // f27 the value that keeps the width the game's; the cursor's box then covers the taller picture. After the
@@ -693,7 +693,7 @@ void Patch_MapVisibleHalfFov_82620708(PPCRegister& f31) {
   }
 }
 
-// sub_822C0320 (the scene camera update): 0x822C0918 is `lfs f0,-28432(r8)`, the load of 0x820390F0
+// sub_822C0320 (the scene camera update): 0x822C0918 is float read from r8-28432 into f0, the load of 0x820390F0
 // (1.77778) on the branch that sets an ORTHOGRAPHIC projection (sub_8217CC80: left/right = -/+ half
 // height * 1.77778, bottom/top = -/+ half height, half height = the variable's value * 0.5) in place
 // of sub_822E5E10's perspective one. The branch is taken when the developer variable "orthoheight"
@@ -716,7 +716,7 @@ bool Patch_AspectRatio_822C0918(PPCRegister& f0) {
 // in-game override flag r19 is 0, the director object at 0x8286D8E8 exists and sub_823CDC90, "is
 // the camera active", says yes). The vertical field of view it hands on (80(r1): the perspective of
 // sub_822E5E10 after Patch_FOVScale) is worked out there as
-//   f12 = (mcCineCamera + 104, radians) * 57.2958 / sub_82171600(the player's viewport)   [0x822C04E8, fdivs f12,f28,f1]
+//   f12 = (mcCineCamera + 104, radians) * 57.2958 / sub_82171600(the player's viewport)   [0x822C04E8, float division in f12]
 // where sub_82171600 returns the aspect ratio the last Perspective call stored in the viewport
 // (+700; sub_822E5E10 makes that call with the aspect ratio the four camera hooks above widen). The
 // authored angle is taken to be horizontal, as sub_8221BE98 does for the map's camera flight: its
@@ -734,8 +734,8 @@ bool Patch_AspectRatio_822C0918(PPCRegister& f0) {
 // show the vertical framing of the 1920x1080 one with more at the sides. The 13 other callers of
 // sub_82171600 (return addresses 0x82172308, 0x82172618, 0x82172858, 0x8217CB84, 0x82206F84,
 // 0x8223FB50, 0x822FB5E4, 0x82306D10, 0x82320258, 0x8249B688, 0x825F5038, 0x82725E0C, 0x82725F08)
-// were not read for an effect on the picture: 0x82320258 (sub_8231FE30, `fdivs f11,f30,f1`, a
-// frustum) and 0x825F5038 (`fmuls f9,f1,f31`) use it as a factor. That a cutscene is never
+// were not read for an effect on the picture: 0x82320258 (sub_8231FE30, float division in f11, a
+// frustum) and 0x825F5038 (float product in f9) use it as a factor. That a cutscene is never
 // split-screen: the hook gives every viewport 16:9.
 void Patch_CutsceneFovAspect_822C04E8(PPCRegister& f1) {
   if (mc::ultrawide::Active()) {

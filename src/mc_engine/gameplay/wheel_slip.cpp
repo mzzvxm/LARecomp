@@ -174,7 +174,7 @@ Amounts Current() {
 
 }  // namespace larecomp::slip
 
-// 0x82567154 in sub_825666A0, the epilogue of the wheel update: `addi r1,r1,432`. r31 = the wheel.
+// 0x82567154 in sub_825666A0, the epilogue of the wheel update: `offset 432 from r1`. r31 = the wheel.
 // Runs for every wheel of every car; everything but the player's returns after one load.
 void Hook_WheelSlip(PPCRegister& r31) {
     const uint32_t car = g_car.load(std::memory_order_relaxed);

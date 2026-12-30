@@ -218,7 +218,7 @@ constexpr uint32_t kRowObjectSize   = 240;
 constexpr uint32_t kRowSelect       = 208;  // current value index
 // Every row's "enabled" byte, u8, 1 = enabled: the base constructor
 // (sub_82633D40) and 0x8208E83C's (sub_826349F0) store 1 there; vfunc72 of all
-// four row vtables reads it (0x82633D30, lbz r3,0xB8(r3)) and vfunc76 writes
+// four row vtables reads it (0x82633D30, byte read from r3+0xB8 into r3) and vfunc76 writes
 // it. A value row with 0 renders greyed (sub_82631A20 writes the Flash type
 // as (cntlzw(vfunc72) >> 4) & 2: 0 enabled, 2 disabled) and its left/right
 // handler (sub_826316E0) returns 0 without moving the select; the list's A
@@ -4462,7 +4462,7 @@ void InitLanguageSetting() {
 }
 
 // sub_82218A38(mgr, langIndex) -- the one place the string table's language is
-// ever set. Hooked one instruction past the prologue, before `mr r29, r4`
+// ever set. Hooked one instruction past the prologue, before copy of r4 into r29
 // copies the index off. With InitLanguageSetting the game's own mapper already
 // gives the index the `language` cvar asks for for en/es/fr/de/it (and so does
 // our live reload), so there this changes nothing; it is a safety net that says
@@ -4765,7 +4765,7 @@ bool Hook_ListViewPopulate(PPCRegister& r3) {
 // against the control-scheme table and would apply a preset. Our appended row
 // has no preset behind it, so when it is the one highlighted we flip
 // button_prompts instead and report the key as consumed — returning true jumps
-// to loc_8264D2B4, the function's own `li r3, 1` exit.
+// to loc_8264D2B4, the function's own assignment of 1 to r3 exit.
 bool Hook_ControllerMenuKey(PPCRegister& r3, PPCRegister& r4) {
     const uint32_t screen = static_cast<uint32_t>(r3.u64);
     const uint32_t key    = static_cast<uint32_t>(r4.u64);
@@ -5421,7 +5421,7 @@ void Hook_LanFillElement(PPCRegister& r27, PPCRegister& r28, PPCRegister& r30) {
 // to come from the menu input; r30 = the menu, r28 = the event (code first).
 // The ONLINE child has no transition behind it, so the game does nothing with
 // A there. Every A that reaches the SYSTEM LINK menu is logged with the row it
-// lands on. true leaves through loc_8263BBC0 (li r3, 1): handled.
+// lands on. true leaves through loc_8263BBC0 (assignment of 1 to r3): handled.
 bool Hook_LanAccept(PPCRegister& r30, PPCRegister& r28) {
     const uint32_t lan = g_lan_state.load(std::memory_order_relaxed);
     const uint32_t live = g_live_state.load(std::memory_order_relaxed);
@@ -5506,23 +5506,18 @@ bool PauseMenuIsOurList(uint32_t list) { return list && MenuOfList(list) >= 0; }
 // [list+0xC0] and dereferences it at +0xC with no null check. A list whose rows
 // are row objects (ours, in their forms) has no table source at all, so it is
 // legitimately null there. Returning true jumps to 0x82661290, the function's
-// own `li r3, 0` early-out.
+// own assignment of 0 to r3 early-out.
 bool MCLA_MenuListNullTableGuard(PPCRegister& r30) {
     return r30.u32 == 0;
 }
 
-// Guard for sub_8265F008 at 0x8265F0F0, which does
-//
-//     r10 = *(r31 + 0);            // the list's vtable
-//     r9  = *(r10 + 648);          // vfunc 162
-//     bctrl                        // vfunc(list, index)
-//
-// with no check. r31 is a menu list -- it is read at +184, the selected index,
+// At 0x8265F0F0, sub_8265F008 calls slot 162 of the list's vtable
+// without checking it. The list in r31 also supplies the selected index at +184,
 // a few instructions earlier. Measured after a cutscene replay: that vtable is
 // ZERO, so activating PauseMenu (which walks its children, SettingsMenu among
 // them) calls through a dead object and takes the process down with a read at
 // 0x288. Skipping the call costs one list not being refreshed; making it costs
-// the game. Returning true jumps past the bctrl, to 0x8265F108, where r3 is
+// the game. Returning true jumps past the indirect call, to 0x8265F108, where r3 is
 // reloaded from r28 anyway so nothing downstream reads the missing result.
 //
 // The address is logged once because the object identity is still unexplained:

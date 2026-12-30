@@ -309,7 +309,7 @@ void TickCameraLook() {
 //
 // This anchors on something that provably does. sub_822C0320 is the camera
 // system tick -- Patch_DebugCamGate and Patch_DebugCam live inside it and the
-// free-fly camera works, so it executes every frame -- and `mr r20, r3` in its
+// free-fly camera works, so it executes every frame -- and copy of r3 into r20 in its
 // prologue makes r20 the camera system for the whole function.
 //
 // Rather than guess a third time at which object below it holds the look, the
@@ -865,8 +865,8 @@ float ApplyLookToMatrix(uint32_t mat, float yaw, float pitch,
 // update by running two more rotations over it, after sub_8231CE30 and after
 // the collision:
 //
-//     lfs f1, 776(cs);  sub_82204CB8(cs+16, f1)   yaw
-//     lfs f1, 772(cs);  sub_82227DE0(cs+16, f1)   pitch
+//     float read from cs+776 into f1;  sub_82204CB8(cs+16, f1)   yaw
+//     float read from cs+772 into f1;  sub_82227DE0(cs+16, f1)   pitch
 //     if (cs+156) the same pair again on cs+80
 //
 // sub_82204CB8 builds its rotation with sub_82202E38, which is
@@ -1152,7 +1152,7 @@ void ApplyFreeLook(uint32_t sys, int phase) {
 }  // namespace
 
 // sub_8220AA68 @0x8220AA88 -- r30 is the camera matrix, one instruction after
-// `mr r30, r4` and before a single byte of it has been read.
+// copy of r4 into r30 and before a single byte of it has been read.
 //
 // This is the matrix, not a copy of one. Everything this session wrote to
 // before now was the mirror the cine director keeps: sub_823CC2E8 turned out
@@ -1249,10 +1249,10 @@ void Hook_CameraPrePublish(PPCRegister& r20) { ApplyFreeLook(r20.u32, 0); }
 void Hook_CameraPostUpdate(PPCRegister& r20) { ApplyFreeLook(r20.u32, 1); }
 
 // sub_8231CE30 @0x8231CEB0 -- r31 is the camera state, immediately after
-// `bl sub_823228F0` and before the two passes that resolve the camera against
+// call to sub_823228F0 and before the two passes that resolve the camera against
 // the world:
 //
-//     0x8231CEB0  lwz  r7, 0x1E0(r31)   <- here
+//     0x8231CEB0  word read from r31+0x1E0 into r7   <- here
 //                 if (cs+480) sub_8231B4E0(cs, old_matrix)
 //                 if (cs+464) sub_8231B740(cs, cs+64)   the collision
 //

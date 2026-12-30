@@ -10,12 +10,12 @@
 //   only if the vehicle's byte +593 is not 0 (0x823606A0) and the global byte 0x82908D5D is not 0 (loaded at
 //   0x823606B0, tested at 0x823606B4). That byte is a "secondary view being drawn" mode flag (25 other
 //   functions read it), 0 while driving, so the branch never runs on the street. The mirror plane is read
-//   from renderer+332 at 0x8236076C (`lfs f0,332(r9)`, the constructor leaves 0.0: a plane through y = 0).
+//   from renderer+332 at 0x8236076C (float read from r9+332 into f0, the constructor leaves 0.0: a plane through y = 0).
 //   The street's own mirror plane is the player's ground height (what sub_822F3918 puts in
 //   gReflectionParams.z: y at +52 of the matrix sub_822A8108(sub_822A39C8(*0x82874374)) returns).
 //
 // The three hooks (larecomp_config.toml) change REGISTERS only, never guest memory:
-//   Hook_RoadReflCarsEnter  0x823606A0 (before `lbz r11,593(r30)`): counts, and decides for this vehicle whether
+//   Hook_RoadReflCarsEnter  0x823606A0 (before byte read from r30+593 into r11): counts, and decides for this vehicle whether
 //                           the gate is opened and what the plane is. Opens only when ALL of this holds: the
 //                           switch is on, the phase is exactly 0x2 and the renderer's current phase (+356) says
 //                           0x2 too, the vehicle's +593 is set (the game's own condition), the global byte is 0
@@ -24,8 +24,8 @@
 //                           and the game is not paused: no pause screen, no map view, no menu, no garage), the
 //                           lighting manager's garage flag (+14546) is off, the player's vehicle exists, and
 //                           the player's ground height could be read through valid pointers.
-//   Hook_RoadReflCarsGate   0x823606B4 (before `cmplwi cr6,r10,0`): r10 = 1 for a vehicle opened above.
-//   Hook_RoadReflCarsPlane  0x8236076C (after the `lfs f0,332(r9)`): f0 = -(the player's ground height), so the
+//   Hook_RoadReflCarsGate   0x823606B4 (before comparison of r10 with 0): r10 = 1 for a vehicle opened above.
+//   Hook_RoadReflCarsPlane  0x8236076C (after the float read from r9+332 into f0): f0 = -(the player's ground height), so the
 //                           mirror's y translation (-2 * f0 at 0x82360770..0x82360794) is 2h, a mirror about
 //                           the street. The sign is the reading of those instructions: CHECK in the picture
 //                           (a car mirrored too high or too low means the sign or the plane is wrong).
@@ -103,9 +103,9 @@ thread_local float t_plane = 0.0f;  // the value for f0 (-h)
 bool PlayerGroundY(const uint8_t* base, uint32_t r13, float* out) {
     const uint32_t holder = ReadGuestU32(base, kPlayerHolder);
     if (!Plausible(holder) || !Plausible(r13)) return false;
-    const uint32_t tls = ReadGuestU32(base, r13);  // lwz r11,0(r13): the thread's block
+    const uint32_t tls = ReadGuestU32(base, r13);  // word read from r13+0 into r11: the thread's block
     if (!Plausible(tls)) return false;
-    const bool alt = base[tls + 72u] != 0;  // lbzx r9,72,r11: the "alt thread" index
+    const bool alt = base[tls + 72u] != 0;  // indexed byte read in r9: the "alt thread" index
     const int32_t count = int32_t(ReadGuestU32(base, holder + (alt ? 260u : 132u)));
     const uint32_t entry = ReadGuestU32(base, holder + (alt ? 136u : 8u));  // sub_822A39C8
     if (count <= 0 || !Plausible(entry)) return false;
@@ -187,7 +187,7 @@ void TickRoadReflCars() {
     }
 }
 
-// 0x823606A0 in sub_82360518: the `lbz r11,593(r30)` of the phase-2 branch (reached only with bit 2 of the phase
+// 0x823606A0 in sub_82360518: the byte read from r30+593 into r11 of the phase-2 branch (reached only with bit 2 of the phase
 // set). r30 = the vehicle, r28 = the phase, r13 = the guest's thread register.
 void Hook_RoadReflCarsEnter(PPCRegister& r30, PPCRegister& r28, PPCRegister& r13) {
     const mc::guest_timing::Scope timing(mc::guest_timing::Section::kPlanarCarTest);
@@ -253,13 +253,13 @@ void Hook_RoadReflCarsEnter(PPCRegister& r30, PPCRegister& r28, PPCRegister& r13
     c.last_view.store(int32_t(ReadGuestU32(base, renderer + kRendererView)), std::memory_order_relaxed);
 }
 
-// 0x823606B4 in sub_82360518: the `cmplwi cr6,r10,0` right after `lbz r10,-29347(r11)` loaded the gate byte.
+// 0x823606B4 in sub_82360518: the comparison of r10 with 0 right after byte read from r11-29347 into r10 loaded the gate byte.
 void Hook_RoadReflCarsGate(PPCRegister& r10) {
     const mc::guest_timing::Scope timing(mc::guest_timing::Section::kPlanarCarTest);
     if (t_open) r10.u64 = 1;
 }
 
-// 0x8236076C in sub_82360518, after the `lfs f0,332(r9)`: the plane the mirror is built about. Straight-line
+// 0x8236076C in sub_82360518, after the float read from r9+332 into f0: the plane the mirror is built about. Straight-line
 // code from the gate to here, so a vehicle opened above always arrives; the flag is used up here.
 void Hook_RoadReflCarsPlane(PPCRegister& f0) {
     const mc::guest_timing::Scope timing(mc::guest_timing::Section::kPlanarCarTest);

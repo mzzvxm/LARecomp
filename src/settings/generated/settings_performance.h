@@ -114,7 +114,7 @@ class PerformanceSettings final : public rex::SettingOwner {
 
   // Live. The one reader of the dev switch is sub_8235FA90, Vehicle::Draw's phase 0x10 / shadow-pass
   // routine. The recompiled code reads node+4 with
-  // `lwz r11,4(r9)` at 0x8235FB20 on every call and keeps no copy. The routine sets the car up at
+  // a fresh load at 0x8235FB20 on every call and keeps no copy. The routine sets the car up at
   // LOD 2 and, only while the switch is OFF, sets it up once more at the forced LOD
   // (dword_827E624C, 1) before the draw: with the switch on the car is drawn at LOD 2. (That LOD 2 is
   // the coarser one is the usual order of LODs, not checked.) ApplyLoadTimeDevOptions already keeps

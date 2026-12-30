@@ -56,7 +56,7 @@ namespace larecomp::browser {
 // city", and the front-end city behind the TITLE screen ("PRESS START") passed that test: the player's racer exists there, the
 // chain the online menus' fill reads (racer+880 -> +16 -> +48) is there, but the racer has NO CAR yet (racer+48, the car entity, is
 // 0). The join went to the "Online" state, whose onenter runs the flash command setMenuCam; its slot picker (sub_82654960) probes
-// the shot with sub_82654738, which loads racer+48 and then reads entity+28 without a null check (`lwz r31,28(r8)` with r8 = 0):
+// the shot with sub_82654738, which loads racer+48 and then reads entity+28 without a null check (word read from r8+28 into r31 with r8 = 0):
 // an access violation, "unhandled title read of 0x0000001C" on the Main XThread, mcla.exe+0x240536D. The stack: GotoState >
 // the HSM goto (sub_82224678) > sub_82691300 > sub_8268DD70 > sub_8268CD08 > sub_82220FE0 (flash command 13) > sub_82654960 >
 // sub_82654738.

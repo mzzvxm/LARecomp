@@ -11,7 +11,7 @@ namespace larecomp::net_peer_list {
 constexpr uint32_t kRecordBytes = 20;
 // One record per remote slot of the 31-slot gamer table (slot 0 is the local gamer).
 constexpr uint32_t kRemoteSlots = 30;
-constexpr uint32_t kGameCapacity = 15;  // what `li r4,0xF` at 0x8226EA74 asks for
+constexpr uint32_t kGameCapacity = 15;  // what assignment of 0xF to r4 at 0x8226EA74 asks for
 constexpr uint32_t kCapacity = kRemoteSlots;
 
 // May another record be appended to a list holding `count` of `capacity`?

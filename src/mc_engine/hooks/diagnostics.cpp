@@ -212,7 +212,7 @@ void MCLA_RageFatal(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCRegist
     }
 }
 
-// One instruction after `bl sub_821BCE68` in sub_821E2940 (0x821E29C4). The
+// One instruction after call to sub_821BCE68 in sub_821E2940 (0x821E29C4). The
 // resolved path is the stack buffer at r1+0x60 that the call was handed, and r3
 // is the handle it came back with: -1 means pgStreamer::Open could not find the
 // file. Pure observer.
@@ -225,7 +225,7 @@ void MCLA_StreamOpenResult(const PPCRegister& r1, PPCRegister& r3) {
     }
 }
 
-// 0x821CA708, one instruction after `bl sub_821BDF20` inside sub_821CA6A8 --
+// 0x821CA708, one instruction after call to sub_821BDF20 inside sub_821CA6A8 --
 // fiDevice's plain-file open, the one every tune, camera and garage file goes
 // through. The resource streamer above never sees any of those, which is the
 // half of the file system a car that loads forever could be stuck in. The path

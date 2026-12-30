@@ -156,7 +156,7 @@ int RaceRank(const uint8_t* b, uint32_t table, uint32_t gamer) {
 
 }  // namespace
 
-// 0x82282904 (before clrlwi r11,r3,24) in sub_82282788, accepting a race:
+// 0x82282904 (before high bit mask in r11) in sub_82282788, accepting a race:
 // r3 = sub_8227E038(), the last of the game's own conditions. 0 takes the
 // refusal path (0x82282C14) before the local ParticipantStatus is set.
 void NetRace_82282904(PPCRegister& r3) {
@@ -173,14 +173,14 @@ void NetRace_82282904(PPCRegister& r3) {
                           others);
 }
 
-// 0x82291AB0 (before lbz r11,15764(r29)) in sub_82291A80 (Net_RaceRequested):
+// 0x82291AB0 (before byte read from r29+15764 into r11) in sub_82291A80 (Net_RaceRequested):
 // r3 = the local gamer, r10 = its session gamer table.
 void NetRace_82291AB0(PPCRegister& r3, PPCRegister& r10) {
     g_launch_local = r3.u32;
     g_launch_table = r10.u32;
 }
 
-// 0x82291B1C (before clrlwi r11,r3,24) in sub_82291A80: r3 = sub_8227E3D8(),
+// 0x82291B1C (before high bit mask in r11) in sub_82291A80: r3 = sub_8227E3D8(),
 // "may the local player race". 0 takes the game's path that sets the local
 // ParticipantStatus to 0 and leaves the player out of this race.
 void NetRace_82291B1C(PPCRegister& r3) {
@@ -199,7 +199,7 @@ void NetRace_82291B1C(PPCRegister& r3) {
                           total, rank);
 }
 
-// 0x82293904 (before li r4,7) in sub_82293770 (Net_LockRacerList), on the path
+// 0x82293904 (before assignment of 7 to r4) in sub_82293770 (Net_LockRacerList), on the path
 // that appends a racer: r28 = the list (16 pointers, count at +64), r31 = the
 // racer's gamer. For a gamer outside the first 16, or with the list full, true
 // jumps to 0x82293930, the path of a racer that is not in the race (RacerIndex
@@ -218,7 +218,7 @@ bool NetRace_82293904(PPCRegister& r28, PPCRegister& r31) {
     return true;
 }
 
-// 0x82291D7C (before mr r3,r28) in sub_82291CC0 (Net_NumRacers): r28 = gamers
+// 0x82291D7C (before copy of r28 into r3) in sub_82291CC0 (Net_NumRacers): r28 = gamers
 // taking part.
 void NetRace_82291D7C(PPCRegister& r28) {
     if (r28.s32 <= kRaceSlots) return;

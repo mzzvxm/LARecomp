@@ -5,11 +5,11 @@
 // A guest thread runs translated functions on the host's stack, so the host frames of a crash report say little: they show the same few
 // translated functions over and over, and a build's names file (crash_symtab.h) is only good for the build that made it. The guest has its own
 // call chain, and it tells which game function was running. Each translated function that saves its own link register writes the return address
-// of its caller at -8 from the stack pointer it entered with (`stw r12,-8(r1)` before `stwu r1,-N(r1)`), which is the word just below its
-// back-chain pointer. A function that enters through the register-save helper (`mflr r12` then `bl __savegprlr_N`) never writes that word in the
+// of its caller at -8 from the stack pointer it entered with (word write to r1-8 before `stack allocation to r1-N`), which is the word just below its
+// back-chain pointer. A function that enters through the register-save helper (return address save in r12 then call to __savegprlr_N) never writes that word in the
 // translated build: its return address is a host local, and the word holds whatever the stack held before. The chain read from the stack can
-// therefore end early or hold an old address. The thread's link register is a different thing: the return address of the last `bl` or `bctrl`
-// translated code made on the thread. It is the call site of a bad indirect call made with `bctrl`; it is an earlier call when a host hook made
+// therefore end early or hold an old address. The thread's link register is a different thing: the return address of the last `bl` or `indirect call`
+// translated code made on the thread. It is the call site of a bad indirect call made with `indirect call`; it is an earlier call when a host hook made
 // the call or a tail jump through `ctr` did (a virtual-call thunk). A report shows the two apart.
 //
 // WalkGuestStack follows the chain from r1. It reads guest memory through a function the caller gives (the game reads it with ReadProcessMemory,

@@ -140,7 +140,7 @@ struct mcAmbientDensityTuning {
 struct mcDofObject {
   uint8_t pad_00[0xF0];        // +0x00..0xEF (0..239)
   // +0xF0 - VERIFIED: uploaded as a 16-byte float4 shader constant by
-  // sub_8260EBB8 (addi r29,r31,0xF0 -> sub_8218A6E0 with size 0x10).
+  // sub_8260EBB8 (offset 0xF0 from r31 -> sub_8218A6E0 with size 0x10).
   Vector4BE coc_vector;
 
   void ZeroCoC() {
@@ -262,19 +262,9 @@ static_assert(offsetof(mcAmbientDensityTuning, cull_max)      == 0x14);
 static_assert(offsetof(mcAmbientDensityTuning, ped_density)   == 0x5C);
 static_assert(offsetof(mcAmbientDensityTuning, parked_factor) == 0x98);
 
-// VERIFIED in sub_8260EBB8. Not accessed by displacement, which is why an
-// earlier audit grepping for "0xF0(r31)" wrongly concluded it was unused. It is
-// taken by address and uploaded as a shader constant:
-//
-//   8260ed20  lwz  r11, 0x80(r31)    ; shader / effect object
-//   8260ed24  addi r29, r31, 0xF0    ; &coc_vector
-//   8260ed34  li   r7, 0x10          ; 16 bytes = one float4
-//   8260ed38  mr   r6, r29           ; data pointer
-//   8260ed44  bl   sub_8218A6E0      ; shader parameter setter
-//
-// sub_8218A6E0 indexes a parameter table and scales by 16 (rotlwi r6,4 - the
-// float4 constant-register stride), confirming a float4 shader constant. So
-// zeroing it genuinely feeds the DoF shader a zero blur vector.
+// In sub_8260EBB8 the shader object at +0x80 receives the 16 bytes at
+// +0xF0 by address. The upload at 0x8260ED44 uses sub_8218A6E0, whose
+// constant slots each hold a float4. Clearing this vector disables blur.
 static_assert(sizeof(Vector4BE) == 16);
 static_assert(offsetof(mcDofObject, coc_vector) == 0xF0);
 
