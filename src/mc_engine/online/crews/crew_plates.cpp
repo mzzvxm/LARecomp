@@ -136,6 +136,17 @@ float Advance(const uint8_t* b, uint32_t font, const char* text) {
     return width / 1024.0f;
 }
 
+// Whether the font has a sheet of letters drawn at `size` (sub_82603330). Without one the
+// game draws the outlines (font +12), which these fonts do not carry: a null read.
+bool HasSheet(const uint8_t* b, uint32_t font, uint16_t size) {
+    if (!Plausible(font) || b[font + 8] != 5) return false;
+    for (int i = 0; i < int16_t(R16(b, font + 152)); ++i) {
+        const uint32_t sheet = ReadGuestU32(b, font + 164 + 4 * uint32_t(i));
+        if (Plausible(sheet) && R16(b, sheet + 8) == size) return true;
+    }
+    return false;
+}
+
 // The rounded plate. Points in twips (20ths of a unit).
 bool BuildShape(uint8_t* b, Crew& crew) {
     std::vector<float> plate;
@@ -191,6 +202,7 @@ bool BuildShape(uint8_t* b, Crew& crew) {
 bool Ready(uint8_t* b, Crew& crew, int list, const swf::Movie& movie, uint32_t field) {
     if (crew.text[list] && crew.file[list] == movie.file) return true;
     const uint32_t font = ReadGuestU32(b, ReadGuestU32(b, movie.file + 24) + 4u * R16(b, field + kTextFont));
+    if (!HasSheet(b, font, R16(b, field + kTextSize))) return false;
     if (!crew.shape) {
         crew.width = kTagX + Advance(b, font, crew.look.tag.c_str()) * kTagSize + kRightPad;
         if (!BuildShape(b, crew)) return false;
