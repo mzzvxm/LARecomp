@@ -326,6 +326,18 @@ bool Rpf3Writer::Replace(std::string_view path, std::vector<uint8_t> data, uint3
     return false;
 }
 
+bool Rpf3Writer::Has(std::string_view path) const {
+    return std::any_of(files_.begin(), files_.end(), [&](const PendingFile& file) {
+        return !file.hashed && SamePath(file.path, path);
+    });
+}
+
+void Rpf3Writer::Remove(std::string_view path) {
+    std::erase_if(files_, [&](const PendingFile& file) {
+        return !file.hashed && SamePath(file.path, path);
+    });
+}
+
 std::vector<std::string> Rpf3Writer::DropRepeats() {
     // Marked first and only then removed: an entry is moved only when the list
     // really changes, so a writer with no repeat is left exactly as it was.
