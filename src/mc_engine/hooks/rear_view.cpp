@@ -579,6 +579,13 @@ void TickRearView() {
 static constexpr uint32_t kCarVisibilityPrep = 0x8235F738u;
 static constexpr uint32_t kCarVisibleWord = 116u;
 
+// The guest's "add to the frame's lights" (sub_822E7470), which the lamp and neon update calls for each of a car's
+// lights. Mirror prep's calls are dropped (rear_view_shared.h RunLightRegistration).
+REX_EXTERN(__imp__rex_sub_822E7470);
+extern "C" REX_FUNC(rex_sub_822E7470) {
+    shared::RunLightRegistration(shared::g_mirror_prep_active, [&] { __imp__rex_sub_822E7470(ctx, base); });
+}
+
 // This query returns main-view cull bits. SelectMirrorCars filters by range and
 // budget; the guest's prep does the mirror-camera test. Let that test run.
 void Patch_RearViewCullBits(PPCRegister& r3) {

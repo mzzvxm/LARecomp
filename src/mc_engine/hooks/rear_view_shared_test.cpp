@@ -752,9 +752,42 @@ void TestPlaces() {
   Check(rs::PictureCentreX(0) == 1030.5, "the unshifted picture is at x 916, 229 wide");
 }
 
+// A standing scene: one car in the picture, one behind the camera that only the mirror sees, the mirror drawn one
+// frame in three. The lights the main view gets must be the same in all of them.
+void TestStandingLightList() {
+  const uint32_t in_picture = 0x1000u, behind = 0x2000u;
+  rs::MainViewLampUpdateSet updates;
+  rs::LampUpdateCounter counter;
+  uint64_t frame_number = 0;
+  std::vector<uint32_t> first;
+  int mirror_updates = 0;
+  for (int frame = 0; frame < 6; ++frame) {
+    std::vector<uint32_t> lights;
+    const auto update = [&](uint32_t car) {
+      rs::RunLampUpdate(updates, car, rs::g_mirror_prep_active, rs::g_skip_mirror_prep_light_update, [&] {
+        mirror_updates += rs::g_mirror_prep_active ? 1 : 0;
+        rs::RunLightRegistration(rs::g_mirror_prep_active, [&] { lights.push_back(car); });
+      });
+    };
+    rs::RunLampUpdateFrame(updates, counter, frame_number, [&] {
+      update(in_picture);
+      if (frame % 3 != 0) return;
+      for (const uint32_t car : {in_picture, behind}) {
+        rs::MirrorPrepLightUpdateScope scope(updates.Contains(car));
+        update(car);
+      }
+    });
+    if (frame == 0) first = lights;
+    Check(lights == first, "frame " + std::to_string(frame) + " has the lights of the mirror's frame");
+  }
+  Check(first == std::vector<uint32_t>{in_picture}, "the car in the picture is lit once");
+  Check(mirror_updates == 2, "the car only the mirror sees is still updated there");
+}
+
 }  // namespace
 
 int main() {
+  TestStandingLightList();
   TestMarkers();
   TestCenti();
   TestRequestPacking();

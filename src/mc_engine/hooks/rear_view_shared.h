@@ -169,6 +169,16 @@ inline void RunLampUpdateFrame(MainViewLampUpdateSet& main_view_updates, LampUpd
   frame();
 }
 
+// The lamp update also puts the car's lamp and neon lights (the pool on the road among them) into the light list the
+// main view draws. The mirror runs in only some frames and sees cars the main view does not, so whatever it put there
+// would be on the road in one frame and gone in the next. Its update changes the car, never the list.
+template <typename Add>
+inline bool RunLightRegistration(bool mirror_prep_active, Add add) {
+  if (mirror_prep_active) return false;
+  add();
+  return true;
+}
+
 class MirrorPrepLightUpdateScope {
  public:
   explicit MirrorPrepLightUpdateScope(bool main_view_update_ran)
