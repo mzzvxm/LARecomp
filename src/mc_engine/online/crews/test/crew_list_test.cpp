@@ -21,6 +21,14 @@ int main() {
     CHECK(list.Of("Xavier") && list.Of("Xavier")->symbol == "crown");
     CHECK(!list.Of("Tim") && !list.Of("") && !List().Of("Boss"));
 
+    const List before = list;
+    CHECK(ReadList("status=same\nversion=0123456789abcdef\n", list) == Answer::kSame);
+    CHECK(list.crews == before.crews);
+    for (const std::string bad : {std::string(), std::string("<html>\n"), std::string("status=ok\n"), std::string("status=busy\nversion=0123456789abcdef\n"),
+                                  std::string("status=ok\nversion=../../etc/passwd\n"), std::string("version=0123456789abcdef\ncrew=ARC\tbolt\t35b5b5\tx")})
+        CHECK(ReadList(bad, list) == Answer::kBad);
+    CHECK(list.crews == before.crews);
+
     std::puts(g_failed ? "FAILED" : "passed");
     return g_failed != 0;
 }
