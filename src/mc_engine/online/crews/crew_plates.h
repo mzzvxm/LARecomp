@@ -1,6 +1,6 @@
 #pragma once
 //
-// The crew tag beside a player's name in the game's own player lists.
+// The crew tag in front of a player's name in the game's own player lists.
 
 #include <cstdint>
 

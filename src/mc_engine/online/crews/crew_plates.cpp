@@ -1,4 +1,4 @@
-// The crew tag beside a player's name in the game's own player lists.
+// The crew tag in front of a player's name in the game's own player lists.
 //
 // A list (`playerlist` in navsys.xsf and hud.xsf) has one sprite per row and column,
 // slotsA.slotN for the name, and that sprite holds one text field, `slot`. The plate
@@ -8,7 +8,8 @@
 //     every shape of the movies uses), and is built here in guest memory;
 //   - a text field with the tag, a copy of the row's own (same font) whose default
 //     text is the tag. An instance with no text of its own draws that (sub_82605B28).
-// The text on the row says whose row it is, whatever moved the list.
+// The text on the row says whose row it is, whatever moved the list. The name's field
+// moves right to stand after its plate, and the plate stands where the name was.
 //
 // Widths come from the font's advances (font +20 per glyph, +24 the glyph of a
 // character, in 1024ths of the size), the sum the game's measurestring makes.
@@ -255,10 +256,20 @@ std::string TextOf(const uint8_t* b, uint32_t inst) {
     return out;
 }
 
-void Squeeze(uint8_t* b, uint32_t inst, float a) {
+// Where the row's name stands without a plate. A plate in the row was put there.
+float HomeOf(const uint8_t* b, uint32_t name, uint32_t plate) {
+    float n[6], p[6];
+    swf::GetMatrix(b, name, n);
+    if (!plate) return n[4];
+    swf::GetMatrix(b, plate, p);
+    return std::min(n[4], p[4]);
+}
+
+void PutName(uint8_t* b, const Place& list, uint32_t name, float x, float fit) {
     float m[6];
-    swf::GetMatrix(b, inst, m);
-    if (m[0] != a) swf::SetMatrix(b, inst, a, m[1], m[2], m[3], m[4], m[5]);
+    swf::GetMatrix(b, name, m);
+    const float a = list.room > 0 ? fit : m[0];
+    if (m[0] != a || m[4] != x) swf::SetMatrix(b, name, a, m[1], m[2], m[3], x, m[5]);
 }
 
 void Row(uint8_t* b, int l, const swf::Movie& movie, uint32_t row) {
@@ -267,13 +278,14 @@ void Row(uint8_t* b, int l, const swf::Movie& movie, uint32_t row) {
     if (!name) return;
     uint32_t plate = swf::ChildAtDepth(b, row, kPlateDepth);
     uint32_t tag = swf::ChildAtDepth(b, row, kTagDepth);
+    const float home = HomeOf(b, name, plate);
     const uint32_t field = ReadGuestU32(b, name + kInstChar);
     const std::string text = TextOf(b, name);
     Crew* crew = CrewOf(text);
     if (!crew || !Plausible(field) || b[field + 8] != 7 || !Ready(b, *crew, l, movie, field)) {
         if (plate) swf::SetVisible(b, plate, false);
         if (tag) swf::SetVisible(b, tag, false);
-        if (plate && list.room > 0) Squeeze(b, name, 1.0f);
+        if (plate) PutName(b, list, name, home, 1.0f);
         return;
     }
     if (!plate || !tag || ReadGuestU32(b, plate + kInstChar) != crew->shape ||
@@ -287,24 +299,20 @@ void Row(uint8_t* b, int l, const swf::Movie& movie, uint32_t row) {
         swf::Bind bind(b, movie.ctx);
         if (!bind.ok()) return;
         plate = swf::Place(b, row, kPlateDepth, crew->shape);
+        if (plate) swf::SetMatrix(b, plate, 1, 0, 0, 1, home, 0);
         tag = swf::Place(b, row, kTagDepth, crew->text[l]);
         if (!plate || !tag) return;
     }
     const float k = list.height / kHeight;
     const uint32_t font = ReadGuestU32(b, ReadGuestU32(b, movie.file + 24) + 4u * R16(b, field + kTextFont));
-    float nm[6];
-    swf::GetMatrix(b, name, nm);
-    float width = Advance(b, font, text.c_str()) * float(R16(b, field + kTextSize)) / 20.0f, fit = 1.0f;
-    if (list.room > 0) {
-        const float room = list.room - nm[4] - kGap - crew->width * k;
-        if (width > room) fit = room / width;
-        Squeeze(b, name, fit);
-    }
-    const float x = nm[4] + width * fit + kGap * k, y = list.center - list.height / 2;
-    swf::SetMatrix(b, plate, k, 0, 0, k, x, y);
+    const float width = Advance(b, font, text.c_str()) * float(R16(b, field + kTextSize)) / 20.0f;
+    const float after = home + (crew->width + kGap) * k;
+    const float fit = list.room > 0 && width > list.room - after ? (list.room - after) / width : 1.0f;
+    PutName(b, list, name, after, fit);
+    swf::SetMatrix(b, plate, k, 0, 0, k, home, list.center - list.height / 2);
     // The letters keep the size of the name's field, one the font has, and are scaled.
     const float t = k * kTagSize * 20.0f / float(R16(b, field + kTextSize));
-    swf::SetMatrix(b, tag, t, 0, 0, t, x + crew->tag_x * k, list.center - 0.43f * kTagSize * k);
+    swf::SetMatrix(b, tag, t, 0, 0, t, home + crew->tag_x * k, list.center - 0.43f * kTagSize * k);
     swf::SetTint(b, tag, kInk);
     for (uint32_t inst : {plate, tag}) {
         swf::KeepDrawn(b, inst);
