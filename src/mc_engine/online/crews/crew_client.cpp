@@ -36,6 +36,7 @@ struct State {
     bool working = false;
     bool in_room = false;
     Clock::time_point asked{}, due{}, seen{};
+    std::string site;  // the one `list` is from
     std::shared_ptr<const List> list = std::make_shared<const List>();
     const std::shared_ptr<const List> none = std::make_shared<const List>();
 };
@@ -87,6 +88,10 @@ void ClientTick() {
     if (!identity::ConfiguredSite(site)) {
         g_state.list = g_state.none;
         return;
+    }
+    if (g_state.site != site.origin) {
+        g_state.site = site.origin;
+        g_state.list = g_state.none;
     }
     try {
         std::thread(Work, site, g_state.list->version).detach();
