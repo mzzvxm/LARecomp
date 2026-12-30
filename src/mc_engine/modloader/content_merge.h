@@ -70,6 +70,12 @@ bool VehicleNames(const Bytes& list, std::vector<std::string>& names, std::strin
 bool RemoveVehicles(const Bytes& in, const std::set<std::string>& names, Bytes& out,
                     std::string& error);
 
+// `in` without the vehicles `has_model` refuses; it is asked with the name
+// lowercased. `removed` gets their names, in order. `out` is empty when no block
+// is left, a manufacturer included.
+bool KeepVehicles(const Bytes& in, const std::function<bool(const std::string&)>& has_model,
+                  Bytes& out, std::vector<std::string>& removed, std::string& error);
+
 // The number in vehicle<NNNN>.lst, 0 for vehicle.lst, -1 for any other path.
 // The game reads 0 to 8.
 int VehicleListNumber(const std::string& archive_path);

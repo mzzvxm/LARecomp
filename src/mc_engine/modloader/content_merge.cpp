@@ -451,6 +451,20 @@ bool RemoveVehicles(const Bytes& in, const std::set<std::string>& names, Bytes& 
     return true;
 }
 
+bool KeepVehicles(const Bytes& in, const std::function<bool(const std::string&)>& has_model,
+                  Bytes& out, std::vector<std::string>& removed, std::string& error) {
+    std::vector<VehicleBlock> blocks;
+    removed.clear();
+    if (!ParseVehicleList(in, blocks, error)) return false;
+    std::vector<VehicleBlock> kept;
+    for (VehicleBlock& block : blocks) {
+        if (block.vehicle && !has_model(block.name)) removed.push_back(std::move(block.name));
+        else kept.push_back(std::move(block));
+    }
+    out = WriteVehicleList(kept);
+    return true;
+}
+
 bool BuildVehicleLists(const VehicleLists& game, std::vector<VehicleInput>& mods,
                        VehicleLists& out, const std::function<bool(const std::string&)>& installed,
                        bool reserve_gtr, std::string& error) {
