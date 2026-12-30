@@ -76,4 +76,17 @@ int main() {
     if (step(101, 101, 1.f/120, value)) return 13;
     table.Forget(50 * 1600);
     if (!step(101, 101, 1.f/120, value)) return 14;
+
+    // Destroy a drive halfway through an interval. Its storage now belongs
+    // to an unrelated object while a colliding drive finishes its step.
+    table = {};
+    double storage = 0;
+    if (!step(1, 2, 1.f/120, storage)) return 17;
+    step(1601, 3, 1.f/120, value);
+    table.Forget(1);
+    storage = -57;
+    if (table.Find(1, false)) return 18;
+    step(1601, 3, 1.f/120, value);
+    if (storage != -57 || value != static_cast<float>(1.002)) return 19;
+    if (!step(1, 4, 1.f/120, value) || value != 1 || storage != -57) return 20;
 }
