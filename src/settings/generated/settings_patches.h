@@ -100,6 +100,10 @@ class PatchesSettings final : public rex::SettingOwner {
   REX_SETTING(f64, mcla_fix_neon_pulse_pin, -1.0, "Diagnostic (the neon underglow's pulse, for tests): a number from 0 to 1 that every flashing neon shows at every update, whatever the game's clock, so that two runs of a scene "
     "show the same underglow (the pulse is a function of the clock, and a picture A/B of the neon's light cannot be judged when it differs by run). Below 0 (the default): the game's own pulse. Live.", rex::kDebugOnly, rex::Range{-1.0, 1.0});
 
+  REX_SETTING(bool, mcla_fix_neon_limit_off, false, "Diagnostic (tests): turn the neon value limit off, so the guest's own neon values reach the lights and glow volumes unchanged. Live.", rex::kDebugOnly);
+
+  REX_SETTING(bool, mcla_fix_neon_legacy, false, "Diagnostic (tests): use the older neon limit rule (above 2.0 scaled to 1.0) instead of the per-place ceilings. Live.", rex::kDebugOnly);
+
   // BadassBaboon's Recomp Adjustments: Enable 60 FPS by default
   REX_SETTING(bool, real_frame_delta, true, "Feeds the simulation the measured frame time instead of the engine's fixed "
     "30 Hz timestep, and unlocks presentation from every-other-vblank. Required "
@@ -196,6 +200,8 @@ constinit inline auto& mcla_fix_guest_density_work = g_patches.mcla_fix_guest_de
 constinit inline auto& mcla_fix_guest_mirror_work = g_patches.mcla_fix_guest_mirror_work;
 constinit inline auto& mcla_fix_guest_shadow_work = g_patches.mcla_fix_guest_shadow_work;
 constinit inline auto& mcla_fix_neon_30hz = g_patches.mcla_fix_neon_30hz;
+constinit inline auto& mcla_fix_neon_legacy = g_patches.mcla_fix_neon_legacy;
+constinit inline auto& mcla_fix_neon_limit_off = g_patches.mcla_fix_neon_limit_off;
 constinit inline auto& mcla_fix_neon_pulse_pin = g_patches.mcla_fix_neon_pulse_pin;
 constinit inline auto& real_frame_delta = g_patches.real_frame_delta;
 constinit inline auto& showroom_unlimited = g_patches.showroom_unlimited;

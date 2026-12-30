@@ -8953,6 +8953,28 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_fix_neon_legacy": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/Patches",
+  "help": "\"Diagnostic (tests): use the older neon limit rule (above 2.0 scaled to 1.0) instead of the per-place ceilings. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_fix_neon_limit_off": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/Patches",
+  "help": "\"Diagnostic (tests): turn the neon value limit off, so the guest's own neon values reach the lights and glow volumes unchanged. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "photo_album_keep_new_preview": {
   "type": "bool",
   "default": "true",

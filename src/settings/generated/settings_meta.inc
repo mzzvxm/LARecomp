@@ -285,6 +285,8 @@
 {"mcla_fix_guest_mirror_work", "MCLA/Patches"},
 {"mcla_fix_guest_shadow_work", "MCLA/Patches"},
 {"mcla_fix_neon_30hz", "MCLA/Patches"},
+{"mcla_fix_neon_legacy", "MCLA/Patches"},
+{"mcla_fix_neon_limit_off", "MCLA/Patches"},
 {"mcla_fix_neon_pulse_pin", "MCLA/Patches"},
 {"mcla_fixed_step_fps", "MCLA/Cinematic"},
 {"mcla_freecam", "MCLA/Cinematic"},

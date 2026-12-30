@@ -10,6 +10,7 @@
 
 #include "hooks_internal.h"
 #include "neon_limit.h"
+#include "settings/larecomp_settings.h"
 
 namespace {
 
@@ -27,6 +28,13 @@ uint8_t* GuestBase() {
 
 thread_local float g_ext_neon_fade = 0.0f;
 
+mcla::neon_limit::NeonRules CurrentRules() {
+    mcla::neon_limit::NeonRules rules;
+    rules.limit_off = larecomp::settings::mcla_fix_neon_limit_off.Get();
+    rules.legacy = larecomp::settings::mcla_fix_neon_legacy.Get();
+    return rules;
+}
+
 }  // namespace
 
 // sub_823CFCE0 at 0x823D0078, right before SetVar for neonLightColor_Falloff.
@@ -34,7 +42,8 @@ void Hook_DriverNeonLimit(PPCRegister& out_vec4, PPCRegister& cfg, PPCRegister& 
     uint8_t* base = GuestBase();
     if (!base) return;
     GuestMem mem{base};
-    mcla::neon_limit::ApplyDriverNeonLimit(mem, out_vec4.u32, cfg.u32, record.u32);
+    const auto rules = CurrentRules();
+    mcla::neon_limit::ApplyDriverNeonLimit(mem, out_vec4.u32, cfg.u32, record.u32, rules);
 }
 
 // sub_823553F8 at 0x82355BB8, capturing the computed day/night fade in f0.
@@ -48,7 +57,8 @@ void Hook_ExtNeonLimit(PPCRegister& self, PPCRegister& enabled) {
     uint8_t* base = GuestBase();
     if (!base) return;
     GuestMem mem{base};
-    mcla::neon_limit::ApplyExteriorNeonLimit(mem, self.u32, enabled.u32, g_ext_neon_fade);
+    const auto rules = CurrentRules();
+    mcla::neon_limit::ApplyExteriorNeonLimit(mem, self.u32, enabled.u32, g_ext_neon_fade, rules);
 }
 
 // sub_823523C0 at 0x823527EC, after updating exterior (+2656/+2680) and
@@ -57,7 +67,8 @@ void Hook_GlowVolumeNeonLimit(PPCRegister& self, PPCRegister& cust) {
     uint8_t* base = GuestBase();
     if (!base) return;
     GuestMem mem{base};
-    mcla::neon_limit::ApplyGlowVolumeNeonLimit(mem, self.u32, cust.u32);
+    const auto rules = CurrentRules();
+    mcla::neon_limit::ApplyGlowVolumeNeonLimit(mem, self.u32, cust.u32, rules);
 }
 
 #else  // REXGLUE_HAS_XEO3_TARGET

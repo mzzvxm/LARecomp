@@ -4,11 +4,16 @@
 // neon lights and glow volumes (hooks/neon_limit.cpp). Pure: no ReXGlue, no
 // guest memory; neon_limit_test.cpp checks it alone.
 //
-// Normal cars (including presets with intensity 2.0) stay within [0.0, 2.0] in
-// every RGB channel and pass through bit-for-bit unchanged. Values above 2.0 are
-// scaled so the strongest channel is 1.0 while keeping the hue. Non-finite or
-// negative channels become 0.0, with +Inf counting as the strongest channel.
-// Falloff (.w) is replaced with 1.0 only when not finite.
+// A neon's colour times its intensity is limited per place: at or below that
+// place's ceiling it passes through bit-for-bit unchanged; above it, the
+// strongest channel is scaled in double to the ceiling with the hue kept, so a
+// bigger value never gives a darker picture. Non-finite or negative values
+// become 0.0 (with +Inf counting as the strongest channel) under the older
+// sanitization rule below. Falloff (.w) is replaced with 1.0 only when not finite.
+//
+// LimitNeonRgb and LimitNeonColorIntensity keep their old 2.0 -> 1.0 rule:
+// window_tint_limit.h uses LimitNeonRgb, and the comparison switch uses the
+// old colour-intensity rule.
 //
 // The three guest sites covered:
 //   1. sub_823CFCE0 (0x823D0078): driver interior neon light (neonLightColor_Falloff)
@@ -27,6 +32,27 @@ namespace mcla::neon_limit {
 
 inline constexpr float kMaxChannel = 2.0f;
 inline constexpr float kDefaultFalloff = 1.0f;
+
+// Per-place ceilings on (colour x intensity). The garage's brightest neon is
+// colour 1.0 x intensity 2.0 = 2.0; the driver light and the interior glow keep
+// that ceiling, so a value outside the garage's range lights the cabin and the
+// driver like the garage's brightest neon. The exterior light and its glow go to
+// 16.0: in night pictures of an orange neon the road kept a colour with no white
+// pixels at 16 and had a white centre from 32. The same light falls on nearby
+// cars, whose cabins it floods at 256 and only tints faintly at 16.
+inline constexpr float kDriverRgbCeiling = 2.0f;
+inline constexpr float kExteriorRgbCeiling = 16.0f;
+inline constexpr float kGlowExtRgbCeiling = 16.0f;
+inline constexpr float kGlowIntRgbCeiling = 2.0f;
+
+struct NeonRules {
+    bool limit_off = false;
+    bool legacy = false;
+    float driver_ceiling = kDriverRgbCeiling;
+    float exterior_ceiling = kExteriorRgbCeiling;
+    float glow_ext_ceiling = kGlowExtRgbCeiling;
+    float glow_int_ceiling = kGlowIntRgbCeiling;
+};
 
 // Guest struct offsets verified against sub_823CFCE0, sub_823553F8 and sub_823523C0.
 inline constexpr uint32_t kThisRecord = 20;
@@ -205,6 +231,39 @@ inline bool LimitNeonColorIntensity(const float color[3], float intensity, float
     return true;
 }
 
+// Limits (color * intensity) to `ceiling`. Returns false and writes the game's
+// float32 product when every input is valid and every product channel is at or
+// below the ceiling. A valid product above it is scaled in double so the
+// strongest channel lands on the ceiling, keeping the hue. Invalid inputs take
+// the old LimitNeonColorIntensity path unchanged.
+inline bool LimitNeonColorIntensityCeil(const float color[3], float intensity, float out[3], float ceiling) {
+    bool inputs_valid = std::isfinite(intensity) && intensity >= 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        const float v = color[i];
+        if (!std::isfinite(v) || v < 0.0f) {
+            inputs_valid = false;
+        }
+    }
+
+    if (!inputs_valid) return LimitNeonColorIntensity(color, intensity, out);
+
+    const double scale = static_cast<double>(intensity);
+    double prod[3];
+    double peak = 0.0;
+    for (int i = 0; i < 3; ++i) {
+        const float v = color[i];
+        prod[i] = (std::isfinite(v) && v >= 0.0f) ? (static_cast<double>(v) * scale) : 0.0;
+        if (prod[i] > peak) peak = prod[i];
+    }
+    if (peak <= static_cast<double>(ceiling)) {
+        for (int i = 0; i < 3; ++i) out[i] = color[i] * intensity;
+        return false;
+    }
+    const double factor = static_cast<double>(ceiling) / peak;
+    for (int i = 0; i < 3; ++i) out[i] = static_cast<float>(prod[i] * factor);
+    return true;
+}
+
 namespace detail {
 
 template <class Mem>
@@ -235,7 +294,9 @@ inline void SanitizeStoredRgbIfInvalid(Mem& mem, uint32_t addr) {
 // Site 1: sub_823CFCE0 at 0x823D0078, right before SetVar for neonLightColor_Falloff.
 // Leaves valid cars' RGB and finite falloff bit-for-bit untouched.
 template <class Mem>
-inline void ApplyDriverNeonLimit(Mem& mem, uint32_t out_vec4, uint32_t cfg, uint32_t record) {
+inline void ApplyDriverNeonLimit(Mem& mem, uint32_t out_vec4, uint32_t cfg, uint32_t record,
+                                 const NeonRules& rules = NeonRules{}) {
+    if (rules.limit_off) return;
     if (!PlausiblePtr(out_vec4)) return;
     detail::SanitizeFalloffSlot(mem, out_vec4 + 12u);
 
@@ -255,7 +316,9 @@ inline void ApplyDriverNeonLimit(Mem& mem, uint32_t out_vec4, uint32_t cfg, uint
     };
     const float intensity = mem.F32(cfg + kCfgIntIntensity);
     float limited[3];
-    if (!LimitNeonColorIntensity(cfg_rgb, intensity, limited)) {
+    const bool changed = rules.legacy ? LimitNeonColorIntensity(cfg_rgb, intensity, limited)
+                                      : LimitNeonColorIntensityCeil(cfg_rgb, intensity, limited, rules.driver_ceiling);
+    if (!changed) {
         detail::SanitizeStoredRgbIfInvalid(mem, out_vec4);
         return;
     }
@@ -278,7 +341,9 @@ inline void ApplyDriverNeonLimit(Mem& mem, uint32_t out_vec4, uint32_t cfg, uint
 // Site 2: sub_823553F8 at 0x82356084, after the exterior underglow (+560) and
 // four bounce tubes (+568) are written and before they are submitted or sampled.
 template <class Mem>
-inline void ApplyExteriorNeonLimit(Mem& mem, uint32_t self, uint32_t enabled, float fade) {
+inline void ApplyExteriorNeonLimit(Mem& mem, uint32_t self, uint32_t enabled, float fade,
+                                   const NeonRules& rules = NeonRules{}) {
+    if (rules.limit_off) return;
     if (!PlausiblePtr(self)) return;
     const uint32_t record = mem.U32(self + kThisRecord);
     if (!PlausiblePtr(record)) return;
@@ -295,7 +360,8 @@ inline void ApplyExteriorNeonLimit(Mem& mem, uint32_t self, uint32_t enabled, fl
     };
     const float intensity = mem.F32(cfg + kCfgExtIntensity);
     float limited[3];
-    const bool changed = LimitNeonColorIntensity(cfg_rgb, intensity, limited);
+    const bool changed = rules.legacy ? LimitNeonColorIntensity(cfg_rgb, intensity, limited)
+                                      : LimitNeonColorIntensityCeil(cfg_rgb, intensity, limited, rules.exterior_ceiling);
 
     const float scale = changed ? SanitizeScale(mem.F32(self + kThisExtPulse) * fade) : 0.0f;
     auto update_light = [&](uint32_t colour_addr) {
@@ -322,12 +388,14 @@ inline void ApplyExteriorNeonLimit(Mem& mem, uint32_t self, uint32_t enabled, fl
 // Site 3: sub_823523C0 at 0x823527EC, after writing exterior (+2656/+2680) and
 // interior (+2960/+2984) glow volumes / cabin trim.
 template <class Mem>
-inline void ApplyGlowVolumeNeonLimit(Mem& mem, uint32_t self, uint32_t cust) {
+inline void ApplyGlowVolumeNeonLimit(Mem& mem, uint32_t self, uint32_t cust,
+                                     const NeonRules& rules = NeonRules{}) {
+    if (rules.limit_off) return;
     if (!PlausiblePtr(self) || !PlausiblePtr(cust)) return;
     const float effect = mem.F32(self + kThisEffectScale);
 
     auto limit_pair = [&](uint32_t cust_rgb_off, uint32_t cust_int_off, uint32_t pulse_off,
-                          float factor, uint32_t dst_rgb_off, uint32_t dst_str_off) {
+                          float factor, uint32_t dst_rgb_off, uint32_t dst_str_off, float ceiling) {
         detail::SanitizeFalloffSlot(mem, self + dst_rgb_off + 12u);
         const float cfg_rgb[3] = {
             mem.F32(cust + cust_rgb_off),
@@ -336,7 +404,9 @@ inline void ApplyGlowVolumeNeonLimit(Mem& mem, uint32_t self, uint32_t cust) {
         };
         const float intensity = mem.F32(cust + cust_int_off);
         float limited[3];
-        if (!LimitNeonColorIntensity(cfg_rgb, intensity, limited)) {
+        const bool changed = rules.legacy ? LimitNeonColorIntensity(cfg_rgb, intensity, limited)
+                                          : LimitNeonColorIntensityCeil(cfg_rgb, intensity, limited, ceiling);
+        if (!changed) {
             detail::SanitizeStoredRgbIfInvalid(mem, self + dst_rgb_off);
             const float s = mem.F32(self + dst_str_off);
             if (!std::isfinite(s) || s < 0.0f) mem.WriteF32(self + dst_str_off, 0.0f);
@@ -350,9 +420,9 @@ inline void ApplyGlowVolumeNeonLimit(Mem& mem, uint32_t self, uint32_t cust) {
     };
 
     limit_pair(kCustExtColor, kCustExtIntensity, kThisExtPulse, kExtGlowFactor,
-               kThisExtGlowColor, kThisExtGlowStrength);
+               kThisExtGlowColor, kThisExtGlowStrength, rules.glow_ext_ceiling);
     limit_pair(kCustIntColor, kCustIntIntensity, kThisIntPulse, 1.0f,
-               kThisIntGlowColor, kThisIntGlowStrength);
+               kThisIntGlowColor, kThisIntGlowStrength, rules.glow_int_ceiling);
 }
 
 }  // namespace mcla::neon_limit
