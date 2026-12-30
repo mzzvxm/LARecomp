@@ -29,6 +29,16 @@ int main() {
         CHECK(ReadList(bad, list) == Answer::kBad);
     CHECK(list.crews == before.crews);
 
+    CHECK(ReadList(head, list) == Answer::kNew && list.crews.empty());
+    // Windows line ends, no last line end, a field and a symbol this build does not know.
+    CHECK(ReadList("status=ok\r\nversion=0123456789abcdef\r\nnew=1\r\ncrew=ARC\tdragon\t35b5b5\tboss", list) == Answer::kNew);
+    CHECK(list.Of("Boss") && list.Of("Boss")->symbol == "dragon");
+    CHECK(ReadList(head + "crew=ABCDE\tbolt\t35b5b5\ta\ncrew=A\tbolt\t35b5b5\tb\ncrew=a<b\tbolt\t35b5b5\tc\ncrew=AAA\tbolt\t35b5\td\n"
+                          "crew=AAA\tbolt\tzzzzzz\te\ncrew=\ncrew=AAA\ncrew=OKK\tbolt\t000000\tf\t\tg\t" + std::string(99, 'x') + "\n", list) == Answer::kNew);
+    CHECK(list.crews.size() == 1 && list.players.size() == 2 && list.Of("g") && !list.Of("a"));
+    // A name in two crews stays in the first; a crew with no name is fine.
+    CHECK(ReadList(head + "crew=ONE\tbolt\t111111\tx\ncrew=TWO\tbolt\t222222\tx\ncrew=NIL\tbolt\t333333\n", list) == Answer::kNew);
+    CHECK(list.Of("x")->tag == "ONE" && list.crews.size() == 3);
     std::puts(g_failed ? "FAILED" : "passed");
     return g_failed != 0;
 }
