@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  An unofficial PC port project for Windows, Linux and Mac. Bring your own copy of the game.
+  A free, unofficial PC port made by fans, for Windows, Linux and Mac. Bring your own copy of the game.
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@
 LARecomp is a static recompilation project built on the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk). It translates the code from your own Xbox 360 copy to run on your PC, with a new renderer on Direct3D 12, Vulkan or Metal.
 
 > [!IMPORTANT]
-> **LARecomp does not distribute any game assets.** You must bring your own legally obtained copy of the game. We do not provide game files or links to them, so please do not ask for them. [How to dump your disc](https://github.com/mzzvxm/LARecomp/wiki/Dumping-Your-Game).
+> **LARecomp does not distribute any game assets or game code.** You must bring your own legally obtained copy of the game. We do not provide game files or links to them, so please do not ask for them. [How to dump your disc](https://github.com/mzzvxm/LARecomp/wiki/Dumping-Your-Game).
 
 ## Install
 
@@ -200,4 +200,12 @@ NVIDIA, NVIDIA RTX, DLSS and Reflex are trademarks and/or registered trademarks 
 
 If you use code from LARecomp, your whole project has to be released under the same license, with its source published and LARecomp credited. Private and uncredited copies break the license.
 
-Not affiliated with or endorsed by Rockstar Games or Take-Two Interactive. All trademarks belong to their owners.
+## Legal
+
+LARecomp is an unofficial fan project. It is not affiliated with, sponsored by or endorsed by Rockstar Games, Take-Two Interactive or Microsoft. Rockstar Games, Take-Two Interactive, Xbox and the names of their games are trademarks of their respective owners, and we only use them to say what LARecomp works with.
+
+We make no money from it. LARecomp is free, we sell nothing, and we don't take donations or payments of any kind. It's a passion project by people who love this game. If somebody asks you for money for LARecomp, it isn't us.
+
+None of the game's code, art, music or other files are in this repository or in anything we release. The launcher translates the game on your own PC, from your own copy, and LARecomp can't run without one. Your finished build contains the game's code, so please don't pass it on. Pirated copies, and links to them, aren't allowed on our Discord or our website.
+
+If you own the rights to something here and see a problem, please [open an issue](https://github.com/mzzvxm/LARecomp/issues) or message a moderator on [Discord](https://discord.gg/LARecomp), and we'll look into it right away.
