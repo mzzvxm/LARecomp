@@ -6394,14 +6394,83 @@ RimRenames SeparateRepeatedRims(const Rpf3Reader& stock,
         });
 }
 
+std::string VehicleListPath(int list) {
+    return list == 0 ? std::string("tune/vehicle/vehicle.lst")
+                     : std::format("tune/vehicle/vehicle{:04d}.lst", list);
+}
+
+// The cars the game and its content packages list, lowercased.
+std::set<std::string> ShippedVehicles(const Rpf3Reader& stock) {
+    std::string error;
+    std::set<std::string> shipped;
+    for (int list = 0; list <= merge::kLastVehicleList; ++list) {
+        Rpf3Entry entry;
+        merge::Bytes data;
+        std::vector<std::string> names;
+        if (stock.Find(VehicleListPath(list), entry) && stock.ReadPlainFile(entry, data) &&
+            merge::VehicleNames(data, names, error))
+            shipped.insert(names.begin(), names.end());
+        for (const DlcContent::Version& version : InstalledDlc().Versions(VehicleListPath(list)))
+            if (merge::VehicleNames(version.data, names, error))
+                shipped.insert(names.begin(), names.end());
+    }
+    return shipped;
+}
+
+// A vehicle list can name a car whose own mod is not installed, or whose body was
+// refused or failed to build. The showroom sells it all the same, and the game
+// then waits for its body_lod_0 for good (sub_82372C20 never leaves state 0), on
+// a loading screen with no way out. Such a car is taken out of the list. Runs on
+// the finished archive, when it is known which bodies are really there.
+void HideCarsWithoutModel(const Rpf3Reader& stock, const std::vector<RawFile>& raw_files,
+                          Rpf3Writer& writer) {
+    std::set<std::string> shipped;
+    bool shipped_read = false;
+    for (int list = 0; list <= merge::kLastVehicleList; ++list) {
+        const std::string path = VehicleListPath(list);
+        merge::Bytes data, kept;
+        if (!writer.Read(path, data)) continue;
+        if (!shipped_read) shipped = ShippedVehicles(stock);
+        shipped_read = true;
+
+        const auto has_model = [&](const std::string& car) {
+            const std::string body = "resources/vehicle/" + car + "/body_lod_0.xrsc";
+            Rpf3Entry entry;
+            return shipped.contains(car) || writer.Has(body) || InstalledDlc().Has(body) ||
+                   (stock.Find(body, entry) && !entry.is_directory());
+        };
+        std::vector<std::string> removed;
+        std::string error;
+        if (!merge::KeepVehicles(data, has_model, kept, removed, error)) {
+            LARECOMP_APP_WARN("[mods] {}: {}; not checked for cars without a model", path, error);
+            continue;
+        }
+        if (removed.empty()) continue;
+
+        std::string sources;
+        for (const RawFile& file : raw_files) {
+            if (!EqualsNoCase(file.archive_path, path)) continue;
+            for (const std::string& source : RawOrigins(file))
+                sources += (sources.empty() ? "" : ", ") + source;
+        }
+        for (const std::string& car : removed) {
+            LARECOMP_APP_WARN("[mods] {}: {} has no model installed, taken out of the showroom "
+                              "(list from {})", path, car, sources);
+        }
+        // An archive without the list leaves the game its own copy, if it has one.
+        if (kept.empty()) {
+            writer.Remove(path);
+        } else {
+            const uint32_t size = static_cast<uint32_t>(kept.size());
+            writer.Replace(path, std::move(kept), size);
+        }
+    }
+}
+
 // Plan all nine lists together before publishing any of them. A maker in an
 // earlier file can be needed even if all that file's cars were duplicates.
 void PrepareVehicleLists(const Rpf3Reader& stock, const std::filesystem::path& cache_dir,
                          const std::vector<VehicleMod>& vehicles, std::vector<RawFile>& raw_files) {
-    const auto path_of = [](int list) {
-        return list == 0 ? std::string("tune/vehicle/vehicle.lst")
-                         : std::format("tune/vehicle/vehicle{:04d}.lst", list);
-    };
     std::vector<merge::VehicleInput> mods;
     std::vector<RawFile> sources;
     size_t remaining = 16 * merge::kMaxVehicleListBytes;
@@ -6429,7 +6498,7 @@ void PrepareVehicleLists(const Rpf3Reader& stock, const std::filesystem::path& c
     merge::VehicleLists game, output;
     std::string error;
     for (int n = 0; n <= merge::kLastVehicleList; ++n) {
-        const auto path = path_of(n);
+        const auto path = VehicleListPath(n);
         Rpf3Entry entry;
         merge::Bytes disc;
         const auto content = InstalledDlc().Versions(path);
@@ -6466,7 +6535,7 @@ void PrepareVehicleLists(const Rpf3Reader& stock, const std::filesystem::path& c
     std::vector<RawFile> ready;
     for (int n = 0; n <= merge::kLastVehicleList; ++n) {
         RawFile result;
-        result.archive_path = path_of(n);
+        result.archive_path = VehicleListPath(n);
         for (size_t i = 0; i < mods.size(); ++i) {
             const auto& mod = mods[i];
             if (std::min(mod.number, merge::kLastVehicleList) != n) continue;
@@ -8004,6 +8073,7 @@ void BuildModArchivesEnabled() {
     for (const std::string& path : writer.DropRepeats()) {
         LARECOMP_APP_ERROR("[mods] {} is in the archive twice; the first one is kept", path);
     }
+    if (merge_open) HideCarsWithoutModel(merge_archive, raw_files, writer);
 
     const std::filesystem::path mod_archive = game_root / kModArchiveName;
     size_t music_archives = 0;
