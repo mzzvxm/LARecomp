@@ -26879,6 +26879,28 @@ registers = ["r1", "r24"]
 address = 0x822C2858
 name = "Hook_TimeOfDayBeforeFog"
 
+# The sky is written back by race and cutscene scripts: snap, per-frame weather
+# update, and the lighting snapshot restore. Hold the index before those paths
+# read it.
+[[midasm_hook]]
+address = 0x822E8BA8
+name = "Hook_WeatherUpdate"
+
+[[midasm_hook]]
+address = 0x822E8A78
+name = "Hook_WeatherSnap"
+
+[[midasm_hook]]
+address = 0x82260FA4
+name = "Hook_TimeOfDayAfterRestore"
+
+# While an hour is held, a game warp is counted and skipped.
+[[midasm_hook]]
+address = 0x822F1518
+name = "Hook_TimeOfDayWarp"
+registers = ["r3", "f1"]
+return_on_true = true
+
 # sub_822F1DB0 is mcLightingManager's per-frame time-of-day
 # update (r3 = manager). Fields: +14540 current hour, +14545 auto-advance byte,
 # +14548 rate (hours/sec), +14552 warp-in-progress byte, +14556 warp target.

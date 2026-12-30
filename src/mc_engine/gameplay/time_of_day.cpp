@@ -31,6 +31,7 @@
 //
 // Registered as a midasm hook in larecomp_config.toml:
 //   0x822C2858  Hook_TimeOfDayBeforeFog
+//   0x822E8BA8/0x822E8A78 weather update/snap, 0x822F1518 warp, 0x82260FA4 restore
 //   0x822F1DB0  Hook_TimeOfDay  (r3)
 //
 
@@ -252,6 +253,87 @@ larecomp::tod::HeldDay g_held_day;
 float g_followed_hour = -1.0f;
 bool g_hour_picked = false;
 
+struct { bool forced = false; uint8_t saved_auto = 1; int forced_idx = -1; } g_sky;
+larecomp::tod::ForcedSkyLog g_sky_log;
+larecomp::tod::SceneTakeover g_sky_takeover, g_hour_takeover;
+uint32_t g_hour_manager = 0;
+float g_last_held_hour = -1.0f;
+struct WantedSky { int index = -1; bool real = false; bool garage = false; };
+WantedSky ResolveWantedSky(uint8_t* base, uint32_t mgr) {
+    WantedSky out;
+    const std::string setting = larecomp::settings::weather.Get();
+    out.real = setting == "real";
+    const int setting_index = out.real ? -1 : WeatherNameToIndex(setting);
+    const int real_index = out.real ? RealWeather_GetIndex() : -1;
+    const int scene_index = g_scene_weather.load(std::memory_order_relaxed);
+    const int shot_index = g_shot_weather.load(std::memory_order_relaxed);
+    out.garage = mgr >= 0x10000u && base[mgr + kGarageLight] != 0;
+    out.index = larecomp::tod::ResolveSky(scene_index, shot_index, setting_index, real_index, out.real, out.garage);
+    return out;
+}
+
+int HourMilli(float hour) {
+    return hour >= 0.0f ? static_cast<int>(std::lround((hour > 24.0f ? 24.0f : hour) * 1000.0f)) : 0;
+}
+float HeldHour(bool* from_scene = nullptr) {
+    const int scene = g_scene_hour_milli.load(std::memory_order_relaxed);
+    if (from_scene) *from_scene = scene >= 0;
+    return larecomp::tod::ResolvePin(scene, g_shot_hour_milli.load(std::memory_order_relaxed),
+        larecomp::settings::time_of_day_hold.Get(), RealTimeHour,
+        [] { return static_cast<float>(larecomp::settings::time_of_day.Get()); });
+}
+
+void EmitTakeover(bool hour, const larecomp::tod::TakeoverSummary& s) {
+    if (hour) LARECOMP_APP_INFO("[TimeOfDay] the game set the hour to {:.2f}, the setting wants {:.2f}, {} time{} in this scene",
+                                s.game / 1000.0f, s.want / 1000.0f, s.times, s.times == 1 ? "" : "s");
+    else LARECOMP_APP_INFO("[Weather] the game set weather {}, the setting wants {}, {} time{} in this scene",
+                           s.game, s.want, s.times, s.times == 1 ? "" : "s");
+}
+void NoteSkyTakeover(int game, int want) { if (const auto d = g_sky_takeover.Observe(game, want, NowMs())) EmitTakeover(false, *d); }
+void TickSkyTakeover() { if (const auto d = g_sky_takeover.Tick(NowMs())) EmitTakeover(false, *d); }
+void ReleaseSkyTakeover() { if (const auto d = g_sky_takeover.Release()) EmitTakeover(false, *d); }
+void NoteHourTakeover(int game, int want) { if (const auto d = g_hour_takeover.Observe(game, want, NowMs())) EmitTakeover(true, *d); }
+void TickHourTakeover() { if (const auto d = g_hour_takeover.Tick(NowMs())) EmitTakeover(true, *d); }
+void ReleaseHourTakeover() { if (const auto d = g_hour_takeover.Release()) EmitTakeover(true, *d); }
+
+void HoldHour(uint8_t* base, uint32_t mgr, float hour, float previous) {
+    if (g_hour_manager == mgr && std::fabs(previous - g_last_held_hour) > 0.005f) {
+        NoteHourTakeover(HourMilli(previous), HourMilli(hour));
+    }
+    WriteF32(base, mgr + kTodCurrent, hour);
+    g_hour_manager = mgr;
+    g_last_held_hour = hour;
+    TickHourTakeover();
+}
+void ClearHour() { ReleaseHourTakeover(); g_hour_manager = 0; g_last_held_hour = -1.0f; }
+bool ForceSkyIndex(uint8_t* base, int idx) {
+    const bool was_forced = g_sky.forced;
+    if (!was_forced) { g_sky.saved_auto = base[kWeatherAuto]; g_sky.forced = true; }
+    base[kWeatherAuto] = 0;
+    const int current = static_cast<int>(ReadU32(base, kWeatherIndex));
+    if (current == idx) { g_sky.forced_idx = idx; return false; }
+    if (was_forced && current != g_sky.forced_idx) NoteSkyTakeover(current, idx);
+    WriteU32(base, kWeatherIndex, static_cast<uint32_t>(idx));
+    g_sky.forced_idx = idx; return true;
+}
+void EnforceSkyWeights(uint8_t* base, int idx, bool index_written) {
+    bool ok = !index_written;
+    float v[4];
+    for (int i = 0; ok && i < 4; ++i) v[i] = ReadF32(base, kWeatherWeights + 4 * i);
+    if (ok) ok = larecomp::tod::IsOneHotSky(v, idx);
+    const uint32_t buf = ReadU32(base, kRenderBufferIndex);
+    for (int i = 0; ok && i < 4; ++i) v[i] = ReadF32(base, kWeatherWeightsBuf + 16 * buf + 4 * i);
+    if (ok && larecomp::tod::IsOneHotSky(v, idx)) return;
+    SnapWeather(base, idx);
+    g_sky.forced_idx = idx;
+}
+void EnforceSkyBeforeFog(uint8_t* base, uint32_t mgr) {
+    const WantedSky sky = ResolveWantedSky(base, mgr);
+    if (sky.index < 0 || sky.garage) return;
+    const bool wrote = ForceSkyIndex(base, sky.index);
+    EnforceSkyWeights(base, sky.index, wrote);
+}
+
 // The player chose another TIME without holding it: the world goes there and the day runs on.
 void TakePickedHour(uint8_t* base, uint32_t mgr) {
     const auto hour = larecomp::tod::PickedHour(larecomp::settings::time_of_day.Get(), g_followed_hour);
@@ -279,17 +361,15 @@ void Hook_TimeOfDayBeforeFog() {
     const uint32_t mgr = ReadU32(base, kLightingMgrPtr);
     if (mgr < 0x10000u) return;
 
-    const int scene_hour = g_scene_hour_milli.load(std::memory_order_relaxed);
-    const int shot_hour = g_shot_hour_milli.load(std::memory_order_relaxed);
-    const bool hold = larecomp::settings::time_of_day_hold.Get();
-    const float hour = larecomp::tod::ResolvePin(scene_hour, shot_hour, hold,
-        RealTimeHour, [] { return static_cast<float>(larecomp::settings::time_of_day.Get()); });
-    g_frame_pin = {mgr, -1.0f, hour, hold, scene_hour >= 0};
-    if (hour < 0.0f) TakePickedHour(base, mgr);
-    if (hour >= 0.0f) {
-        g_frame_pin.previous_hour = ReadF32(base, mgr + kTodCurrent);
-        WriteF32(base, mgr + kTodCurrent, hour);
+    bool from_scene = false;
+    const float hour = HeldHour(&from_scene);
+    g_frame_pin = {mgr, -1.0f, hour, larecomp::settings::time_of_day_hold.Get(), from_scene};
+    if (hour < 0.0f) { TakePickedHour(base, mgr); ClearHour(); } else {
+        const float previous = ReadF32(base, mgr + kTodCurrent);
+        g_frame_pin.previous_hour = previous;
+        HoldHour(base, mgr, hour, previous);
     }
+    EnforceSkyBeforeFog(base, mgr);
 }
 
 // mcLightingManager's per-frame time-of-day update (sub_822F1DB0). r3 = manager.
@@ -321,28 +401,17 @@ void Hook_TimeOfDay(PPCRegister& r3) {
     const bool same_manager = frame.manager == mgr;
     const bool want_pin = same_manager && frame.hour >= 0.0f;
 
-    if (want_pin) {
-        WriteF32(base, mgr + kTodCurrent, frame.hour);
-    }
-    // The renderer's ray tracing world frame gets this update's hour (including
-    // the pin applied before fog) and the weather at the start of this hook.
-    mcla::gpu::world_clock::Publish(ReadF32(base, mgr + kTodCurrent), static_cast<int32_t>(ReadU32(base, kWeatherIndex)));
+    if (want_pin) HoldHour(base, mgr, frame.hour, ReadF32(base, mgr + kTodCurrent));
+    else ClearHour();
 
     // ── Weather ───────────────────────────────────────────────────────
     {
-        static bool s_forced = false;
-        static uint8_t s_saved_auto = 1;
-        static int s_forced_idx = -1;
-        static larecomp::tod::ForcedSkyLog s_sky_log;
-
-        std::string want_weather = larecomp::settings::weather.Get();
-        bool real = (want_weather == "real");
-        RealWeather_SetEnabled(real);
+        const WantedSky sky = ResolveWantedSky(base, mgr);
+        RealWeather_SetEnabled(sky.real);
 
         // A shot's sky outranks the cvar, same contract as its hour; a running
         // scene's outranks the shot's.
         const int scene_wx = g_scene_weather.load(std::memory_order_relaxed);
-        int shot_wx = scene_wx >= 0 ? scene_wx : g_shot_weather.load(std::memory_order_relaxed);
         static bool s_scene_sky = false;
         if ((scene_wx >= 0) != s_scene_sky) {
             s_scene_sky = scene_wx >= 0;
@@ -350,12 +419,6 @@ void Hook_TimeOfDay(PPCRegister& r3) {
                               s_scene_sky ? "" : ": the weather setting again");
         }
 
-        // 'real' waits for the first fetch to land; until then the game keeps
-        // its own sky rather than snapping to a placeholder.
-        int idx = shot_wx >= 0
-                      ? shot_wx
-                      : (real ? RealWeather_GetIndex()
-                              : WeatherNameToIndex(want_weather));
         // A garage is lit as Nice whatever the sky outside: the game writes
         // the index back to 0 every frame there (Weather_SetCurrentWeather,
         // loc_822E9098, picks the TODGarage<sky> set), so the console never
@@ -365,41 +428,38 @@ void Hook_TimeOfDay(PPCRegister& r3) {
         // Nothing is written while the garage light is on; on the way out the
         // index differs from ours again and the check below forces it once.
         static bool s_garage = false;
-        const bool garage = base[mgr + kGarageLight] != 0;
         // The renderer names the garage by this byte (its effects log line) and leaves the sun shafts out of
         // an interior with no sky: a hint, one atomic store.
-        mcla::gpu::menu_world::SetGarageLighting(garage);
-        if (garage != s_garage) {
-            s_garage = garage;
-            LARECOMP_APP_INFO("[Weather] garage lighting {}: {}", garage ? "on" : "off",
-                              garage ? "the game's own sky until it ends"
+        mcla::gpu::menu_world::SetGarageLighting(sky.garage);
+        if (sky.garage != s_garage) {
+            s_garage = sky.garage;
+            LARECOMP_APP_INFO("[Weather] garage lighting {}: {}", sky.garage ? "on" : "off",
+                              sky.garage ? "the game's own sky until it ends"
                                      : "the requested sky again");
         }
 
-        if (idx < 0) {
-            if (s_forced) {
-                base[kWeatherAuto] = s_saved_auto;
-                s_forced = false;
-                s_forced_idx = -1;
-                s_sky_log.Released();
+        if (sky.index < 0) {
+            if (g_sky.forced) {
+                base[kWeatherAuto] = g_sky.saved_auto;
+                g_sky.forced = false;
+                g_sky.forced_idx = -1;
+                g_sky_log.Released();
             }
-        } else if (garage) {
+            ReleaseSkyTakeover();
+        } else if (sky.garage) {
             // The game's sky (see above).
+            if (g_sky.forced) g_sky.forced_idx = static_cast<int>(ReadU32(base, kWeatherIndex));
+            ReleaseSkyTakeover();
         } else {
-            if (!s_forced) {
-                s_saved_auto = base[kWeatherAuto];
-                s_forced = true;
-            }
-            base[kWeatherAuto] = 0;
-            if (s_forced_idx != idx ||
-                static_cast<int>(ReadU32(base, kWeatherIndex)) != idx) {
-                WriteU32(base, kWeatherIndex, static_cast<uint32_t>(idx));
-                SnapWeather(base, idx);
-                s_forced_idx = idx;
-                if (s_sky_log.Changed(idx)) LARECOMP_APP_INFO("[Weather] forced to index {}", idx);
-            }
+            const bool wrote = ForceSkyIndex(base, sky.index);
+            EnforceSkyWeights(base, sky.index, wrote);
+            if (g_sky_log.Changed(sky.index)) LARECOMP_APP_INFO("[Weather] forced to index {}", sky.index);
+            TickSkyTakeover();
         }
     }
+
+    // The renderer gets this update's hour (including the pin before fog) and enforced sky.
+    mcla::gpu::world_clock::Publish(ReadF32(base, mgr + kTodCurrent), static_cast<int32_t>(ReadU32(base, kWeatherIndex)));
 
     static bool s_first = true;
     if (s_first) {
@@ -503,11 +563,66 @@ extern "C" REX_FUNC(sub_82304F20) {
     base[mgr + kTodAuto] = 0;
 }
 
+void Hook_TimeOfDayAfterRestore() {
+    auto* base = larecomp::guest::Membase();
+    if (!base) return;
+    const uint32_t mgr = ReadU32(base, kLightingMgrPtr);
+    if (mgr < 0x10000u) return;
+    const float hour = HeldHour();
+    if (hour >= 0.0f) {
+        const float restored = ReadF32(base, mgr + kTodCurrent);
+        HoldHour(base, mgr, hour, restored);
+        base[mgr + kTodAuto] = 0; base[mgr + kTodWarping] = 0;
+        WriteF32(base, mgr + kTodTarget, hour);
+    } else { ClearHour(); }
+    const WantedSky sky = ResolveWantedSky(base, mgr);
+    if (sky.index >= 0 && !sky.garage) {
+        ForceSkyIndex(base, sky.index); SnapWeather(base, sky.index); g_sky.forced_idx = sky.index;
+    }
+}
+// Write the held index before the game snaps weather weights from it.
+void Hook_WeatherSnap() {
+    auto* base = larecomp::guest::Membase();
+    if (!base) return;
+    const uint32_t mgr = ReadU32(base, kLightingMgrPtr);
+    if (mgr < 0x10000u) return;
+    const WantedSky sky = ResolveWantedSky(base, mgr);
+    if (sky.index < 0 || sky.garage) return;
+    ForceSkyIndex(base, sky.index);
+}
+// Hold the index and stop auto-advance before the per-frame weather update runs.
+void Hook_WeatherUpdate() {
+    auto* base = larecomp::guest::Membase();
+    if (!base) return;
+    const uint32_t mgr = ReadU32(base, kLightingMgrPtr);
+    if (mgr < 0x10000u) return;
+    const WantedSky sky = ResolveWantedSky(base, mgr);
+    if (sky.index >= 0 && !sky.garage) ForceSkyIndex(base, sky.index);
+}
+// While an hour is held, count the game's warps and skip the original warp.
+bool Hook_TimeOfDayWarp(PPCRegister& r3, PPCRegister& f1) {
+    auto* base = larecomp::guest::Membase();
+    if (!base) return false;
+    const uint32_t mgr = static_cast<uint32_t>(r3.u64);
+    if (mgr < 0x10000u || ReadU32(base, kLightingMgrPtr) != mgr) return false;
+    const float hour = HeldHour();
+    if (hour < 0.0f) return false;
+    const float requested = static_cast<float>(f1.f64);
+    if (std::fabs(requested - hour) > 0.005f) {
+        NoteHourTakeover(HourMilli(requested), HourMilli(hour));
+    }
+    return true;
+}
+
 #else  // REXGLUE_HAS_XEO3_TARGET
 
 #include <rex/ppc/context.h>
 
 void Hook_TimeOfDayBeforeFog() {}
 void Hook_TimeOfDay(PPCRegister& r3) {}
+void Hook_TimeOfDayAfterRestore() {}
+void Hook_WeatherSnap() {}
+void Hook_WeatherUpdate() {}
+bool Hook_TimeOfDayWarp(PPCRegister& r3, PPCRegister& f1) { return false; }
 
 #endif  // REXGLUE_HAS_XEO3_TARGET

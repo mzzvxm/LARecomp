@@ -27,6 +27,25 @@ constexpr float ResolvePin(int scene_milli, int shot_milli, bool hold,
     return hour < 0.0f ? 0.0f : hour;
 }
 
+// The sky to force this update, or -1 for the game's own: scene, shot, setting, fetched real; not in a garage.
+constexpr int ResolveSky(int scene_index, int shot_index, int setting_index,
+                         int real_index, bool real, bool garage) {
+    if (garage) return -1;
+    if (scene_index >= 0 && scene_index < 4) return scene_index;
+    if (shot_index >= 0 && shot_index < 4) return shot_index;
+    if (setting_index >= 0 && setting_index < 4) return setting_index;
+    if (real && real_index >= 0 && real_index < 4) return real_index;
+    return -1;
+}
+// True when the four weather weights are the one-hot weights of `index`.
+inline bool IsOneHotSky(const float weights[4], int index) {
+    if (index < 0 || index >= 4) return false;
+    for (int i = 0; i < 4; ++i) {
+        const float want = i == index ? 1.0f : 0.0f;
+        if (std::fabs(weights[i] - want) > 1e-4f) return false;
+    }
+    return true;
+}
 // While the day runs by itself, the setting follows the world's hour: `followed` is the last hour written to
 // it, below 0 before the first. A setting that reads anything else is an hour the player has just picked, and
 // the day goes on from there. The hour of a settings file is not one: it is read before the first write.
@@ -81,4 +100,32 @@ private:
     int logged_ = -1;
 };
 
+// A scene's repeated writes over a held sky or hour are summed into one log line, closed after kIdleMs idle.
+struct TakeoverSummary {
+    int game = 0, want = 0; uint32_t times = 0;
+    bool Any() const { return times != 0; }
+};
+class SceneTakeover {
+public:
+    static constexpr int64_t kIdleMs = 1000;
+    std::optional<TakeoverSummary> Observe(int game, int want, int64_t now_ms) {
+        auto out = summary_.Any() && (now_ms - last_ >= kIdleMs || want != summary_.want)
+                       ? std::optional<TakeoverSummary>(Take()) : std::nullopt;
+        if (game == want) return out;
+        if (!summary_.Any()) summary_.want = want;
+        summary_.game = game;
+        ++summary_.times;
+        last_ = now_ms;
+        return out;
+    }
+    std::optional<TakeoverSummary> Tick(int64_t now_ms) {
+        if (summary_.Any() && now_ms - last_ >= kIdleMs) return Take();
+        return std::nullopt;
+    }
+    std::optional<TakeoverSummary> Release() { return summary_.Any() ? std::optional(Take()) : std::nullopt; }
+private:
+    TakeoverSummary Take() { const auto out = summary_; summary_ = {}; return out; }
+    TakeoverSummary summary_{};
+    int64_t last_ = 0;
+};
 }  // namespace larecomp::tod

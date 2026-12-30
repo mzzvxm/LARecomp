@@ -74,6 +74,29 @@ void CheckPickedHour() {
           "an hour that does not exist is ignored");
 }
 
+void CheckSkyRules() {
+    using larecomp::tod::IsOneHotSky;
+    using larecomp::tod::ResolveSky;
+    Check(ResolveSky(-1, -1, 2, 1, false, false) == 2 &&
+          ResolveSky(3, 1, 2, 0, false, false) == 3 &&
+          ResolveSky(-1, 3, 2, 0, false, false) == 3 &&
+          ResolveSky(-1, -1, -1, 1, true, false) == 1 &&
+          ResolveSky(-1, -1, -1, -1, true, false) == -1,
+          "the sky comes from the setting, scene, shot or fetched real weather, in that order");
+    Check(ResolveSky(-1, -1, -1, 2, false, false) == -1 &&
+          ResolveSky(2, 1, 0, 1, true, true) == -1 &&
+          ResolveSky(9, 1, 0, 1, false, false) == 1 &&
+          ResolveSky(-1, -1, 9, -1, false, false) == -1,
+          "the game's weather, a garage and invalid indexes leave the game's sky");
+    const float nice[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+    const float cloudy[4] = {0.0f, 1.0f, 0.0f, 0.0f};
+    const float blended[4] = {0.5f, 0.5f, 0.0f, 0.0f};
+    Check(IsOneHotSky(nice, 0) && IsOneHotSky(cloudy, 1) &&
+          !IsOneHotSky(blended, 0) && !IsOneHotSky(blended, 1) &&
+          !IsOneHotSky(nice, 2) && !IsOneHotSky(nice, -1),
+          "only one-hot weights for the held index match");
+}
+
 void CheckHooks(const std::filesystem::path& root) {
     // Both hooks run in sub_822C1FA8. The first must run before the fog call
     // and the second before the stock clock publishes the same sample.
@@ -82,6 +105,11 @@ void CheckHooks(const std::filesystem::path& root) {
           "pin hook runs before the fog call, after the scene tick and menu camera");
     Check(config.contains("[[midasm_hook]]\naddress = 0x822F1DB0\nname = \"Hook_TimeOfDay\"\n"),
           "stock render-slot publication still happens");
+    Check(config.contains("address = 0x822E8BA8\nname = \"Hook_WeatherUpdate\"\n\n") &&
+          config.contains("address = 0x822E8A78\nname = \"Hook_WeatherSnap\"\n\n") &&
+          config.contains("address = 0x82260FA4\nname = \"Hook_TimeOfDayAfterRestore\"\n\n") &&
+          config.contains("address = 0x822F1518\nname = \"Hook_TimeOfDayWarp\"\nregisters = [\"r3\", \"f1\"]\nreturn_on_true = true\n"),
+          "weather update/snap, restore and warp are hooked while hour and sky are held");
 
     const std::string source = Read(root / "src/mc_engine/gameplay/time_of_day.cpp");
     const auto early = source.find("void Hook_TimeOfDayBeforeFog() {");
@@ -91,11 +119,11 @@ void CheckHooks(const std::filesystem::path& root) {
 
     const std::string_view prepare(source.data() + early, late - early);
     const std::string_view publish(source.data() + late, source.size() - late);
-    Check(prepare.contains("larecomp::tod::ResolvePin(scene_hour, shot_hour, hold,"),
-          "the frame samples the common hour channels before fog");
-    Check(prepare.contains("if (hour >= 0.0f)") &&
-          prepare.contains("WriteF32(base, mgr + kTodCurrent, hour);"),
-          "fog reads the selected hour while the stock clock keeps running when unpinned");
+    Check(prepare.contains("const float hour = HeldHour(&from_scene);") &&
+          prepare.contains("if (hour < 0.0f)") && prepare.contains("} else {") &&
+          prepare.contains("HoldHour(base, mgr, hour, previous);") &&
+          prepare.contains("EnforceSkyBeforeFog(base, mgr);"),
+          "fog reads the held hour and sky while the stock clock keeps running when unpinned");
     Check(publish.contains("std::exchange(g_frame_pin, FramePin{})") &&
           publish.contains("frame.manager == mgr") &&
           publish.contains("want_pin = same_manager && frame.hour >= 0.0f"),
@@ -110,13 +138,42 @@ void CheckHooks(const std::filesystem::path& root) {
     Check(resolve == std::string_view::npos || (resolve > fallback && resolve < fallback_end &&
           publish.find("larecomp::tod::ResolvePin(", resolve + 1) == std::string_view::npos),
           "the late hook resolves the hour only inside that fallback");
-    Check(publish.find("WriteF32(base, mgr + kTodCurrent, frame.hour);") <
+    Check(publish.contains("world_clock::Publish(") &&
+          publish.contains("HoldHour(base, mgr, frame.hour, ReadF32(base, mgr + kTodCurrent));") &&
+          publish.find("HoldHour(base, mgr, frame.hour") <
           publish.find("mcla::gpu::world_clock::Publish("),
           "the late hook publishes the hour fog used even if the request has changed");
+    Check(publish.contains("const WantedSky sky = ResolveWantedSky(base, mgr);") &&
+          publish.find("const WantedSky sky = ResolveWantedSky(base, mgr);") <
+          publish.find("mcla::gpu::world_clock::Publish("),
+          "the renderer is given the hour and the sky after the sky was enforced");
     Check(publish.contains("if (const auto runs = g_held_day.Release(mgr)) {") &&
           publish.contains("base[mgr + kTodAuto] = *runs ? 1 : 0;") &&
           publish.contains("g_held_day.Hold(mgr, base[mgr + kTodAuto] != 0);"),
           "release restores auto-advance on the manager that was pinned");
+    const auto after_restore = source.find("void Hook_TimeOfDayAfterRestore() {");
+    const auto snap = source.find("void Hook_WeatherSnap() {");
+    const auto update = source.find("void Hook_WeatherUpdate() {");
+    const auto warp = source.find("bool Hook_TimeOfDayWarp(PPCRegister& r3, PPCRegister& f1) {");
+    const auto stub = source.find("#else  // REXGLUE_HAS_XEO3_TARGET");
+    Check(after_restore < snap && snap < update && update < warp && warp < stub,
+          "the restore, snap, update and warp hooks are implemented");
+    Check(source.find("SnapWeather(base, sky.index);", after_restore) < snap &&
+          source.find("HoldHour(base, mgr, hour, restored);", after_restore) < snap,
+          "a lighting snapshot restore is put back to the held hour and sky");
+    Check(source.find("ForceSkyIndex(base, sky.index);", snap) < update &&
+          source.find("ForceSkyIndex(base, sky.index);", update) < warp,
+          "weather snap and update hooks hold the index before the game body runs");
+    Check(source.find("NoteHourTakeover(", warp) < stub && source.find("return true;", warp) < stub,
+          "a game hour warp is counted and skipped while the hour is held");
+    Check(source.contains("if (was_forced && current != g_sky.forced_idx) NoteSkyTakeover(current, idx);") &&
+          source.contains("[Weather] the game set weather {}, the setting wants {}, {} time{} in this scene") &&
+          source.contains("[TimeOfDay] the game set the hour to {:.2f}, the setting wants {:.2f}, {} time{} in this scene"),
+          "a live weather change is not a takeover, and a fought scene logs game, held and count once");
+    Check(source.contains("void HoldHour(") && source.contains("void ClearHour()") &&
+          source.contains("TickSkyTakeover();") && source.contains("ReleaseSkyTakeover();") &&
+          source.contains("TickHourTakeover();") && source.contains("ReleaseHourTakeover();"),
+          "scene takeover logs close on an idle gap or when a hold ends");
 }
 
 struct UnexpectedWeatherWait {};
@@ -268,6 +325,29 @@ void CheckForcedSkyLog() {
     Check(log.Changed(2), "forcing the same sky again after a release is logged");
 }
 
+void CheckSceneTakeover() {
+    using larecomp::tod::SceneTakeover;
+    SceneTakeover weather;
+    Check(!weather.Observe(0, 0, 10), "a matching game sky is not a takeover");
+    for (int i = 0; i < 40; ++i) {
+        Check(!weather.Observe(2, 0, 100 + i * 16) && !weather.Tick(100 + i * 16), "weather fights accumulate");
+    }
+    const auto sky = weather.Tick(100 + 39 * 16 + SceneTakeover::kIdleMs);
+    Check(sky && sky->game == 2 && sky->want == 0 && sky->times == 40 && !weather.Tick(100000),
+          "weather takeover logs once with game value, wanted value and count");
+    SceneTakeover hour;
+    for (int i = 0; i < 17; ++i) Check(!hour.Observe(12000, 0, 1000 + i * 16), "hour fights accumulate");
+    const auto clock = hour.Release();
+    Check(clock && clock->game == 12000 && clock->want == 0 && clock->times == 17 && !hour.Release(),
+          "hour takeover logs once with game hour, held hour and count");
+    SceneTakeover newer;
+    Check(!newer.Observe(3, 1, 10) && !newer.Observe(3, 1, 20), "first scene counts two");
+    const auto ended = newer.Observe(2, 0, 5000);
+    Check(ended && ended->game == 3 && ended->want == 1 && ended->times == 2, "a new want closes the first scene");
+    const auto second = newer.Release();
+    Check(second && second->game == 2 && second->want == 0 && second->times == 1, "later scene has its own count");
+}
+
 // The day runs again after a held hour, whatever the game did to its flag meanwhile.
 void CheckHeldDay() {
     larecomp::tod::HeldDay day;
@@ -316,7 +396,9 @@ int main() {
     CheckForcedSkyLog();
     CheckSources();
     CheckPickedHour();
+    CheckSkyRules();
     CheckHeldDay();
+    CheckSceneTakeover();
     CheckHooks(root);
     CheckWeatherWake();
     CheckWeatherRejections();
