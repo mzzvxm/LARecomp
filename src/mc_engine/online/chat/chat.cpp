@@ -405,7 +405,8 @@ class ChatDialog final : public mcla::ui::PanelDialog {
 
     // A player's crew, beside the name: the same plate the game's own player lists have.
     static float CrewWidth(const crew::Look& look, float size) {
-        return ImGui::GetFont()->CalcTextSizeA(size * 0.8f, FLT_MAX, 0.0f, look.tag.c_str()).x + size * 0.6f;
+        const float symbol = crew::FindSymbol(look.symbol) ? size * 0.85f : 0.0f;
+        return ImGui::GetFont()->CalcTextSizeA(size * 0.8f, FLT_MAX, 0.0f, look.tag.c_str()).x + symbol + size * 0.6f;
     }
 
     static void DrawCrew(const crew::Look& look, ImVec2 at, float size) {
@@ -416,7 +417,21 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         };
         const ImU32 ink = color(crew::kInk);
         draw->AddRectFilled(at, ImVec2(at.x + CrewWidth(look, size), at.y + size), color(look.rgb), size * 0.14f);
-        draw->AddText(ImGui::GetFont(), size * 0.8f, ImVec2(at.x + size * 0.3f, at.y + size * 0.1f), ink, look.tag.c_str());
+        float x = at.x + size * 0.3f;
+        if (const crew::Symbol* symbol = crew::FindSymbol(look.symbol)) {
+            const float side = size * 0.72f, top = at.y + (size - side) / 2;
+            const auto point = [&](int i) {
+                return ImVec2(x + side * symbol->xy[2 * i] / 1000.0f, top + side * symbol->xy[2 * i + 1] / 1000.0f);
+            };
+            // Neighbouring triangles with soft edges would show the seams.
+            const ImDrawListFlags flags = draw->Flags;
+            draw->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+            for (int i = 0; i + 2 < symbol->vertices; i += 3)
+                draw->AddTriangleFilled(point(i), point(i + 1), point(i + 2), ink);
+            draw->Flags = flags;
+            x += size * 0.85f;
+        }
+        draw->AddText(ImGui::GetFont(), size * 0.8f, ImVec2(x, at.y + size * 0.1f), ink, look.tag.c_str());
     }
 
     const crew::Look* CrewOf(const Line& line) const {
