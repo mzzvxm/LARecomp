@@ -44,15 +44,16 @@ bool MCLA_ClearsPost(PPCRegister& post, PPCRegister& cached, PPCRegister& vehicl
     const float height = value(solid + 20);
     if (!(radius > 0 && height >= radius && value(outer + 16) > radius)) return false;
 
-    // Use the solid capsule and the whole vehicle box. A low corner on a
-    // slope still counts as overlap, even when the centre clears the post.
     const uint32_t child = transforms + 64;
     const float top = projection(post.u32 + 16).CapsuleTop(vector(child + 48), vector(child + 16), radius, height);
     const uint32_t instance = word(vehicle.u32 + 28);
     const uint32_t matrix = cached.u32 ? vehicle.u32 + 272 : instance + 16;
     const uint32_t box = word(word(instance + 4) + 12);
     const float bottom = projection(matrix).BoxBottom(vector(box + 32), vector(box + 16));
-    return ClearsPost(bottom, top);
+    const Axis car = vector(matrix + 48);
+    const Axis pole = vector(post.u32 + 64);
+    const Axis toPost{pole.x - car.x, pole.y - car.y, pole.z - car.z};
+    return PassesAbovePost(bottom, top, car.y, toPost, vector(matrix + 16));
 }
 
 // Mid-function hook for the places where the game looks a vehicle up again and uses

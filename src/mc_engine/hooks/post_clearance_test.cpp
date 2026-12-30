@@ -30,5 +30,12 @@ int main() {
     const VerticalProjection jump{{-0.6f, 0.8f, 0}, 14};
     check(ClearsPost(jump.BoxBottom(low, high), 12), "jump above a light");
     check(!ClearsPost(jump.BoxBottom(low, high), 13.1f), "rolled car still overlaps");
+    // The suspension envelope includes travel below the road surface.
+    check(PassesAbovePost(-1.76f, top, -1.19f, {5.6f, -14.63f, 0.34f}, up), "approach over a post");
+    check(PassesAbovePost(-1.93f, top, -1.39f, {-1.5f, -14.42f, 0}, {0.03f, 0.99955f, 0}), "downhill exit");
+    check(!PassesAbovePost(-1, -0.1f, 0, {5, -2, 0}, up), "post on the downhill side");
+    check(!PassesAbovePost(-1, -0.1f, 0, {0, -12, 0}, {0, -1, 0}), "inverted car");
+    check(!PassesAbovePost(-1, 0.1f, 0, {0, -12, 0}, up), "post sticking through");
+    check(PassesAbovePost(13, 12, 14, {20, -14, 0}, up), "jump with the entire box clear");
     return failures != 0;
 }

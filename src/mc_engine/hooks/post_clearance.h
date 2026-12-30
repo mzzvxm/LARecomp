@@ -31,4 +31,17 @@ inline bool ClearsPost(float bottom, float top) {
     return std::isfinite(bottom) && std::isfinite(top) && bottom > top;
 }
 
+// The suspension box can extend well below the tyres. For an upright car
+// crossing a different level, use the car's ground reference, extending
+// its plane to the post as the car runs downhill past it.
+inline bool PassesAbovePost(float bottom, float top, float ground, Axis toPost, Axis up) {
+    if (ClearsPost(bottom, top)) return true;
+    // Keep the ordinary response on grades up to 1:1. A post on the
+    // same grade can't start farther down than it is across.
+    const float across2 = toPost.x * toPost.x + toPost.z * toPost.z;
+    if (!(up.y > 0.707107f && toPost.y < 0 && toPost.y * toPost.y > across2)) return false;
+    const float rise = -(up.x * toPost.x + up.z * toPost.z) / up.y;
+    return std::isfinite(rise) && ClearsPost(ground + std::max(0.0f, rise), top);
+}
+
 }  // namespace mcla::hooks
