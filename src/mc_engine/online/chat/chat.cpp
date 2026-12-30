@@ -403,7 +403,9 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         draw->AddText(font, size, at, ImGui::GetColorU32(color), begin, end, wrap);
     }
 
-    // A player's crew, beside the name: the same plate the game's own player lists have.
+    // A player's crew, in front of the name: the same plate the game's own player lists have.
+    static constexpr float kCrewGap = 0.35f;  // to the name, in sizes of the letters
+
     static float CrewWidth(const crew::Look& look, float size) {
         const float symbol = crew::FindSymbol(look.symbol) ? size * 0.85f : 0.0f;
         return ImGui::GetFont()->CalcTextSizeA(size * 0.8f, FLT_MAX, 0.0f, look.tag.c_str()).x + symbol + size * 0.6f;
@@ -449,7 +451,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             flow.stamp_w = ImGui::CalcTextSize(line.stamp.c_str()).x + space;
         }
         if (!line.name.empty()) flow.name_w = ImGui::CalcTextSize(line.name.c_str()).x + space;
-        if (const crew::Look* look = CrewOf(line)) flow.name_w += CrewWidth(*look, size) + space;
+        if (const crew::Look* look = CrewOf(line)) flow.name_w += CrewWidth(*look, size) + size * kCrewGap;
         const float room = width - flow.stamp_w - flow.name_w;
         flow.first_end = room > size * 2.0f ? font->CalcWordWrapPosition(size, begin, end, room) : begin;
         if (flow.first_end != end && std::find(begin, flow.first_end, ' ') == flow.first_end && *flow.first_end != ' ') {
@@ -486,12 +488,16 @@ class ChatDialog final : public mcla::ui::PanelDialog {
                                                       ImGui::GetColorU32(tint), 3.0f);
         }
         if (flow.stamp_w > 0.0f) Shadowed(at, mcla::ui::kColorTextDim, line.stamp.c_str());
-        const ImVec2 name_at(at.x + flow.stamp_w, at.y);
+        const float name_x = at.x + flow.stamp_w;
+        ImVec2 name_at(name_x, at.y);
+        if (const crew::Look* look = CrewOf(line)) {
+            DrawCrew(*look, ImVec2(name_x, at.y + size * 0.08f), size);
+            name_at.x += CrewWidth(*look, size) + size * kCrewGap;
+        }
         if (!line.name.empty()) {
             const ImVec4 color = muted ? mcla::ui::kColorTextDim : NameColor(line.name);
             Shadowed(name_at, color, line.name.c_str());
             const ImVec2 name_size = ImGui::CalcTextSize(line.name.c_str());
-            if (const crew::Look* look = CrewOf(line)) DrawCrew(*look, ImVec2(name_at.x + name_size.x + size * 0.35f, at.y + size * 0.08f), size);
             if (open_ && name_size.x > 0.0f) {
                 ImGui::SetCursorScreenPos(name_at);
                 if (ImGui::InvisibleButton("##name", name_size)) ImGui::OpenPopup("##player");
@@ -504,7 +510,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
                 DrawPlayerMenu(line, muted);
             }
         }
-        const ImVec2 text_at(name_at.x + flow.name_w, at.y);
+        const ImVec2 text_at(name_x + flow.name_w, at.y);
         if (muted) {
             Shadowed(text_at, mcla::ui::kColorTextDim, "(muted)");
         } else {
