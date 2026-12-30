@@ -21,10 +21,12 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 using std::chrono::minutes;
+using std::chrono::seconds;
 
 constexpr char kPath[] = "/api/game/v1/crews";
 constexpr size_t kMostAnswer = 8 * 1024 * 1024;
 constexpr auto kEvery = minutes(5);
+constexpr auto kNewRoom = seconds(60);     // entering a room asks again when the list is older than this
 constexpr auto kAfterFailure = minutes(2);
 constexpr auto kNoCrews = minutes(30);     // the website has no crews (HTTP 404)
 
@@ -32,7 +34,7 @@ struct State {
     std::mutex mtx;
     bool working = false;
     bool in_room = false;
-    Clock::time_point due{};
+    Clock::time_point asked{}, due{};
     std::shared_ptr<const List> list = std::make_shared<const List>();
     const std::shared_ptr<const List> none = std::make_shared<const List>();
 };
@@ -72,8 +74,12 @@ void ClientTick() {
         g_state.in_room = false;
         return;
     }
-    g_state.in_room = true;
+    if (!g_state.in_room) {
+        g_state.in_room = true;
+        if (now - g_state.asked > kNewRoom && g_state.due <= g_state.asked + kEvery) g_state.due = now;
+    }
     if (g_state.working || now < g_state.due) return;
+    g_state.asked = now;
     g_state.due = now + kEvery;
     identity::SiteAddress site;
     if (!identity::ConfiguredSite(site)) {
