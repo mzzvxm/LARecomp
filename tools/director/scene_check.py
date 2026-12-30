@@ -64,7 +64,7 @@ PATH_MIN_SCALE, PATH_MAX_SCALE = 0.05, 10.0
 REFUSED_CVARS = (
     "cl", "user_name", "capture_vinyl_shapes", "allow_game_relative_writes", "lzx_stats", "menu_cam_record",
     "wheel_learn", "mcla_gpu_trace_frame", "mcla_gpu_trace_count", "mcla_native_gfx_capture", "mcla_native_gfx_firstdraw",
-    "mcla_native_gfx_ab_cvar", "rmr_server", "online_master_server", "server_browser_servers", "server_browser_pending",
+    "mcla_native_gfx_ab_cvar", "rmr_server", "online_master_server", "online_site", "server_browser_servers", "server_browser_pending",
     "mcla_state_log", "mcla_freecam_record", "mcla_freecam_out",
 )
 REFUSED_SUFFIXES = (
@@ -2313,7 +2313,7 @@ def selftest():
         "mcla_capture_lag", "mcla_capture_delay_ms", "mcla_capture_future_setting", "mcla_scene", "mcla_scene_restart", "mcla_scene_t",
         "log_file", "dump_path", "dump_shaders", "dump_source", "cache_root", "game_data_root", "user_data_root", "update_data_root",
         "metadata_root", "hid_mappings_file", "keycaps_dir", "larecomp_texture_folder", "string_folder", "shader_pack_dir", "perf_log_csv",
-        "cl", "user_name", "rmr_server", "online_master_server", "server_browser_servers", "server_browser_pending",
+        "cl", "user_name", "rmr_server", "online_master_server", "online_site", "server_browser_servers", "server_browser_pending",
         "some_future_path", "some_future_exe", "some_future_args", "some_future_command",
         "cam_trace", "cam_probe_dump", "capture_vinyl_shapes", "dump_vinyl_shapes", "fxc_probe", "lzx_stats",
         "rubberband_dump", "menu_cam_record", "wheel_learn", "allow_game_relative_writes", "mcla_gpu_texture_dump", "mcla_gpu_lock_dump",
