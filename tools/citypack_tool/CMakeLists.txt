@@ -8,6 +8,7 @@ get_filename_component(_larecomp_repo "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE
 add_executable(larecomp_citypack_tool
     main.cpp
     "${_larecomp_repo}/src/mc_engine/modloader/aes256.cpp"
+    "${_larecomp_repo}/src/mc_engine/modloader/archive_key.cpp"
     "${_larecomp_repo}/src/mc_engine/modloader/rpf3.cpp"
     "${_larecomp_repo}/src/mc_engine/modloader/texture.cpp"
     "${_larecomp_repo}/src/mc_engine/modloader/xcompress.cpp"

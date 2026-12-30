@@ -27,6 +27,7 @@
 #include "citypack/rsc_image.h"
 #include "citypack/sector_parse.h"
 #include "citypack/stamp.h"
+#include "mc_engine/modloader/archive_key_test.h"
 #include "mc_engine/modloader/rpf3.h"
 
 using namespace larecomp::citypack;
@@ -1001,6 +1002,7 @@ void TestBuilder(const fs::path& scratch) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  mc::modloader::UseTestArchiveKey();
   const fs::path scratch = argc > 1 ? fs::path(argv[1]) : fs::temp_directory_path() / "larecomp_citypack_test";
   std::error_code ec;
   fs::remove_all(scratch, ec);

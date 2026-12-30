@@ -418,6 +418,7 @@ target_include_directories(larecomp_gbuffer_night_test PRIVATE "${CMAKE_CURRENT_
 add_executable(larecomp_variant_stage_shaders_test EXCLUDE_FROM_ALL
     variant_stage_shaders_test.cpp
     ../mc_engine/modloader/aes256.cpp
+    ../mc_engine/modloader/archive_key.cpp
     ../mc_engine/modloader/objmesh.cpp
     ../mc_engine/modloader/rpf3.cpp
     ../mc_engine/modloader/texture.cpp

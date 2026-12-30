@@ -610,7 +610,7 @@ def write_atlas(out_root, lights, railnet, source, garages=None, cars=None):
 def cmd_build(args):
     import atlas_game as g
     root = output_root(args.out)
-    key = g.find_rpf_key([args.src] if args.src else [])
+    key = g.find_rpf_key(args.game, args.src)
     lights, rn = g.build_from_game(args.game, key)
     d = write_atlas(root, lights, rn, "game files (offline)")
     n_lamps = sum(1 for l in lights if l.get("src") == "lamp")
@@ -896,7 +896,7 @@ def main(argv=None):
     b = sub.add_parser("build")
     b.add_argument("--game", required=True, help="the game folder holding xarchive_cache.rpf")
     b.add_argument("--out", help="atlas root (default ~/.larecomp/director/atlas)")
-    b.add_argument("--src", help="LARecomp source tree (for the RPF key in aes256.cpp)")
+    b.add_argument("--src", help="LARecomp source tree, when this script was copied out of it")
     sub.add_parser("info").add_argument("--atlas")
     q = sub.add_parser("query")
     q.add_argument("name")

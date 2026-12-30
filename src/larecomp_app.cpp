@@ -136,6 +136,7 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 #include "os/appimage_env.h"
 #include "os/shutdown_signals.h"
 #include "os/thread_priority.h"
+#include "shaderpack/log.h"
 #include "profile/larecomp_profile_picker.h"
 #include "profile/larecomp_profile_store.h"
 #include "saveporter/larecomp_save_porter.h"
@@ -883,6 +884,11 @@ rex::Result<void> LarecompApp::OnInit() {
 
   mc::EnableHighResTimer();
   larecomp::os::SetLogCallback([](const std::string& line) { LARECOMP_APP_INFO("{}", line); });
+  larecomp::shaderpack::SetLogCallback([](larecomp::shaderpack::LogLevel level, const std::string& line) {
+    if (level == larecomp::shaderpack::LogLevel::kError) LARECOMP_APP_ERROR("{}", line);
+    else if (level == larecomp::shaderpack::LogLevel::kWarn) LARECOMP_APP_WARN("{}", line);
+    else LARECOMP_APP_INFO("{}", line);
+  });
   // Thread QoS (debug cvar thread_qos): after the timer call, which it leaves alone. A level of 0 and every OS without the call log one line and do nothing.
   for (const std::string& line : larecomp::os::StartQos(ls::thread_qos.Get())) LARECOMP_APP_INFO("{}", line);
   larecomp::uievents::AddFocusHandler(&OnFocusForThreadQos);

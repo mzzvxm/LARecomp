@@ -428,6 +428,7 @@ set(LARECOMP_SOURCES
 
     # Modloader: models/<mod>/<asset>.obj -> xarchive_mods.rpf
     src/mc_engine/modloader/aes256.cpp
+    src/mc_engine/modloader/archive_key.cpp
     src/mc_engine/modloader/rpf3.cpp
     src/mc_engine/modloader/xcompress.cpp
     src/mc_engine/modloader/picture_dict.cpp
@@ -2575,6 +2576,9 @@ else()
     # built on request:  cmake --build <dir> --target larecomp_shaderpack_tool
     add_subdirectory(src/shaderpack)
     add_subdirectory(tools/shaderpack_tool EXCLUDE_FROM_ALL)
+    # With --archive this test opens the game's own archive, which takes the key out of the default.xex beside it.
+    target_sources(larecomp_test_drive_test PRIVATE src/mc_engine/modloader/archive_key.cpp)
+    target_link_libraries(larecomp_test_drive_test PRIVATE larecomp_shaderpack)
     if(NOT LARECOMP_PUBLIC_ARCHIVE)
         target_link_libraries(larecomp PRIVATE larecomp_shaderpack)
     endif()

@@ -1,12 +1,47 @@
 #include "aes256.h"
 
 #include <cstring>
+#include <mutex>
 
 namespace mc::modloader {
 
-const uint8_t kRpfKey[32] = {
-    0,
+namespace {
+
+struct KeyState {
+    std::mutex mutex;
+    ArchiveKeyReader reader = nullptr;
+    bool known = false;
+    uint8_t key[32] = {};
 };
+
+// Made on first use: archive_key.cpp hands its reader over before main.
+KeyState& Keys() {
+    static KeyState state;
+    return state;
+}
+
+}  // namespace
+
+void SetArchiveKeyReader(ArchiveKeyReader reader) {
+    KeyState& state = Keys();
+    std::lock_guard lock(state.mutex);
+    state.reader = reader;
+}
+
+void SetArchiveKey(const uint8_t key[32]) {
+    KeyState& state = Keys();
+    std::lock_guard lock(state.mutex);
+    std::memcpy(state.key, key, sizeof(state.key));
+    state.known = true;
+}
+
+bool ArchiveKey(const std::filesystem::path& archive, uint8_t key[32]) {
+    KeyState& state = Keys();
+    std::lock_guard lock(state.mutex);
+    if (!state.known) state.known = state.reader && state.reader(archive.parent_path(), state.key);
+    if (state.known) std::memcpy(key, state.key, sizeof(state.key));
+    return state.known;
+}
 
 namespace {
 
