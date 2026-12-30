@@ -667,8 +667,8 @@ class ViewHandover {
  public:
   void Forget() { count_ = 0; }
 
-  // `picked`: the picker's cars of this frame. `out` (room for kMaxCars): the cars that hold views, the picked ones in their order, a car on its way out where
-  // it was, never ahead of the player's. Returns how many. `dt`: seconds since the last step.
+  // `picked`: the picker's cars of this frame. `out` (room for kMaxCars): the holders in atlas order, player first.
+  // Returns how many. `dt`: seconds since the last step.
   uint32_t Step(const Light* lights, uint32_t light_count, const Group* picked, uint32_t picked_count, uint32_t max_cars, double dt, Group* out) {
     if (light_count == 0) {
       return 0;  // no lamp lit at the moment: who holds a view is kept, as the picker does
@@ -732,6 +732,17 @@ class ViewHandover {
         was[i - 1] = was[i];
       }
       --stays;
+    }
+
+    // Tile size history belongs to a slot. When the same cars still fill the atlas,
+    // keep their slots even if a camera move reversed their distance ranking.
+    if (stays == budget && (picked_count == 0 || !picked[0].is_player || (stays && stay[0].car_key == picked[0].car_key))) {
+      slots_ = stay;
+      count_ = stays;
+      for (uint32_t i = 0; i < stays; ++i) {
+        out[i] = *Find(all, present, slots_[i].car_key);
+      }
+      return stays;
     }
 
     // The picked cars that hold views or find a free place, in the picker's order.

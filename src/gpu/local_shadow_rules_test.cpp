@@ -1849,6 +1849,42 @@ void CheckEdgeRuleWithLevels() {
   }
 }
 
+void CheckGridShadows() {
+  namespace lb = mcla::gpu::light_budget;
+  // A camera passes the centre of a stationary grid twice. The two front rivals
+  // straddle the 15 m tile boundary. Neither gains the 30% needed to evict the other.
+  const ls::Light cars[] = {CarLamp(1, 0, 8, true), CarLamp(2, -2, 14.86, false, 1),
+                            CarLamp(3, 2, 14.86, false, 2), CarLamp(4, -2, 22, false, 3)};
+  for (const auto level : {ls::Level::kMedium, ls::Level::kHigh, ls::Level::kUltra}) {
+    ls::ViewPicker picker;
+    ls::ViewHandover handover;
+    ls::PickContext camera;
+    camera.have_reference = true;
+    camera.reference[1] = 0.7;
+    const uint32_t budget = ls::MaxCars(level);
+    uint32_t last[4]{}, tile[5]{};
+    int swaps = 0, resizes = 0;
+    for (int frame = 0; frame < 60; ++frame) {
+      camera.reference[0] = -std::cos(frame * 2.0 * std::acos(-1.0) / 60);
+      ls::Group picked[4], held[4];
+      const auto n = picker.Pick(cars, 4, budget, camera, picked);
+      const auto count = handover.Step(cars, 4, picked, n, budget, 1.0 / 60, held);
+      Check(count == budget && held[0].is_player, "grid keeps the player and fills the budget");
+      for (uint32_t i = 1; i < count; ++i) {
+        const auto key = held[i].car_key;
+        const auto previous = last[i] == key ? tile[key] : 0u;
+        const auto size = lb::BandedShadowTile(lb::ShadowTile(level, ls::kLevelTable), ls::detail::Distance(camera.reference, held[i].eye), previous);
+        swaps += frame && last[i] != key;
+        resizes += tile[key] && tile[key] != size;
+        last[i] = key;
+        tile[key] = size;
+      }
+    }
+    Check(swaps == 0 && resizes == 0, std::string(ls::LevelName(level)) + " grid: " + std::to_string(swaps) + " slot changes, " +
+                                          std::to_string(resizes) + " tile resizes in the dead band");
+  }
+}
+
 void CheckPickingHysteresis() {
   const ls::PickContext none;
   ls::Group g[4];
@@ -2494,6 +2530,7 @@ int main() {
     CheckPicking();
     CheckHandover();
     CheckPickingHysteresis();
+    CheckGridShadows();
     CheckLampOffsetOfALight();
     CheckLampViews();
     CheckLampViewsCover();
