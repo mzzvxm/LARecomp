@@ -5,6 +5,8 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "settings/larecomp_settings.h"
 #include "tire_deflection.h"
+#include "axle.h"
+#include <mutex>
 #include <rex/kernel/title_runtime.h>
 #include <algorithm>
 #include <cmath>
@@ -325,6 +327,39 @@ void MCLAChassisPushbackAccel(PPCRegister& f1) {
     f1.f64 = static_cast<double>(clamped_a * dt_scale);
 }
 
+namespace {
+std::mutex axleLock;
+mc::axle::Table axles;
+
+void ForgetDrive(uint32_t drive) {
+    std::lock_guard lock(axleLock);
+    axles.Forget(drive);
+}
+}  // namespace
+
+void MCLAAxleStep(PPCRegister& drive, PPCRegister& result, PPCRegister& old, PPCRegister& change,
+                  PPCRegister& omega, PPCRegister& slope, PPCRegister& low) {
+    const auto* base = larecomp::guest::Membase();
+    const auto car = ReadGuestU32(base, drive.u32 + 8);
+    if (!car || ReadGuestU32(base, car + 404) != drive.u32 || ReadGuestU32(base, drive.u32 + 16)) return;
+    const auto bits = ReadGuestU32(base, kGuestFrameDelta);
+    std::lock_guard lock(axleLock);
+    axles.Apply(drive.u32, car, g_frame_heartbeat.load(), bits, result.f64, old.f64,
+                change.f64, omega.f64, slope.f64, low.f64);
+}
+
+void MCLAAxleWarp(PPCRegister& racer) {
+    const auto* base = larecomp::guest::Membase();
+    const auto entity = ReadGuestU32(base, racer.u32 + 48);
+    const auto car = entity ? ReadGuestU32(base, entity + 8) : 0;
+    if (car) ForgetDrive(ReadGuestU32(base, car + 404));
+}
+
+void MCLAAxleInit(PPCRegister& drive) { ForgetDrive(drive.u32); }
+void MCLAAxleReset(PPCRegister& drive) { ForgetDrive(drive.u32); }
+void MCLAAxleLow(PPCRegister& drive) { ForgetDrive(drive.u32); }
+void MCLAAxleDestroy(PPCRegister& drive) { ForgetDrive(drive.u32); }
+
 // Only the static branch above optimum slip supplies a remaining distance.
 void MCLATireDeflection(PPCRegister& sticking, PPCRegister& remaining, PPCRegister& travel, PPCRegister& dt) {
     if (sticking.u32 == 1 && mc::ReachesSlidingLimit(remaining.f64, travel.f64, dt.f64))
@@ -390,6 +425,12 @@ void MCLAChassisGroundPushbackDamper(PPCRegister& f0, PPCRegister& f3) {}
 void MCLAChassisPushbackAccel(PPCRegister& f1) {}
 void MCLABikeGyroPositionFilter(PPCRegister& f13) {}
 void MCLABikeGyroVelocityFilter(PPCRegister& f0) {}
+void MCLAAxleStep(PPCRegister&, PPCRegister&, PPCRegister&, PPCRegister&, PPCRegister&, PPCRegister&, PPCRegister&) {}
+void MCLAAxleReset(PPCRegister&) {}
+void MCLAAxleLow(PPCRegister&) {}
+void MCLAAxleInit(PPCRegister&) {}
+void MCLAAxleWarp(PPCRegister&) {}
+void MCLAAxleDestroy(PPCRegister&) {}
 void MCLATireDeflection(PPCRegister&, PPCRegister&, PPCRegister&, PPCRegister&) {}
 void MCLATireSlipSmoothing(PPCRegister& f0) {}
 void MCLA_TrafficChassisBound_8232D048(PPCRegister& r9, PPCRegister& r11) {}

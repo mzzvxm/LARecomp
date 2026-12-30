@@ -27166,6 +27166,36 @@ address = 0x82563850
 registers = ["f1"]
 
 [[midasm_hook]]
+name = "MCLAAxleStep"
+address = 0x82569300
+registers = ["r28", "f0", "f11", "f4", "f10", "f6", "f9"]
+
+[[midasm_hook]]
+name = "MCLAAxleReset"
+address = 0x82568D68
+registers = ["r3"]
+
+[[midasm_hook]]
+name = "MCLAAxleLow"
+address = 0x825693A8
+registers = ["r28"]
+
+[[midasm_hook]]
+name = "MCLAAxleInit"
+address = 0x82568D44
+registers = ["r3"]
+
+[[midasm_hook]]
+name = "MCLAAxleWarp"
+address = 0x822A9934
+registers = ["r3"]
+
+[[midasm_hook]]
+name = "MCLAAxleDestroy"
+address = 0x82568EB4
+registers = ["r3"]
+
+[[midasm_hook]]
 name = "MCLATireDeflection"
 address = 0x825669DC
 registers = ["r11", "f0", "f2", "f31"]
