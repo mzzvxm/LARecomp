@@ -256,6 +256,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/local_races.cpp
     src/mc_engine/hooks/small_pool_guard.cpp
     src/mc_engine/hooks/car_model_name_guard.cpp
+    src/mc_engine/hooks/brain_route_guard.cpp
     src/mc_engine/hooks/car_pack_guard.cpp
     src/mc_engine/hooks/anim_node_check.cpp
     src/mc_engine/hooks/stream_queue.cpp
@@ -935,6 +936,11 @@ add_executable(larecomp_post_clearance_test EXCLUDE_FROM_ALL
 add_executable(larecomp_small_pool_guard_test EXCLUDE_FROM_ALL src/mc_engine/hooks/small_pool_guard_test.cpp)
 target_include_directories(larecomp_small_pool_guard_test PRIVATE src/mc_engine/hooks)
 target_compile_features(larecomp_small_pool_guard_test PRIVATE cxx_std_23)
+# The guard of a cruising driver's route (src/mc_engine/hooks/brain_route_guard.h), without the game:
+#   cmake --build <build dir> --target larecomp_brain_route_guard_test, then run <build dir>/larecomp_brain_route_guard_test (exit 0 = passed).
+add_executable(larecomp_brain_route_guard_test EXCLUDE_FROM_ALL src/mc_engine/hooks/brain_route_guard_test.cpp)
+target_include_directories(larecomp_brain_route_guard_test PRIVATE src/mc_engine/hooks)
+target_compile_features(larecomp_brain_route_guard_test PRIVATE cxx_std_23)
 # The guard of a car model's name (src/mc_engine/hooks/car_model_name_guard.h), without the game:
 #   cmake --build <build dir> --target larecomp_car_model_name_guard_test, then run <build dir>/larecomp_car_model_name_guard_test (exit 0 = passed).
 add_executable(larecomp_car_model_name_guard_test EXCLUDE_FROM_ALL src/mc_engine/hooks/car_model_name_guard_test.cpp)
