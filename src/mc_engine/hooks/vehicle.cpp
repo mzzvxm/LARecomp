@@ -6,6 +6,7 @@
 #include "settings/larecomp_settings.h"
 #include "tire_deflection.h"
 #include "axle.h"
+#include "replay_check.h"
 #include <mutex>
 #include <rex/kernel/title_runtime.h>
 #include <algorithm>
@@ -344,6 +345,10 @@ void MCLAAxleStep(PPCRegister& drive, PPCRegister& result, PPCRegister& old, PPC
     if (!car || ReadGuestU32(base, car + 404) != drive.u32 || ReadGuestU32(base, drive.u32 + 16)) return;
     const auto bits = ReadGuestU32(base, kGuestFrameDelta);
     std::lock_guard lock(axleLock);
+    if (!mc::replay_check::CorrectedHandling()) {
+        axles.Forget(drive.u32);
+        return;
+    }
     axles.Apply(drive.u32, car, g_frame_heartbeat.load(), bits, result.f64, old.f64,
                 change.f64, omega.f64, slope.f64, low.f64);
 }
@@ -362,7 +367,7 @@ void MCLAAxleDestroy(PPCRegister& drive) { ForgetDrive(drive.u32); }
 
 // Only the static branch above optimum slip supplies a remaining distance.
 void MCLATireDeflection(PPCRegister& sticking, PPCRegister& remaining, PPCRegister& travel, PPCRegister& dt) {
-    if (sticking.u32 == 1 && mc::ReachesSlidingLimit(remaining.f64, travel.f64, dt.f64))
+    if (sticking.u32 == 1 && mc::replay_check::CorrectedHandling() && mc::ReachesSlidingLimit(remaining.f64, travel.f64, dt.f64))
         sticking.u64 = 0;
 }
 

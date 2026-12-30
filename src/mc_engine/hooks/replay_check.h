@@ -5,6 +5,9 @@
 //
 namespace mc::replay_check {
 
+// An unrecognised recording retains the original handling.
+bool CorrectedHandling();
+
 // The car's steering took the keyboard's quick rate in the update being recorded.
 void NoteQuickSteer();
 

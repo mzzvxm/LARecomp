@@ -18,6 +18,8 @@
 
 #include <cstdint>
 #include <utility>
+#include <atomic>
+#include "settings/larecomp_settings.h"
 
 #include "hooks_internal.h"
 #include "mc_engine/core/logging.h"
@@ -41,6 +43,7 @@ constexpr uint8_t kStopped = 0x04, kRecording = 0x80, kPlaying = 0x40;
 
 // The game's update thread only.
 mc::replay_check::Record g_race;
+std::atomic<int> g_handling{-1};
 bool g_reported = false;
 // A recording was started: the record is emptied when its first update comes, not before,
 // because the game also gets here on the way to showing the replay of the race just run.
@@ -127,6 +130,11 @@ mc::replay_check::Update Read(PPCContext& ctx, uint8_t* base) {
 }  // namespace
 
 namespace mc::replay_check {
+bool CorrectedHandling() {
+    const int replay = g_handling.load(std::memory_order_relaxed);
+    return replay < 0 ? !larecomp::settings::mcla_handling_stock.Get() : replay != 0;
+}
+
 void NoteQuickSteer() {
     if (g_now == Now::kRecording) g_race.NoteQuickSteer();
 }
@@ -143,7 +151,9 @@ extern "C" REX_FUNC(rex_sub_822621D8) {
             g_race.Clear();
             g_new_race = false;
         }
-        const auto update = Read(ctx, base);
+        auto update = Read(ctx, base);
+        update.corrected_handling = !larecomp::settings::mcla_handling_stock.Get();
+        g_handling = update.corrected_handling;
         if (g_race.empty()) {
             g_race_start = {};
             for (const auto& car : update.cars) g_race_start.Set(car.slot, car.pos);
@@ -152,6 +162,7 @@ extern "C" REX_FUNC(rex_sub_822621D8) {
         g_now = Now::kRecording;
     } else if (mode & kPlaying) {
         g_race.Compare(Read(ctx, base), (base[recorder + kRecorderFrame] >> 2) & 1);
+        g_handling = g_race.CorrectedHandling();
         g_now = Now::kPlaying;
         if (g_race.compared() == g_race.size() && !g_race.other_race()) {
             const auto& found = g_race.found();
@@ -166,6 +177,7 @@ extern "C" REX_FUNC(rex_sub_822621D8) {
 extern "C" REX_FUNC(rex_sub_822623E8) {
     const uint32_t replay = ctx.r3.u32;
     const uint8_t before = base[replay + kReplayFlags];
+    g_handling = -1;
     g_now = Now::kNeither;  // until this update records or compares
     __imp__rex_sub_822623E8(ctx, base);
     if (g_reported || (before & kStopped) || !(base[replay + kReplayFlags] & kStopped)) return;
@@ -193,6 +205,7 @@ extern "C" REX_FUNC(rex_sub_822B60B0) {
 
 extern "C" REX_FUNC(rex_sub_82261E10) {
     if (ctx.r4.u32 & 0xFF) {
+        g_handling = 0;
         g_race.Restart();
         MC_INFO("[replay] playing; this session's record has {} updates", g_race.size());
     } else {

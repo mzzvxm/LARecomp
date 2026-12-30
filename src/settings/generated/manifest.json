@@ -8192,6 +8192,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_handling_stock": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/Cinematic",
+  "help": "\"Use the original high frame rate handling for comparison.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_test_player_model": {
   "type": "std::string",
   "default": "\"\"",

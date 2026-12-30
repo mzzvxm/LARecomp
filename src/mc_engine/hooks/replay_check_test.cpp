@@ -82,9 +82,12 @@ int main() {
     Check(Has(race.found().cars, "there were 2 cars, now 1"), "a car that is missing");
 
     race.Clear();
+    Check(!race.CorrectedHandling(), "a saved race without a local record uses original handling");
     race.NoteQuickSteer();  // nothing is being recorded yet
     race.Add(At(0));
-    race.Add(At(1));
+    auto corrected = At(1);
+    corrected.corrected_handling = true;
+    race.Add(corrected);
     race.NoteQuickSteer();
     race.Add(At(2));
     Check(!race.QuickSteer(), "no update of the replay has started");
@@ -92,6 +95,7 @@ int main() {
     for (int i = 0; i < 3; ++i) {
         race.Compare(At(i), 0);
         steer[i] = race.QuickSteer();
+        Check(race.CorrectedHandling() == (i == 1), "the recorded handling follows the update");
     }
     Check(!steer[0] && steer[1] && !steer[2], "the replay takes the quick rate in the updates the race did");
     race.Compare(At(3), 0);
@@ -100,6 +104,7 @@ int main() {
     race.Restart();
     race.Compare(At(0), 0);
     race.Compare(At(1), 1);  // the record's bit of this update is 0
+    Check(!race.CorrectedHandling(), "another race keeps original handling");
     Check(race.other_race() && !race.QuickSteer() && !race.found().cars, "a replay of another race is not compared or steered");
     race.Restart();
     race.SetBit(1);  // the last update recorded

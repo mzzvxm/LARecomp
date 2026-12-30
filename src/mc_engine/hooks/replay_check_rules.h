@@ -28,6 +28,7 @@ struct Update {
     bool quick_steer = false;  // the steering took the keyboard's quick rate in this update
     uint8_t bit = 0;           // the game's bit from the positions, the one it records
     std::vector<Car> cars;
+    bool corrected_handling = false;
 };
 
 inline float Float(uint32_t bits) {
@@ -79,7 +80,7 @@ public:
         last_kept_ = updates_.size() < kMaxUpdates;
         if (!last_kept_) return;
         updates_.push_back({update.step, update.scale, update.race_ms, static_cast<uint32_t>(cars_.size()),
-                            static_cast<uint8_t>(update.cars.size()), update.quick_steer, update.bit});
+                            static_cast<uint8_t>(update.cars.size()), update.quick_steer, update.bit, update.corrected_handling});
         for (const Car& car : update.cars) cars_.push_back(Packed(car));
     }
     // `recorded_bit` is the bit the replay itself holds for this update. When it is not the one
@@ -110,6 +111,9 @@ public:
     }
     // Whether the update the replay is in took the quick rate.
     bool QuickSteer() const { return !other_ && next_ > 0 && next_ <= updates_.size() && updates_[next_ - 1].quick_steer; }
+    bool CorrectedHandling() const {
+        return !other_ && next_ > 0 && next_ <= updates_.size() && updates_[next_ - 1].corrected_handling;
+    }
     size_t quick_steers() const {
         size_t n = 0;
         for (const Kept& u : updates_) n += u.quick_steer;
@@ -132,6 +136,7 @@ private:
         uint8_t cars = 0;
         bool quick_steer = false;
         uint8_t bit = 0;
+        bool corrected_handling = false;
     };
 
     std::optional<std::string> CarDifference(size_t i, const Kept& then, const Update& now) {

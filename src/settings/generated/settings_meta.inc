@@ -930,6 +930,7 @@
 {"mcla_scene_t", "MCLA/Cinematic"},
 {"mcla_scene_pause_world", "MCLA/Cinematic"},
 {"mcla_state_log", "MCLA/Cinematic"},
+{"mcla_handling_stock", "MCLA/Cinematic"},
 {"mcla_test_player_model", "MCLA/Cinematic"},
 {"mcla_test_achievement", "MCLA/Debug"},
 {"mcla_test_crash", "MCLA/Debug"},

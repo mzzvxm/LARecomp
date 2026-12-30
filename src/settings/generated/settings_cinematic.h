@@ -160,6 +160,8 @@ class CinematicSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, mcla_state_log, "", "TRAILER TOOLKIT: write one CSV row per game update (the player's and the scene's cars, the camera, the hour and weather, the "
     "clocks, the scene clock, the random number state) to this .csv file, or to state.csv in this folder, for take_diff.py. Rows "
     "are written while the player has a car. A scene's `statelog on` asks for the same. Empty: off.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_handling_stock, false, "Use the original high frame rate handling for comparison.", rex::kDebugOnly);
+
   REX_SETTING(std::string, mcla_test_player_model, "", "Use this stock vehicle once in free roam when playing without a scene. Empty disables the override.", rex::kDebugOnly);
 
 };
@@ -220,6 +222,7 @@ constinit inline auto& mcla_scene_seed_each_frame = g_cinematic.mcla_scene_seed_
 constinit inline auto& mcla_scene_t = g_cinematic.mcla_scene_t;
 constinit inline auto& mcla_scene_pause_world = g_cinematic.mcla_scene_pause_world;
 constinit inline auto& mcla_state_log = g_cinematic.mcla_state_log;
+constinit inline auto& mcla_handling_stock = g_cinematic.mcla_handling_stock;
 constinit inline auto& mcla_test_player_model = g_cinematic.mcla_test_player_model;
 
 }  // namespace larecomp::settings
