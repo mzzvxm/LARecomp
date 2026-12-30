@@ -40,6 +40,7 @@
 #include "mc_engine/menus/swf_import.h"
 
 REX_EXTERN(__imp__rex_sub_8223D648);  // the HUD manager's update: steps its movies
+REX_EXTERN(__imp__rex_sub_825ED738);  // swfFILE: width of a string (size, font, string)
 
 namespace larecomp::crew {
 namespace {
@@ -356,6 +357,22 @@ extern "C" REX_FUNC(rex_sub_8223D648) {
     const uint32_t manager = ctx.r3.u32;
     __imp__rex_sub_8223D648(ctx, base);
     if (larecomp::crew::g_drawn) larecomp::crew::HudRows(base, manager);
+}
+
+// swfFILE::measure(size f1, file r3, font r4, string r6). The HUD's list is as wide as
+// its longest name (MeasureCols_pl, "Dev Gothic" 22): a name counts with its plate.
+extern "C" REX_FUNC(rex_sub_825ED738) {
+    using namespace larecomp::crew;
+    const uint32_t font = ctx.r4.u32, string = ctx.r6.u32;
+    const bool list = ctx.f1.f64 == 22.0 && !g_list->players.empty() && Plausible(font) && Plausible(string) &&
+                      std::strcmp(reinterpret_cast<const char*>(base + font), "Dev Gothic") == 0;
+    const Crew* crew = list ? CrewOf(reinterpret_cast<const char*>(base + string)) : nullptr;
+    __imp__rex_sub_825ED738(ctx, base);
+    if (crew) {
+        const float k = kLists[1].height / kHeight;
+        const float plate = crew->width > 0 ? crew->width : crew->tag_x + kTagSize * 2.0f + kRightPad;
+        ctx.f1.f64 += double((kGap + plate) * k);
+    }
 }
 
 #else
