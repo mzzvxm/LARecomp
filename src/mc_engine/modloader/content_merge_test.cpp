@@ -463,6 +463,23 @@ int main(int argc, char** argv) {
                   merge::VehicleNames(out, names, error) && names == Names{"vp_a"} &&
                   has(out, "Zender"), "vehicles: removed one");
 
+        // Cars with no model: out, the rest and the makers stay as they were.
+        std::vector<std::string> removed;
+        const auto only_a = [](const std::string& name) { return name == "vp_a"; };
+        Check(merge::KeepVehicles(bytes(maker + car("VP_C", 3) + car("Vp_A", 1) + car("vp_b", 2)),
+                                  only_a, out, removed, error) &&
+                  removed == Names{"vp_c", "vp_b"} && merge::VehicleNames(out, names, error) &&
+                  names == Names{"vp_a"} && has(out, "Zender") && has(out, "Price\t1"),
+              "vehicles: cars with no model are taken out");
+        Check(merge::KeepVehicles(bytes(car("vp_a", 1)), only_a, out, removed, error) &&
+                  removed.empty() && has(out, "Price\t1"), "vehicles: a car with a model stays");
+        Check(merge::KeepVehicles(bytes(car("vp_b", 1)), only_a, out, removed, error) &&
+                  removed == Names{"vp_b"} && out.empty(), "vehicles: nothing left of a list");
+        Check(merge::KeepVehicles(bytes(maker + car("vp_b", 1)), only_a, out, removed, error) &&
+                  has(out, "Zender"), "vehicles: a list of makers alone is kept");
+        Check(!merge::KeepVehicles(bytes("sample { name vp_a }"), only_a, out, removed, error),
+              "vehicles: a broken list is not touched");
+
         Check(merge::VehicleNames(bytes("\xEF\xBB\xBF" "Vehicle\n{\nName vp_a\n"), names, error) &&
                   names == Names{"vp_a"}, "vehicles: last block not closed");
         Check(!merge::VehicleNames(bytes("Vehicle { Name a Vehicle { Name b }"), names, error) &&
