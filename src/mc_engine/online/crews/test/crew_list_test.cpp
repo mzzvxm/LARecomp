@@ -39,6 +39,10 @@ int main() {
     // A name in two crews stays in the first; a crew with no name is fine.
     CHECK(ReadList(head + "crew=ONE\tbolt\t111111\tx\ncrew=TWO\tbolt\t222222\tx\ncrew=NIL\tbolt\t333333\n", list) == Answer::kNew);
     CHECK(list.Of("x")->tag == "ONE" && list.crews.size() == 3);
+
+    std::string big = head;
+    for (int i = 0; i < 30000; ++i) big += "crew=ABC\tbolt\t111111\tp" + std::to_string(i) + "\n";
+    CHECK(ReadList(big, list) == Answer::kNew && list.crews.size() == kMostCrews);
     std::puts(g_failed ? "FAILED" : "passed");
     return g_failed != 0;
 }

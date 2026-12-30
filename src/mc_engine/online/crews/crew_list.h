@@ -38,6 +38,8 @@ struct List {
     }
 };
 
+inline constexpr size_t kMostCrews = 20000, kMostPlayers = 200000;
+
 enum class Answer { kBad, kSame, kNew };
 
 inline bool OnlyFrom(std::string_view text, std::string_view allowed) {
@@ -59,7 +61,7 @@ inline Answer ReadList(std::string_view body, List& out) {
         std::string_view value = line.substr(eq + 1);
         if (key == "status") status = value;
         if (key == "version" && value.size() == 16 && OnlyFrom(value, "0123456789abcdef")) list.version = value;
-        if (key != "crew") continue;
+        if (key != "crew" || list.crews.size() >= kMostCrews) continue;
         const auto next = [&value] {
             const size_t tab = value.find('\t');
             const std::string_view field = value.substr(0, tab);
@@ -70,7 +72,7 @@ inline Answer ReadList(std::string_view body, List& out) {
         if (tag.size() < 2 || tag.size() > 4 || !OnlyFrom(tag, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")) continue;
         if (rgb.size() != 6 || !OnlyFrom(rgb, "0123456789abcdefABCDEF")) continue;
         const auto index = uint32_t(list.crews.size());
-        while (!value.empty()) {
+        while (!value.empty() && list.players.size() < kMostPlayers) {
             const std::string_view name = next();
             if (!name.empty() && name.size() <= identity::kNickMax) list.players.try_emplace(std::string(name), index);
         }
