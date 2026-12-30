@@ -245,6 +245,10 @@ class Rpf3Writer {
     // memory from then on. False when there is nothing to replace, or when the
     // resource gate leaves the new payload out (the old one stays).
     bool Replace(std::string_view path, std::vector<uint8_t> data, uint32_t flag);
+    // Whether an entry was added under `path` (compared without regard to case).
+    bool Has(std::string_view path) const;
+    // Takes every entry of `path` out. A journal does not note it.
+    void Remove(std::string_view path);
     // Write refuses the whole archive when two entries share a path, so this
     // keeps the first entry of every path (compared without regard to case)
     // and drops the later ones, returning the paths it dropped.
