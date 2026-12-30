@@ -957,6 +957,10 @@ target_include_directories(larecomp_host_helpers_test PRIVATE src src/mc_engine/
 # The clock that carries its fraction of a millisecond (timer_carry.h) and the record a replay is checked against (replay_check_rules.h) need no game:
 #   cmake --build <build dir> --target larecomp_timer_carry_test larecomp_replay_check_test, then run them (exit 0 = passed).
 add_executable(larecomp_timer_carry_test EXCLUDE_FROM_ALL src/mc_engine/hooks/timer_carry_test.cpp)
+add_executable(larecomp_axle_test EXCLUDE_FROM_ALL src/mc_engine/hooks/axle_test.cpp)
+target_compile_features(larecomp_axle_test PRIVATE cxx_std_20)
+add_executable(larecomp_tire_deflection_test EXCLUDE_FROM_ALL src/mc_engine/hooks/tire_deflection_test.cpp)
+target_compile_features(larecomp_tire_deflection_test PRIVATE cxx_std_20)
 add_executable(larecomp_replay_check_test EXCLUDE_FROM_ALL src/mc_engine/hooks/replay_check_test.cpp)
 target_compile_features(larecomp_timer_carry_test PRIVATE cxx_std_20)
 target_compile_features(larecomp_replay_check_test PRIVATE cxx_std_20)

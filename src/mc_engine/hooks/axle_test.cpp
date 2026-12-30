@@ -72,8 +72,8 @@ int main() {
     if (value != 1) return 11;
     table = {};
     for (unsigned i = 1; i <= 100; ++i)
-        if (!step(i, i, 1.f/120, value)) return 12;
+        if (!step(i * 1600, i, 1.f/120, value)) return 12;
     if (step(101, 101, 1.f/120, value)) return 13;
-    table.Forget(50);
+    table.Forget(50 * 1600);
     if (!step(101, 101, 1.f/120, value)) return 14;
 }
