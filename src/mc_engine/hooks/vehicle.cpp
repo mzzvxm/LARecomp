@@ -367,7 +367,8 @@ void MCLAAxleDestroy(PPCRegister& drive) { ForgetDrive(drive.u32); }
 
 // Only the static branch above optimum slip supplies a remaining distance.
 void MCLATireDeflection(PPCRegister& sticking, PPCRegister& remaining, PPCRegister& travel, PPCRegister& dt) {
-    if (sticking.u32 == 1 && mc::replay_check::CorrectedHandling() && mc::ReachesSlidingLimit(remaining.f64, travel.f64, dt.f64))
+    if (sticking.u32 != 1 || dt.u64 >= std::bit_cast<uint64_t>(1.0 / 60.0 - 1e-7)) return;
+    if (mc::replay_check::CorrectedHandling() && mc::ReachesSlidingLimit(remaining.f64, travel.f64, dt.f64))
         sticking.u64 = 0;
 }
 
