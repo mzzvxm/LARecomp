@@ -83,6 +83,7 @@ std::deque<Crew> g_crews;
 std::array<std::atomic<uint32_t>, 900> g_owned{};
 std::atomic<size_t> g_owned_count{0};
 std::atomic<uint32_t> g_owned_lo{~0u}, g_owned_hi{0};
+int g_logged_pool[2] = {-1, -1};
 bool g_drawn = false;  // a list had crews in this run: rows may hold plates, also to hide
 
 uint16_t R16(const uint8_t* b, uint32_t a) { return uint16_t(b[a] << 8 | b[a + 1]); }
@@ -268,6 +269,12 @@ void Row(uint8_t* b, int l, const swf::Movie& movie, uint32_t row) {
     }
     if (!plate || !tag || ReadGuestU32(b, plate + kInstChar) != crew->shape ||
         ReadGuestU32(b, tag + kInstChar) != crew->text[l]) {
+        const int free = swf::PoolFree(b, movie.ctx);
+        if ((!plate || !tag) && free < 12) {
+            if (g_logged_pool[l] != free) MC_WARN("[crew-plates] {}: {} instances left, no plate", list.movie, free);
+            g_logged_pool[l] = free;
+            return;
+        }
         swf::Bind bind(b, movie.ctx);
         if (!bind.ok()) return;
         plate = swf::Place(b, row, kPlateDepth, crew->shape);
