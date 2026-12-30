@@ -9,6 +9,7 @@
 #include "mc_engine/menus/swf_layout.h"
 #include "ui_glide_core.h"
 #include "map_blink.h"
+#include "title_logo_steps.h"
 #include <rex/ppc/call.h>
 #include <rex/ppc/recompiled_code.h>
 #include <rex/kernel/title_runtime.h>
@@ -18,6 +19,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -33,8 +35,58 @@
 #include "livery_input.h"
 
 
-bool SkipIntro() {
-    return larecomp::settings::skip_intro.Get();
+// The boot loading screen thread, left out with skip_intro (see the hook in larecomp_config.toml).
+bool SkipBootMovieScreen() { return larecomp::settings::skip_intro.Get(); }
+
+// sub_821F8038 sets up the startup movie (r3 = its owner, f1 = the step's length): the legal pages, the
+// two studio logos and then the game's logo, which stays over the title screen. With skip_intro on,
+// that movie is stepped here, before anything draws it, until the logo stands (title_logo_steps.h).
+REX_EXTERN(__imp__rex_sub_821F8038);
+REX_EXTERN(__imp__rex_sub_825EE120);  // swf int getter (context, name, int*)
+
+extern "C" REX_FUNC(rex_sub_821F8038) {
+    const uint32_t legals = ctx.r3.u32;
+    const double dt = ctx.f1.f64;
+    __imp__rex_sub_821F8038(ctx, base);
+    if (!larecomp::settings::skip_intro.Get()) return;
+
+    const uint32_t swf = ReadGuestU32(base, legals + 4u);
+    if (!IsGuestPtr(swf)) return;
+    auto* rt = REX_RUNTIME();
+    PPCFunc* step = rt ? rt->FindFunction(ReadGuestU32(base, ReadGuestU32(base, swf) + 4u)).value_or(nullptr)
+                       : nullptr;
+    larecomp::guest::ThreadFile file;
+    if (!step || !file) return;
+    PPCContext& c = file.ctx();
+    const uint32_t frame = (c.r1.u32 - 0x100u) & ~0xFu;
+    const uint32_t value = frame + 0x80u;
+    const uint32_t name = frame + 0x90u;
+    constexpr char kName[] = "savegame_anim";
+    std::memcpy(base + name, kName, sizeof(kName));
+
+    const auto started = std::chrono::steady_clock::now();
+    const auto result = mc::title_logo::StepToLogo(
+        [&] {
+            WriteGuestU32(base, value, 0u);
+            c.r1.u32 = frame;
+            c.r3.u64 = swf;
+            c.r4.u64 = name;
+            c.r5.u64 = value;
+            __imp__rex_sub_825EE120(c, base);
+            return static_cast<int32_t>(ReadGuestU32(base, value));
+        },
+        [&] {
+            c.r1.u32 = frame;
+            c.r3.u64 = swf;
+            c.f1.f64 = dt;
+            c.r5.u64 = 0;
+            c.r6.u64 = 1;
+            step(c, base);
+        });
+    const double ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    MC_INFO("[intro] skip_intro: startup movie stepped {} frames in {:.0f} ms, title logo {}",
+            result.steps, ms, result.reached ? "reached" : "not reached");
 }
 
 // 0x821315E4 in sub_82131508, the branch taken when dword_82830B14 (the legals
@@ -55,8 +107,7 @@ bool SkipIntro() {
 // uninitialised state - corrupt geometry and shading across the frame.
 //
 // Rewrite the argument to the same mask the rest of the engine uses. Applies to
-// any way of reaching a null legals object, so it is independent of which
-// SkipIntro hook is active.
+// any way of reaching a null legals object, for example a missing movie file.
 void MCLA_SkipIntroRenderPassMask(PPCRegister& r4) {
     if (larecomp::settings::skip_intro.Get()) {
         r4.u32 = 0xFEFFFFFFu;
@@ -838,9 +889,9 @@ extern "C" REX_FUNC(rex_sub_82223CD8) {
 
 #include <rex/ppc/context.h>
 
-bool SkipIntro() { return false; }
 void MCLA_SkipIntroRenderPassMask(PPCRegister& r4) {}
 bool MCLA_UI_SkipMissingLights(PPCRegister& r3) { return false; }
+bool SkipBootMovieScreen() { return false; }
 bool Patch_SpeedUnits(PPCRegister& r11) { return false; }
 void Patch_SpeedLimitUnits(PPCRegister& r8) {}
 void TickButtonPrompts() {}

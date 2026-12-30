@@ -24998,11 +24998,6 @@ address = 0x822A16E4
 name = "KeyboardSteerFall"
 registers = ["f13"]
 
-[[midasm_hook]]
-address = 0x822C2F08
-name = "SkipIntro"
-jump_address_on_true = 0x822C2F7C
-
 # A scene that holds police off refuses new managed police at the game's
 # existing unsuccessful-spawn exit. The regular spawn path is unchanged otherwise.
 [[midasm_hook]]
@@ -25131,6 +25126,15 @@ address = 0x827091B0
 name = "MCLASceneSuppressPoliceActivation"
 registers = ["r16"]
 jump_address_on_true = 0x827091B4
+
+# 0x822C2F48: in sub_822C2EA8, where the startup movie has been made and the boot
+# loading screen thread would be started to draw it. With skip_intro on nothing of
+# the movie is shown before the title, and loading with that thread running takes
+# several seconds longer. See hooks/ui.cpp.
+[[midasm_hook]]
+address = 0x822C2F48
+name = "SkipBootMovieScreen"
+jump_address_on_true = 0x822C2F7C
 
 # 0x821315E4: call to sub_822E5B00 in sub_82131508, reached with r4 = -1 when there is
 # no legals object. -1 sets bit 24 of the render pass mask at mgr+364, which every

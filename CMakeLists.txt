@@ -1067,6 +1067,12 @@ target_include_directories(larecomp_title_road_plane_test PRIVATE src/mc_engine/
 add_executable(larecomp_guest_timing_test EXCLUDE_FROM_ALL src/mc_engine/hooks/guest_timing_test.cpp)
 target_compile_features(larecomp_guest_timing_test PRIVATE cxx_std_20)
 
+# Skip intro steps the startup movie to the title logo (src/mc_engine/hooks/title_logo_steps.h); a check that needs no game:
+#   cmake --build <build dir> --target larecomp_title_logo_steps_test, then run it (exit 0 = passed).
+add_executable(larecomp_title_logo_steps_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/title_logo_steps_test.cpp)
+target_compile_features(larecomp_title_logo_steps_test PRIVATE cxx_std_20)
+
 # Checks adaptive pacing with a deferred present. Build and run larecomp_frame_pacing_test.
 add_executable(larecomp_frame_pacing_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/frame_pacing_test.cpp src/gpu/present_schedule.cpp)
