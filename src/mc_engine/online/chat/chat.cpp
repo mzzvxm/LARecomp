@@ -435,7 +435,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     }
 
     const crew::Look* CrewOf(const Line& line) const {
-        return line.name.empty() ? nullptr : crews_->Of(line.name);
+        return line.name.empty() || muted_.count(line.name) ? nullptr : crews_->Of(line.name);
     }
 
     Flow Measure(const Line& line, float width) const {
