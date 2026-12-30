@@ -1,5 +1,6 @@
 #include "archive_mount_internal.h"
 #include "mod_session.h"
+#include "archive_key_test.h"
 #include "rpf3.h"
 
 #include <rex/ppc/context.h>
@@ -81,6 +82,7 @@ void AliasDriverAnimName(uint32_t, size_t) {}
 extern "C" REX_FUNC(__imp__rex_sub_822C3EF0) {}
 
 int main() {
+    mc::modloader::UseTestArchiveKey();
     namespace fs = std::filesystem;
     const auto root = fs::temp_directory_path() /
         ("larecomp-archive-mount-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));

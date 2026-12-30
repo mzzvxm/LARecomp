@@ -26,6 +26,7 @@
 #include "lzx_encode.h"
 #include "placement_repair.h"
 #include "rsc5.h"
+#include "archive_key_test.h"
 #include "rpf3.h"
 #include "rsc5_placement.h"
 #include "xcompress.h"
@@ -1224,6 +1225,7 @@ void CheckBareResource() {
 }  // namespace
 
 int main(int argc, char** argv) {
+  mc::modloader::UseTestArchiveKey();
   std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash must not eat the lines before it
   std::string plant;
   for (int i = 1; i < argc; ++i) {

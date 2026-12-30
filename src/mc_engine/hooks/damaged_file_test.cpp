@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "archive_key_test.h"
 #include "damaged_file_core.h"
 #include "lzx_stream.h"
 #include "mod_source.h"
@@ -168,6 +169,7 @@ void TestFiles(const std::filesystem::path& dir) {
 }  // namespace
 
 int main() {
+    mc::modloader::UseTestArchiveKey();
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "larecomp_damaged_file_test";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);

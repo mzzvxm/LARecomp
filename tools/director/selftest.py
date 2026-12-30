@@ -591,14 +591,12 @@ def session_suite(st, dc):
             self.assertEqual((settings["mode"].allowed, settings["mode"].lifecycle), (["a", "b"], "kRequiresRestart"))
             self.assertTrue(sc.lint("scene sample\nat 0 set sample 6\nend 1\n", settings).diags)
 
-        def test_atlas_output_and_archive_key(self):
+        def test_atlas_output(self):
             atlas = st.atlas_module()
             self.assertFalse(atlas.ATLAS_ROOT.is_relative_to(st.HERE.parents[1]))
             self.assertEqual(atlas.output_root(self.root), self.root)
             with self.assertRaises(ValueError):
                 atlas.output_root(st.HERE)
-            game = st.load_module(st.HERE / "atlas_game.py", "atlas_game_test")
-            self.assertEqual(len(game.find_rpf_key()), 32)
 
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(SessionTests)
     return unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()

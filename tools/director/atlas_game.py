@@ -12,6 +12,7 @@ import math
 import os
 import re
 import struct
+import tempfile
 import sys
 import zlib
 from pathlib import Path
@@ -88,25 +89,27 @@ def _tables():
     return _SBOX
 
 
-def _expand_key256(key):
+def _expand_key(key):
+    """The round keys of AES-128 (16 bytes) or AES-256 (32 bytes)."""
     sb = _tables()[0]
-    w = [list(key[4 * i:4 * i + 4]) for i in range(8)]
+    nk = len(key) // 4
+    w = [list(key[4 * i:4 * i + 4]) for i in range(nk)]
     rcon = 1
-    for i in range(8, 60):
+    for i in range(nk, 4 * (nk + 7)):
         t = list(w[i - 1])
-        if i % 8 == 0:
+        if i % nk == 0:
             t = [sb[t[1]], sb[t[2]], sb[t[3]], sb[t[0]]]
             t[0] ^= rcon
             rcon = ((rcon << 1) ^ (0x11B if rcon & 0x80 else 0)) & 0xFF
-        elif i % 8 == 4:
+        elif nk == 8 and i % 8 == 4:
             t = [sb[x] for x in t]
-        w.append([w[i - 8][j] ^ t[j] for j in range(4)])
-    return [sum((w[4 * r + c] for c in range(4)), []) for r in range(15)]
+        w.append([w[i - nk][j] ^ t[j] for j in range(4)])
+    return [sum((w[4 * r + c] for c in range(4)), []) for r in range(nk + 7)]
 
 
 def _aes_decrypt_python(data, key, rounds):
     _, inv, mul = _tables()
-    keys = _expand_key256(key)
+    keys = _expand_key(key)
     shift = [r + 4 * ((c - r) % 4) for c in range(4) for r in range(4)]
     def mix_tables(values):
         return [
@@ -118,14 +121,14 @@ def _aes_decrypt_python(data, key, rounds):
     k0, k1, k2, k3 = mix_tables(range(256))
     packed_keys = [
         [k0[a] ^ k1[b] ^ k2[c] ^ k3[d] for a, b, c, d in struct.iter_unpack("4B", bytes(k))]
-        for k in keys[13:0:-1]
+        for k in keys[-2:0:-1]
     ]
     stop = len(data) - len(data) % 16
     result = bytearray()
     for offset in range(0, stop, 16):
         block = data[offset:offset + 16]
         for _ in range(rounds):
-            state = bytes(b ^ k for b, k in zip(block, keys[14]))
+            state = bytes(b ^ k for b, k in zip(block, keys[-1]))
             for round_key in packed_keys:
                 shifted = bytes(state[i] for i in shift)
                 columns = [
@@ -147,7 +150,7 @@ def aes256_ecb_decrypt_blocks(data, key, rounds=1):
     _, isb, mul = _tables()
     isb = np.array(isb, dtype=np.uint8)
     m9, m11, m13, m14 = (np.array(mul[m], dtype=np.uint8) for m in (9, 11, 13, 14))
-    rks = [np.array(r, dtype=np.uint8) for r in _expand_key256(key)]
+    rks = [np.array(r, dtype=np.uint8) for r in _expand_key(key)]
     inv_shift = np.array([r + 4 * ((c - r) % 4) for c in range(4) for r in range(4)], dtype=np.intp)
     s = np.frombuffer(bytes(data[:n * 16]), dtype=np.uint8).reshape(n, 16)
     for _ in range(rounds):
@@ -165,7 +168,7 @@ def aes256_ecb_decrypt_blocks(data, key, rounds=1):
 def aes256_ecb_encrypt_block(block, key):
     """One block, for the self-test (FIPS-197 C.3)."""
     sb, _, _ = _tables()
-    rks = _expand_key256(key)
+    rks = _expand_key(key)
     s = [b ^ k for b, k in zip(block, rks[0])]
     shift = [r + 4 * ((c + r) % 4) for c in range(4) for r in range(4)]
     for rnd in range(1, 15):
@@ -181,22 +184,47 @@ def aes256_ecb_encrypt_block(block, key):
     return bytes(s)
 
 
-def find_rpf_key(extra_dirs=()):
-    """The 32-byte TOC key, read from the repo's aes256.cpp (kRpfKey). Looks beside this file's repo layout and in `extra_dirs`."""
-    rel = Path("src/mc_engine/modloader/aes256.cpp")
-    roots = [Path(d).expanduser() for d in extra_dirs]
-    if not roots:
-        roots = [Path(__file__).resolve().parents[2]]
-    cands = [root / rel for root in roots]
-    for c in cands:
-        if os.path.isfile(c):
-            txt = c.read_text(encoding="utf-8")
-            m = re.search(r"kRpfKey\[32\]\s*=\s*\{([^}]*)\}", txt)
-            if m:
-                vals = [int(x, 16) for x in re.findall(r"0x([0-9A-Fa-f]{2})", m.group(1))]
-                if len(vals) == 32:
-                    return bytes(vals)
-    raise FileNotFoundError("kRpfKey not found: pass --src <LARecomp source tree>")
+def _xex_master_key(src=None):
+    """The console's key for retail executables, which the shader pack builder's reader has (src/shaderpack/xex_image.cpp)."""
+    root = Path(src).expanduser() if src else Path(__file__).resolve().parents[2]
+    text = (root / "src/shaderpack/xex_image.cpp").read_text(encoding="utf-8")
+    m = re.search(r"kRetailKey\[16\]\s*=\s*\{([^}]*)\}", text)
+    return bytes(int(x, 16) for x in re.findall(r"0x([0-9A-Fa-f]{2})", m.group(1)))
+
+
+def read_xex_bytes(path, address, count, master_key):
+    """`count` bytes of the image an XEX2 file loads, from the address on: plain or encrypted, uncompressed or in blocks."""
+    data = Path(path).read_bytes()
+    if data[:4] != b"XEX2":
+        raise ValueError("%s is not an Xbox 360 executable" % path)
+    u32 = lambda at: struct.unpack_from(">I", data, at)[0]
+    start, security = u32(0x08), u32(0x10)
+    options = dict(struct.unpack_from(">II", data, 0x18 + 8 * i) for i in range(u32(0x14)))
+    info = options[0x3FF]
+    encryption, compression = struct.unpack_from(">HH", data, info + 4)
+    if compression > 1:
+        raise ValueError("%s is compressed in a way this reader doesn't know" % path)
+    blocks = [struct.unpack_from(">II", data, info + 8 + 8 * i) for i in range((u32(info) - 8) // 8)] if compression else [(len(data) - start, 0)]
+    wanted, stored = address - options.get(0x10201, u32(security + 0x110)), 0
+    for size, zeros in blocks:
+        if 0 <= wanted and wanted + count <= size:
+            first = stored + wanted
+            if not encryption:
+                return data[start + first:start + first + count]
+            session = _aes_decrypt_python(data[security + 0x150:security + 0x160], master_key, 1)
+            begin = first // 16 * 16
+            cipher = data[start + begin:start + (first + count + 15) // 16 * 16]
+            before = data[start + begin - 16:start + begin] if begin else bytes(16)
+            plain = bytes(x ^ y for x, y in zip(_aes_decrypt_python(cipher, session, 1), before + cipher))
+            return plain[first - begin:first - begin + count]
+        wanted -= size + zeros
+        stored += size
+    raise ValueError("%s has nothing at 0x%08X" % (path, address))
+
+
+def find_rpf_key(game, src=None):
+    """The 32-byte key of the archives' tables of contents, read from default.xex in the player's own game folder."""
+    return read_xex_bytes(os.path.join(game, "default.xex"), 0x827D8AC4, 32, _xex_master_key(src))
 
 
 # ------------------------------------------------------------------------------------------------------------------ RPF3
@@ -880,6 +908,20 @@ def _selftest():
     twice = aes256_ecb_encrypt_block(ct, key)
     check("AES-256 Python decrypt (two passes)", _aes_decrypt_python(twice, key, 2) == plain)
     check("AES-256 archive decoder uses the available backend", aes256_ecb_decrypt_blocks(twice + b"x", key, 2) == plain + b"x")
+    # FIPS-197 C.1 (AES-128), and a small executable of our own: two blocks with a gap, the wanted bytes across a cipher block
+    check("AES-128 FIPS-197 C.1 decrypt", _aes_decrypt_python(bytes.fromhex("69c4e0d86a7b0430d8cdb78070b4c55a"), bytes(range(16)), 1) == plain)
+    with tempfile.TemporaryDirectory() as folder:
+        xex = os.path.join(folder, "default.xex")
+        body = b"MZ" + bytes(range(2, 96))
+        head = struct.pack(">4sIIIII", b"XEX2", 0, 0x200, 0, 0x60, 2) + struct.pack(">IIII", 0x3FF, 0x40, 0x10201, 0x82000000)
+        info = struct.pack(">IHHIIII", 24, 0, 1, 48, 16, 48, 0)
+        Path(xex).write_bytes((head.ljust(0x40, b"\0") + info).ljust(0x200, b"\0") + body)
+        check("bytes of an executable's second block", read_xex_bytes(xex, 0x82000000 + 64 + 5, 20, bytes(16)) == body[53:73])
+        try:
+            read_xex_bytes(xex, 0x82000000 + 50, 8, bytes(16))
+            check("an address between the blocks is refused", False)
+        except ValueError:
+            check("an address between the blocks is refused", True)
     if np is not None:
         pt = aes256_ecb_decrypt_blocks(ct * 3, key, 1)
         check("AES-256 numpy decrypt (3 blocks)", pt == bytes.fromhex("00112233445566778899aabbccddeeff") * 3)
@@ -1087,7 +1129,7 @@ def _cmd_lamps(argv):
     if not game:
         print("usage: atlas_game.py lamps --game <folder with xarchive_cache.rpf> [--src <LARecomp source tree>] [--live <lights.json or atlas folder>]")
         return 2
-    rpf = Rpf3(os.path.join(game, RPF_NAME), find_rpf_key([src] if src else []))
+    rpf = Rpf3(os.path.join(game, RPF_NAME), find_rpf_key(game, src))
     lamps, info = read_lamps(rpf)
     print("lamps: %d (props %d, with lamp points %d, models without a template %d)" % (len(lamps), info["props"], info["lamp_props"], len(info["missing"])))
     if not live:

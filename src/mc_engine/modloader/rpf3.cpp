@@ -101,7 +101,9 @@ bool Rpf3Reader::Open(const std::filesystem::path& path) {
     }
     std::fclose(file);
 
-    Aes256EcbDecrypt(toc.data(), toc.size(), kRpfKey, kCryptRounds);
+    uint8_t key[32];
+    if (!ArchiveKey(path, key)) return false;
+    Aes256EcbDecrypt(toc.data(), toc.size(), key, kCryptRounds);
 
     entries_.resize(count);
     for (uint32_t i = 0; i < count; ++i) {
@@ -507,7 +509,9 @@ bool Rpf3Writer::Write(const std::filesystem::path& out_path) const {
     }
     toc[static_cast<size_t>(entry_count) * 16] = '/';
 
-    Aes256EcbEncrypt(toc.data(), toc.size(), kRpfKey, kCryptRounds);
+    uint8_t key[32];
+    if (!ArchiveKey(out_path, key)) return false;
+    Aes256EcbEncrypt(toc.data(), toc.size(), key, kCryptRounds);
 
     FILE* file = nullptr;
 #if defined(_WIN32)

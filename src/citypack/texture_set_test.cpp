@@ -34,6 +34,7 @@
 #include "citypack/texture_set.h"
 #include "citypack/xenos_texture.h"
 #include "citypack/xtd_reader.h"
+#include "mc_engine/modloader/archive_key_test.h"
 #include "mc_engine/modloader/rpf3.h"
 #include "mc_engine/modloader/texture.h"
 #if __has_include("mc_engine/modloader/xcompress.h") && defined(LARECOMP_TEXTURE_SET_TEST_REAL_LZX)
@@ -1778,6 +1779,7 @@ void TestRetailArchive(const fs::path& game, const fs::path& scratch) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  mc::modloader::UseTestArchiveKey();
   const fs::path scratch = argc > 1 ? fs::path(argv[1]) : fs::temp_directory_path() / "larecomp_texture_set_test";
   std::error_code ec;
   fs::remove_all(scratch, ec);
@@ -1795,7 +1797,11 @@ int main(int argc, char** argv) {
   TestCompressedSet(scratch / "compressed");
   TestResidency();
 #if defined(LARECOMP_TEXTURE_SET_TEST_REAL_LZX)
-  if (argc > 2) TestRetailArchive(argv[2], scratch);
+  if (argc > 2) {
+    uint8_t key[32];
+    if (mc::modloader::ReadArchiveKey(argv[2], key)) mc::modloader::SetArchiveKey(key);
+    TestRetailArchive(argv[2], scratch);
+  }
 #else
   (void)argc;
 #endif

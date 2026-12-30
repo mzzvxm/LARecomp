@@ -31,6 +31,7 @@
 #include "citypack/hit_texture_adapter.h"
 #include "citypack/material_class.h"
 #include "citypack/pack_reader.h"
+#include "mc_engine/modloader/archive_key_test.h"
 #include "mc_engine/modloader/rpf3.h"
 
 using namespace larecomp::citypack;
@@ -1915,6 +1916,7 @@ void TestBuilder() {
 }  // namespace
 
 int main(int argc, char** argv) {
+  mc::modloader::UseTestArchiveKey();
   g_scratch = argc > 1 ? fs::path(argv[1]) : fs::temp_directory_path() / "larecomp_city_hit_builder_test";
   std::error_code ec;
   fs::remove_all(g_scratch, ec);

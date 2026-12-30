@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <format>
+#include <fstream>
 #include <utility>
 
 #include "shaderpack/image_scan.h"  // LoadFlatImage: the whole file into memory
@@ -194,18 +195,27 @@ bool FindOptionalHeader(const uint8_t* xex, size_t size, uint32_t count, uint32_
   return false;
 }
 
-}  // namespace
+// Where the image is in the file and how to read it.
+struct XexLayout {
+  struct Block {
+    size_t stored;  // bytes in the file
+    size_t span;    // bytes in the image: the stored ones, then zeros
+  };
+  std::vector<Block> blocks;
+  size_t data_offset = 0;  // the image data's place in the file
+  size_t image_bytes = 0;
+  uint32_t base_address = 0;
+  bool encrypted = false;
+  bool dev_kit_key = false;
+  uint8_t session[16] = {};
+};
 
-bool DecodeXexImage(const uint8_t* xex, size_t size, XexImage* image, std::string* error) {
-  std::string scratch;
-  std::string& why = error ? *error : scratch;
+// `xex` holds the first `size` bytes of a file of `file_size` bytes: at least its header and the first 16 bytes after it.
+bool ReadLayout(const uint8_t* xex, size_t size, size_t file_size, XexLayout* layout, std::string& why) {
   const auto fail = [&](std::string text) {
     why = std::move(text);
     return false;
   };
-  if (image == nullptr) return fail("No place to put the image.");
-  *image = XexImage{};
-
   if (xex == nullptr || size < kHeaderFixedSize) return fail("default.xex is too short to be an Xbox 360 executable.");
   if (std::memcmp(xex, "XEX2", 4) != 0) return fail("default.xex is not an XEX2 file (its first four bytes are not \"XEX2\").");
 
@@ -254,19 +264,19 @@ bool DecodeXexImage(const uint8_t* xex, size_t size, XexImage* image, std::strin
   const uint32_t declared_size = Be32(security + kSecurityImageSize);
 
   const uint8_t* data = xex + header_size;
-  const size_t data_available = size - header_size;
+  const size_t data_available = file_size - header_size;
 
   // The session key. The image starts with "MZ": that tells the right master key.
-  uint8_t session[16] = {};
-  bool encrypted = encryption == kEncryptionNormal;
+  uint8_t* session = layout->session;
+  const bool encrypted = encryption == kEncryptionNormal;
   if (encrypted) {
-    if (data_available < 16) return fail("default.xex has no image data after its header.");
+    if (data_available < 16 || size - header_size < 16) return fail("default.xex has no image data after its header.");
     bool opened = false;
     for (int dev = 0; dev < 2 && !opened; ++dev) {
       SessionKey(dev == 0 ? kRetailKey : kDevKitKey, security + kSecurityAesKey, session);
       if (OpensToPe(session, data)) {
         opened = true;
-        image->dev_kit_key = dev == 1;
+        layout->dev_kit_key = dev == 1;
       }
     }
     if (!opened) {
@@ -275,11 +285,7 @@ bool DecodeXexImage(const uint8_t* xex, size_t size, XexImage* image, std::strin
   }
 
   // The layout: (bytes stored, bytes the image takes) for each block.
-  struct Block {
-    size_t stored;
-    size_t span;
-  };
-  std::vector<Block> blocks;
+  std::vector<XexLayout::Block>& blocks = layout->blocks;
   if (compression == kCompressionNone) {
     blocks.push_back({data_available, data_available});
   } else {
@@ -295,7 +301,7 @@ bool DecodeXexImage(const uint8_t* xex, size_t size, XexImage* image, std::strin
 
   uint64_t stored_total = 0;
   uint64_t span_total = 0;
-  for (const Block& block : blocks) {
+  for (const XexLayout::Block& block : blocks) {
     stored_total += block.stored;
     span_total += block.span;
   }
@@ -307,13 +313,35 @@ bool DecodeXexImage(const uint8_t* xex, size_t size, XexImage* image, std::strin
     return fail("default.xex claims an image of a size that cannot be right.");
   }
 
-  image->base_address = base_address;
-  image->data.assign(size_t(image_bytes), 0);
+  layout->data_offset = header_size;
+  layout->image_bytes = size_t(image_bytes);
+  layout->base_address = base_address;
+  layout->encrypted = encrypted;
+  return true;
+}
+
+}  // namespace
+
+bool DecodeXexImage(const uint8_t* xex, size_t size, XexImage* image, std::string* error) {
+  std::string scratch;
+  std::string& why = error ? *error : scratch;
+  const auto fail = [&](std::string text) {
+    why = std::move(text);
+    return false;
+  };
+  if (image == nullptr) return fail("No place to put the image.");
+  *image = XexImage{};
+  XexLayout layout;
+  if (!ReadLayout(xex, size, size, &layout, why)) return false;
+
+  image->base_address = layout.base_address;
+  image->dev_kit_key = layout.dev_kit_key;
+  image->data.assign(layout.image_bytes, 0);
   uint8_t* out = image->data.data();
-  const uint8_t* in = data;
-  CbcDecryptor chain(session);  // one chain over all the data blocks, as the SDK reads them
-  for (const Block& block : blocks) {
-    if (encrypted) {
+  const uint8_t* in = xex + layout.data_offset;
+  CbcDecryptor chain(layout.session);  // one chain over all the data blocks, as the SDK reads them
+  for (const XexLayout::Block& block : layout.blocks) {
+    if (layout.encrypted) {
       if (block.stored % 16 != 0) return fail("default.xex has an image block that is not a whole number of cipher blocks.");
       chain.Decrypt(in, out, block.stored);
     } else {
@@ -337,6 +365,62 @@ bool LoadXexImage(const std::filesystem::path& xex_file, XexImage* image, std::s
     return false;
   }
   return DecodeXexImage(bytes.data(), bytes.size(), image, error);
+}
+
+bool ReadXexBytes(const std::filesystem::path& xex_file, uint32_t address, size_t count, uint8_t* out, std::string* error) {
+  std::string scratch;
+  std::string& why = error ? *error : scratch;
+  const auto fail = [&](std::string text) {
+    why = std::move(text);
+    return false;
+  };
+  std::error_code ec;
+  const std::uintmax_t file_size = std::filesystem::file_size(xex_file, ec);
+  std::ifstream file(xex_file, std::ios::binary);
+  if (ec || !file) return fail("default.xex could not be read from " + xex_file.string() + ".");
+  const auto read = [&](size_t offset, size_t length, std::vector<uint8_t>& bytes) {
+    bytes.resize(length);
+    return offset + length <= file_size && file.seekg(std::streamoff(offset)) &&
+           file.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(length));
+  };
+
+  std::vector<uint8_t> head;
+  if (!read(0, kHeaderFixedSize, head)) return fail("default.xex is too short to be an Xbox 360 executable.");
+  const size_t header_size = Be32(head.data() + 0x08);
+  if (header_size > file_size || !read(0, std::min<size_t>(header_size + 16, size_t(file_size)), head)) {
+    return fail("default.xex has a damaged header (the image would start outside the file).");
+  }
+  XexLayout layout;
+  if (!ReadLayout(head.data(), head.size(), size_t(file_size), &layout, why)) return false;
+
+  if (address < layout.base_address) return fail("default.xex has nothing at that address.");
+  const size_t wanted = address - layout.base_address;
+  size_t stored = 0;  // the block's start in the stored data and in the image
+  size_t image = 0;
+  for (const XexLayout::Block& block : layout.blocks) {
+    if (wanted >= image && wanted + count <= image + block.stored) {
+      const size_t first = stored + (wanted - image);
+      if (!layout.encrypted) {
+        std::vector<uint8_t> plain;
+        if (!read(layout.data_offset + first, count, plain)) return fail("default.xex is cut short.");
+        std::memcpy(out, plain.data(), count);
+        return true;
+      }
+      // Whole cipher blocks, and the one before them that the chain needs.
+      const size_t begin = first / 16 * 16;
+      const size_t end = (first + count + 15) / 16 * 16;
+      const size_t from = begin == 0 ? 0 : begin - 16;
+      std::vector<uint8_t> cipher;
+      if (!read(layout.data_offset + from, end - from, cipher)) return fail("default.xex is cut short.");
+      std::vector<uint8_t> plain(cipher.size());
+      CbcDecryptor(layout.session).Decrypt(cipher.data(), plain.data(), cipher.size());
+      std::memcpy(out, plain.data() + (first - from), count);
+      return true;
+    }
+    stored += block.stored;
+    image += block.span;
+  }
+  return fail("default.xex has nothing at that address.");
 }
 
 bool XexAesSelfTest(std::string* why) {

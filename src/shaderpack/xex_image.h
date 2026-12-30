@@ -44,6 +44,10 @@ bool LoadXexImage(const std::filesystem::path& xex_file, XexImage* image, std::s
 // The same from a file already in memory.
 bool DecodeXexImage(const uint8_t* xex, size_t size, XexImage* image, std::string* error);
 
+// `count` bytes of the loaded image at `address`, decoding only what they need: the file is 10 MB and most
+// callers of the whole image want megabytes of it, this is for a few bytes at every start.
+bool ReadXexBytes(const std::filesystem::path& xex_file, uint32_t address, size_t count, uint8_t* out, std::string* error);
+
 // AES-128 against the FIPS-197 test vector (Appendix C.1). For the tool's self test; false with the
 // reason in *why.
 bool XexAesSelfTest(std::string* why);
