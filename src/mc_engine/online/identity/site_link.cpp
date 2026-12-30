@@ -58,7 +58,7 @@ struct Handle {
     Handle& operator=(const Handle&) = delete;
 };
 
-Reply Post(const SiteAddress& site, const std::string& body) {
+Reply Post(const SiteAddress& site, const std::string& path, const std::string& body, size_t most_answer) {
     Reply out;
     const auto failed = [&](const char* step) {
         out.status = 0;
@@ -75,8 +75,8 @@ Reply Post(const SiteAddress& site, const std::string& body) {
     const std::wstring host(site.host.begin(), site.host.end());  // ASCII (ParseSite)
     const Handle connection(WinHttpConnect(session.h, host.c_str(), site.port, 0));
     if (!connection.h) return failed("connect");
-    const std::wstring path(kPath, kPath + sizeof(kPath) - 1);
-    const Handle request(WinHttpOpenRequest(connection.h, L"POST", path.c_str(), nullptr, WINHTTP_NO_REFERER,
+    const std::wstring wide_path(path.begin(), path.end());
+    const Handle request(WinHttpOpenRequest(connection.h, L"POST", wide_path.c_str(), nullptr, WINHTTP_NO_REFERER,
                                             WINHTTP_DEFAULT_ACCEPT_TYPES, site.secure ? WINHTTP_FLAG_SECURE : 0));
     if (!request.h) return failed("request");
     // The site named in the signature is the one that answers: no redirects, no cookies, no sign-in.
@@ -98,7 +98,7 @@ Reply Post(const SiteAddress& site, const std::string& body) {
         if (!WinHttpReadData(request.h, buffer, sizeof(buffer), &read)) return failed("read");
         if (!read) break;
         out.body.append(buffer, read);
-        if (out.body.size() > kMostAnswer || Clock::now() > deadline) {
+        if (out.body.size() > most_answer || Clock::now() > deadline) {
             out.body.clear();
             out.why = "the answer is too long or too slow";
             return out;
@@ -110,8 +110,8 @@ Reply Post(const SiteAddress& site, const std::string& body) {
 
 #else
 
-Reply Post(const SiteAddress& site, const std::string& body) {
-    const os::HttpGetResult r = os::HttpPostText(site.origin + kPath, body, kTimeLimit, kMostAnswer);
+Reply Post(const SiteAddress& site, const std::string& path, const std::string& body, size_t most_answer) {
+    const os::HttpGetResult r = os::HttpPostText(site.origin + path, body, kTimeLimit, most_answer);
     return Reply{r.ok ? r.status : 0, r.body, r.why};
 }
 
@@ -132,7 +132,7 @@ SiteLinkAnswer Ask() {
         return out;
     }
     const Reply reply = PostSiteRequest(site, Keys(), ticket, NowUnix(),
-                                        [&site](const std::string& body) { return Post(site, body); });
+                                        [&site](const std::string& body) { return Post(site, kPath, body, kMostAnswer); });
     out = ReadSiteLinkAnswer(reply.status, reply.body);
     // The code itself stays out of the log: players send their logs to each other.
     if (out.code.empty())
