@@ -58,9 +58,10 @@ struct Place {
     int rows;
     float height;         // of the plate
     float center;         // of a row, from its sprite's origin
+    float room;           // for the name and the plate together; 0 = the list grows
 };
 constexpr Place kLists[] = {
-    {"NAVSYSMOVIE", "connection_icons", 16, 21.0f, 15.4f},
+    {"NAVSYSMOVIE", "connection_icons", 16, 21.0f, 15.4f, 282.0f},
 };
 constexpr float kGap = 7.0f;
 
@@ -244,6 +245,12 @@ std::string TextOf(const uint8_t* b, uint32_t inst) {
     return out;
 }
 
+void Squeeze(uint8_t* b, uint32_t inst, float a) {
+    float m[6];
+    swf::GetMatrix(b, inst, m);
+    if (m[0] != a) swf::SetMatrix(b, inst, a, m[1], m[2], m[3], m[4], m[5]);
+}
+
 void Row(uint8_t* b, int l, const swf::Movie& movie, uint32_t row) {
     const Place& list = kLists[l];
     const uint32_t name = swf::FindChild(b, row, "slot");
@@ -256,6 +263,7 @@ void Row(uint8_t* b, int l, const swf::Movie& movie, uint32_t row) {
     if (!crew || !Plausible(field) || b[field + 8] != 7 || !Ready(b, *crew, l, movie, field)) {
         if (plate) swf::SetVisible(b, plate, false);
         if (tag) swf::SetVisible(b, tag, false);
+        if (plate && list.room > 0) Squeeze(b, name, 1.0f);
         return;
     }
     if (!plate || !tag || ReadGuestU32(b, plate + kInstChar) != crew->shape ||
@@ -270,8 +278,13 @@ void Row(uint8_t* b, int l, const swf::Movie& movie, uint32_t row) {
     const uint32_t font = ReadGuestU32(b, ReadGuestU32(b, movie.file + 24) + 4u * R16(b, field + kTextFont));
     float nm[6];
     swf::GetMatrix(b, name, nm);
-    const float width = Advance(b, font, text.c_str()) * float(R16(b, field + kTextSize)) / 20.0f;
-    const float x = nm[4] + width + kGap * k, y = list.center - list.height / 2;
+    float width = Advance(b, font, text.c_str()) * float(R16(b, field + kTextSize)) / 20.0f, fit = 1.0f;
+    if (list.room > 0) {
+        const float room = list.room - nm[4] - kGap - crew->width * k;
+        if (width > room) fit = room / width;
+        Squeeze(b, name, fit);
+    }
+    const float x = nm[4] + width * fit + kGap * k, y = list.center - list.height / 2;
     swf::SetMatrix(b, plate, k, 0, 0, k, x, y);
     // The letters keep the size of the name's field, one the font has, and are scaled.
     const float t = k * kTagSize * 20.0f / float(R16(b, field + kTextSize));
