@@ -19,6 +19,17 @@
 
 namespace larecomp::crew {
 
+// Triangles, x y per vertex on a 1000 x 1000 grid, y down.
+struct Symbol {
+    const char* name;
+    const int16_t* xy;
+    int vertices;
+};
+// nullptr for a symbol newer than this build: the tag then goes without one.
+const Symbol* FindSymbol(std::string_view name);
+
+inline constexpr uint32_t kInk = 0x101112;  // the symbol and the letters
+
 struct Look {
     std::string tag;
     std::string symbol;

@@ -19,6 +19,8 @@
 namespace larecomp::crew {
 namespace {
 
+#include "crew_symbols.inc"
+
 using Clock = std::chrono::steady_clock;
 using std::chrono::minutes;
 using std::chrono::seconds;
@@ -67,6 +69,12 @@ void Work(const identity::SiteAddress& site, const std::string& version) {
 }
 
 }  // namespace
+
+const Symbol* FindSymbol(std::string_view name) {
+    for (const Symbol& s : kSymbols)
+        if (name == s.name) return &s;
+    return nullptr;
+}
 
 void ClientTick() {
     const auto now = Clock::now();
