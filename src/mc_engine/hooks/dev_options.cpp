@@ -1,7 +1,4 @@
-// MCLA's dev command-line options, reactivated: <exe>/debug_options.txt and the
-// MCLA/Performance cvars that map onto the same switches. The option table is
-// ../debug_options_table.inc, written by tools/debug_options/gen_native_table.py.
-
+// File overrides and performance settings share the game's option registrar.
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "settings/larecomp_settings.h"
 #include "settings/immortal.h"
@@ -30,42 +27,12 @@
 #include "hooks_internal.h"
 #include "larecomp_log.h"
 
-// =============================================================================
-// Debug/dev command-line options (reactivated)
-// -----------------------------------------------------------------------------
-// MCLA retail keeps ~540 dev options (unlockall, timeofday, noshadows, money…)
-// registered as dead stubs at 0x827A76E0..0x827B8598 that branch to the list
-// registrar 0x821C06C8. Each stub owns a node; node+4 is the "value" slot: a
-// guest char* to an ASCII value string. The stripped retail parser never fills
-// it, so every consumer's guard (`if (node+4) …`) is false and the getter
-// sub_821C0750 (which derefs node+4 and atois it) is never reached.
-//
-// Consumers read node+4 exactly once, at init/level-load (verified in IDA:
-// timeofday -> mcLightingManager ctor sub_822F3498; money -> profile
-// deserializer sub_826BACF0; showframerate -> render init sub_822D68F8). An
-// external process that writes after boot is always too late — which is why
-// post-boot injection changed nothing. InitHooks runs at startup, before those
-// consumers, so populating node+4 here is equivalent to the dev command line.
-//
-// A pointer to "1" satisfies both consumer shapes: bool guards see nonzero, and
-// the atoi getter parses the string. Value strings are parked in the dead stub
-// region itself (mapped, never executed after the strip).
-struct DebugOption {
-    const char* name;
-    uint32_t value_addr;  // guest address of node+4
-};
-#include "mc_engine/menus/debug_options_table.inc"
+#include "dev_requests.h"
 #include "larecomp_guest.h"
 
 // Dead registration-stub bytes double as scratch for the value strings.
 static constexpr uint32_t kDbgScratchStart = 0x827A76E0u;
 static constexpr uint32_t kDbgScratchEnd   = 0x827B8500u;
-
-static const DebugOption* FindDebugOption(const std::string& name) {
-    for (const auto& opt : kDebugOptions)
-        if (name == opt.name) return &opt;
-    return nullptr;
-}
 
 // Bump allocator over the dead stub region, shared by every writer of an option
 // value so two callers never hand out the same bytes.
@@ -186,46 +153,13 @@ static bool SetDebugOptionValue(uint32_t value_addr, const std::string& value) {
     return true;
 }
 
-// Writing node+4 from InitHooks does not survive. The registration stubs are
-// ordinary guest static initializers: they run when the guest starts, which is
-// after InitHooks, and the registrar sub_821C06C8 clears the slot itself —
-//
-//   821C06CC  stw  r4, 8(r3)        node+8   = 0
-//   821C06D4  stw  r5, 0(r3)        node+0   = name
-//   821C06D8  stb  r6, 0x10(r3)     node+0x10= 0
-//   821C06DC  stw  r9, 4(r3)        node+4   = 0     <- wipes an early write
-//   821C06E0  lwz  r11, 0x59E4(r10) list head
-//   821C06E4  stw  r11, 0xC(r3)     node+0xC = next
-//   821C06E8  stw  r3, 0x59E4(r10)  head     = node
-//   821C06EC  blr
-//
-// So the requests are only collected at InitHooks time and applied from
-// Patch_DevOptionRegistered, hooked on that blr with r3 still holding the node.
-// That is after the game has finished building the node and before any consumer
-// can read it, for every option, which is the only point where both hold.
-
-struct PendingDebugOption {
-    uint32_t value_addr;  // node+4
-    std::string value;
-};
-
-static std::vector<PendingDebugOption>& g_pending_options = larecomp::Leak<std::vector<PendingDebugOption>>();
+// The registrar clears each value during startup. Hold requests by name
+// until the registration hook sees the finished node.
+static auto& g_requests = larecomp::Leak<mc::DevRequests>();
 
 static void QueueDebugOption(const std::string& name, const std::string& value) {
-    const DebugOption* opt = FindDebugOption(name);
-    if (!opt) {
-        LARECOMP_APP_ERROR("[DbgOpt] unknown option '{}'", name);
-        return;
-    }
-    const std::string v = value.empty() ? std::string("1") : value;
-    for (auto& p : g_pending_options) {
-        if (p.value_addr == opt->value_addr) {  // last writer wins
-            p.value = v;
-            return;
-        }
-    }
-    g_pending_options.push_back({opt->value_addr, v});
-    LARECOMP_APP_INFO("[DbgOpt] queued {} = {} (node+4 @ 0x{:08X})", name, v, opt->value_addr);
+    g_requests.Queue(name, value);
+    LARECOMP_APP_INFO("[DbgOpt] queued {} = {}", name, value);
 }
 
 // The MCLA/Performance cvars backed by a dev switch. perf_no_shadows is NOT
@@ -235,15 +169,16 @@ static void QueueDebugOption(const std::string& name, const std::string& value) 
 struct PerfDebugOption {
     const char* cvar;
     const char* option;
+    uint32_t value_addr;
     const char* read;  // when the game reads the switch, for the log line of a change
 };
 
 static constexpr PerfDebugOption kPerfDebugOptions[] = {
-    {"perf_no_race_shadows",      "noraceshadows",  "when that system is made"},
-    {"perf_fast_vehicle_shadows", "fastVehShadows", "at every car shadow draw: live"},
-    {"perf_no_impostors",         "noimpostors",    "once, when the world is set up at start-up"},
-    {"perf_no_trees",             "notrees",        "when the world's props are parsed"},
-    {"perf_no_fullscreen_blur",   "nofsblur",       "once, when the start-up chain makes the blur object"},
+    {"perf_no_race_shadows",      "noraceshadows", 0x8288B9C8u,  "when that system is made"},
+    {"perf_fast_vehicle_shadows", "fastVehShadows", 0x8288DD34u, "at every car shadow draw: live"},
+    {"perf_no_impostors",         "noimpostors", 0x8288D0DCu,    "once, when the world is set up at start-up"},
+    {"perf_no_trees",             "notrees", 0x8288D0F0u,        "when the world's props are parsed"},
+    {"perf_no_fullscreen_blur",   "nofsblur", 0x8288BA84u,       "once, when the start-up chain makes the blur object"},
 };
 
 void ApplyPerfDebugOptions() {
@@ -278,6 +213,10 @@ void ApplyPerfDebugOptions() {
 // flipping a switch repeatedly does not walk the bump allocator forward.
 void ApplyLoadTimeDevOptions() {
     static bool primed = false;
+    if (!primed) {
+        for (const auto& [name, value] : g_requests.Pending())
+            LARECOMP_APP_ERROR("[DbgOpt] unregistered option '{}'", name);
+    }
     static bool last[std::size(kPerfDebugOptions)] = {};
     static uint32_t value_ptr[std::size(kPerfDebugOptions)] = {};
 
@@ -290,17 +229,14 @@ void ApplyLoadTimeDevOptions() {
         if (primed && want == last[i]) continue;
         last[i] = want;
 
-        const DebugOption* opt = FindDebugOption(p.option);
-        if (!opt) continue;
-
         if (!want) {
-            WriteGuestU32(base, opt->value_addr, 0);  // exactly what the registrar leaves
+            WriteGuestU32(base, p.value_addr, 0);  // exactly what the registrar leaves
         } else {
             if (value_ptr[i] == 0) {
-                if (!SetDebugOptionValue(opt->value_addr, "1")) continue;
-                value_ptr[i] = ReadGuestU32(base, opt->value_addr);
+                if (!SetDebugOptionValue(p.value_addr, "1")) continue;
+                value_ptr[i] = ReadGuestU32(base, p.value_addr);
             } else {
-                WriteGuestU32(base, opt->value_addr, value_ptr[i]);
+                WriteGuestU32(base, p.value_addr, value_ptr[i]);
             }
         }
         if (primed) {
@@ -326,17 +262,16 @@ void SetRubberBandLevelOption(int level) {
     if (level == last) return;
     auto* base = larecomp::guest::Membase();
     if (!base) return;
-    const DebugOption* opt = FindDebugOption("rubberband");
-    if (!opt) return;
+    constexpr uint32_t value_addr = 0x8290AC14u;
     if (level < 0) {
-        WriteGuestU32(base, opt->value_addr, 0);
+        WriteGuestU32(base, value_addr, 0);
     } else {
         if (level > 10) level = 10;
         if (ptr[level] == 0) {
-            if (!SetDebugOptionValue(opt->value_addr, std::to_string(level))) return;
-            ptr[level] = ReadGuestU32(base, opt->value_addr);
+            if (!SetDebugOptionValue(value_addr, std::to_string(level))) return;
+            ptr[level] = ReadGuestU32(base, value_addr);
         } else {
-            WriteGuestU32(base, opt->value_addr, ptr[level]);
+            WriteGuestU32(base, value_addr, ptr[level]);
         }
     }
     last = level;
@@ -356,7 +291,7 @@ void ApplyDebugOptions() {
         return;
     }
 
-    int applied = 0, unknown = 0;
+    int applied = 0;
     std::string line;
     while (std::getline(in, line)) {
         // strip whitespace + inline comments
@@ -380,33 +315,23 @@ void ApplyDebugOptions() {
         }
         if (name.empty()) continue;
 
-        if (!FindDebugOption(name)) {
-            LARECOMP_APP_ERROR("[DbgOpt] unknown option '{}'", name);
-            ++unknown;
-            continue;
-        }
         QueueDebugOption(name, value);
         ++applied;
     }
-    LARECOMP_APP_INFO("[DbgOpt] queued {} option(s) from file, {} unknown", applied, unknown);
+    LARECOMP_APP_INFO("[DbgOpt] queued {} option(s) from file", applied);
 }
 
-// 0x821C06EC, the blr of the dev-option registrar sub_821C06C8. r3 still holds
-// the node the game just finished building, and the instruction right before us
-// (`stw r9, 4(r3)`) has already cleared node+4 — so this is the first and only
-// moment a value can be planted where nothing will wipe it and every consumer
-// still reads it later.
+// At 0x821C06EC the node holds a pointer to its name and an empty value slot.
 void Patch_DevOptionRegistered(PPCRegister& r3) {
-    if (g_pending_options.empty()) return;
-
-    const uint32_t value_addr = static_cast<uint32_t>(r3.u64) + 4;
-    for (auto it = g_pending_options.begin(); it != g_pending_options.end(); ++it) {
-        if (it->value_addr != value_addr) continue;
-        if (SetDebugOptionValue(value_addr, it->value)) {
-            LARECOMP_APP_INFO("[DbgOpt] applied node+4 @ 0x{:08X} = {}", value_addr, it->value);
-        }
-        g_pending_options.erase(it);
-        return;
+    if (g_requests.Empty()) return;
+    const auto* base = larecomp::guest::Membase();
+    const auto node = static_cast<uint32_t>(r3.u64);
+    if (!base || !node) return;
+    const uint32_t name = ReadGuestU32(base, node);
+    if (!name) return;
+    const auto value = g_requests.Take(reinterpret_cast<const char*>(base + name));
+    if (!value.empty() && SetDebugOptionValue(node + 4, value)) {
+        LARECOMP_APP_INFO("[DbgOpt] applied node+4 @ 0x{:08X} = {}", node + 4, value);
     }
 }
 #else // REXGLUE_HAS_XEO3_TARGET
