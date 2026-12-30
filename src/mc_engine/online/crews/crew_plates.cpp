@@ -19,6 +19,8 @@
 #include <rex/ppc/recompiled_code.h>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -70,6 +72,10 @@ std::shared_ptr<const List> g_list = std::make_shared<const List>();
 std::unordered_map<std::string, Crew*> g_of_player;  // text on a row -> its crew, or none
 std::deque<Crew> g_crews;
 
+// Written by the game thread, read by whoever draws a character: a shape per look.
+std::array<std::atomic<uint32_t>, 900> g_owned{};
+std::atomic<size_t> g_owned_count{0};
+std::atomic<uint32_t> g_owned_lo{~0u}, g_owned_hi{0};
 bool g_drawn = false;  // a list had crews in this run: rows may hold plates, also to hide
 
 uint16_t R16(const uint8_t* b, uint32_t a) { return uint16_t(b[a] << 8 | b[a + 1]); }
@@ -97,6 +103,15 @@ Crew* CrewOf(std::string name) {
     Crew& crew = g_crews.emplace_back();
     crew.look = *look;
     return it->second = &crew;
+}
+
+void Own(uint32_t character, uint32_t bytes) {
+    const size_t at = g_owned_count.load();
+    if (at >= g_owned.size()) return;
+    g_owned[at].store(character);
+    g_owned_count.store(at + 1);
+    if (character < g_owned_lo.load()) g_owned_lo.store(character);
+    if (character + bytes > g_owned_hi.load()) g_owned_hi.store(character + bytes);
 }
 
 uint32_t Allocate(uint32_t bytes) {
@@ -162,6 +177,7 @@ bool BuildShape(uint8_t* b, Crew& crew) {
     fill(1, plate);
     put(0);
     crew.shape = shape;
+    Own(shape, 48);
     MC_INFO("[crew-plates] {}: shape 0x{:08X}, {} vertices, {:.1f} wide", crew.look.tag, shape,
             plate.size() / 2, w);
     return true;
@@ -231,6 +247,15 @@ void Rows(uint8_t* base, int l, const swf::Movie& movie) {
 
 }  // namespace
 
+bool OwnsCharacter(uint32_t character) {
+    if (character < g_owned_lo.load(std::memory_order_relaxed) ||
+        character >= g_owned_hi.load(std::memory_order_relaxed)) return false;
+    const size_t count = g_owned_count.load(std::memory_order_acquire);
+    for (size_t i = 0; i < count; ++i)
+        if (g_owned[i].load(std::memory_order_relaxed) == character) return true;
+    return false;
+}
+
 void PlatesTick(uint8_t* base) {
     ClientTick();
     Refresh();
@@ -243,5 +268,6 @@ void PlatesTick(uint8_t* base) {
 #else
 namespace larecomp::crew {
 void PlatesTick(uint8_t*) {}
+bool OwnsCharacter(uint32_t) { return false; }
 }  // namespace larecomp::crew
 #endif

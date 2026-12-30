@@ -291,6 +291,7 @@ extern "C" REX_FUNC(rex_sub_825FB348) {
     const int n = g_raw_count.load(std::memory_order_acquire);
     for (int i = 0; i < n && !raw; ++i)
         raw = g_raw[i].load(std::memory_order_relaxed) == ctx.r3.u32;
+    if (!raw && ctx.r3.u32 >= 0x10000u) raw = larecomp::crew::OwnsCharacter(ReadGuestU32(base, ctx.r3.u32 + 4));
     if (raw) ++t_raw_depth;
     __imp__rex_sub_825FB348(ctx, base);
     if (raw) --t_raw_depth;
