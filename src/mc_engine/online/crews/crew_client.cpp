@@ -29,12 +29,13 @@ constexpr auto kEvery = minutes(5);
 constexpr auto kNewRoom = seconds(60);     // entering a room asks again when the list is older than this
 constexpr auto kAfterFailure = minutes(2);
 constexpr auto kNoCrews = minutes(30);     // the website has no crews (HTTP 404)
+constexpr auto kSessionGone = seconds(10); // the session flag drops for a moment between screens
 
 struct State {
     std::mutex mtx;
     bool working = false;
     bool in_room = false;
-    Clock::time_point asked{}, due{};
+    Clock::time_point asked{}, due{}, seen{};
     std::shared_ptr<const List> list = std::make_shared<const List>();
     const std::shared_ptr<const List> none = std::make_shared<const List>();
 };
@@ -71,9 +72,10 @@ void ClientTick() {
     const bool room = SystemLinkOnlineConnected() && SystemLinkSessionUp();
     std::lock_guard<std::mutex> lk(g_state.mtx);
     if (!room) {
-        g_state.in_room = false;
+        if (g_state.in_room && now - g_state.seen > kSessionGone) g_state.in_room = false;
         return;
     }
+    g_state.seen = now;
     if (!g_state.in_room) {
         g_state.in_room = true;
         if (now - g_state.asked > kNewRoom && g_state.due <= g_state.asked + kEvery) g_state.due = now;
