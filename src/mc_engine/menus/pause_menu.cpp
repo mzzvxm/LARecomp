@@ -9,6 +9,8 @@
 #include "os/platform_name.h"
 #include "mc_engine/core/world_detail.h"
 #include "pause_menu.h"
+#include "list_diagnostic.h"
+#include "native_gfx/guest/guest_resources.h"
 #include "mc_engine/gameplay/carbon_parts.h"
 #include "mc_engine/gameplay/tire_camber.h"
 #include "mc_engine/hooks/statechart_table.h"
@@ -4630,17 +4632,19 @@ bool Hook_ListViewPopulate(PPCRegister& r3) {
     // activated; mcListViewFixed writes them itself, which makes this the only
     // place the `< >` rows can be described. Dump what it is handed.
     if (CvarGetBool("carbon_menu_diag") &&
-        g_pm_probe_armed.load(std::memory_order_relaxed)) {
-        uint8_t* base = GetMembase();
+        g_pm_probe_armed.load(std::memory_order_relaxed) &&
+        mcla::native_gfx::IsGuestRangeReadable(list, 256)) {
+        auto readable = mcla::native_gfx::IsGuestRangeReadable;
+        auto window = [base = GetMembase(), readable](uint32_t address, uint32_t size) {
+            return base && readable(address, size) ? base + address : nullptr;
+        };
         uint32_t adapter = ReadGuestBE32(list + 196);
-        const char* adapter_name = "<none>";
-        if (base && adapter) {
-            uint32_t np = ReadGuestBE32(adapter + 20);
-            if (np) adapter_name = reinterpret_cast<const char*>(base + np);
-        }
+        const bool has_adapter = adapter && readable(adapter, 48);
+        const auto adapter_name = has_adapter
+            ? mcla_menu::DiagnosticLabel(ReadGuestBE32(adapter + 20), window) : std::string{};
 
         MC_INFO("[pm-list] populate 0x{:08X} select={} adapter=0x{:08X} '{}'",
-                list, int32_t(ReadGuestBE32(list + 184)), adapter, adapter_name);
+                list, int32_t(ReadGuestBE32(list + 184)), adapter, adapter_name.empty() ? "<none>" : adapter_name);
 
         // The first dump stopped at 44 dwords and never reached +184/+196.
         // Walk the whole object in chunks instead, 16 dwords per line, so the
@@ -4666,7 +4670,7 @@ bool Hook_ListViewPopulate(PPCRegister& r3) {
         uint32_t rows = ReadGuestBE32(list + 176);
         uint32_t packed = ReadGuestBE32(list + 180);
         uint32_t count = packed >> 16;
-        if (rows >= 0xB0000000 && count > 0 && count < 32) {
+        if (rows >= 0xB0000000 && count > 0 && count < 32 && readable(rows, count * 4)) {
             MC_INFO("[pm-list]   rows=0x{:08X} count={} cap={} packed=0x{:08X} "
                     "n164={} n168={}",
                     rows, count, packed & 0xFFFF, packed,
@@ -4675,7 +4679,7 @@ bool Hook_ListViewPopulate(PPCRegister& r3) {
 
             for (uint32_t i = 0; i < count; ++i) {
                 uint32_t row = ReadGuestBE32(rows + i * 4);
-                if (row < 0xB0000000) continue;
+                if (row < 0xB0000000 || !readable(row, 64)) continue;
 
                 char line[200];
                 size_t pos = 0;
@@ -4695,32 +4699,24 @@ bool Hook_ListViewPopulate(PPCRegister& r3) {
                     uint32_t p = ReadGuestBE32(row + uint32_t(k * 4));
                     if (p < 0xB0000000 && (p < 0x82000000 || p > 0x82FFFFFF))
                         continue;
-                    const char* s = reinterpret_cast<const char*>(base + p);
-                    bool printable = true;
-                    int n = 0;
-                    for (; n < 24 && s[n]; ++n)
-                        if (uint8_t(s[n]) < 0x20 || uint8_t(s[n]) > 0x7E) {
-                            printable = false;
-                            break;
-                        }
-                    if (printable && n >= 2)
-                        MC_INFO("[pm-list]       +{} -> '{:.24s}'", k * 4, s);
+                    const auto label = mcla_menu::DiagnosticLabel(p, window);
+                    if (label.size() >= 2)
+                        MC_INFO("[pm-list]       +{} -> '{}'", k * 4, label);
                 }
             }
         }
 
         // Whatever the adapter is, its children are the rows being drawn.
         int i = 0;
-        for (uint32_t c = adapter ? ReadGuestBE32(adapter + 44) : 0;
-             c && i < 20; c = ReadGuestBE32(c + 36), ++i) {
-            uint32_t np = ReadGuestBE32(c + 20);
+        for (uint32_t c = has_adapter ? ReadGuestBE32(adapter + 44) : 0;
+             c && i < 20 && readable(c, 52); c = ReadGuestBE32(c + 36), ++i) {
+            const auto label = mcla_menu::DiagnosticLabel(ReadGuestBE32(c + 20), window);
             MC_INFO("[pm-list]   row[{}] 0x{:08X} flags=0x{:X} active={} "
                     "kids=0x{:08X} label48=0x{:08X} '{}'",
                     i, c, ReadGuestBE32(c + 16),
                     int32_t(ReadGuestBE32(c + kStateActiveChild)),
                     ReadGuestBE32(c + 44), ReadGuestBE32(c + 48),
-                    (base && np) ? reinterpret_cast<const char*>(base + np)
-                                 : "<unnamed>");
+                    label.empty() ? "<unnamed>" : label);
         }
     }
 

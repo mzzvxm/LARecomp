@@ -653,6 +653,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
         target_compile_options(larecomp_texture_endian_test PRIVATE -msse4.1)
     endif()
 endif()
+add_executable(larecomp_list_diagnostic_test EXCLUDE_FROM_ALL src/mc_engine/menus/list_diagnostic_test.cpp)
 add_executable(larecomp_dev_requests_test EXCLUDE_FROM_ALL src/mc_engine/hooks/dev_requests_test.cpp)
 add_executable(larecomp_draw_slicing_test EXCLUDE_FROM_ALL
     src/native_gfx/draw_slicing_test.cpp src/native_gfx/draw_slicing.cpp)
