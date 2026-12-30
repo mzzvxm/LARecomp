@@ -1,7 +1,7 @@
 #pragma once
 //
-// One request from the game to the website, such as the name's code (site_link.cpp).
-// Blocks; called on a thread of its own.
+// One request from the game to the website: the name's code (site_link.cpp) and the
+// crews (crews/crew_client.cpp). Blocks; called on a thread of its own.
 //
 
 #include <cstddef>
