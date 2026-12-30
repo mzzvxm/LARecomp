@@ -3359,6 +3359,14 @@ else()
         target_link_libraries(larecomp_site_link_test PRIVATE winhttp ws2_32)
         target_compile_definitions(larecomp_site_link_test PRIVATE _CRT_SECURE_NO_WARNINGS)
     endif()
+    # The reader of the website's crew list (crews/crew_list.h): no game, no SDK.
+    #   cmake --build <dir> --target larecomp_crew_list_test, then run it (exit 0 = passed).
+    add_executable(larecomp_crew_list_test EXCLUDE_FROM_ALL
+        src/mc_engine/online/crews/test/crew_list_test.cpp
+        thirdparty/monocypher/monocypher.c
+    )
+    target_include_directories(larecomp_crew_list_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_features(larecomp_crew_list_test PRIVATE cxx_std_23)
     # The check of the rmr, lb and tournament commands: answers recorded from the real stores, hostile answers, and a
     # loopback server made of the real larecomp_rmr_server's own store code (rmr_store, lb_store, tournament_awards;
     # no SDK) on 127.0.0.1 only; the token read from a profile's key file; the file the game writes for the stats
