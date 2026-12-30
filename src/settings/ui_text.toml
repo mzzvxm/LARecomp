@@ -184,12 +184,6 @@ help = "Lets faraway trees cast shadows."
 [rows.PM_RxGpuPbr]
 help = "Use physically based shading for added lights, reflections and indirect lighting."
 
-[rows.PM_RxGpuPbrSky]
-help = "Shades the sky by the way air scatters sunlight, for deeper blues and richer dawns and dusks. Costs some frame rate."
-
-[rows.PM_RxGpuClouds]
-help = "Adds 3D clouds that follow the weather and catch the sunlight. They cost frame rate, more at each step up; Low is the cheapest and leaves them out of the car's reflections."
-
 [rows.PM_RxGpuShadowDetail]
 native = "kShadowDetailDynamics"
 help = "Increases the resolution of the sun's shadow maps."

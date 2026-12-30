@@ -1760,9 +1760,9 @@ class GPUSettings final : public rex::SettingOwner {
     "and the sun gives shafts): 1 the sky image the rays march over, 2 the blurred image, 3 the "
     "added light alone. 0: off. Live.", rex::kDebugOnly, rex::Range{0, 3});
 
-  REX_SETTING(std::string, mcla_gpu_clouds, "off", "Volumetric clouds: 3D clouds over the game's sky that follow its weather and light. low marches them at a quarter of the render size and leaves them out of the car reflections, balanced at half, high at full. Costs GPU time, more at each step. Live.", rex::Allowed("off", "low", "balanced", "high"));
+  REX_SETTING(std::string, mcla_gpu_clouds, "off", "Volumetric clouds. Not in this version. Comes with 1.1.", rex::Allowed("off", "low", "balanced", "high"), rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_pbr_sky, false, "Physically based sky: tints the game's sky gradient by how air and haze scatter sunlight, kept close to the game's own colors for the hour. Costs some GPU time. Live.");
+  REX_SETTING(bool, mcla_gpu_pbr_sky, false, "Physically based sky. Not in this version. Comes with 1.1.", rex::kDebugOnly);
 
   REX_SETTING(std::string, mcla_gpu_volumetrics, "auto", "Volumetric light: beams of light under the street lamps and the cars' headlights, a haze that light shows in, and the sun's "
     "shafts between trees and buildings (through the game's own shadow cascades). It is a camera aligned volume lit by compute passes "

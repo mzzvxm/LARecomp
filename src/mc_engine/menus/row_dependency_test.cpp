@@ -197,7 +197,7 @@ void Page(const std::string& dir) {
   const auto light = Rows(TableBody(code, "kLightItems"));
   const auto reflections = Rows(TableBody(code, "kReflectionItems"));
   const std::vector<std::string> light_expected = {
-      "PM_RxGpuPbr", "PM_RxGpuPbrSky", "PM_RxGpuClouds",
+      "PM_RxGpuPbr",
       "PM_RxNoShadows", "PM_RxGpuShadowDetail", "PM_RxGpuShadowFilter", "PM_RxFoliage",
       "PM_RxGpuTrafficShadows", "PM_RxGpuCarShadowMap", "PM_RxGpuRtShadows",
       "PM_RxGpuAo", "PM_RxGpuCarAoRt", "PM_RxGpuAoLevel", "PM_RxGpuSsgi", "PM_RxGpuRtGi",

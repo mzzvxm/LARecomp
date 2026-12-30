@@ -145,7 +145,9 @@ void RegisterSettings() { (void)Owner(); }
 SettingsSnapshot ReadSettings() {
   const CloudSettingsOwner& o = Owner();
   SettingsSnapshot s;
-  const std::string raw_quality = Lower(larecomp::settings::mcla_gpu_clouds.Get());
+  // The clouds and the new sky come with 1.1. This version never draws them, whatever a settings file from Experimental asks for.
+  constexpr bool kInThisVersion = false;
+  const std::string raw_quality = kInThisVersion ? Lower(larecomp::settings::mcla_gpu_clouds.Get()) : "off";
   s.quality = ParseQuality(raw_quality);
   s.hide_vanilla_2d = o.mcla_gpu_clouds_hide_vanilla.Get();
   s.native_2d_opacity = std::clamp(static_cast<float>(o.mcla_gpu_clouds_native_2d_opacity.Get()), 0.0f, 1.0f);
@@ -171,7 +173,7 @@ SettingsSnapshot ReadSettings() {
 
   s.debug_view = ParseDebugView(o.mcla_gpu_clouds_debug_view.Get());
 
-  s.pbr_sky_enable = larecomp::settings::mcla_gpu_pbr_sky.Get();
+  s.pbr_sky_enable = kInThisVersion && larecomp::settings::mcla_gpu_pbr_sky.Get();
   s.pbr_sky_strength = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_strength.Get()), 0.0f, 1.0f);
   s.pbr_sky_exposure = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_exposure.Get()), 0.10f, 2.0f);
   s.pbr_sky_blue_depth = std::clamp(static_cast<float>(o.mcla_gpu_pbr_sky_blue_depth.Get()), 0.0f, 1.0f);
