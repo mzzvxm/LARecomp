@@ -68,6 +68,7 @@ constexpr Place kLists[] = {
     {"HUD", "requestList", 10, 15.0f, 12.9f, 0.0f},
 };
 constexpr float kGap = 7.0f;
+constexpr size_t kMostLooks = 300;  // built in one run: guest memory is not given back
 
 struct Crew {
     Look look;
@@ -84,7 +85,7 @@ std::unordered_map<std::string, Crew*> g_of_player;  // text on a row -> its cre
 std::deque<Crew> g_crews;
 
 // Written by the game thread, read by whoever draws a character: a shape and two texts per look.
-std::array<std::atomic<uint32_t>, 900> g_owned{};
+std::array<std::atomic<uint32_t>, 3 * kMostLooks> g_owned{};
 std::atomic<size_t> g_owned_count{0};
 std::atomic<uint32_t> g_owned_lo{~0u}, g_owned_hi{0};
 int g_logged_pool[2] = {-1, -1};
@@ -112,6 +113,7 @@ Crew* CrewOf(std::string name) {
     if (!added) return it->second;
     const Look* look = g_list->Of(name);
     if (!look) return nullptr;
+    if (g_crews.size() >= kMostLooks) return nullptr;
     Crew& crew = g_crews.emplace_back();
     crew.look = *look;
     crew.symbol = FindSymbol(look->symbol);
