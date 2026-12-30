@@ -9,7 +9,9 @@
 //
 
 #include <cstdint>
+#include <cstdlib>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -35,5 +37,49 @@ struct List {
         return it == players.end() ? nullptr : &crews[it->second];
     }
 };
+
+enum class Answer { kBad, kSame, kNew };
+
+inline bool OnlyFrom(std::string_view text, std::string_view allowed) {
+    return text.find_first_not_of(allowed) == std::string_view::npos;
+}
+
+// Reads an answer. `out` is filled for kNew only. A line that cannot be right is skipped.
+inline Answer ReadList(std::string_view body, List& out) {
+    List list;
+    std::string_view status;
+    while (!body.empty()) {
+        const size_t end = body.find('\n');
+        std::string_view line = body.substr(0, end);
+        body.remove_prefix(end == std::string_view::npos ? body.size() : end + 1);
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        const size_t eq = line.find('=');
+        if (eq == std::string_view::npos) continue;
+        const std::string_view key = line.substr(0, eq);
+        std::string_view value = line.substr(eq + 1);
+        if (key == "status") status = value;
+        if (key == "version" && value.size() == 16 && OnlyFrom(value, "0123456789abcdef")) list.version = value;
+        if (key != "crew") continue;
+        const auto next = [&value] {
+            const size_t tab = value.find('\t');
+            const std::string_view field = value.substr(0, tab);
+            value.remove_prefix(tab == std::string_view::npos ? value.size() : tab + 1);
+            return field;
+        };
+        const std::string_view tag = next(), symbol = next(), rgb = next();
+        if (tag.size() < 2 || tag.size() > 4 || !OnlyFrom(tag, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")) continue;
+        if (rgb.size() != 6 || !OnlyFrom(rgb, "0123456789abcdefABCDEF")) continue;
+        const auto index = uint32_t(list.crews.size());
+        while (!value.empty()) {
+            const std::string_view name = next();
+            if (!name.empty() && name.size() <= identity::kNickMax) list.players.try_emplace(std::string(name), index);
+        }
+        list.crews.push_back({std::string(tag), std::string(symbol), uint32_t(std::strtoul(std::string(rgb).c_str(), nullptr, 16))});
+    }
+    if (status == "same") return Answer::kSame;
+    if (status != "ok" || list.version.empty()) return Answer::kBad;
+    out = std::move(list);
+    return Answer::kNew;
+}
 
 }  // namespace larecomp::crew
