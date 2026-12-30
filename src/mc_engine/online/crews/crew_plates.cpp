@@ -1,0 +1,247 @@
+// The crew tag beside a player's name in the game's own player lists.
+//
+// A list (`playerlist` in navsys.xsf) has one sprite per row and column,
+// slotsA.slotN for the name, and that sprite holds one text field, `slot`. The plate
+// is one more child of the row's sprite, so the row's place and fade are its own:
+//   - a shape: the rounded plate in the crew's color. A swfSHAPE
+//     is plain data, a list of filled triangles (command 7 of sub_82608548, the one
+//     every shape of the movies uses), and is built here in guest memory.
+// The text on the row says whose row it is, whatever moved the list.
+//
+// Widths come from the font's advances (font +20 per glyph, +24 the glyph of a
+// character, in 1024ths of the size), the sum the game's measurestring makes.
+// Without a crew list nothing is touched.
+
+#include "crew_plates.h"
+
+#ifndef REXGLUE_HAS_XEO3_TARGET
+#include <rex/ppc/context.h>
+#include <rex/ppc/recompiled_code.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "crew_client.h"
+#include "larecomp_guest.h"
+#include "mc_engine/core/logging.h"
+#include "mc_engine/hooks/hooks_internal.h"
+#include "mc_engine/menus/swf_dom.h"
+#include "mc_engine/menus/swf_import.h"
+
+namespace larecomp::crew {
+namespace {
+
+constexpr uint32_t kShapeVtable = 0x820884E4u;
+constexpr uint32_t kInstChar = 4, kInstText = 72;
+constexpr uint32_t kTextFont = 28, kTextSize = 30;
+constexpr uint16_t kPlateDepth = 0x7100;
+
+// The plate as built, in the movie's units. A list scales it.
+constexpr float kHeight = 20.0f, kTagSize = 17.0f;
+constexpr float kTagX = 5.0f, kRightPad = 4.0f, kCorner = 3.0f;
+
+struct Place {
+    const char* movie;
+    const char* mark;     // a child only the player list has, beside slotsE
+    int rows;
+    float height;         // of the plate
+    float center;         // of a row, from its sprite's origin
+};
+constexpr Place kLists[] = {
+    {"NAVSYSMOVIE", "connection_icons", 16, 21.0f, 15.4f},
+};
+constexpr float kGap = 7.0f;
+
+struct Crew {
+    Look look;
+    uint32_t shape = 0;
+    float width = 0;                 // of the plate as built
+};
+
+// Game thread only.
+std::shared_ptr<const List> g_list = std::make_shared<const List>();
+std::unordered_map<std::string, Crew*> g_of_player;  // text on a row -> its crew, or none
+std::deque<Crew> g_crews;
+
+bool g_drawn = false;  // a list had crews in this run: rows may hold plates, also to hide
+
+uint16_t R16(const uint8_t* b, uint32_t a) { return uint16_t(b[a] << 8 | b[a + 1]); }
+void W16(uint8_t* b, uint32_t a, uint32_t v) { b[a] = uint8_t(v >> 8); b[a + 1] = uint8_t(v); }
+bool Plausible(uint32_t ea) { return ea >= 0x10000u && ea < 0xC0000000u; }
+
+// The website's crews as they are now.
+void Refresh() {
+    std::shared_ptr<const List> now = Current();
+    if (now == g_list) return;
+    g_list = std::move(now);
+    g_of_player.clear();
+    g_drawn |= !g_list->players.empty();
+}
+
+// The crew of the player called `name`.
+Crew* CrewOf(std::string name) {
+    while (!name.empty() && name.back() == ' ') name.pop_back();
+    if (name.empty() || g_list->players.empty()) return nullptr;
+    if (g_of_player.size() > 4096) g_of_player.clear();
+    const auto [it, added] = g_of_player.try_emplace(name, nullptr);
+    if (!added) return it->second;
+    const Look* look = g_list->Of(name);
+    if (!look) return nullptr;
+    Crew& crew = g_crews.emplace_back();
+    crew.look = *look;
+    return it->second = &crew;
+}
+
+uint32_t Allocate(uint32_t bytes) {
+    auto* space = larecomp::guest::AddressSpace();
+    return space ? space->SystemHeapAlloc(bytes) : 0;
+}
+
+// The width of `text` in a movie's font, per unit of size.
+float Advance(const uint8_t* b, uint32_t font, const char* text) {
+    if (!Plausible(font) || b[font + 8] != 5) return 0;
+    const uint32_t advances = ReadGuestU32(b, font + 20);
+    float width = 0;
+    for (const char* c = text; *c; ++c) {
+        const uint8_t code = uint8_t(*c);
+        width += Plausible(advances) && code < 0x80
+                     ? ReadGuestF32(b, advances + 4 * b[font + 24 + code]) : 800.0f;
+    }
+    return width / 1024.0f;
+}
+
+// The rounded plate. Points in twips (20ths of a unit).
+bool BuildShape(uint8_t* b, Crew& crew) {
+    std::vector<float> plate;
+    std::vector<std::pair<float, float>> edge;
+    const float w = crew.width, h = kHeight, r = kCorner;
+    const float corner[4][3] = {{w - r, r, -90}, {w - r, h - r, 0}, {r, h - r, 90}, {r, r, 180}};
+    for (const auto& c : corner)
+        for (int i = 0; i <= 5; ++i) {
+            const float a = (c[2] + 18.0f * float(i)) * 3.14159265f / 180.0f;
+            edge.push_back({c[0] + r * std::cos(a), c[1] + r * std::sin(a)});
+        }
+    for (size_t i = 0; i < edge.size(); ++i) {
+        const auto& p = edge[i];
+        const auto& q = edge[(i + 1) % edge.size()];
+        for (float v : {w / 2, h / 2, p.first, p.second, q.first, q.second}) plate.push_back(v * 20.0f);
+    }
+    const uint32_t stream_bytes = 4 * uint32_t(4 + plate.size() + 1);
+    const uint32_t shape = Allocate(48 + 80 + 16 + stream_bytes);
+    if (!shape) return false;
+    std::memset(b + shape, 0, 48 + 80 + 16 + stream_bytes);
+    const uint32_t fills = shape + 48, lines = fills + 80;
+    uint32_t at = lines + 16;
+    WriteGuestU32(b, shape, kShapeVtable);
+    b[shape + 8] = 1;
+    WriteGuestU32(b, shape + 12, fills);
+    WriteGuestU32(b, shape + 16, lines);
+    WriteGuestU32(b, shape + 20, at);
+    WriteGuestU32(b, shape + 24, stream_bytes / 4);
+    W16(b, shape + 28, 2);
+    W16(b, shape + 36, uint32_t(int(w * 20)));
+    const uint32_t colors[2] = {0xFF000000u | crew.look.rgb, 0xFF000000u | kInk};
+    for (int i = 0; i < 2; ++i) {
+        const uint32_t fill = fills + 40 * uint32_t(i);
+        WriteGuestU32(b, fill + 4, colors[i]);
+        WriteGuestF32(b, fill + 8, 1.0f);
+        WriteGuestF32(b, fill + 20, 1.0f);
+    }
+    auto put = [&](uint32_t v) { WriteGuestU32(b, at, v); at += 4; };
+    auto fill = [&](uint32_t style, const std::vector<float>& points) {
+        put(4); put(style); put(7); put(uint32_t(points.size() / 2));
+        for (float v : points) { WriteGuestF32(b, at, v); at += 4; }
+    };
+    fill(1, plate);
+    put(0);
+    crew.shape = shape;
+    MC_INFO("[crew-plates] {}: shape 0x{:08X}, {} vertices, {:.1f} wide", crew.look.tag, shape,
+            plate.size() / 2, w);
+    return true;
+}
+
+// The plate of a crew, as wide as the tag in the font of the movie whose name field is `field`.
+bool Ready(uint8_t* b, Crew& crew, const swf::Movie& movie, uint32_t field) {
+    const uint32_t font = ReadGuestU32(b, ReadGuestU32(b, movie.file + 24) + 4u * R16(b, field + kTextFont));
+    if (!crew.shape) {
+        crew.width = kTagX + Advance(b, font, crew.look.tag.c_str()) * kTagSize + kRightPad;
+        if (!BuildShape(b, crew)) return false;
+    }
+    return true;
+}
+
+// What a text field shows: blocks of 12 characters, each with the next one's address.
+std::string TextOf(const uint8_t* b, uint32_t inst) {
+    std::string out;
+    for (uint32_t node = ReadGuestU32(b, inst + kInstText), n = 0; Plausible(node) && n < 8;
+         node = ReadGuestU32(b, node + 12), ++n)
+        for (int i = 0; i < 12; ++i) {
+            if (!b[node + i]) return out;
+            out.push_back(char(b[node + i]));
+        }
+    return out;
+}
+
+void Row(uint8_t* b, int l, const swf::Movie& movie, uint32_t row) {
+    const Place& list = kLists[l];
+    const uint32_t name = swf::FindChild(b, row, "slot");
+    if (!name) return;
+    uint32_t plate = swf::ChildAtDepth(b, row, kPlateDepth);
+    const uint32_t field = ReadGuestU32(b, name + kInstChar);
+    const std::string text = TextOf(b, name);
+    Crew* crew = CrewOf(text);
+    if (!crew || !Plausible(field) || b[field + 8] != 7 || !Ready(b, *crew, movie, field)) {
+        if (plate) swf::SetVisible(b, plate, false);
+        return;
+    }
+    if (!plate || ReadGuestU32(b, plate + kInstChar) != crew->shape) {
+        swf::Bind bind(b, movie.ctx);
+        if (!bind.ok()) return;
+        plate = swf::Place(b, row, kPlateDepth, crew->shape);
+        if (!plate) return;
+    }
+    const float k = list.height / kHeight;
+    const uint32_t font = ReadGuestU32(b, ReadGuestU32(b, movie.file + 24) + 4u * R16(b, field + kTextFont));
+    float nm[6];
+    swf::GetMatrix(b, name, nm);
+    const float width = Advance(b, font, text.c_str()) * float(R16(b, field + kTextSize)) / 20.0f;
+    const float x = nm[4] + width + kGap * k, y = list.center - list.height / 2;
+    swf::SetMatrix(b, plate, k, 0, 0, k, x, y);
+    swf::KeepDrawn(b, plate);
+    swf::SetVisible(b, plate, true);
+}
+
+void Rows(uint8_t* base, int l, const swf::Movie& movie) {
+    const uint32_t list = swf::FindParentOf(base, movie.root, "slotsE", kLists[l].mark, 5);
+    const uint32_t names = list ? swf::FindChild(base, list, "slotsA") : 0;
+    if (!names || swf::GetAlpha(base, list) == 0) return;
+    for (int i = 0; i < kLists[l].rows; ++i) {
+        char slot[8];
+        std::snprintf(slot, sizeof slot, "slot%d", i);
+        if (const uint32_t row = swf::FindChild(base, names, slot)) Row(base, l, movie, row);
+    }
+}
+
+}  // namespace
+
+void PlatesTick(uint8_t* base) {
+    ClientTick();
+    Refresh();
+    swf::Movie movie;
+    if (g_drawn && swf::FindMovie(base, kLists[0].movie, movie) && movie.enabled) Rows(base, 0, movie);
+}
+
+}  // namespace larecomp::crew
+
+#else
+namespace larecomp::crew {
+void PlatesTick(uint8_t*) {}
+}  // namespace larecomp::crew
+#endif

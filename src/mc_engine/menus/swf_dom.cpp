@@ -16,6 +16,7 @@
 #include "mc_engine/core/logging.h"
 #include "mc_engine/core/player_save.h"
 #include "mc_engine/input/menu_mouse.h"
+#include "mc_engine/online/crews/crew_plates.h"
 #include "pause_menu.h"
 #include "swf_import.h"
 #include "swf_layout.h"
@@ -313,6 +314,7 @@ extern "C" REX_FUNC(rex_sub_821FC588) {
     PlayerSaveTick(base);           // a save the player asked for (core/player_save.cpp)
     PhotoStillTick(ctx, base);      // EXPORT PHOTO in photo mode (hooks/photo_still.cpp)
     VinylExportTick(base);          // and one typed for a vinyl export (hooks/vinyl.cpp)
+    larecomp::crew::PlatesTick(base);  // crew tags in the player lists (online/crews/crew_plates.cpp)
     larecomp::MenuMouseTick(base);  // the mouse in the menus: the pointer's hover / clicks / wheel (input/menu_mouse.cpp)
     ctx.r3.u64 = r3;
 }
