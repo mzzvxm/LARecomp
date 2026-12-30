@@ -26,6 +26,7 @@ constexpr char kPath[] = "/api/game/v1/crews";
 constexpr size_t kMostAnswer = 8 * 1024 * 1024;
 constexpr auto kEvery = minutes(5);
 constexpr auto kAfterFailure = minutes(2);
+constexpr auto kNoCrews = minutes(30);     // the website has no crews (HTTP 404)
 
 struct State {
     std::mutex mtx;
@@ -48,7 +49,8 @@ void Ask(const identity::SiteAddress& site, const std::string& version) {
         LARECOMP_APP_WARN("[crews] no list from {}: HTTP {} {}", site.authority, reply.status, reply.why);
     std::lock_guard<std::mutex> lk(g_state.mtx);
     if (answer == Answer::kNew) g_state.list = std::move(list);
-    if (answer == Answer::kBad) g_state.due = Clock::now() + kAfterFailure;
+    if (reply.status == 404) g_state.list = g_state.none;
+    if (answer == Answer::kBad) g_state.due = Clock::now() + (reply.status == 404 ? kNoCrews : kAfterFailure);
 }
 
 void Work(const identity::SiteAddress& site, const std::string& version) {
