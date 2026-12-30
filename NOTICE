@@ -36,5 +36,9 @@ directory also contains DXC-LICENCE-MIT.txt and DXC-LICENSE-MS.txt.
 LARecomp includes no game code or assets. The build generates the recompiled
 game code on the user's machine from their own copy of the game.
 
-Midnight Club and other Take-Two Interactive and Rockstar Games trademarks
-belong to their respective owners.
+LARecomp is a free fan project. The team sells nothing and takes no donations
+or other payments. It is not affiliated with, sponsored by or endorsed by
+Rockstar Games, Take-Two Interactive or Microsoft.
+
+Rockstar Games, Take-Two Interactive, Xbox and the names of their games are
+trademarks of their respective owners.
