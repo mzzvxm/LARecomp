@@ -34,6 +34,7 @@
 #include "settings/larecomp_settings.h"
 #include "mc_engine/online/protocol/chat_protocol.h"
 #include "mc_engine/online/car_guard_rules.h"
+#include "mc_engine/online/crews/crew_client.h"
 #include "mc_engine/online/friends/friends.h"
 #include "mc_engine/online/local_date.h"
 #include "mc_engine/online/system_link.h"
@@ -196,6 +197,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     void OnDraw(ImGuiIO& io) override {
         const int64_t now = NowMs();
         const bool enabled = larecomp::settings::online_chat.Get();
+        crews_ = crew::Current();
         const auto room = online::room_generation.Current();
         const bool in_session = SystemLinkOnlineConnected() && SystemLinkSessionUp();
         const bool changed = car_notes_.Session(in_session, now, room);
@@ -401,7 +403,27 @@ class ChatDialog final : public mcla::ui::PanelDialog {
         draw->AddText(font, size, at, ImGui::GetColorU32(color), begin, end, wrap);
     }
 
-    static Flow Measure(const Line& line, float width) {
+    // A player's crew, beside the name: the same plate the game's own player lists have.
+    static float CrewWidth(const crew::Look& look, float size) {
+        return ImGui::GetFont()->CalcTextSizeA(size * 0.8f, FLT_MAX, 0.0f, look.tag.c_str()).x + size * 0.6f;
+    }
+
+    static void DrawCrew(const crew::Look& look, ImVec2 at, float size) {
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const float alpha = ImGui::GetStyle().Alpha;
+        const auto color = [alpha](uint32_t rgb) {
+            return IM_COL32(rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255, int(255.0f * alpha));
+        };
+        const ImU32 ink = color(crew::kInk);
+        draw->AddRectFilled(at, ImVec2(at.x + CrewWidth(look, size), at.y + size), color(look.rgb), size * 0.14f);
+        draw->AddText(ImGui::GetFont(), size * 0.8f, ImVec2(at.x + size * 0.3f, at.y + size * 0.1f), ink, look.tag.c_str());
+    }
+
+    const crew::Look* CrewOf(const Line& line) const {
+        return line.name.empty() ? nullptr : crews_->Of(line.name);
+    }
+
+    Flow Measure(const Line& line, float width) const {
         Flow flow;
         ImFont* font = ImGui::GetFont();
         const float size = ImGui::GetFontSize();
@@ -412,6 +434,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             flow.stamp_w = ImGui::CalcTextSize(line.stamp.c_str()).x + space;
         }
         if (!line.name.empty()) flow.name_w = ImGui::CalcTextSize(line.name.c_str()).x + space;
+        if (const crew::Look* look = CrewOf(line)) flow.name_w += CrewWidth(*look, size) + space;
         const float room = width - flow.stamp_w - flow.name_w;
         flow.first_end = room > size * 2.0f ? font->CalcWordWrapPosition(size, begin, end, room) : begin;
         if (flow.first_end != end && std::find(begin, flow.first_end, ' ') == flow.first_end && *flow.first_end != ' ') {
@@ -453,6 +476,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
             const ImVec4 color = muted ? mcla::ui::kColorTextDim : NameColor(line.name);
             Shadowed(name_at, color, line.name.c_str());
             const ImVec2 name_size = ImGui::CalcTextSize(line.name.c_str());
+            if (const crew::Look* look = CrewOf(line)) DrawCrew(*look, ImVec2(name_at.x + name_size.x + size * 0.35f, at.y + size * 0.08f), size);
             if (open_ && name_size.x > 0.0f) {
                 ImGui::SetCursorScreenPos(name_at);
                 if (ImGui::InvisibleButton("##name", name_size)) ImGui::OpenPopup("##player");
@@ -815,6 +839,7 @@ class ChatDialog final : public mcla::ui::PanelDialog {
     bool sending_typed_ = true;  // the line in flight
     std::deque<Line> lines_;
     std::set<std::string> muted_;
+    std::shared_ptr<const crew::List> crews_ = crew::Current();
     car_guard::RoomLines car_notes_;
     chat::NoticeEchoes own_notices_;
     char draft_[chat::kTextMax + 1] = {};
