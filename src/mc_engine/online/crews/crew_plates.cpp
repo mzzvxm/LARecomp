@@ -3,7 +3,7 @@
 // A list (`playerlist` in navsys.xsf) has one sprite per row and column,
 // slotsA.slotN for the name, and that sprite holds one text field, `slot`. The plate
 // is two more children of the row's sprite, so the row's place and fade are its own:
-//   - a shape: the rounded plate in the crew's color. A swfSHAPE
+//   - a shape: the rounded plate in the crew's color and the symbol, dark. A swfSHAPE
 //     is plain data, a list of filled triangles (command 7 of sub_82608548, the one
 //     every shape of the movies uses), and is built here in guest memory;
 //   - a text field with the tag, a copy of the row's own (same font) whose default
@@ -49,8 +49,8 @@ constexpr uint32_t kTextBytes = 128;
 constexpr uint16_t kPlateDepth = 0x7100, kTagDepth = 0x7101;
 
 // The plate as built, in the movie's units. A list scales it.
-constexpr float kHeight = 20.0f, kTagSize = 17.0f;
-constexpr float kTagX = 5.0f, kRightPad = 4.0f, kCorner = 3.0f;
+constexpr float kHeight = 20.0f, kTagSize = 17.0f, kSymbolSize = 14.4f;
+constexpr float kSymbolX = 3.4f, kTagX = 21.0f, kTagAloneX = 5.0f, kRightPad = 4.0f, kCorner = 3.0f;
 
 struct Place {
     const char* movie;
@@ -66,6 +66,8 @@ constexpr float kGap = 7.0f;
 
 struct Crew {
     Look look;
+    const Symbol* symbol = nullptr;
+    float tag_x = kTagX;
     uint32_t shape = 0;
     float width = 0;                 // of the plate as built
     uint32_t text[2] = {}, file[2] = {};  // the letters, per list, and the movie they are for
@@ -106,6 +108,8 @@ Crew* CrewOf(std::string name) {
     if (!look) return nullptr;
     Crew& crew = g_crews.emplace_back();
     crew.look = *look;
+    crew.symbol = FindSymbol(look->symbol);
+    crew.tag_x = crew.symbol ? kTagX : kTagAloneX;
     return it->second = &crew;
 }
 
@@ -147,9 +151,9 @@ bool HasSheet(const uint8_t* b, uint32_t font, uint16_t size) {
     return false;
 }
 
-// The rounded plate. Points in twips (20ths of a unit).
+// The rounded plate and the symbol. Points in twips (20ths of a unit).
 bool BuildShape(uint8_t* b, Crew& crew) {
-    std::vector<float> plate;
+    std::vector<float> plate, symbol;
     std::vector<std::pair<float, float>> edge;
     const float w = crew.width, h = kHeight, r = kCorner;
     const float corner[4][3] = {{w - r, r, -90}, {w - r, h - r, 0}, {r, h - r, 90}, {r, r, 180}};
@@ -163,7 +167,11 @@ bool BuildShape(uint8_t* b, Crew& crew) {
         const auto& q = edge[(i + 1) % edge.size()];
         for (float v : {w / 2, h / 2, p.first, p.second, q.first, q.second}) plate.push_back(v * 20.0f);
     }
-    const uint32_t stream_bytes = 4 * uint32_t(4 + plate.size() + 1);
+    for (int i = 0; crew.symbol && i < crew.symbol->vertices; ++i) {
+        symbol.push_back((kSymbolX + crew.symbol->xy[2 * i] * kSymbolSize / 1000.0f) * 20.0f);
+        symbol.push_back(((h - kSymbolSize) / 2 + crew.symbol->xy[2 * i + 1] * kSymbolSize / 1000.0f) * 20.0f);
+    }
+    const uint32_t stream_bytes = 4 * uint32_t(4 + plate.size() + 4 + symbol.size() + 1);
     const uint32_t shape = Allocate(48 + 80 + 16 + stream_bytes);
     if (!shape) return false;
     std::memset(b + shape, 0, 48 + 80 + 16 + stream_bytes);
@@ -190,11 +198,12 @@ bool BuildShape(uint8_t* b, Crew& crew) {
         for (float v : points) { WriteGuestF32(b, at, v); at += 4; }
     };
     fill(1, plate);
+    if (!symbol.empty()) fill(2, symbol);
     put(0);
     crew.shape = shape;
     Own(shape, 48);
     MC_INFO("[crew-plates] {}: shape 0x{:08X}, {} vertices, {:.1f} wide", crew.look.tag, shape,
-            plate.size() / 2, w);
+            (plate.size() + symbol.size()) / 2, w);
     return true;
 }
 
@@ -204,7 +213,7 @@ bool Ready(uint8_t* b, Crew& crew, int list, const swf::Movie& movie, uint32_t f
     const uint32_t font = ReadGuestU32(b, ReadGuestU32(b, movie.file + 24) + 4u * R16(b, field + kTextFont));
     if (!HasSheet(b, font, R16(b, field + kTextSize))) return false;
     if (!crew.shape) {
-        crew.width = kTagX + Advance(b, font, crew.look.tag.c_str()) * kTagSize + kRightPad;
+        crew.width = crew.tag_x + Advance(b, font, crew.look.tag.c_str()) * kTagSize + kRightPad;
         if (!BuildShape(b, crew)) return false;
     }
     if (!crew.text[list]) {
@@ -266,7 +275,7 @@ void Row(uint8_t* b, int l, const swf::Movie& movie, uint32_t row) {
     swf::SetMatrix(b, plate, k, 0, 0, k, x, y);
     // The letters keep the size of the name's field, one the font has, and are scaled.
     const float t = k * kTagSize * 20.0f / float(R16(b, field + kTextSize));
-    swf::SetMatrix(b, tag, t, 0, 0, t, x + kTagX * k, list.center - 0.43f * kTagSize * k);
+    swf::SetMatrix(b, tag, t, 0, 0, t, x + crew->tag_x * k, list.center - 0.43f * kTagSize * k);
     swf::SetTint(b, tag, kInk);
     for (uint32_t inst : {plate, tag}) {
         swf::KeepDrawn(b, inst);
