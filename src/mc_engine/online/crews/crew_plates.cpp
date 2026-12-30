@@ -104,7 +104,8 @@ void Refresh() {
     g_drawn |= !g_list->players.empty();
 }
 
-// The crew of the player called `name`.
+// The crew of the player called `name`. One of the same look is used again, whatever the
+// list's version: what was built for it is never freed, an instance may still hold it.
 Crew* CrewOf(std::string name) {
     while (!name.empty() && name.back() == ' ') name.pop_back();
     if (name.empty() || g_list->players.empty()) return nullptr;
@@ -113,6 +114,8 @@ Crew* CrewOf(std::string name) {
     if (!added) return it->second;
     const Look* look = g_list->Of(name);
     if (!look) return nullptr;
+    for (Crew& crew : g_crews)
+        if (crew.look == *look) return it->second = &crew;
     if (g_crews.size() >= kMostLooks) return nullptr;
     Crew& crew = g_crews.emplace_back();
     crew.look = *look;
