@@ -45,7 +45,7 @@ void Check(bool ok, const char* what, const std::string& detail = {}) {
     std::printf("FAIL %s: [%s]\n", what, detail.c_str());
 }
 
-enum class Act { kServe, kReset, kClose, kHalf, kStall };
+enum class Act { kServe, kReset, kClose, kHalf, kStall, kSilent };
 
 std::string Content(size_t index) {
     const size_t sizes[] = {0, 1, 700, 40000, 300000};
@@ -59,6 +59,11 @@ std::string Content(size_t index) {
 class Server {
 public:
     std::function<Act(int n, const std::string& name)> act = [](int, const std::string&) { return Act::kServe; };
+
+    // The same for the nth request for the list of mods.
+    std::function<Act(int n)> list_act = [](int) { return Act::kServe; };
+    // With it, "Pack" and a second mod each have a mod.toml.
+    bool toml = false;
 
     explicit Server(size_t files) {
         for (size_t i = 0; i < files; ++i) files_["f/" + std::to_string(i) + ".bin"] = Content(i);
@@ -80,6 +85,7 @@ public:
         return asked_[name];
     }
     int Requests() const { return requests_; }
+    int Lists() const { return lists_; }
 
 private:
     void Listen() {
@@ -125,9 +131,11 @@ private:
         const size_t a = request.find(' '), b = request.find(' ', a + 1);
         const std::string path = b == std::string::npos ? std::string() : request.substr(a + 1, b - a - 1);
         const std::string prefix = std::string(br::kModFilePrefix) + "Pack/";
+        const std::string title = "title = \"A title\"\n";
         std::string body;
         Act what = Act::kServe;
         if (path == br::kModManifestPath) {
+            what = list_act(++lists_);
             if (offered_) {
                 body = "mod\tPack\t1\t0\t0\n";
                 for (const auto& [name, content] : files_) {
@@ -137,6 +145,17 @@ private:
                     std::snprintf(line, sizeof(line), "file\tPack\t%s\t%zu\t%llx\n", name.c_str(), content.size(),
                                   static_cast<unsigned long long>(hash.h));
                     body += line;
+                }
+                if (toml) {
+                    br::Fnv1a64 hash;
+                    hash.Add(title.data(), title.size());
+                    for (const char* mod : {"Pack", "Second"}) {
+                        char line[160];
+                        if (std::string(mod) == "Second") body += "mod\tSecond\t1\t0\t0\n";
+                        std::snprintf(line, sizeof(line), "file\t%s\tmod.toml\t%zu\t%llx\n", mod, title.size(),
+                                      static_cast<unsigned long long>(hash.h));
+                        body += line;
+                    }
                 }
             } else {
                 body = "mod\tOther\t1\t0\t0\n";
@@ -148,9 +167,18 @@ private:
                 ++asked_[name];
             }
             what = act(++requests_, name);
-            body = files_[name];
+            body = name == "mod.toml" ? title : files_[name];
+        } else if (path.starts_with(br::kModFilePrefix)) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            ++asked_[path.substr(std::string(br::kModFilePrefix).size())];
+            what = act(++requests_, "second");
+            body = title;
         }
-        if (what == Act::kReset) {
+        if (what == Act::kSilent) {
+            for (int waited = 0; waited < 20000 && !stopping_; waited += 20) {
+                if (http::Ready(client, false, Clock::now() + milliseconds(20))) break;
+            }
+        } else if (what == Act::kReset) {
             linger now{1, 0};
             setsockopt(client, SOL_SOCKET, SO_LINGER, reinterpret_cast<const char*>(&now), sizeof(now));
         } else if (what != Act::kClose && b != std::string::npos) {
@@ -172,7 +200,7 @@ private:
     std::map<std::string, int> asked_;
     std::mutex mutex_;
     std::atomic<bool> stopping_{false}, offered_{true};
-    std::atomic<int> away_ms_{0}, requests_{0};
+    std::atomic<int> away_ms_{0}, requests_{0}, lists_{0};
     http::Socket listener_{};
     uint16_t port_ = 0;
     std::vector<std::thread> workers_;
@@ -189,6 +217,8 @@ Wait Quick() {
         wait.lost_limit = milliseconds(3000);
         wait.longest_lost_pause = milliseconds(100);
         wait.idle_timeout = milliseconds(400);
+        wait.list_limit = milliseconds(2500);
+        wait.list_try = milliseconds(600);
     }
     return wait;
 }
@@ -411,6 +441,62 @@ void Shown(const fs::path& models) {
     Check(run.Finish() && !run.end.failed, "the download ends", run.end.error);
 }
 
+br::ModCheck AskList(const Server& server, const fs::path& models, milliseconds& took,
+                     const std::atomic<bool>* cancel = nullptr) {
+    const auto start = Clock::now();
+    auto check = br::CheckServerMods("127.0.0.1", server.Port(), true, false, models, cancel, Quick());
+    took = std::chrono::duration_cast<milliseconds>(Clock::now() - start);
+    return check;
+}
+
+void ListAsked(const fs::path& models) {
+    Server server(2);
+    server.toml = true;
+    server.list_act = [](int n) { return n == 1 ? Act::kReset : n == 2 ? Act::kHalf : n == 3 ? Act::kSilent : Act::kServe; };
+    std::atomic<int> tomls{0};
+    server.act = [&](int, const std::string&) { return ++tomls <= 2 ? Act::kReset : Act::kServe; };
+    milliseconds took{};
+    const auto check = AskList(server, models, took);
+    Check(check.ok && server.Lists() == 4, "the list is asked again", check.error + " " + std::to_string(server.Lists()));
+    Check(check.mods.size() == 2 && check.mods[0].info.title == "A title" && check.mods[1].info.title == "A title",
+          "and each mod.toml", std::to_string(tomls.load()));
+}
+
+void ListGone(const fs::path& models) {
+    milliseconds took{};
+    {
+        Server server(2);
+        server.list_act = [](int) { return Act::kSilent; };
+        const auto check = AskList(server, models, took);
+        Check(!check.ok && !check.error.empty(), "a silent server ends with the error", check.error);
+        Check(server.Lists() >= 3 && took < milliseconds(2900), "after a few tries, inside the limit",
+              std::to_string(server.Lists()) + " tries, " + std::to_string(took.count()) + " ms");
+    }
+    {
+        // Gone between the list and the descriptions: one wait, not one for each mod.
+        Server server(2);
+        server.toml = true;
+        server.act = [](int, const std::string&) { return Act::kSilent; };
+        const auto check = AskList(server, models, took);
+        Check(check.ok && took < milliseconds(3600) && server.Asked("Second/mod.toml") == 0,
+              "a server that goes silent is not waited for once per mod", std::to_string(took.count()) + " ms");
+    }
+}
+
+void ListCancelled(const fs::path& models) {
+    Server server(2);
+    server.list_act = [](int) { return Act::kSilent; };
+    std::atomic<bool> cancel{false};
+    std::thread later([&] {
+        std::this_thread::sleep_for(milliseconds(200));
+        cancel = true;
+    });
+    milliseconds took{};
+    const auto check = AskList(server, models, took, &cancel);
+    later.join();
+    Check(!check.ok && took < milliseconds(500), "a cancel ends the asking at once", std::to_string(took.count()) + " ms");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -432,6 +518,9 @@ int main(int argc, char** argv) {
         {"closed-game", ClosedGame},
         {"bounded", Bounded},
         {"shown", Shown},
+        {"list-asked", ListAsked},
+        {"list-gone", ListGone},
+        {"list-cancelled", ListCancelled},
     };
     for (const auto& [name, run] : cases) {
         if (!only.empty() && only != name) continue;

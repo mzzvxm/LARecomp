@@ -71,9 +71,12 @@ struct ModCheck {
 // Reads the server's manifest and compares it with models/ here. Hashes only
 // the local files whose size already matches.
 // with_info also reads each mod's mod.toml; with_images also its image.
-// An empty models_dir resolves the local mod root on demand.
+// An empty models_dir resolves the local mod root on demand. The list and each
+// mod.toml are asked again for a short while when the connection fails; `cancel`
+// ends that at once.
 ModCheck CheckServerMods(const std::string& host, uint16_t http_port, bool with_info = false,
-                         bool with_images = false, const std::filesystem::path& models_dir = {});
+                         bool with_images = false, const std::filesystem::path& models_dir = {},
+                         const std::atomic<bool>* cancel = nullptr, const download::FetchWait& wait = {});
 
 // A download of some of a check's mods. Each attempt stages its files in a private
 // folder, and one that fails leaves the complete ones for the next. After verification, the old version moves to a backup and the new one

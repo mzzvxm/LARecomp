@@ -785,14 +785,14 @@ private:
             mods_download_.reset();
             mods_selected_.clear();
             open_mods_ = true;
-            auto result = std::make_shared<std::pair<std::atomic<bool>, br::ModCheck>>();
-            result->first = false;
+            auto result = std::make_shared<ModsResult>();
+            CancelModsCheck();
             mods_result_ = result;
             const std::string host = s.host;
             const uint16_t port = s.http_port;
             std::thread([result, host, port] {
-                result->second = br::CheckServerMods(host, port, true);
-                result->first.store(true);
+                result->check = br::CheckServerMods(host, port, true, false, {}, &result->cancel);
+                result->done.store(true);
             }).detach();
             return;
         }
@@ -855,6 +855,11 @@ private:
         Close_();
     }
 
+    // Ends the retries of a check nobody is waiting for any more.
+    void CancelModsCheck() {
+        if (mods_result_) mods_result_->cancel.store(true);
+    }
+
     void DrawModsPopup() {
         if (open_mods_) {
             ImGui::OpenPopup("Server mods");
@@ -866,8 +871,8 @@ private:
         const std::string server = mods_server_.name.empty() ? mods_server_.address : mods_server_.name;
 
         if (mods_checking_) {
-            if (mods_result_ && mods_result_->first.load()) {
-                mods_check_ = mods_result_->second;
+            if (mods_result_ && mods_result_->done.load()) {
+                mods_check_ = mods_result_->check;
                 mods_checking_ = false;
                 for (const auto& m : mods_check_.mods)
                     if (!m.required) mods_selected_[m.name] = m.state != br::ModState::kInstalled;
@@ -881,7 +886,10 @@ private:
                 }
             } else {
                 ImGui::Text("Checking the mods of %s...", server.c_str());
-                if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+                if (ImGui::Button("Cancel")) {
+                    CancelModsCheck();
+                    ImGui::CloseCurrentPopup();
+                }
                 ImGui::EndPopup();
                 return;
             }
@@ -1090,7 +1098,12 @@ private:
     Pending mods_action_;
     br::ServerView mods_server_;
     br::ModCheck mods_check_;
-    std::shared_ptr<std::pair<std::atomic<bool>, br::ModCheck>> mods_result_;
+    struct ModsResult {
+        std::atomic<bool> done{false};
+        std::atomic<bool> cancel{false};
+        br::ModCheck check;
+    };
+    std::shared_ptr<ModsResult> mods_result_;
     std::map<std::string, bool> mods_selected_;  // optional mods ticked
     std::unique_ptr<br::ModDownload> mods_download_;
     std::string checked_mods_;  // address#crc whose mods are all fine here

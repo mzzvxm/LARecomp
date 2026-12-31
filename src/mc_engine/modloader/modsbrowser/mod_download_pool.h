@@ -63,13 +63,18 @@ struct FetchWait {
     std::chrono::milliseconds idle_timeout{std::chrono::seconds(15)};
     // Connection failures this long after the last one are a new burst.
     std::chrono::milliseconds burst_gap{std::chrono::seconds(10)};
+    // The list of mods and their mod.toml: the longest they are asked again for,
+    // and the longest one try waits for its first byte.
+    std::chrono::milliseconds list_limit{std::chrono::seconds(10)};
+    std::chrono::milliseconds list_try{std::chrono::seconds(3)};
 };
 
 // Calls fetch(i, stop) once for every i below `count` that succeeds, on up to
 // `streams` threads. A thread whose file is turned away hands it back and ends
 // while another still runs; the last one asks again after a pause, and calls
 // `waiting` when the server is busy. A thread whose connection was lost keeps its
-// file and tries it again; `trouble` hears of the first failure of each burst.
+// file and tries it again; `trouble` hears of each failed try, and whether it is
+// the first of a burst.
 // `line.received` must count only bytes that take a file further than any
 // earlier try did. The first failure sets `stop`, which a
 // running fetch watches, and no further file is started. Returns once every

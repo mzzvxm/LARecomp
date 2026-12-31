@@ -325,6 +325,47 @@ std::string UrlEncodePath(const std::string& p) {
     return o;
 }
 
+// A small answer, asked again while the connection fails, for `wait.list_limit`
+// in all. `gone` is set when it was the connection that failed to the end.
+bool AskFor(const std::string& host, uint16_t port, const std::string& path, size_t max_bytes, std::string& body,
+            const std::atomic<bool>* cancel, const download::FetchWait& wait, std::string& error, bool* gone = nullptr) {
+    using Result = download::FetchTry::Result;
+    using Clock = std::chrono::steady_clock;
+    static const std::atomic<bool> never{false};
+    const std::atomic<bool>& stop_asked = cancel ? *cancel : never;
+    const auto end = Clock::now() + wait.list_limit;
+    auto limits = wait;
+    limits.busy_limit = limits.lost_limit = wait.list_limit;
+    limits.longest_lost_pause = (std::min)(std::chrono::milliseconds(1000), wait.longest_lost_pause);
+    std::string last;
+    bool lost = false;
+    download::DownloadLine line;
+    const auto ask = [&](size_t, const std::atomic<bool>&) -> download::FetchTry {
+        const auto start = Clock::now();
+        if (!last.empty() && start >= end) return {Result::kFailed, last};
+        // A try that has brought nothing yet is given up early enough for another.
+        const auto first_byte_by = (std::min)(start + wait.list_try, end);
+        body.clear();
+        Result again = Result::kFailed;
+        std::string why;
+        const bool ok = HttpGet(
+            host, port, path,
+            [&](const char* d, size_t n) {
+                body.append(d, n);
+                return body.size() <= max_bytes;
+            },
+            nullptr, &why, nullptr, &again, wait.idle_timeout,
+            [&] { return stop_asked.load() || (body.empty() && Clock::now() >= first_byte_by); });
+        lost = !ok && again != Result::kFailed;
+        if (ok) return {};
+        last = why;
+        return {again, why};
+    };
+    error = download::FetchFiles(1, 1, stop_asked, line, ask, {}, limits);
+    if (gone) *gone = lost && !error.empty();
+    return error.empty();
+}
+
 }  // namespace
 
 bool ModCheck::RequiredReady() const {
@@ -440,17 +481,10 @@ std::string FormatBytes(uint64_t b) {
 }
 
 ModCheck CheckServerMods(const std::string& host, uint16_t http_port, bool with_info, bool with_images,
-                         const fs::path& models_dir) {
+                         const fs::path& models_dir, const std::atomic<bool>* cancel, const download::FetchWait& wait) {
     ModCheck check;
     std::string text;
-    uint64_t length = 0;
-    if (!HttpGet(host, http_port, kModManifestPath,
-                 [&](const char* d, size_t n) {
-                     text.append(d, n);
-                     return text.size() <= kMaxManifestBytes;
-                 },
-                 &length, &check.error))
-        return check;
+    if (!AskFor(host, http_port, kModManifestPath, kMaxManifestBytes, text, cancel, wait, check.error)) return check;
 
     // Keyed without letter case: on Windows two names that differ only in case are
     // one folder, and two paths one file.
@@ -527,13 +561,13 @@ ModCheck CheckServerMods(const std::string& host, uint16_t http_port, bool with_
             const ModFile* toml = has("mod.toml");
             if (!toml || toml->bytes > 16384) continue;
             std::string text, err;
-            if (!HttpGet(host, http_port, std::string(kModFilePrefix) + UrlEncodePath(m.name + "/mod.toml"),
-                         [&](const char* d, size_t n) {
-                             text.append(d, n);
-                             return text.size() <= 16384;
-                         },
-                         nullptr, &err))
+            bool gone = false;
+            if (!AskFor(host, http_port, std::string(kModFilePrefix) + UrlEncodePath(m.name + "/mod.toml"), 16384, text,
+                        cancel, wait, err, &gone)) {
+                // Asking the rest of a server that has gone would take this long again for each.
+                if (gone || (cancel && cancel->load())) break;
                 continue;
+            }
             m.info = ParseModInfo(text);
             const ModFile* img = m.info.image.empty() ? nullptr : has(m.info.image);
             if (!with_images || !img || img->bytes > kMaxImageBytes) continue;
