@@ -138,6 +138,17 @@ bool PlayerSaveEvent(uint8_t* base, uint32_t name) {
     return true;
 }
 
+bool PlayerSaveLoaded(const uint8_t* base) {
+    const uint32_t manager = base ? Load32(base, kSaveManager) : 0;
+    return manager && base[manager + kLoadedOrSaved];
+}
+
+void PlayerSaveQuietly(uint8_t* base) {
+    if (!PlayerSaveLoaded(base)) return;
+    if (PPCFunc* send = GuestFunction(kSendEvent))
+        larecomp::guest::Call<uint32_t>(send, Load32(base, kEventTable), kAutosaveName, 0u);
+}
+
 void PlayerSaveRequest(uint8_t* base, bool ready, void (*then_close)()) {
     if (then_close) g_then_close = then_close;
     if (!g_save.pending()) g_last = Clock::now();
