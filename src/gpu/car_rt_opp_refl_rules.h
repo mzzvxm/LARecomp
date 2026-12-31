@@ -122,20 +122,28 @@ inline bool Touch(const TexelRect& a, const TexelRect& b) {
 // the lens tan_x, tan_y of the history (HistoryInfo). A box wholly behind the camera: empty. One that crosses the camera's plane (a car beside the camera) has no
 // finite rectangle: the whole image, to be safe (the budget then lowers the rays).
 inline TexelRect BoxRect(const ci::ViewBox& box, double tan_x, double tan_y, double render_w, double render_h, double divisor, int32_t width, int32_t height,
-                         int32_t margin = kRectMargin) {
+                         int32_t margin = kRectMargin, bool clip_near = false) {
   if (!box.valid || width <= 0 || height <= 0 || !(tan_x > 0.0) || !(tan_y > 0.0) || !(render_w > 0.0) || !(render_h > 0.0) || !(divisor >= 1.0)) {
     return {};
+  }
+  double min_z = box.min[2];
+  if (clip_near) {
+    if (!std::isfinite(box.min[2]) || !std::isfinite(box.max[2]) || !(box.max[2] > double(rt::kMinDepth))) {
+      return {};
+    }
+    // View-space AABB intersected with z >= kMinDepth is the AABB with min_z clamped to kMinDepth.
+    min_z = std::max(min_z, double(rt::kMinDepth));
   }
   double lo_x = std::numeric_limits<double>::infinity(), hi_x = -lo_x, lo_y = lo_x, hi_y = -lo_x;
   bool behind = false, front = false;
   for (int corner = 0; corner < 8; ++corner) {
     const double x = (corner & 1) ? box.max[0] : box.min[0];
     const double y = (corner & 2) ? box.max[1] : box.min[1];
-    const double z = (corner & 4) ? box.max[2] : box.min[2];
+    const double z = (corner & 4) ? box.max[2] : min_z;
     if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
       return {};
     }
-    if (!(z > double(rt::kMinDepth))) {
+    if (!clip_near && !(z > double(rt::kMinDepth))) {
       behind = true;
       continue;
     }

@@ -1226,7 +1226,9 @@ void Walker::AddTraffic(const GuestReader& mem, const Production& prod, const do
     const bool draw_path = crt::LeftToDrawPath(car.visible, car.unclaimed);
     car.item_lod = info.lod;
     car.car_type = info.type;
-    car.min_lod = draw_path ? 0 : 1;
+    // A visible parked/unclaimed car is rendered at LOD 0 into the depth buffer; walking it at LOD 1 causes
+    // primary-ray depth-tolerance mismatches and faceted normals on curved bumpers and hoods.
+    car.min_lod = (draw_path || (car.visible && larecomp::settings::aa_custom_rt_lighting_fixes.Get())) ? 0 : 1;
 
     crt::WalkSignature sig;
     sig.model_set = info.model;
@@ -1363,6 +1365,7 @@ ProofReport Walker::Resolve(const temporal::Mat4& view, bool flip_z, const std::
   }
   // The verdicts of the shown traffic cars, for the next frames' walks (the pose reads and the staging are made before the draws are known): a car nothing claims for a few frames in a
   // row is unclaimed (car_model_rt_rules.h UnclaimedTracker).
+  Claims().SetHysteresis(larecomp::settings::aa_custom_rt_lighting_fixes.Get());
   for (const WalkedCar& car : walked_cars_) {
     if (car.is_player || (!car.traffic && !production_now_.independent)) {
       continue;

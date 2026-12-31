@@ -45,7 +45,8 @@ inline float HitWeight(float a, float b, bool glass) {
   if (a == 0.0f || b == 0.0f) return a == b ? 1.0f : glass ? 0.0f : 0.4f;
   const float tolerance = glass ? 0.03f + 0.025f * std::min(a, b) : 0.15f + 0.35f * std::min(a, b);
   const float difference = std::abs(a - b) / tolerance;
-  return difference < 1.0f ? 1.0f - difference : 0.0f;
+  const float weight = difference < 1.0f ? 1.0f - difference : 0.0f;
+  return glass ? weight : std::max(weight, 0.25f);
 }
 
 inline float SamplePixel(float texel, uint32_t divisor, uint32_t render) {

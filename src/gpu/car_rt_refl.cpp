@@ -406,6 +406,8 @@ std::vector<car_rt_parked_paint::Mark> CarRtRefl::ParkedMarks(const HistoryInfo&
   CarRtOppRefl::MarkInput input;
   input.view = &scene_->View();
   input.one_ray = one_ray_;
+  input.city_on = city_.on();
+  input.city_cell = city_.cell();
   input.render_width = info.render_width;
   input.render_height = info.render_height;
   input.divisor = info.divisor;
@@ -483,10 +485,11 @@ bool CarRtRefl::OnHistory(plume::RenderCommandList* list, const HistoryInfo& inf
   const bool glass_wanted = city_.glass_wanted();
   const auto bits = [](float value) { return std::bit_cast<uint32_t>(value); };
   namespace dn2 = car_rt_denoise_v2;
+  const bool custom_fixes = larecomp::settings::aa_custom_rt_lighting_fixes.Get();
   const CarRtDenoiseV2::Frame v2_frame{
       info.frame,
       dn2::Signature({reflection_parts, bits(length), bits(tan_half), bits(level.coat), bits(self_reach), bits(others_reach),
-                      uint32_t(info.exp_bias), uint32_t(city.cell.level), uint32_t(info.garage), uint32_t(one_ray), cone_rays, uint32_t(paint_resolve_setting)}),
+                      uint32_t(info.exp_bias), uint32_t(city.cell.level), uint32_t(info.garage), uint32_t(one_ray), cone_rays, uint32_t(paint_resolve_setting), uint32_t(custom_fixes)}),
       dn2::Signature({reflection_parts, bits(length), uint32_t(info.exp_bias), uint32_t(city.cell.level)}),
       history.width, history.height, info.render_width, info.render_height, std::max(info.divisor, 1u),
       float(info.tan_x), float(info.tan_y), tan_half, info.reset_history, pass_timing_->enabled()};
@@ -539,7 +542,8 @@ bool CarRtRefl::OnHistory(plume::RenderCommandList* list, const HistoryInfo& inf
                   (larecomp::settings::mcla_gpu_noise_blue.Get() ? car_rt_refl::kConeBlueFlag : 0u) |
                   (resolve_paint ? car_rt_refl::kFullConeFlag : 0u) |
                   (v2_paint ? dn2::kTraceGuide : 0u) |
-                  (one_ray ? car_rt_refl::kSingleRayFlag : 0u);
+                  (one_ray ? car_rt_refl::kSingleRayFlag : 0u) |
+                  (custom_fixes ? (1u << 31) : 0u);
   push.image[0] = float(history.width);
   push.image[1] = float(history.height);
   push.image[2] = float(info.render_width);

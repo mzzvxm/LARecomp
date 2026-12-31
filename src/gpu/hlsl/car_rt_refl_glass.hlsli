@@ -78,7 +78,7 @@ float4 TraceGlassTexel(Texture2D<float4> history, uint2 texel, out float4 guide)
     const uint primaryInstance = first.CommittedInstanceIndex();
     const uint primaryPrimitive = first.CommittedPrimitiveIndex();
     const float3 viewDirection = normalize(direction);
-    const float3 normal = CarRtHitNormal(primaryInstance, primaryPrimitive, first.CommittedTriangleBarycentrics(), first.CommittedObjectToWorld3x4(), viewDirection);
+    const float3 normal = CarRtPrimaryNormal(primaryInstance, primaryPrimitive, first.CommittedTriangleBarycentrics(), first.CommittedObjectToWorld3x4(), viewDirection);
     if (!(dot(normal, normal) > 0.25))
     {
         return float4(0.0, 0.0, 0.0, 0.0);  // no usable normal

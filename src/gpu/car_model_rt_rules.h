@@ -913,11 +913,22 @@ class UnclaimedTracker {
  public:
   // `shown`: the main view shows the car this frame; `claimed`: ClaimedThisFrame. Only a shown car changes its streak (a hidden car keeps its verdict: a parked car that comes back into
   // view is unclaimed at once, a moving car's streak stays 0).
+  void SetHysteresis(bool on) { hysteresis_ = on; }
   void Note(uint32_t vehicle, bool shown, bool claimed, uint64_t frame) {
     Entry& e = cars_[vehicle];
     e.last = frame;
     if (shown) {
-      e.streak = claimed ? 0u : std::min<uint32_t>(e.streak + 1u, kUnclaimedFrames);
+      if (claimed) {
+        if (hysteresis_ && e.streak >= kUnclaimedFrames && e.claimed_streak == 0u) {
+          e.claimed_streak = 1u;
+        } else {
+          e.streak = 0u;
+          e.claimed_streak = 0u;
+        }
+      } else {
+        e.claimed_streak = 0u;
+        e.streak = std::min<uint32_t>(e.streak + 1u, kUnclaimedFrames);
+      }
     }
   }
   bool Unclaimed(uint32_t vehicle) const {
@@ -936,8 +947,10 @@ class UnclaimedTracker {
  private:
   struct Entry {
     uint32_t streak = 0;
+    uint8_t claimed_streak = 0;
     uint64_t last = 0;
   };
+  bool hysteresis_ = false;
   std::unordered_map<uint32_t, Entry> cars_;
 };
 

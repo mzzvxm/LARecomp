@@ -160,6 +160,38 @@ static const uint kStatsFlag = 65536u;  // slots.w bit 16: this is a stats frame
 static const uint kConeBlueFlag = 131072u;  // slots.w bit 17: the cone's turn is the blue noise tile's (mcla_gpu_noise_blue; car_rt_refl_rules.h kConeBlueFlag), else the first version's gradient noise
 static const uint kSingleRayFlag = 1u << 29;
 static const uint kFullConeFlag = 1u << 28;  // player paint resolve: trace the inner pair even after two misses
+static const uint kCustomFixesFlag = 1u << 31;  // debug toggle (aa_custom_rt_lighting_fixes)
+
+bool CustomFixesOn()
+{
+    return (g_push.slots.w & kCustomFixesFlag) != 0u;
+}
+
+// On a curved body panel seen at a grazing angle, the flat triangle faces the camera while its smooth
+// interpolated vertex normal can tilt slightly past the view horizon (dot(world, viewDirection) > 0).
+// Flipping that normal 180 degrees pushes the reflection ray origin and direction inside the car body,
+// producing a jagged dark tear along triangle edges. Projecting grazing normals back outward preserves
+// the outward hemisphere while still flipping genuinely back-facing double-sided parts (> 30 deg).
+float3 CarRtPrimaryNormal(uint instance, uint primitive, float2 barycentrics, float3x4 objectToWorld, float3 viewDirection)
+{
+    if (!CustomFixesOn())
+    {
+        return CarRtHitNormal(instance, primitive, barycentrics, objectToWorld, viewDirection);
+    }
+    const float3 raw = CarRtHitNormalUnflipped(instance, primitive, barycentrics, objectToWorld);
+    const float dv = dot(raw, viewDirection);
+    if (dv <= 0.0)
+    {
+        return raw;
+    }
+    if (dv > 0.5)
+    {
+        return -raw;
+    }
+    const float3 bent = raw - (dv + 0.05) * viewDirection;
+    const float len2 = dot(bent, bent);
+    return len2 > 1e-12 ? bent * rsqrt(len2) : -raw;
+}
 static const uint kStatTexels = 0u;
 static const uint kStatRays = 1u;
 static const uint kStatOwn = 2u;
@@ -558,23 +590,52 @@ bool TraceRay(Texture2D<float4> history, float3 origin, float3 direction, float 
         {
             CityStat(kCityStatRays, 1u);
         }
+        const bool customFixes = CustomFixesOn();
         const float footprint0 = PixelMeters(origin.z, g_push.lens.y, g_push.image.y);
         CityHitTraceResult h = CityHitTraceNone();
         uint traceMask = g_push.slots.y;
+        float tMin = 0.0;
+        uint selfRetries = 0u;
         [loop]
-        for (uint attempt = 0u; attempt < 2u; ++attempt)
+        for (uint attempt = 0u; attempt < 4u; ++attempt)
         {
-            h = CityHitTrace(origin, direction, 0.0, reach, traceMask, footprint0, coneTan, 0.5);
-            if (attempt == 0u && h.hit != 0u && !CityHitIsCity(h.inst.instanceId))
+            h = CityHitTrace(origin, direction, tMin, reach, traceMask, footprint0, coneTan, 0.5);
+            if (h.hit != 0u && !CityHitIsCity(h.inst.instanceId))
             {
-                // A part of a car past its own reach weighs nothing (below) and must not hide the city behind it: the ray is traced again for the city alone.
-                const bool farCar = (CarRtInstanceMask(CarRtLoadInstance(h.instanceIndex)) & CAR_RT_MASK_OTHERS) != 0u || kShadePlayerHits;
-                const float carReach = farCar ? g_push.coat.y : g_push.coat.x;
-                const float carFrom = farCar ? g_push.coat.z : g_push.tune.z;
-                if (1.0 - smoothstep(carFrom * carReach, carReach, h.t) < 1.0 / 512.0)
+                if (customFixes && h.instanceIndex == originInstance && traceMask != CAR_RT_MASK_CITY)
                 {
-                    traceMask = CAR_RT_MASK_CITY;
-                    continue;
+                    const float3x4 m = float3x4(float4(h.inst.row0, 0.0), float4(h.inst.row1, 0.0), float4(h.inst.row2, 0.0));
+                    const float3 rawN = CarRtHitNormalUnflipped(h.instanceIndex, h.inst.primitiveIndex, h.inst.barycentrics, m);
+                    const float3 faceN = dot(rawN, direction) > 0.0 ? -rawN : rawN;
+                    const bool selfPanel = dot(rawN, rawN) > 0.25 &&
+                        (h.inst.primitiveIndex == originPrimitive ||
+                         dot(faceN, originNormal) > kSelfCos ||
+                         (dot(rawN, originNormal) > kSelfCos && h.t < 0.35));
+                    if (selfPanel)
+                    {
+                        if (selfRetries == 0u)
+                        {
+                            tMin = h.t + 0.002 + 0.001 * h.t;
+                            ++selfRetries;
+                            continue;
+                        }
+                        traceMask = CAR_RT_MASK_CITY;
+                        tMin = 0.0;
+                        continue;
+                    }
+                }
+                if (traceMask != CAR_RT_MASK_CITY)
+                {
+                    // A part of a car past its own reach weighs nothing (below) and must not hide the city behind it: the ray is traced again for the city alone.
+                    const bool farCar = (CarRtInstanceMask(CarRtLoadInstance(h.instanceIndex)) & CAR_RT_MASK_OTHERS) != 0u || kShadePlayerHits;
+                    const float carReach = farCar ? g_push.coat.y : g_push.coat.x;
+                    const float carFrom = farCar ? g_push.coat.z : g_push.tune.z;
+                    if (1.0 - smoothstep(carFrom * carReach, carReach, h.t) < 1.0 / 512.0)
+                    {
+                        traceMask = CAR_RT_MASK_CITY;
+                        tMin = 0.0;
+                        continue;
+                    }
                 }
             }
             break;
@@ -638,9 +699,12 @@ bool TraceRay(Texture2D<float4> history, float3 origin, float3 direction, float 
         barycentrics = query.CommittedTriangleBarycentrics();
         objectToWorld = query.CommittedObjectToWorld3x4();
     }
-    const float3 hitNormal = CarRtHitNormal(instance, primitive, barycentrics, objectToWorld, direction);
+    const float3 rawHitNormal = CarRtHitNormalUnflipped(instance, primitive, barycentrics, objectToWorld);
+    const float3 hitNormal = dot(rawHitNormal, direction) > 0.0 ? -rawHitNormal : rawHitNormal;
     const bool usable = dot(hitNormal, hitNormal) > 0.25;
-    if (usable && instance == originInstance && (primitive == originPrimitive || dot(hitNormal, originNormal) > kSelfCos))
+    if (usable && instance == originInstance &&
+        (primitive == originPrimitive || dot(hitNormal, originNormal) > kSelfCos ||
+         (CustomFixesOn() && dot(rawHitNormal, originNormal) > kSelfCos && distance < 0.35)))
     {
         return false;  // the panel itself: the ray ran under its own surface (IsSelfHit)
     }
@@ -840,7 +904,10 @@ bool TracePaintSample(Texture2D<float4> history, uint2 texel, float3 origin, flo
     const float coatShare = g_push.tune.w > 0.0 && g_push.coat.w > 0.0
         ? CarCoatShare(nv, CarMatFresnelPower(instance), g_push.coat.w) : 0.0;
     const float noise = ConeRotation(texel.yx + uint2(31u, 17u), phase, blue);
-    const float spread = noise < coatShare ? 0.0 : g_push.tune.w;
+    // When city reflections and clear coat are both active, the multi-ray path gives the exact mirror ray >= 90% share
+    // on city/other-car hits and drops mismatched cone hits. Stochastically switching a single ray to the 2.5-degree cone
+    // injects large depth and sign jumps across silhouettes that appear as speckled dither.
+    const float spread = (CustomFixesOn() && CityReflOn(g_push.slots.y) && g_push.coat.w > 0.0) || noise < coatShare ? 0.0 : g_push.tune.w;
     const float3 direction = spread > 0.0 ? ConeDirection(mirror, normal, spread, int(sampleIndex), rotation) : mirror;
     return TraceRay(history, origin, direction, g_push.lens.w, spread, instance, primitive, normal,
                     fade, visible, seen, distance, other, hidden, car);
@@ -854,6 +921,11 @@ float4 PaintSampleResult(float fade, float visible, float3 seen, float3 hidden, 
         return float4(0.0, 0.0, 0.0, 1.0);
     }
     aux.x = EncodeHitDistance(distance, g_push.lens.w);
+    // Match the multi-ray clear-coat sharpness when tracing the exact mirror ray so the spatial pass does not blur it matte.
+    if (CustomFixesOn() && CityReflOn(g_push.slots.y) && g_push.coat.w > 0.0)
+    {
+        aux.w = 1.0 - kAuxSharpScale * kOthersSharpShare;
+    }
     const float3 colour = NgHeld3(lerp(hidden, seen, visible), kMaxColour);
     return float4(colour, car ? -(1.0 + weight) : 1.0 + weight);
 }
@@ -893,8 +965,8 @@ float4 TraceTexel(Texture2D<float4> history, uint2 texel, float4 own, out float4
     const uint primaryInstance = first.CommittedInstanceIndex();
     const uint primaryPrimitive = first.CommittedPrimitiveIndex();
     const float3 viewDirection = normalize(direction);
-    const float3 normal = CarRtHitNormal(primaryInstance, primaryPrimitive, first.CommittedTriangleBarycentrics(),
-                                         first.CommittedObjectToWorld3x4(), viewDirection);
+    const float3 normal = CarRtPrimaryNormal(primaryInstance, primaryPrimitive, first.CommittedTriangleBarycentrics(),
+                                             first.CommittedObjectToWorld3x4(), viewDirection);
     if (!(dot(normal, normal) > 0.25))
     {
         return float4(0.0, 0.0, 0.0, kNoData);  // no usable normal: the march
