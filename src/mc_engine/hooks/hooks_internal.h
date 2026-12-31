@@ -83,6 +83,11 @@ void TickGlobalReadback();
 // photo_album.cpp
 // From TakePicture until the grab is done (snapshot vhsm phase 6 or 3).
 bool PhotoCaptureInProgress(const uint8_t* base);
+
+// ui.cpp
+// True while the startup legal/logo movie is still playing before the 3D title
+// screen's render passes are enabled (dword_82830B14 != 0 && legals+14 == 0).
+bool IntroScreenActive();
 // A tenth of a second from photoAlbum.EnableCity: the city draws again while the
 // album movie still shows the full-screen photo.
 bool PhotoCityReturning();

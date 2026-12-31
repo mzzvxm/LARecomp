@@ -150,12 +150,13 @@ static std::atomic<bool> g_timer_since_swap{false};
 // Swap thread only. `timed`: the engine timer ran since the previous swap.
 static void HoldUntimedSwap(bool timed) {
     using Clock = std::chrono::steady_clock;
-    constexpr auto kPeriod = std::chrono::microseconds(1000000 / 30);
+    constexpr auto kPeriod = std::chrono::microseconds(1000000 / 60);
     static Clock::time_point last_swap{};
     static bool last_untimed = false;
 
     const bool untimed = !timed;
-    if (untimed && last_untimed && larecomp::settings::intro_original_speed.Get() &&
+    const bool intro_hold = (untimed && last_untimed) || IntroScreenActive();
+    if (intro_hold && larecomp::settings::intro_original_speed.Get() &&
         last_swap != Clock::time_point{}) {
         const Clock::time_point due = last_swap + kPeriod;
         // Sleep to a millisecond short of it, then yield the rest away: the
