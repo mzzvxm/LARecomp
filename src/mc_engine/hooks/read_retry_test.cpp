@@ -1,6 +1,7 @@
 // read_retry.h against a model of the game's read loop and frame hand-over. The model follows the game's code as read, so it
 // checks the rule, not the game.
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -69,6 +70,27 @@ void CheckPackfileSlots(bool guarded) {
 }  // namespace
 
 int main() {
+    for (int success : {1, 2, 3, 4}) {
+        uint32_t stream = 10;
+        int opens = 0, closes = 0, parses = 0;
+        const auto doc = larecomp::readretry::RetryDocument(stream,
+            [&](uint32_t s) { Check(s == 10u + closes++, "close each failed stream once"); },
+            [&](int attempt) {
+                Check(attempt == ++opens && closes == opens, "close before reopening");
+                return 10u + opens;
+            },
+            [&](uint32_t s) {
+                Check(s == 10u + ++parses, "parse the replacement stream");
+                return parses == success ? 42u : 0u;
+            });
+        Check(doc == (success <= 3 ? 42u : 0u) && parses == std::min(success, 3) &&
+              opens == parses && stream == 10u + opens, "stop at success or three retries, keep final stream");
+    }
+    uint32_t missing = 7;
+    int closed = 0, opened = 0;
+    Check(!larecomp::readretry::RetryDocument(missing, [&](uint32_t) { ++closed; },
+          [&](int) { ++opened; return 0u; }, [](uint32_t) { Check(false, "never parse a failed open"); return 1u; })
+          && closed == 1 && opened == 3 && !missing, "a failed reopen leaves no dangling stream");
     CheckPackfileSlots(false);
     CheckPackfileSlots(true);
     using larecomp::readretry::ReadAndRelease;

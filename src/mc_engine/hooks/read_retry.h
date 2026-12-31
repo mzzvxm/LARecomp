@@ -26,6 +26,20 @@ namespace larecomp::readretry {
 
 inline constexpr uint32_t kReadFailedFlag = 0x8286073C;
 
+// An open stream proved the asset exists. A fresh stream is needed even
+// after a partial read. The caller keeps the last stream for normal cleanup.
+template<class Close, class Reopen, class Parse>
+uint32_t RetryDocument(uint32_t& stream, Close close, Reopen reopen, Parse parse) {
+    for (int attempt = 1; attempt <= 3; ++attempt) {
+        if (stream) close(stream);
+        stream = reopen(attempt);
+        if (stream) {
+            if (auto document = parse(stream)) return document;
+        }
+    }
+    return 0;
+}
+
 // Runs one of the game's reads. True when the flag was set by the time it returned, and has been cleared.
 template <typename Read>
 bool ReadAndRelease(uint8_t& flag, Read&& read) {
