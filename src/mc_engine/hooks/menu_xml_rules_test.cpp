@@ -346,6 +346,16 @@ void GamerList() {
     result = AddGamerList(text, words);
     Check(!result.changed() && result.already && text == once, "gamer list: not added twice");
 
+    GamerWords buy;
+    buy.prompt_state = "RxBuyCar";
+    buy.prompt_key = "RxBuyCarPrompt";
+    buy.icon = 6;
+    result = AddGamerList(text, buy);
+    Check(result.prompt_added && !result.transition_added && Count(text, "net.gamerListChange") == 1 &&
+              text.find("id=\"RxBuyCar\"") > text.find("id=\"RxVoteKick\"") &&
+              text.find("expr=\"6\"", text.find("id=\"RxBuyCar\"")) != std::string::npos,
+          "gamer list: a second prompt after the first, with its own button");
+
     std::string reversed = GamerShape(false, "\r\n");
     result = AddGamerList(reversed, words);
     Check(result.prompt_added && result.transition_added, "gamer list: either order of states works");
