@@ -8396,6 +8396,18 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_test_audio_xml": {
+  "type": "i32",
+  "default": "0",
+  "category": "MCLA/Debug",
+  "help": "\"Debug: simulate short audio XML reads. 0 = off, 1 = once each for PoliceVoices and PoliceScript, 2 = every PoliceScript attempt.\"",
+  "traits": [
+   "rex::kDebugOnly",
+   "rex::Range{0, 2}"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "lzx_stats": {
   "type": "bool",
   "default": "false",

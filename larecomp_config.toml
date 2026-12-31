@@ -27584,6 +27584,50 @@ name = "MCLA_StreamBufferProbe"
 address = 0x821BE250
 registers = ["r3"]
 
+# Only the failure edges enter the disc retry loop.
+[[midasm_hook]]
+name = "MCLA_DiscRetry"
+address = 0x821C4FD4
+registers = []
+
+[[midasm_hook]]
+name = "MCLA_DiscRetryOffset"
+address = 0x821C50AC
+registers = []
+
+[[midasm_hook]]
+name = "MCLA_XmlHeaderRead"
+address = 0x821BF9F0
+registers = ["r3"]
+
+# The audio loader assumes every open XML stream produced a document.
+[[midasm_hook]]
+name = "MCLA_AudioScriptOpen"
+address = 0x821F3FD0
+registers = ["r3", "r4", "r5"]
+
+[[midasm_hook]]
+name = "MCLA_AudioVoiceOpen"
+address = 0x821F3AE0
+registers = ["r3", "r4", "r5"]
+
+[[midasm_hook]]
+name = "MCLA_AudioXmlResult"
+address = 0x821F3FEC
+registers = ["r3", "r31"]
+jump_address_on_true = 0x821F4010
+
+[[midasm_hook]]
+name = "MCLA_AudioVoiceResult"
+address = 0x821F3AFC
+registers = ["r3", "r18"]
+jump_address_on_true = 0x821F3DF4
+
+[[midasm_hook]]
+name = "MCLA_AudioScriptParsed"
+address = 0x821F495C
+registers = ["r1"]
+
 # One instruction after call to sub_821BCE68 in sub_821E2940 (pgStreamer::Open, the
 # call that turns a resource path into a handle). The resolved path is still the
 # stack buffer at r1+0x60 and r3 is the handle, -1 when the archive did not have

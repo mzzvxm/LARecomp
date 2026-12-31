@@ -15,6 +15,7 @@ class DebugSettings final : public rex::SettingOwner {
  public:
   DebugSettings() : SettingOwner("larecomp") {}
 
+  REX_SETTING(i32, mcla_test_audio_xml, 0, "Debug: simulate short audio XML reads. 0 = off, 1 = once each for PoliceVoices and PoliceScript, 2 = every PoliceScript attempt.", rex::kDebugOnly, rex::Range{0, 2});
   REX_SETTING(bool, lzx_stats, false, "Measure pgStreamer LZX decompression (XMemDecompressStream): per-2s window stats "
     "appended to <exe>/lzx_stats.txt. For diagnosing streaming stutter (South Central).", rex::kDebugOnly);
 
@@ -57,6 +58,7 @@ class DebugSettings final : public rex::SettingOwner {
 inline larecomp::StaticImmortal<DebugSettings> g_debug_storage;
 inline constexpr DebugSettings& g_debug = g_debug_storage.value;
 
+constinit inline auto& mcla_test_audio_xml = g_debug.mcla_test_audio_xml;
 constinit inline auto& lzx_stats = g_debug.lzx_stats;
 constinit inline auto& mcla_gfx_probe = g_debug.mcla_gfx_probe;
 constinit inline auto& mcla_gfx_probe_frames = g_debug.mcla_gfx_probe_frames;

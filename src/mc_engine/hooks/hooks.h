@@ -205,6 +205,14 @@ void MCLA_DriverAnimName(const PPCRegister& r1);
 // never arrives leaves behind.
 void MCLA_InflateStep(PPCRegister& r3, PPCRegister& r4);
 void MCLA_StreamBufferProbe(PPCRegister& r3);
+void MCLA_DiscRetry();
+void MCLA_DiscRetryOffset();
+void MCLA_XmlHeaderRead(PPCRegister& r3);
+void MCLA_AudioScriptOpen(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5);
+void MCLA_AudioVoiceOpen(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5);
+bool MCLA_AudioXmlResult(PPCRegister& r3, PPCRegister& r31);
+bool MCLA_AudioVoiceResult(PPCRegister& r3, PPCRegister& r18);
+void MCLA_AudioScriptParsed(PPCRegister& r1);
 void MCLA_StartInputProbe();
 
 // datResource's fixup error. r3 is the resource descriptor, r4 the message and
