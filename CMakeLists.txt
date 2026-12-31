@@ -754,6 +754,9 @@ target_compile_features(larecomp_join_answer_test PRIVATE cxx_std_20)
 # Votes to kick: who may call one, when it passes, who is kept out (no game, no SDK, no network).
 add_executable(larecomp_vote_kick_test EXCLUDE_FROM_ALL src/mc_engine/online/relay_server/vote_kick_test.cpp)
 target_compile_features(larecomp_vote_kick_test PRIVATE cxx_std_20)
+# Buying another player's car: who may, and that nothing is sold or paid twice (no game, no SDK, no network).
+add_executable(larecomp_car_market_test EXCLUDE_FROM_ALL src/mc_engine/online/relay_server/car_market_test.cpp)
+target_compile_features(larecomp_car_market_test PRIVATE cxx_std_20)
 add_executable(larecomp_chat_protocol_test EXCLUDE_FROM_ALL src/mc_engine/online/chat/chat_protocol_test.cpp)
 target_compile_features(larecomp_chat_protocol_test PRIVATE cxx_std_20)
 # Where the chat box goes on the screen, and its text rules.
