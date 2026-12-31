@@ -22,11 +22,13 @@
 #include <rex/kernel/title_runtime.h>
 #include <rex/ppc/context.h>
 #include <rex/ppc/recompiled_code.h>
+#include <rex/path_settings.h>
 #include <rex/ui/ui_system.h>
 #include <rex/xam/title_channel.h>
 
 #include "larecomp_guest.h"
 #include "larecomp_log.h"
+#include "profile/larecomp_profile_store.h"
 #include "mc_engine/modloader/modsbrowser/mod_browser_ui.h"
 #include "mc_engine/online/car_market/car_market.h"
 #include "mc_engine/online/chat/chat.h"
@@ -39,6 +41,8 @@
 #include "vote_session.h"
 #include "mc_engine/ui/gamepad.h"
 #include "mc_engine/ui/hub.h"
+#include "mc_engine/ui/settings.h"
+#include "settings/larecomp_settings.h"
 #include "mc_engine/ui/imgui_theme.h"
 #include "mc_engine/ui/overlay_support.h"
 
@@ -485,6 +489,7 @@ class RoomDialog final : public mcla::ui::PanelDialog {
         pad_block_.Set(true);
         first_frame_ = true;
         picked_ = 0;
+        car_market::ClearSaid();
         State().Watch(true);
     }
 
@@ -516,6 +521,7 @@ class RoomDialog final : public mcla::ui::PanelDialog {
             return;
         }
         if (votes.Open()) Ballot(votes);
+        SaleRow();
         if (votes.roster.empty()) {
             Dim(votes.Silent() ? "This server does not have votes to kick."
                 : votes.Waiting() ? "Asking the server who is here..."
@@ -526,9 +532,31 @@ class RoomDialog final : public mcla::ui::PanelDialog {
         for (const vote::RosterEntry& e : votes.roster) Row(votes, e);
         ImGui::Separator();
         if (!votes.said.empty()) ImGui::TextWrapped("%s", votes.said.c_str());
+        if (const std::string said = car_market::Said(); !said.empty()) ImGui::TextWrapped("%s", said.c_str());
         Dim("Players show up here after 30 seconds in the room.");
         Dim("A kick needs a yes from more than half of the other players who can vote. The player leaves this room and cannot "
             "come back to it for 15 minutes.");
+    }
+
+    // Who may buy the car this player drives.
+    static void SaleRow() {
+        const std::string now = larecomp::settings::online_car_sale.Get();
+        const int at = now == "everyone" ? 2 : now == "friends" ? 1 : 0;
+        constexpr const char* kValues[] = {"off", "friends", "everyone"};
+        constexpr const char* kLabels[] = {"Nobody", "Friends", "Everyone"};
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Who can buy a copy of my car");
+        for (int i = 0; i < 3; ++i) {
+            ImGui::SameLine();
+            if (ImGui::RadioButton(kLabels[i], at == i) && at != i) {
+                cvar::SetFlagByName("online_car_sale", kValues[i]);
+                if (!profiles::EditConfig(rex::GetPathSettings().config_file.Get(), {{"online_car_sale", kValues[i]}}))
+                    LARECOMP_APP_WARN("[car-market] could not save who may buy the car");
+            }
+        }
+        Dim("You keep your car and earn $10,000 for each copy sold. The buyer pays the Rate My Ride price, and the copy comes "
+            "without performance parts.");
+        ImGui::Separator();
     }
 
     static void Ballot(Votes& votes) {
