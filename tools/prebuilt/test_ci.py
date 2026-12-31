@@ -159,9 +159,11 @@ class Workflow(unittest.TestCase):
         builds = ('release-linux-baseline', 'release-linux-v3', 'release-linux-v4',
                   'release-windows-baseline', 'release-windows-v3', 'release-windows-v4')
         upload_job = self.jobs['upload']
+        self.assertIn('published: ${{ steps.prepare.outputs.published }}', self.jobs['draft'])
         self.assertNotIn('transfer-package:', self.jobs['test-build'])
         for name in builds:
             self.assertIn('uses: ./.github/workflows/prebuilt-build.yml', self.jobs[name])
+            self.assertIn(f"    if: ({PUBLISHING}) && needs.draft.outputs.published != 'true'\n", self.jobs[name])
             self.assertIn("transfer-package: ${{ needs.draft.outputs.release-id != '' }}", self.jobs[name])
             self.assertIn(f'needs.{name}.outputs.artifact-id', upload_job)
         self.assertIn('if: inputs.transfer-package', self.builder)

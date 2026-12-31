@@ -59,6 +59,34 @@ class ReleaseTests(unittest.TestCase):
                 prepare(REPO, COMMIT, SDK)
             gh.assert_called_once_with('api', '--paginate', '--slurp', f'{API}?per_page=100')
 
+    def test_packages_that_are_public_already_need_no_draft_and_no_build(self):
+        packages = [f'larecomp-code-{COMMIT[:12]}-{platform}-{cpu}.zip' for platform in TOOLCHAINS for cpu in CPU_LEVELS]
+        names = [*packages, f'code-prebuilt-{COMMIT[:12]}.json']
+
+        def published(names, state='uploaded'):
+            return row(7, tag=TAG, draft=False, assets=[{'name': name, 'state': state} for name in names])
+
+        with patch('release.gh', return_value=[[published(names)]]) as gh:
+            self.assertIsNone(prepare(REPO, COMMIT, SDK))
+        gh.assert_called_once_with('api', '--paginate', '--slurp', f'{API}?per_page=100')
+        for incomplete in (published(names[1:]), published(packages), published(names, 'starter')):
+            with (self.subTest(assets=incomplete['assets']), patch('release.gh', return_value=[[incomplete]]),
+                  self.assertRaisesRegex(ValueError, 'exists')):
+                prepare(REPO, COMMIT, SDK)
+
+    def test_prepare_tells_the_workflow_whether_to_build(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for number, (release_id, written) in enumerate([(7, 'release-id=7\npublished=false\n'),
+                                                            (None, 'release-id=\npublished=true\n')]):
+                output = Path(folder) / str(number)
+                environment = {'GH_TOKEN': 'token', 'PREBUILT_RELEASE_REPO': REPO, 'GITHUB_REPOSITORY': 'mzzvxm/LARecomp',
+                               'GITHUB_SHA': COMMIT, 'GITHUB_OUTPUT': str(output)}
+                with (self.subTest(release_id=release_id), patch.dict('release.os.environ', environment),
+                      patch('release.sys.argv', ['release.py', 'prepare']), patch('release.prepare', return_value=release_id),
+                      redirect_stdout(StringIO())):
+                    main()
+                self.assertEqual(output.read_text(encoding='utf-8'), written)
+
     def test_concurrent_prune_404_on_get_and_delete_is_benign(self):
         releases = [row(i) for i in range(1, 5)]
         with patch('release.gh', side_effect=[[releases], row(5, tag=TAG), missing(), row(1), missing()]) as gh:
@@ -93,7 +121,7 @@ class ReleaseTests(unittest.TestCase):
                     main()
                 gh.assert_not_called()
                 self.assertEqual(message.getvalue(), f'Skipping prebuilt publication because the {reason} is missing.\n')
-                self.assertEqual(output.read_text(encoding='utf-8'), 'release-id=\n')
+                self.assertEqual(output.read_text(encoding='utf-8'), 'release-id=\npublished=false\n')
 
     def test_cli_refuses_the_game_repository_without_calling_github(self):
         env = {'GITHUB_REPOSITORY': 'mzzvxm/LARecomp', 'GH_TOKEN': 'fixture',
@@ -116,7 +144,7 @@ class ReleaseTests(unittest.TestCase):
                   patch('release.prepare', return_value=7) as prepare_draft):
                 main()
             prepare_draft.assert_called_once_with(REPO, COMMIT, pin.read_text(encoding='utf-8').strip(), skip_prune=False)
-            self.assertEqual(output.read_text(encoding='utf-8'), 'release-id=7\n')
+            self.assertEqual(output.read_text(encoding='utf-8'), 'release-id=7\npublished=false\n')
 
     def test_upload_returns_only_if_the_existing_digest_matches(self):
         with tempfile.TemporaryDirectory() as folder:

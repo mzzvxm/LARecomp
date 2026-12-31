@@ -18,13 +18,25 @@ SDK_PIN = Path(__file__).resolve().parents[2] / 'tools/release/lar-rxsdk.pin'
 COMMIT_MARKER = 'Built from LARecomp game commit '
 
 
-def draft_game_commit(release):
+def game_commit(release):
     tag = release['tag_name']
-    if (release.get('draft') is not True or release.get('prerelease') is not True or not re.fullmatch(r'code-[0-9a-f]{12}', tag)
+    if (release.get('prerelease') is not True or not re.fullmatch(r'code-[0-9a-f]{12}', tag)
             or release.get('name') != f'Prebuilt code {tag[5:]}'):
         return None
     commits = re.findall(rf'^{COMMIT_MARKER}([0-9a-f]{{40}})\.\r?$', release.get('body') or '', re.MULTILINE)
     return commits[0] if len(commits) == 1 and commits[0].startswith(tag[5:]) else None
+
+
+def draft_game_commit(release):
+    return game_commit(release) if release.get('draft') is True else None
+
+
+def is_published(release, commit, sdk_commit):
+    """True when this commit's packages and their index are public already, as when main moves to a release branch's tip."""
+    uploaded = [asset['name'] for asset in release.get('assets') or [] if asset['state'] == 'uploaded']
+    packages = [name for name in uploaded if name.startswith(f'larecomp-code-{commit[:12]}-')]
+    return (release.get('draft') is False and game_commit(release) == commit and release['target_commitish'] == sdk_commit
+            and len(packages) == len(TOOLCHAINS) * len(CPU_LEVELS) and f'code-prebuilt-{commit[:12]}.json' in uploaded)
 
 
 def expired_drafts(releases):
@@ -55,6 +67,7 @@ def prune(api, releases, keep_id):
 
 
 def prepare(repo, commit, sdk_commit, *, skip_prune=False):
+    """The id of this commit's draft, or None when its packages are public already."""
     tag = f'code-{commit[:12]}'
     api = f'repos/{repo}/releases'
     pages = gh('api', '--paginate', '--slurp', f'{api}?per_page=100')
@@ -71,6 +84,8 @@ def prepare(repo, commit, sdk_commit, *, skip_prune=False):
         except subprocess.CalledProcessError as error:
             raise ValueError(f'Could not create draft {tag}: {error.stderr}') from error
         releases.append(draft)
+    if is_published(draft, commit, sdk_commit):
+        return None
     if draft_game_commit(draft) != commit or draft['target_commitish'] != sdk_commit:
         raise ValueError(f'{tag} exists and is not this commit’s draft')
     if not skip_prune:
@@ -141,7 +156,8 @@ def finalize(repo, commit, sdk_commit, release_id, entries, publish):
 
 def write_release_id(release_id):
     with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
-        output.write(f'release-id={release_id}\n')
+        output.write(f'release-id={release_id or ""}\n')
+        output.write(f'published={"true" if release_id is None else "false"}\n')
 
 
 def main():
@@ -169,7 +185,10 @@ def main():
     if not all(re.fullmatch(r'[0-9a-f]{40}', value) for value in (commit, sdk_commit)):
         parser.error('The game and SDK commits must be full lowercase Git commit IDs.')
     if args.command == 'prepare':
-        write_release_id(prepare(repo, commit, sdk_commit, skip_prune=args.skip_prune))
+        release_id = prepare(repo, commit, sdk_commit, skip_prune=args.skip_prune)
+        if release_id is None:
+            print(f'The packages of {commit[:12]} are public already. Nothing to build.')
+        write_release_id(release_id)
     elif args.command == 'upload':
         if args.release_id is None or args.asset is None:
             parser.error('upload requires --release-id and --asset')

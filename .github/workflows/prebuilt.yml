@@ -22,6 +22,8 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       release-id: ${{ steps.prepare.outputs.release-id }}
+      # Main often moves to the tip of a release branch whose packages are out already.
+      published: ${{ steps.prepare.outputs.published }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,7 +46,7 @@ jobs:
       cpu: ${{ matrix.cpu }}
 
   release-linux-baseline:
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')
+    if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && needs.draft.outputs.published != 'true'
     needs: draft
     uses: ./.github/workflows/prebuilt-build.yml
     with:
@@ -53,7 +55,7 @@ jobs:
       transfer-package: ${{ needs.draft.outputs.release-id != '' }}
 
   release-linux-v3:
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')
+    if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && needs.draft.outputs.published != 'true'
     needs: draft
     uses: ./.github/workflows/prebuilt-build.yml
     with:
@@ -62,7 +64,7 @@ jobs:
       transfer-package: ${{ needs.draft.outputs.release-id != '' }}
 
   release-linux-v4:
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')
+    if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && needs.draft.outputs.published != 'true'
     needs: draft
     uses: ./.github/workflows/prebuilt-build.yml
     with:
@@ -71,7 +73,7 @@ jobs:
       transfer-package: ${{ needs.draft.outputs.release-id != '' }}
 
   release-windows-baseline:
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')
+    if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && needs.draft.outputs.published != 'true'
     needs: draft
     uses: ./.github/workflows/prebuilt-build.yml
     with:
@@ -80,7 +82,7 @@ jobs:
       transfer-package: ${{ needs.draft.outputs.release-id != '' }}
 
   release-windows-v3:
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')
+    if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && needs.draft.outputs.published != 'true'
     needs: draft
     uses: ./.github/workflows/prebuilt-build.yml
     with:
@@ -89,7 +91,7 @@ jobs:
       transfer-package: ${{ needs.draft.outputs.release-id != '' }}
 
   release-windows-v4:
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')
+    if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && needs.draft.outputs.published != 'true'
     needs: draft
     uses: ./.github/workflows/prebuilt-build.yml
     with:
