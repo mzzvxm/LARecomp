@@ -171,7 +171,7 @@ bool MCLA_AudioVoiceResult(PPCRegister& r3, PPCRegister& r18) {
     return !r3.u32;
 }
 
-void MCLA_AudioScriptParsed(PPCRegister& r1) {
+void MCLA_AudioScriptParsed(const PPCRegister& r1) {
     if (!larecomp::settings::mcla_test_audio_xml.Get()) return;
     const auto* base = larecomp::guest::Membase();
     const auto owner = ReadGuestU32(base, r1.u32 + 900);
