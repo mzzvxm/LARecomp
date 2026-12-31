@@ -28,9 +28,11 @@
 #include "larecomp_guest.h"
 #include "larecomp_log.h"
 #include "mc_engine/modloader/modsbrowser/mod_browser_ui.h"
+#include "mc_engine/online/car_market/car_market.h"
 #include "mc_engine/online/chat/chat.h"
 #include "mc_engine/online/online_common.h"
 #include "mc_engine/online/online_toast.h"
+#include "mc_engine/online/protocol/car_market_protocol.h"
 #include "mc_engine/online/protocol/vote_protocol.h"
 #include "mc_engine/online/online_speak_live.h"
 #include "mc_engine/online/system_link.h"
@@ -582,6 +584,7 @@ void StartVoteKick(rex::ui::IUISystem& ui) {
 }
 
 void OnTitleMessage(const uint8_t* body, size_t len) {
+    if (market::IsMarket(body, len)) return car_market::OnTitleMessage(body, len);
     const auto generation = session.Generation();
     if (!len || !larecomp::online::VotesEnabled()) return;
     // The relay may tell us about a server kick or ban before we enter a room.
