@@ -101,6 +101,8 @@ class PatchesSettings final : public rex::SettingOwner {
     "show the same underglow (the pulse is a function of the clock, and a picture A/B of the neon's light cannot be judged when it differs by run). Below 0 (the default): the game's own pulse. Live.", rex::kDebugOnly, rex::Range{-1.0, 1.0});
 
   REX_SETTING(bool, mcla_fix_neon_limit_off, false, "Diagnostic (tests): turn the neon value limit off, so the guest's own neon values reach the lights and glow volumes unchanged. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_fix_shader_var_guard, true, "Diagnostic (tests): skip a shader variable of the driver draw when the car's shader data is not sound, instead of crashing. Live.", rex::kDebugOnly);
+  REX_SETTING(i32, mcla_test_bad_shader_var, 0, "Test: make this many shader variable calls of the driver draw see bad data (from the 600th on). Live.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_fix_neon_legacy, false, "Diagnostic (tests): use the older neon limit rule (above 2.0 scaled to 1.0) instead of the per-place ceilings. Live.", rex::kDebugOnly);
 
@@ -203,6 +205,8 @@ constinit inline auto& mcla_fix_neon_30hz = g_patches.mcla_fix_neon_30hz;
 constinit inline auto& mcla_fix_neon_legacy = g_patches.mcla_fix_neon_legacy;
 constinit inline auto& mcla_fix_neon_limit_off = g_patches.mcla_fix_neon_limit_off;
 constinit inline auto& mcla_fix_neon_pulse_pin = g_patches.mcla_fix_neon_pulse_pin;
+constinit inline auto& mcla_fix_shader_var_guard = g_patches.mcla_fix_shader_var_guard;
+constinit inline auto& mcla_test_bad_shader_var = g_patches.mcla_test_bad_shader_var;
 constinit inline auto& real_frame_delta = g_patches.real_frame_delta;
 constinit inline auto& showroom_unlimited = g_patches.showroom_unlimited;
 constinit inline auto& skip_intro = g_patches.skip_intro;
