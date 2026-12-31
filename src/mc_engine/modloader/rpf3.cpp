@@ -538,7 +538,8 @@ bool Rpf3Writer::Write(const std::filesystem::path& out_path) const {
             words[2] = 0x80000000u | node.first_child;
             words[3] = child_count;
         } else {
-            if (node.data_offset >= 0x80000000ull) return false;  // the top bit of the offset word marks a folder
+            // The top bit of the offset word marks a folder, and no file may reach past what an offset can name.
+            if (node.data_offset + node.file->payload_size() > 0x80000000ull) return false;
             words[0] = hash_of(node);
             words[1] = static_cast<uint32_t>(node.file->payload_size());
             // Eight bits of type, not eleven -- see Rpf3Entry::data_offset. The

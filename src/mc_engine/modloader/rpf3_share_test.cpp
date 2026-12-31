@@ -71,13 +71,18 @@ int main() {
     Check(std::filesystem::file_size(path) <= 2048 * (2 + 10 + 10 + 1 + 1), "and the file is that much smaller");
     std::filesystem::remove(path);
 
-    // Nothing may start at 2 GiB or past it: the top bit of an entry's offset marks a folder. Refused before a
-    // byte is written, so the sources need not exist.
+    // Nothing may reach past 2 GiB: the top bit of an entry's offset marks a folder. Refused before a byte is
+    // written, so the sources need not exist.
     Rpf3Writer large;
     large.AddFromFile("one.bin", "not-there", 1ull << 31, 0, 0);
     large.AddFromFile("two.bin", "not-there", 1ull << 31, 0, 0);
     Check(!large.Write(path), "an archive with an entry past 2 GiB is refused");
     Check(!std::filesystem::exists(path), "and none is left behind");
+    Rpf3Writer crossing;  // both start below 2 GiB, the second ends past it
+    crossing.AddFromFile("one.bin", "not-there", 1200ull << 20, 0, 0);
+    crossing.AddFromFile("two.bin", "not-there", 1200ull << 20, 0, 0);
+    Check(!crossing.Write(path), "an entry that ends past 2 GiB is refused");
+    Check(!std::filesystem::exists(path), "and none is left behind either");
 
     if (g_failures) return 1;
     std::printf("rpf3_share: all passed\n");

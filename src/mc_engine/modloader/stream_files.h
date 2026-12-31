@@ -50,7 +50,12 @@ inline std::set<std::string> ModsBeyondStreamBudget(const ModStreamCosts& mods, 
         for (const auto& [key, slots] : files)
             if (!counted.contains(key) && fresh.insert(key).second) cost += slots;
         if (cost == 0) continue;
-        if (full || used + cost > budget) {
+        // A mod that would not fit even alone is left out by itself: the ones after it still get their turn.
+        if (cost > budget) {
+            left_out.insert(mod);
+            continue;
+        }
+        if (full || cost > budget - used) {
             full = true;
             left_out.insert(mod);
             continue;

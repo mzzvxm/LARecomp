@@ -661,10 +661,14 @@ bool LeaveOutModsBeyondArchive(const Rpf3Writer& writer) {
     });
     for (const auto& [original, kib] : own) budget -= std::min<uint64_t>(budget, kib);
 
-    const std::set<std::string> left_out = ModsBeyondStreamBudget(costs, static_cast<uint32_t>(budget));
+    std::set<std::string> left_out = ModsBeyondStreamBudget(costs, static_cast<uint32_t>(budget));
+    // Another pass is only worth making when it drops a mod that was not dropped before.
+    std::erase_if(left_out, [](const std::string& mod) { return g_too_big.contains(mod); });
     if (left_out.empty()) return false;
-    for (const std::string& mod : left_out)
+    for (const std::string& mod : left_out) {
         LARECOMP_APP_ERROR("[mods] {}: left out. The mods are too big to load together; turn some off", mod);
+        larecomp::mods::ActiveSession().Retract(larecomp::mods::ModFolderOrigin(mod));
+    }
     mcla::ui::ReportRefusedModFile(*left_out.begin(),
                                    std::to_string(left_out.size()) + " mod(s) left out, this one first",
                                    "Your mods are too big to load together. Turn some off.");
@@ -7312,6 +7316,12 @@ void BuildModArchivesEnabled() {
         ScanMods(models_dir, mods, rim_mods, tire_mods, car_mods, raw_files);
         left_out = LeaveOutModsBeyondOpenFiles(game_root / kSourceArchiveName, mods, rim_mods,
                                                tire_mods, car_mods, raw_files);
+        const auto accept = [](const auto& name) { larecomp::mods::NoteActiveMod(name); };
+        larecomp::mods::AcceptScannedMods(mods, accept);
+        larecomp::mods::AcceptScannedMods(rim_mods, accept);
+        larecomp::mods::AcceptScannedMods(tire_mods, accept);
+        larecomp::mods::AcceptScannedMods(car_mods, accept);
+        larecomp::mods::AcceptScannedMods(raw_files, accept);
     }
     if (have_models) {
         mc::modloader::AcceptPresentModData(models_dir, larecomp::mods::WithoutMods(),
@@ -8186,15 +8196,6 @@ void BuildModArchivesEnabled() {
         boot::EndPhase();
         return;
     }
-    {
-        const auto accept = [](const auto& name) { larecomp::mods::NoteActiveMod(name); };
-        larecomp::mods::AcceptScannedMods(mods, accept);
-        larecomp::mods::AcceptScannedMods(rim_mods, accept);
-        larecomp::mods::AcceptScannedMods(tire_mods, accept);
-        larecomp::mods::AcceptScannedMods(car_mods, accept);
-        larecomp::mods::AcceptScannedMods(raw_files, accept);
-    }
-
     const auto archive_started = std::chrono::steady_clock::now();
     {
         std::array<char, kMaxMusicArchives> failed_shard{};

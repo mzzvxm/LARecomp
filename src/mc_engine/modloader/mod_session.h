@@ -48,6 +48,15 @@ class SessionCount {
     }
   }
 
+  // Takes back a source that turned out not to fit and is not loaded.
+  void Retract(std::string_view source) {
+    std::lock_guard lock(mutex_);
+    const auto it = sources_.find(source);
+    if (it == sources_.end()) return;
+    sources_.erase(it);
+    if (!disabled_) sink_(sources_.size());
+  }
+
  private:
   const bool disabled_;
   Sink sink_;

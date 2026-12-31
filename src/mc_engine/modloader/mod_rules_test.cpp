@@ -576,6 +576,9 @@ void OpenFileTable() {
           "whole mods from the end; a mod that adds nothing new stays");
     Check(ModsBeyondStreamBudget(costs, 0) == std::set<std::string>({"A_car", "b_car", "c_car", "d_copy", "e_small"}),
           "no room for any");
+    costs["0_huge"] = {{"car:vp_huge", 1000}};
+    Check(ModsBeyondStreamBudget(costs, 661) == std::set<std::string>{"0_huge"},
+          "a mod that is too big on its own leaves alone, not with every mod after it");
 }
 
 int main() {

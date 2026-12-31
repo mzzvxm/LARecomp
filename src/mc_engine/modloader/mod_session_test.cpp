@@ -50,6 +50,13 @@ int main() {
     std::fprintf(stderr, "a later accepted mod updates the session count\n");
     return EXIT_FAILURE;
   }
+  count.Retract("two");
+  count.Retract("two");
+  count.Retract("never accepted");
+  if (logged != std::vector<size_t>{0, 1, 2, 1}) {
+    std::fprintf(stderr, "a mod taken back is no longer counted\n");
+    return EXIT_FAILURE;
+  }
   std::vector<size_t> clean;
   std::vector<std::string> warnings;
   larecomp::mods::SessionCount disabled_count(true, [&](size_t n) { clean.push_back(n); }, false,
