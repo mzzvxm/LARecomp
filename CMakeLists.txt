@@ -892,6 +892,14 @@ target_compile_features(larecomp_song_stats_test PRIVATE cxx_std_20)
 add_executable(larecomp_string_table_rules_test EXCLUDE_FROM_ALL
     src/mc_engine/menus/string_table_rules_test.cpp)
 target_include_directories(larecomp_string_table_rules_test PRIVATE src/mc_engine/menus)
+# Files with the same bytes are stored once in the mod archive (src/mc_engine/modloader/rpf3.h), a check that needs no game.
+add_executable(larecomp_rpf3_share_test EXCLUDE_FROM_ALL
+    src/mc_engine/modloader/rpf3_share_test.cpp
+    src/mc_engine/modloader/rpf3.cpp
+    src/mc_engine/modloader/aes256.cpp
+    src/mc_engine/modloader/texture.cpp)
+target_compile_features(larecomp_rpf3_share_test PRIVATE cxx_std_20)
+target_include_directories(larecomp_rpf3_share_test PRIVATE src src/mc_engine/modloader)
 # The merges of files that downloadable content and a mod both ship (src/mc_engine/modloader/content_merge.h) have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_content_merge_test, then run <build dir>/larecomp_content_merge_test (exit 0 = passed).
 add_executable(larecomp_content_merge_test EXCLUDE_FROM_ALL

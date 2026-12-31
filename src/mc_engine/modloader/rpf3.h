@@ -254,6 +254,16 @@ class Rpf3Writer {
     // and drops the later ones, returning the paths it dropped.
     std::vector<std::string> DropRepeats();
 
+    // For each entry, the index of the first entry holding the same bytes, or its own. Such entries are written
+    // once and share the place; only bytes already in memory are compared.
+    std::vector<size_t> Originals() const;
+    // Each entry's size, who supplied it, and the entry whose bytes it shares (Originals).
+    template <class Visit>
+    void ForEachPayload(Visit&& visit) const {
+        const std::vector<size_t> originals = Originals();
+        for (size_t i = 0; i < files_.size(); ++i) visit(files_[i].payload_size(), files_[i].origins, originals[i]);
+    }
+
  private:
     uint64_t Fingerprint() const;
     bool ReadEntry(std::string_view path, std::vector<uint8_t>& out) const;

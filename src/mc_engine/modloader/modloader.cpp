@@ -639,6 +639,39 @@ void ScanMods(const std::filesystem::path& models_dir, std::vector<ModEntry>& ch
 
 std::string RimResourcePath(const std::string& rim);
 
+// Mods whose files did not fit under 2 GiB in the last pass, and whether to build again without them.
+std::set<std::string> g_too_big;
+bool g_rebuild = false;
+
+// A file past 2 GiB in an archive cannot be read by the game. Leaves out whole mods, from the end of the name
+// order, until what the rest put in the archive fits. Bytes that entries share are stored, and counted, once.
+bool LeaveOutModsBeyondArchive(const Rpf3Writer& writer) {
+    // Room is kept for the table of contents.
+    uint64_t budget = ((1ull << 31) - (96ull << 20)) >> 10;
+    ModStreamCosts costs;
+    std::map<size_t, uint32_t> own;
+    writer.ForEachPayload([&](uint64_t size, const std::vector<std::string>& origins, size_t original) {
+        const auto kib = static_cast<uint32_t>(((size + 2047) & ~uint64_t{2047}) >> 10);
+        const auto mod = std::find_if(origins.begin(), origins.end(),
+                                      [](const std::string& origin) { return origin.starts_with("mod:"); });
+        if (mod == origins.end())
+            own[original] = kib;
+        else
+            costs[mod->substr(4)].emplace_back(std::to_string(original), kib);
+    });
+    for (const auto& [original, kib] : own) budget -= std::min<uint64_t>(budget, kib);
+
+    const std::set<std::string> left_out = ModsBeyondStreamBudget(costs, static_cast<uint32_t>(budget));
+    if (left_out.empty()) return false;
+    for (const std::string& mod : left_out)
+        LARECOMP_APP_ERROR("[mods] {}: left out. The mods are too big to load together; turn some off", mod);
+    mcla::ui::ReportRefusedModFile(*left_out.begin(),
+                                   std::to_string(left_out.size()) + " mod(s) left out, this one first",
+                                   "Your mods are too big to load together. Turn some off.");
+    g_too_big.insert(left_out.begin(), left_out.end());
+    return true;
+}
+
 // Takes out of the scan whole mods whose new files would not fit in the game's table of open files
 // (stream_files.h), so that they are as if switched off. Returns their folders' names.
 std::set<std::string> LeaveOutModsBeyondOpenFiles(const std::filesystem::path& source_archive,
@@ -646,8 +679,17 @@ std::set<std::string> LeaveOutModsBeyondOpenFiles(const std::filesystem::path& s
                                                   std::vector<ModEntry>& rims, std::vector<ModEntry>& tires,
                                                   std::vector<VehicleMod>& vehicles,
                                                   std::vector<RawFile>& raw_files) {
+    const auto erase = [&](const std::set<std::string>& mods) {
+        const auto out = [&](const auto& item) { return mods.contains(item.mod_name); };
+        std::erase_if(characters, out);
+        std::erase_if(rims, out);
+        std::erase_if(tires, out);
+        std::erase_if(vehicles, out);
+        std::erase_if(raw_files, out);
+    };
+    erase(g_too_big);
     Rpf3Reader stock;
-    if (!stock.Open(source_archive)) return {};
+    if (!stock.Open(source_archive)) return g_too_big;
     // A new car built from a model brings a copy of its donor's folder; the fullest hold under 220 files.
     constexpr uint32_t kBuiltCarSlots = 220;
     constexpr uint32_t kBuiltWheelSlots = 2;  // a mesh and its textures
@@ -669,20 +711,16 @@ std::set<std::string> LeaveOutModsBeyondOpenFiles(const std::filesystem::path& s
             if (!stock.Find(RimResourcePath(wheel.asset), entry))
                 costs[wheel.mod_name].emplace_back("wheel:" + lower(wheel.asset), kBuiltWheelSlots);
 
-    const std::set<std::string> left_out = ModsBeyondStreamBudget(costs, kModStreamBudget);
-    if (left_out.empty()) return left_out;
-    const auto out = [&](const auto& item) { return left_out.contains(item.mod_name); };
-    std::erase_if(characters, out);
-    std::erase_if(rims, out);
-    std::erase_if(tires, out);
-    std::erase_if(vehicles, out);
-    std::erase_if(raw_files, out);
+    std::set<std::string> left_out = ModsBeyondStreamBudget(costs, kModStreamBudget);
+    if (left_out.empty()) return g_too_big;
+    erase(left_out);
     for (const std::string& mod : left_out)
         LARECOMP_APP_ERROR("[mods] {}: left out. The mods add more files than the game can hold open; "
                            "turn some car mods off", mod);
     mcla::ui::ReportRefusedModFile(*left_out.begin(),
                                    std::to_string(left_out.size()) + " mod(s) left out, this one first",
                                    "Too many car and wheel mods to load at once. Turn some off.");
+    left_out.insert(g_too_big.begin(), g_too_big.end());
     return left_out;
 }
 
@@ -7274,12 +7312,6 @@ void BuildModArchivesEnabled() {
         ScanMods(models_dir, mods, rim_mods, tire_mods, car_mods, raw_files);
         left_out = LeaveOutModsBeyondOpenFiles(game_root / kSourceArchiveName, mods, rim_mods,
                                                tire_mods, car_mods, raw_files);
-        const auto accept = [](const auto& name) { larecomp::mods::NoteActiveMod(name); };
-        larecomp::mods::AcceptScannedMods(mods, accept);
-        larecomp::mods::AcceptScannedMods(rim_mods, accept);
-        larecomp::mods::AcceptScannedMods(tire_mods, accept);
-        larecomp::mods::AcceptScannedMods(car_mods, accept);
-        larecomp::mods::AcceptScannedMods(raw_files, accept);
     }
     if (have_models) {
         mc::modloader::AcceptPresentModData(models_dir, larecomp::mods::WithoutMods(),
@@ -8149,6 +8181,20 @@ void BuildModArchivesEnabled() {
     // The shards are independent files, so they are written side by side. Only
     // the ones that changed cost anything (WriteIfChanged). Two at a time: more
     // only helps on an SSD and costs seeks on a spinning disk.
+    if (LeaveOutModsBeyondArchive(writer)) {
+        g_rebuild = true;
+        boot::EndPhase();
+        return;
+    }
+    {
+        const auto accept = [](const auto& name) { larecomp::mods::NoteActiveMod(name); };
+        larecomp::mods::AcceptScannedMods(mods, accept);
+        larecomp::mods::AcceptScannedMods(rim_mods, accept);
+        larecomp::mods::AcceptScannedMods(tire_mods, accept);
+        larecomp::mods::AcceptScannedMods(car_mods, accept);
+        larecomp::mods::AcceptScannedMods(raw_files, accept);
+    }
+
     const auto archive_started = std::chrono::steady_clock::now();
     {
         std::array<char, kMaxMusicArchives> failed_shard{};
@@ -8222,7 +8268,17 @@ void Reset() {
     g_archives_to_mount.clear();
     g_archive_origins.clear();
 }
-void BuildEnabled() { BuildModArchivesEnabled(); }
+void BuildEnabled() {
+    // Built again without the mods that did not fit.
+    do {
+        g_rebuild = false;
+        Reset();
+        g_wheel_memory.wheels = 0;
+        g_wheel_memory.before = 0;
+        g_wheel_memory.after = 0;
+        BuildModArchivesEnabled();
+    } while (g_rebuild);
+}
 }  // namespace archive_build
 
 void Init() {

@@ -17,6 +17,7 @@ inline std::vector<std::string> ModsAtOffset(const Rpf3Reader& archive, const st
     Rpf3Entry root;
     if (!archive.Root(root)) return mods;
     std::vector<Rpf3Entry> open{root}, children;
+    // Every entry at the offset counts: entries with the same bytes share one place.
     while (!open.empty()) {
         const Rpf3Entry directory = open.back();
         open.pop_back();
@@ -35,7 +36,6 @@ inline std::vector<std::string> ModsAtOffset(const Rpf3Reader& archive, const st
                     if (std::find(mods.begin(), mods.end(), name) == mods.end()) mods.push_back(name);
                 }
             }
-            return mods;
         }
     }
     return mods;

@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <unordered_set>
@@ -406,6 +407,28 @@ void Rpf3Writer::AddFromFile(std::string path, std::filesystem::path source, uin
     files_.push_back(std::move(pending));
 }
 
+std::vector<size_t> Rpf3Writer::Originals() const {
+    std::vector<size_t> originals(files_.size());
+    // Size and a hash of both ends first, so that whole files are compared only when they are likely the same.
+    std::map<std::pair<size_t, size_t>, std::vector<size_t>> seen;
+    for (size_t i = 0; i < files_.size(); ++i) {
+        originals[i] = i;
+        const PendingFile& file = files_[i];
+        if (file.on_disk() || file.data.empty()) continue;
+        const std::string_view bytes(reinterpret_cast<const char*>(file.data.data()), file.data.size());
+        const size_t end = std::min<size_t>(bytes.size(), 4096);
+        const std::hash<std::string_view> hash;
+        auto& same = seen[{bytes.size(), hash(bytes.substr(0, end)) ^ (hash(bytes.substr(bytes.size() - end)) << 1)}];
+        const auto found = std::find_if(same.begin(), same.end(),
+                                        [&](size_t other) { return files_[other].data == file.data; });
+        if (found != same.end())
+            originals[i] = *found;
+        else
+            same.push_back(i);
+    }
+    return originals;
+}
+
 bool Rpf3Writer::Write(const std::filesystem::path& out_path) const {
     // Build the directory tree. Nodes are keyed by their full path so the same
     // directory mentioned by several files collapses into one node.
@@ -418,6 +441,7 @@ bool Rpf3Writer::Write(const std::filesystem::path& out_path) const {
         uint32_t entry_index = 0;
         uint32_t first_child = 0;
         uint64_t data_offset = 0;
+        bool shared = false;  // another entry writes these bytes
     };
 
     std::vector<Node> nodes;
@@ -486,10 +510,18 @@ bool Rpf3Writer::Write(const std::filesystem::path& out_path) const {
     // Lay the payloads out after the TOC, each on a 2048-byte boundary since
     // the entry only stores offset/2048.
     uint64_t cursor = AlignUp(kTocOffset + toc_size, kAlign);
+    const std::vector<size_t> originals = Originals();
+    std::vector<uint64_t> placed(files_.size(), 0);  // no payload starts at 0, the header is there
     for (size_t index : order) {
         Node& node = nodes[index];
         if (node.is_dir) continue;
-        node.data_offset = cursor;
+        uint64_t& place = placed[originals[static_cast<size_t>(node.file - files_.data())]];
+        if (place != 0 && node.file->payload_size() != 0) {
+            node.data_offset = place;
+            node.shared = true;
+            continue;
+        }
+        place = node.data_offset = cursor;
         cursor = AlignUp(cursor + node.file->payload_size(), kAlign);
     }
     const uint64_t total_size = cursor;
@@ -506,7 +538,7 @@ bool Rpf3Writer::Write(const std::filesystem::path& out_path) const {
             words[2] = 0x80000000u | node.first_child;
             words[3] = child_count;
         } else {
-            if ((node.data_offset / kAlign) > 0x1FFFFFull) return false;  // 21-bit sector field
+            if (node.data_offset >= 0x80000000ull) return false;  // the top bit of the offset word marks a folder
             words[0] = hash_of(node);
             words[1] = static_cast<uint32_t>(node.file->payload_size());
             // Eight bits of type, not eleven -- see Rpf3Entry::data_offset. The
@@ -555,7 +587,7 @@ bool Rpf3Writer::Write(const std::filesystem::path& out_path) const {
     std::vector<uint8_t> copy_buffer;
     for (size_t index : order) {
         const Node& node = nodes[index];
-        if (node.is_dir || !ok) continue;
+        if (node.is_dir || node.shared || !ok) continue;
         at = pad_to(node.data_offset, at);
         if (!ok) break;
 
@@ -603,7 +635,7 @@ bool Rpf3Writer::Write(const std::filesystem::path& out_path) const {
 uint64_t Rpf3Writer::Fingerprint() const {
     // Bump when Write lays the archive out differently, so a stamp written by
     // the old layout can never vouch for an archive in the new one.
-    constexpr uint64_t kLayoutVersion = 2;
+    constexpr uint64_t kLayoutVersion = 3;
     uint64_t h = 0xCBF29CE484222325ull;
     auto mix = [&h](const void* data, size_t size) {
         const auto* bytes = static_cast<const uint8_t*>(data);
