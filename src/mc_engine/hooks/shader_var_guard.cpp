@@ -27,22 +27,27 @@ namespace {
 std::atomic<uint32_t> g_skipped{0};
 std::atomic<uint32_t> g_driver_calls{0};
 
-// Reads guest words, asking the memory manager once per 4 KB page it has not just asked about.
+// Pages this thread has found readable, so that the memory manager is asked once per page and not once per word. A page given back since would
+// be taken for readable, which is no worse than the game's own read of it. Page 0 is never mapped, so 0 marks an empty place.
+thread_local uint32_t t_readable[64];
+
+// Reads guest words.
 struct Reader {
     uint8_t* base;
     rex::kernel::GuestAddressSpace* memory;
-    uint32_t page = 0;  // the last page found readable (page 0 is never mapped)
 
     std::optional<uint32_t> operator()(uint32_t address) {
         if (address < 0x10000u || (address & 3u) != 0) return std::nullopt;
-        if ((address & ~0xFFFu) != page) {
+        const uint32_t page = address & ~0xFFFu;
+        uint32_t& known = t_readable[(address >> 12) & 63u];
+        if (known != page) {
             auto* heap = memory->LookupHeap(address);
             if (!heap) return std::nullopt;
             const auto access = heap->QueryRangeAccess(address, address + 3u);
             if ((static_cast<uint32_t>(access) & static_cast<uint32_t>(rex::memory::PageAccess::kReadOnly)) == 0) {
                 return std::nullopt;
             }
-            page = address & ~0xFFFu;
+            known = page;
         }
         return larecomp::be::Load32(base + address);
     }
