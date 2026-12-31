@@ -35,7 +35,9 @@ uint32_t Pack(uint32_t lo, uint32_t hi) { return lo | (hi << 16u); }
 namespace rtao_denoise {
 Mode ReadMode() {
   const auto mode = larecomp::settings::mcla_gpu_rtao_denoise.Get();
-  return mode == "off" ? Mode::kOff : mode == "ours" ? Mode::kLegacy : Mode::kShared;
+  if (mode == "off") return Mode::kOff;
+  if (mode == "ours" || larecomp::settings::aa_custom_rt_lighting_fixes.Get()) return Mode::kLegacy;
+  return Mode::kShared;
 }
 
 uint32_t ReadHistoryCap() {

@@ -638,9 +638,12 @@ void ScreenReflections::BeginFrame(gbuffer::PauseFxView pause_fx) {
     level = ssr::Level::kOff;  // the layout or a shader could not be made, or the owners are not there
   }
   level_ = level;
-  // Report to the DENOISER row (denoiser_setting.h) whether the reflections would hand Ray Reconstruction anything: only with their raw mode switched on (mcla_gpu_dlss_rr_ssr, off by default).
+  // Report to the DENOISER row (denoiser_setting.h) whether the reflections would hand Ray Reconstruction or AMD FSR Ray Regeneration anything:
+  // on a Radeon RX 9000 card (AMD FSR Ray Regeneration) that follows mcla_gpu_ray_regen_ssr (on by default); on other cards it follows mcla_gpu_dlss_rr_ssr (off by default).
   // The plan reads the board at the temporal system's frame boundary, which comes right after this call (frame_order.h kBeginSsr, kBeginTemporal: lag 0). Only a flag is set.
-  const bool raw_for_rr = rr::RawSwitchOn(int(larecomp::settings::mcla_gpu_dlss_rr_ssr.Get()));
+  const bool raw_for_rr = (larecomp::settings::aa_custom_rt_lighting_fixes.Get() && rayregen::RowListed())
+      ? rr::RawSwitchOn(int(larecomp::settings::mcla_gpu_ray_regen_ssr.Get()))
+      : rr::RawSwitchOn(int(larecomp::settings::mcla_gpu_dlss_rr_ssr.Get()));
   denoiser::NoteConsumer(rr::Consumer::kSsr, raw_for_rr && level_ != ssr::Level::kOff);
   const bool classify = larecomp::settings::mcla_gpu_ssr_classify.Get();
   const bool env = env_fallback::Enabled();

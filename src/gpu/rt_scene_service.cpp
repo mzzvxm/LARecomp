@@ -149,7 +149,10 @@ void RtSceneService::EndFrame() {
   // city scene's budget sees whether the pool is there (CityHitScene::Adjust).
   const rt_scene::Needs needs = board_.Now();
   if (hit_ != nullptr) {
-    hit_->BeginFrame(needs.hit, needs.textures);
+    const bool custom_fixes = larecomp::settings::aa_custom_rt_lighting_fixes.Get();
+    const city_rt::Level hit_level =
+        (custom_fixes && needs.hit != city_rt::Level::kOff) ? rt_scene::MaxLevel(needs.hit, needs.city) : needs.hit;
+    hit_->BeginFrame(hit_level, needs.textures);
   }
   if (city_ != nullptr) {
     city_->BeginFrame(needs.city, needs.city_radius);

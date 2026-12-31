@@ -433,10 +433,11 @@ const HostImage* RtDenoise::RecordV2(const Frame& in) {
   const uint32_t previous = history_current_;
   const uint32_t current = previous ^ 1u;
   const bool use_history = v2_history_valid_ && in.history_valid;
+  const uint32_t custom_bit = larecomp::settings::aa_custom_rt_lighting_fixes.Get() ? v2::kCustomFixes : 0u;
   auto push = in.push;
   SetLow16(push, in.patch.src_word, in.signal->slot);
   push[v2::kFeatures] = features_[previous].slot;
-  push[v2::kControl] = images_[kHistoryA + previous].slot | (use_history ? v2::kHasHistory : 0u);
+  push[v2::kControl] = images_[kHistoryA + previous].slot | (use_history ? v2::kHasHistory : 0u) | custom_bit;
   Dispatch(in.list, temporal_stage, kHistoryA + current, push, in.width, in.height, true);
 
   uint32_t output = kSpatialA;
@@ -446,7 +447,7 @@ const HostImage* RtDenoise::RecordV2(const Frame& in) {
     const bool final = iteration + 1 == iterations;
     output = kSpatialA + (iteration & 1u);
     SetLow16(push, in.patch.src_word, images_[source].slot);
-    push[v2::kControl] = images_[kHistoryA + current].slot | (iteration << v2::kIterationShift) | (final ? v2::kFinal : 0u);
+    push[v2::kControl] = images_[kHistoryA + current].slot | (iteration << v2::kIterationShift) | (final ? v2::kFinal : 0u) | custom_bit;
     Dispatch(in.list, kV2Spatial, output, push, in.width, in.height, final);
     source = output;
   }
