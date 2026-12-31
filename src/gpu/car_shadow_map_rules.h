@@ -213,9 +213,15 @@ struct Owner {
   bool owns = false;
 };
 
+// NextOwner's `allowed`: the map is on, the debug switch is on, the map that was drawn has the size now wanted, and the car is not
+// in a garage. A garage's floor takes nothing from the map (the contact shadows there leave it out, ao.cpp), so a car left out of
+// the game's cascades there would stand without the game's shadow.
+constexpr bool OwnerAllowed(Level level, uint32_t drawn_size, uint32_t wanted_size, bool owns_switch, bool garage) {
+  return !garage && level != Level::kOff && drawn_size == wanted_size && owns_switch;
+}
+
 // The next state after a frame. `map_drawn`: the frame drew a map (CarShadowMap::View().valid); `strength`: the contact shadows'
-// strength this frame (setting x sun gate x wetness gate, 0 when they are off or gated); `allowed`: the debug switch
-// mcla_gpu_car_shadow_map_owns.
+// strength this frame (setting x sun gate x wetness gate, 0 when they are off or gated); `allowed`: OwnerAllowed.
 constexpr Owner NextOwner(Owner before, bool map_drawn, float strength, bool allowed) {
   Owner after;
   if (!allowed || !map_drawn) {

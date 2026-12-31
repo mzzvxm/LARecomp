@@ -689,6 +689,17 @@ void TestOwner() {
   // A frame without a map gives it up at once, whatever the strength.
   cs::Owner gone = cs::NextOwner(o, false, 1.0f, true);
   Check(!gone.owns && gone.valid_run == 0, "no map this frame: the game's cascades draw the car again at once");
+  Check(cs::OwnerAllowed(cs::Level::kHigh, cs::kSizeHigh, cs::kSizeHigh, true, false), "a map of the wanted size");
+  Check(!cs::OwnerAllowed(cs::Level::kUltra, cs::kSizeHigh, cs::kSizeUltra, true, false), "a map drawn at the old size is let go");
+  Check(!cs::OwnerAllowed(cs::Level::kOff, 0u, 0u, true, false), "the map off");
+  Check(!cs::OwnerAllowed(cs::Level::kHigh, cs::kSizeHigh, cs::kSizeHigh, false, false), "the debug switch off");
+  // In a garage the game keeps its own shadow under the car: the map never takes it, and gives up one it had.
+  Check(!cs::OwnerAllowed(cs::Level::kHigh, cs::kSizeHigh, cs::kSizeHigh, true, true), "never in a garage");
+  cs::Owner in = o;
+  for (int i = 0; i < 10; ++i) {
+    in = cs::NextOwner(in, true, 1.0f, cs::OwnerAllowed(cs::Level::kHigh, cs::kSizeHigh, cs::kSizeHigh, true, true));
+    Check(!in.owns, "in a garage a full-strength map leaves the car in the game's cascades, from the first frame");
+  }
   // The debug switch.
   cs::Owner off = o;
   off = cs::NextOwner(off, true, 1.0f, false);

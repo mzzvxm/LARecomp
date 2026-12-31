@@ -462,8 +462,8 @@ void CarShadowMap::BeginFrame() {
   choice_ = rules::Resolve(cls, Setting().Get());
   // Only future submissions can change caster. The guest stamps its decision before emitting any player cascade draws.
   if (ready_) {
-    const bool allowed = choice_.level != rules::Level::kOff && view_.size == choice_.size() &&
-                         larecomp::settings::mcla_gpu_car_shadow_map_owns.Get();
+    const bool allowed = rules::OwnerAllowed(choice_.level, view_.size, choice_.size(),
+                                             larecomp::settings::mcla_gpu_car_shadow_map_owns.Get(), menu_world::GarageLighting());
     const float strength = ao_ != nullptr ? ao_->ContactStrength() : 0.0f;
     const rules::Owner before = owner_;
     owner_ = rules::NextOwner(owner_, view_.valid, strength, allowed);
