@@ -9,6 +9,7 @@
 
 namespace fs = std::filesystem;
 namespace vk = larecomp::vote;
+namespace mk = larecomp::market;
 namespace ident = larecomp::identity;
 
 static int g_failures = 0;
@@ -59,6 +60,10 @@ struct Game {
   std::vector<vk::AnswerTell> answers;
   std::optional<vk::VoteTell> vote;
   std::vector<vk::NoticeTell> notices;
+  std::vector<mk::ListEntry> cars;
+  std::vector<mk::AnswerTell> bought;
+  std::vector<mk::SoldTell> sold;
+  int done_acks = 0;
 
   Game(uint16_t relay, uint64_t session, const std::string& name, uint8_t key, uint8_t host) {
     port = relay, sid = session, nick = name, keys = Keys(key);
@@ -93,7 +98,7 @@ struct Game {
     if (!old) Ask(&here, sizeof(here));
   }
   void Ask(const void* body, size_t len, uint8_t type = vk::kFromGame) {
-    uint8_t out[64];
+    uint8_t out[256];
     MsgHeader h{};
     h.magic = kMagic, h.version = kProtocolVersion, h.type = type;
     std::memcpy(out, &h, sizeof(h));
@@ -208,6 +213,16 @@ struct Game {
         vk::AnswerTell a;
         vk::VoteTell v;
         vk::NoticeTell t;
+        mk::AnswerTell ma;
+        mk::DoneAckTell md;
+        mk::SoldTell ms;
+        if (body[0] == uint8_t(mk::Tell::kAnswer) && vk::Read(body, len, ma)) bought.push_back(ma);
+        if (body[0] == uint8_t(mk::Tell::kDoneAck) && vk::Read(body, len, md)) ++done_acks;
+        if (body[0] == uint8_t(mk::Tell::kSold) && vk::Read(body, len, ms)) sold.push_back(ms);
+        if (body[0] == uint8_t(mk::Tell::kList) && len == sizeof(mk::ListHead) + body[1] * sizeof(mk::ListEntry)) {
+          cars.assign(body[1], {});
+          if (body[1]) std::memcpy(cars.data(), body + sizeof(mk::ListHead), body[1] * sizeof(mk::ListEntry));
+        }
         if (body[0] == uint8_t(vk::Tell::kAnswer) && vk::Read(body, len, a)) answers.push_back(a);
         if (body[0] == uint8_t(vk::Tell::kVote) && vk::Read(body, len, v)) vote = v;
         if (body[0] == uint8_t(vk::Tell::kNotice) && vk::Read(body, len, t)) notices.push_back(t);
@@ -461,6 +476,58 @@ static void Votes(uint16_t port) {
   for (Game* g : more) g->acked = false, g->heard.clear();
   Check(Until(more, {&a, &b, &c, &d}, [&] { return a.heard.count(d.vip) && d.heard.count(a.vip); }, 6000),
         "after fifteen minutes it may come back");
+}
+
+// A car sold inside a room: the relay judges, the buyer's game finishes, the seller is paid once.
+static void Market(uint16_t port) {
+  Game a(port, 0x4A1, "Sal", 91, 91), b(port, 0x4B1, "Bea", 92, 92), x(port, 0x4C1, "Xan", 93, 93);
+  const Games all{&a, &b, &x}, room{&a, &b};
+  Check(Join(a) && Join(b) && Join(x), "three join for the market");
+  Check(Until(all, room, [&] { a.AskRoster(); return a.roster.size() == 2; }, 6000), "a room of two");
+  auto offer = [&](uint64_t car) {
+    mk::OfferAsk o;
+    o.policy = uint8_t(mk::Policy::kEveryone), o.car = car, o.vehicle = 3;
+    a.Ask(&o, sizeof(o));
+  };
+  auto buy = [&](Game& g, uint32_t nonce, uint64_t car) {
+    mk::BuyAsk q;
+    q.nonce = nonce, q.seller_vip = a.vip, q.car = car;
+    g.bought.clear();
+    int64_t again = 0;  // asked until answered, as the game does
+    return Until(all, room, [&] {
+      if (NowMs() >= again) { again = NowMs() + 500; g.Ask(&q, sizeof(q)); }
+      return !g.bought.empty();
+    }) ? g.bought.back() : mk::AnswerTell{};
+  };
+  offer(0x1234);
+  int64_t next = 0;
+  Check(Until(all, room, [&] {
+    if (NowMs() >= next) { next = NowMs() + 200; const mk::ListAsk q; b.Ask(&q, sizeof(q)); x.Ask(&q, sizeof(q)); }
+    return b.cars.size() == 1;
+  }), "the room sees the car");
+  Check(b.cars.size() == 1 && b.cars[0].vip == a.vip && b.cars[0].car == 0x1234 && b.cars[0].vehicle == 3, "that car");
+  Check(x.cars.empty(), "another room does not");
+  Check(buy(x, 1, 0x1234).answer == uint8_t(mk::Answer::kGone), "nor buys it");
+  Check(buy(b, 1, 0x9999).answer == uint8_t(mk::Answer::kChanged), "a car the seller left is refused");
+  const auto ok = buy(b, 2, 0x1234);
+  Check(ok.answer == uint8_t(mk::Answer::kApproved) && ok.sale, "the sale is approved");
+  Until(all, room, [] { return false; }, 300);
+  Check(a.sold.empty(), "the seller waits for the buyer's game");
+  mk::DoneAsk done;
+  done.sale = ok.sale, done.bought = 1;
+  x.Ask(&done, sizeof(done));
+  Until(all, room, [] { return false; }, 300);
+  Check(a.sold.empty() && !x.done_acks, "a stranger cannot finish it");
+  b.Ask(&done, sizeof(done));
+  Check(Until(all, room, [&] { return b.done_acks && !a.sold.empty(); }, 6000), "then the seller is told");
+  Check(!a.sold.empty() && a.sold[0].sale == ok.sale && vk::CleanName(a.sold[0].buyer) == "Bea", "who bought it");
+  mk::PaidAsk paid;
+  paid.sale = ok.sale;
+  a.Ask(&paid, sizeof(paid));
+  Until(all, room, [] { return false; }, 300);
+  a.sold.clear();
+  Until(all, room, [] { return false; }, 2600);
+  Check(a.sold.empty(), "and not again once paid");
 }
 
 static void OldGames(uint16_t port) {
@@ -726,6 +793,7 @@ int main(int argc, char** argv) {
     Votes(port);
     Together(port);
     Greetings(port);
+    Market(port);
     OldGames(port);
     Owner(port, root / "data");
   }
