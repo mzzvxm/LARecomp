@@ -51,6 +51,7 @@
 #include "friends_service.h"
 #include "relay_link.h"
 #include "vote_kick.h"
+#include "car_market.h"
 #include "relay_dashboard.h"
 #include "../protocol/browser_protocol.h"
 #include "../online_version.h"
@@ -590,6 +591,7 @@ struct Peer {
   Bucket roster_budget, start_budget;
   uint32_t vote_room = 0;
   Bucket vote_budget;     // votes to kick (protocol/vote_protocol.h)
+  Bucket market_budget;   // cars for sale (protocol/car_market_protocol.h)
   uint32_t registered_version = 0;
   int64_t votes_until = 0;
   bool CanVote(int64_t now) const { return registered_version >= 3 && now < votes_until; }
@@ -3556,6 +3558,8 @@ int main(int argc, char** argv) {
   // The votes to kick of every room (vote_kick.h).
   larecomp::vote::Book votes;
   votes.Seed(static_cast<uint32_t>(std::time(nullptr)));
+  larecomp::market::Book market;  // the cars players sell each other (car_market.h)
+  market.Seed(static_cast<uint32_t>(std::time(nullptr)));
   std::unordered_map<uint32_t, int64_t> voted_out_next;  // kick id -> next notice to its target
   // Observed game-traffic edges for the topology graph: key=(src_vip<<32|dst_vip),
   // value=last_seen_ms. Discovery (port 1001) is excluded -- only real per-peer
@@ -3599,6 +3603,7 @@ int main(int argc, char** argv) {
     votes_enabled = g_ident.online_version_min >= 3;
     if (!votes_enabled) {
       votes.CancelBallots();
+      market.Clear();
       for (auto& entry : peers) entry.second.votes_until = 0;
     }
     accepts_version_one = g_ident.online_version_min <= 1;
@@ -4564,6 +4569,90 @@ int main(int argc, char** argv) {
       }
       case vk::Ask::kHere:
         return;
+    }
+  };
+
+  // The cars players sell each other (car_market.h). Same rules as the votes: the same version, a proven address,
+  // and only for who has been in the room a while.
+  auto market_message = [&](const uint8_t* body, size_t len, const sockaddr_in& src) {
+    namespace mk = larecomp::market;
+    Peer* sp = peer_by_addr(src);
+    if (!votes_enabled || !sp || sp->registered_version < 3 || SessionOnlineVersion(sp->info) < 3 ||
+        !mk::ValidRequest(body, len)) return;
+    const int64_t now = NowMs();
+    if (!sp->market_budget.Take(10, now)) return;
+    const bool rooms_known = now <= vote_refresh_due;
+    const auto me = who_of(sp->addr, sp->info, sp->sid, now);
+    switch (static_cast<mk::Ask>(body[0])) {
+      case mk::Ask::kOffer:
+        market.Offer(sp->sid, body, now);
+        return;
+      case mk::Ask::kList: {
+        if (!rooms_known || !sp->vote_room) return;
+        const auto list = market.List(sp->sid, vote_players(sp, now), now);
+        uint8_t out[sizeof(MsgHeader) + mk::kListBytesMax];
+        MsgHeader h{};
+        h.magic = kMagic;
+        h.version = kProtocolVersion;
+        h.type = larecomp::vote::kFromRelay;
+        mk::ListHead head;
+        head.count = static_cast<uint8_t>(list.size());
+        std::memcpy(out, &h, sizeof(h));
+        std::memcpy(out + sizeof(h), &head, sizeof(head));
+        if (!list.empty()) std::memcpy(out + sizeof(h) + sizeof(head), list.data(), list.size() * sizeof(list[0]));
+        send_to(out, static_cast<int>(sizeof(h) + sizeof(head) + list.size() * sizeof(list[0])), src);
+        return;
+      }
+      case mk::Ask::kBuy: {
+        // Who is with whom is being worked out again: no answer yet, the game asks again in a moment.
+        if (!rooms_known) return;
+        mk::BuyAsk ask;
+        std::memcpy(&ask, body, sizeof(ask));
+        const auto room = sp->vote_room ? vote_players(sp, now) : std::vector<larecomp::vote::Player>{};
+        const auto result = market.Buy(sp->sid, ask, room, now);
+        mk::AnswerTell answer;
+        answer.nonce = ask.nonce;
+        answer.answer = static_cast<uint8_t>(result.answer);
+        answer.sale = result.sale;
+        answer.wait_sec = static_cast<uint16_t>(std::min<int64_t>((result.wait_ms + 999) / 1000, 65535));
+        tell(answer, src);
+        return;
+      }
+      case mk::Ask::kDone: {
+        mk::DoneAsk ask;
+        std::memcpy(&ask, body, sizeof(ask));
+        const mk::Sale* sold = nullptr;
+        if (!market.Done(me, ask, &sold)) return;
+        if (sold)
+          LogInfo("SALE %u gt=\"%s\" bought the car of gt=\"%s\"\n", sold->id, sold->buyer_name.c_str(),
+                  sold->seller_name.c_str());
+        mk::DoneAckTell ack;
+        ack.sale = ask.sale;
+        tell(ack, src);
+        return;
+      }
+      case mk::Ask::kPaid: {
+        mk::PaidAsk ask;
+        std::memcpy(&ask, body, sizeof(ask));
+        market.Paid(me, ask.sale);
+        return;
+      }
+    }
+  };
+
+  auto market_tick = [&](int64_t now) {
+    namespace mk = larecomp::market;
+    if (market.Idle()) return;
+    for (const mk::Sale* s : market.Tick(now)) {
+      mk::SoldTell body;
+      body.sale = s->id;
+      larecomp::vote::SetName(body.buyer, s->buyer_name);
+      // The seller may have come back since, as another session.
+      const Peer* to = nullptr;
+      if (const auto it = peers.find(s->seller.sid); it != peers.end()) to = &it->second;
+      for (auto it = peers.begin(); !to && it != peers.end(); ++it)
+        if (larecomp::vote::SamePerson(who_of(it->second.addr, it->second.info, it->first, now), s->seller)) to = &it->second;
+      if (to) tell(body, to->addr);
     }
   };
 
@@ -5606,6 +5695,12 @@ int main(int argc, char** argv) {
           continue;
         }
 
+        if (hdr->type == larecomp::vote::kFromGame &&
+            larecomp::market::IsMarket(rbuf + sizeof(MsgHeader), static_cast<size_t>(n) - sizeof(MsgHeader))) {
+          market_message(rbuf + sizeof(MsgHeader), static_cast<size_t>(n) - sizeof(MsgHeader), src);
+          continue;
+        }
+
         if (hdr->type == larecomp::vote::kFromGame) {
           vote_message(rbuf + sizeof(MsgHeader), static_cast<size_t>(n) - sizeof(MsgHeader), src);
           continue;
@@ -6197,6 +6292,7 @@ int main(int argc, char** argv) {
       last_rooms = now;
       recompute_rooms(now);
       vote_tick(now);
+      market_tick(now);
       deliver_early(now);
     }
 
