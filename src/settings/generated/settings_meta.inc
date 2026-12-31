@@ -1046,6 +1046,7 @@
 {"mcla_online_auto_last", "MCLA/Multiplayer"},
 {"mcla_online_test_pair", "MCLA/Multiplayer"},
 {"online_car_guard_notice", "MCLA/Multiplayer"},
+{"online_car_sale", "MCLA/Multiplayer"},
 {"online_chat", "MCLA/Multiplayer"},
 {"online_chat_close_on_send", "MCLA/Multiplayer"},
 {"online_chat_height", "MCLA/Multiplayer"},

@@ -13805,6 +13805,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "online_car_sale": {
+  "type": "std::string",
+  "default": "\"off\"",
+  "category": "MCLA/Multiplayer",
+  "help": "\"Who in your online room may buy a copy of the car you drive: \"\n    \"off = nobody, friends or everyone. You keep the car and earn the reward of Rate My Ride.\"",
+  "traits": [
+   "rex::Allowed(\"off\", \"friends\", \"everyone\")"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "online_hardtop_repair": {
   "type": "bool",
   "default": "true",
