@@ -258,11 +258,24 @@ void LampShadows::RequestPools(shadow_atlas::AtlasSpec* spec) const {
     la::RequestPools(budget_, spec);
     return;
   }
+  if (!budget_.on()) {
+    return;
+  }
   spec->compact = true;
-  for (uint32_t slot = 0; slot < band_tiles_.size(); ++slot) {
-    spec->Add({shadow_atlas::ProviderId::kLamps, shadow_atlas::PoolRole::kLive, band_tiles_[slot], 1, true, slot, true});
-    if (budget_.cache) {
-      spec->Add({shadow_atlas::ProviderId::kLamps, shadow_atlas::PoolRole::kStatic, band_tiles_[slot], 1, true, slot, true});
+  if (larecomp::settings::aa_custom_cpu_perf.Get()) {
+    const uint32_t slots = std::min(budget_.tiles(), uint32_t(band_tiles_.size()));
+    for (uint32_t slot = 0; slot < slots; ++slot) {
+      spec->Add({shadow_atlas::ProviderId::kLamps, shadow_atlas::PoolRole::kLive, budget_.tile, 1, true, slot, true});
+      if (budget_.cache) {
+        spec->Add({shadow_atlas::ProviderId::kLamps, shadow_atlas::PoolRole::kStatic, budget_.tile, 1, true, slot, true});
+      }
+    }
+  } else {
+    for (uint32_t slot = 0; slot < band_tiles_.size(); ++slot) {
+      spec->Add({shadow_atlas::ProviderId::kLamps, shadow_atlas::PoolRole::kLive, band_tiles_[slot], 1, true, slot, true});
+      if (budget_.cache) {
+        spec->Add({shadow_atlas::ProviderId::kLamps, shadow_atlas::PoolRole::kStatic, band_tiles_[slot], 1, true, slot, true});
+      }
     }
   }
 }
@@ -306,7 +319,7 @@ void LampShadows::Commit(const Plan& plan, bool recorded, bool partial, double s
     } else if (p.valid) {
       la::CommitStatic(&layers_[entry.tile], p.pass, entry.id, serial_, world_epoch_, partial);
       if (banded_) {
-        held_[entry.tile] = {entry.id, partial || !p.can_hold ? 0u : serial_, p.spec, p.clip, sx, sy, p.has_actors, p.right_handed};
+        held_[entry.tile] = {entry.id, partial || !p.can_hold ? 0u : serial_, p.spec, p.clip, sx, sy, p.has_actors, p.right_handed, p.tile_size};
       }
       passes_static_ += p.pass.static_draws.empty() ? 0u : 1u;
       passes_live_ += p.pass.live_draws.empty() ? 0u : 1u;
@@ -319,6 +332,7 @@ void LampShadows::Commit(const Plan& plan, bool recorded, bool partial, double s
     la::Published pub;
     pub.id = entry.id;
     pub.tile = entry.tile;
+    pub.band_size = banded_ ? p.tile_size : 0u;
     pub.weight = entry.weight;
     pub.valid = p.valid && (!banded_ || p.held || !partial);
     pub.has_live = p.has_live;

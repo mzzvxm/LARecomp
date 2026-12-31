@@ -32,5 +32,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
 
   const Texture2D<float4> prev_tex = g_textures[BindlessTexture2DIndex(g_push.dim_slots.z)];
   const float4 prev = prev_tex.Load(int3(tid.xy, 0));
-  g_out0[tid.xy] = all(isfinite(prev)) ? lerp(prev, cur, 0.12f) : cur;
+  // Bit 1 indicates 2-frame amortized updates: 1 - (1 - 0.12)^2 = 0.2256 preserves convergence rate.
+  const float blend = (g_push.extra.z & 2u) != 0u ? 0.2256f : 0.12f;
+  g_out0[tid.xy] = all(isfinite(prev)) ? lerp(prev, cur, blend) : cur;
 }

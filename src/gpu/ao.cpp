@@ -2008,7 +2008,8 @@ bool AmbientOcclusion::OnResolve(const ResolveRecord& record, const ResolveCache
   const bool rt_ao_view = gbuffer::SupportsCityEffects(trigger_pause_, published_view);
   const bool legacy_rt = rtao_ && rtao_->selected_ && rt_ao_view &&
                          (rtao_->raw_ || !rtao_->want_shared_);
-  const bool cheap_ao = plan.occlusion && !legacy_rt && larecomp::settings::mcla_gpu_ao_cheap.Get();
+  const bool cheap_ao = plan.occlusion && !legacy_rt && !larecomp::settings::aa_custom_rt_lighting_fixes.Get() &&
+                        larecomp::settings::mcla_gpu_ao_cheap.Get();
   if (cheap_ao) {
     plan.mode = Mode::kUltra;
   }
@@ -3639,6 +3640,9 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     push.slots2[2] |= use.on ? kHistoryFlag : 0u;
     const bool cars_moving = frame_ - vehicles_moved_frame_ <= kCarsMovedFrames;
     push.slots2[2] |= larecomp::settings::mcla_gpu_ao_uncovered_road.Get() && cars_moving ? 0u : kOldUncoveredRoadFlag;
+    if (!plan.SharedGi() && larecomp::settings::aa_custom_cpu_perf.Get()) {
+      push.slots2[2] |= 1u << 25;  // custom fixes: reuse recent moving-car stamp before re-probing
+    }
     if (plan.cheap) {
       push.slots2[2] |= ao_rate::kFilter | grid | ((history_grid_ >> ao_rate::kPhaseShift) << ao_rate::kPreviousPhaseShift);
       push.lens[2] = float(std::min(use.cap, ao_rate::kMaxAge));

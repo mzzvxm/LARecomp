@@ -23,6 +23,12 @@ void main(uint3 tid : SV_DispatchThreadID) {
 
   const float2 uv = (float2(tid.xy) + 0.5f) / float2(dim);
   const float3 ray_yup = CloudRayFromUV(uv);
+  // Downward rays below every cloud layer cannot intersect any shell; skip weather/sky setup.
+  if (ray_yup.y <= 0.0f && CloudF4(976u).z > 0.0f) {
+    g_out0[tid.xy] = float4(0.0f, 0.0f, 0.0f, 1.0f);
+    g_out1[tid.xy] = float2(kCloudFar, 0.0f);
+    return;
+  }
   const int steps = int(CloudF4(kO_detail_params).w + 0.5f);
 
   float cloud_dist = kCloudFar;

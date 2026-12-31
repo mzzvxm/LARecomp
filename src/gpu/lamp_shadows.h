@@ -129,6 +129,7 @@ class LampShadows final : public ShadowProvider {
     bool has_actors = false;
     bool right_handed = false;
     bool can_hold = false;
+    uint32_t tile_size = 0;
     float reach = 0.0f;
     local_shadow::ViewSpec spec;
     temporal::Mat4 clip;
@@ -141,6 +142,7 @@ class LampShadows final : public ShadowProvider {
     double sx = 0.0, sy = 0.0;
     bool had_actors = false;
     bool right_handed = false;
+    uint32_t tile_size = 0;
   };
   void Join();
   void Leave();
@@ -248,20 +250,27 @@ bool LampShadows::PlanPasses(const local_shadow::Camera& camera, double sx, doub
     const int live_pool = banded_ ? layout_.FindPool(shadow_atlas::ProviderId::kLamps, shadow_atlas::PoolRole::kLive, entry.tile) : live_pool_;
     const int static_pool = banded_ ? layout_.FindPool(shadow_atlas::ProviderId::kLamps, shadow_atlas::PoolRole::kStatic, entry.tile) : static_pool_;
     const uint32_t slot = banded_ ? 0u : entry.tile;
-    const shadow_atlas::Rect live_tile = layout_.SlotRect(uint32_t(live_pool), slot);
-    const shadow_atlas::Rect static_tile = layout_.SlotRect(uint32_t(static_pool), slot);
+    shadow_atlas::Rect live_tile = layout_.SlotRect(uint32_t(live_pool), slot);
+    shadow_atlas::Rect static_tile = layout_.SlotRect(uint32_t(static_pool), slot);
+    if (banded_ && entry.tile < band_tiles_.size() && band_tiles_[entry.tile] != 0) {
+      const uint32_t band_size = band_tiles_[entry.tile];
+      if (live_tile.valid() && band_size < live_tile.size) live_tile.size = band_size;
+      if (static_tile.valid() && band_size < static_tile.size) static_tile.size = band_size;
+    }
     if (!live_tile.valid() || (cache && !static_tile.valid())) {
       pending_.push_back(std::move(p));
       continue;
     }
     p.valid = true;
+    p.tile_size = live_tile.size;
     p.spec = spec;
     p.right_handed = camera.right_handed;
     p.can_hold = !camera_cut;
     p.reach = float(la::ShadowReach(entry.lamp.intensity));
     const HeldLamp& previous = held_[entry.tile];
     const bool same_view = previous.id == entry.id && previous.sx == sx && previous.sy == sy &&
-                           previous.right_handed == camera.right_handed && ls::SameLightView(previous.spec, spec);
+                           previous.right_handed == camera.right_handed && (!banded_ || previous.tile_size == live_tile.size) &&
+                           ls::SameLightView(previous.spec, spec);
     const la::StaticLayer& layer = layers_[entry.tile];
     if (banded_) {
       for (uint32_t i = 0; i < count && !p.has_actors; ++i) {

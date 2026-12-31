@@ -27,6 +27,7 @@ void TemporalSystem::EndFrame() {
   CountPostStandIn();
   ClearStandIn();
   PublishRunningUpscaler(upscaled ? running : Upscaler::kOff);
+  trigger_samples_ = 0;
   if (enabled_) EndActiveFrame(upscaled);
 }
 

@@ -337,7 +337,8 @@ void LocalLights::BeginFrame(gbuffer::PauseFxView pause_fx) {
   car_gain_ = float(std::clamp(double(st::mcla_gpu_local_lights_car_gain.Get()), 0.0, 16.0));
   // The A/B of the cost savings (0: the reach test before the planes, one draw for a car's tube and the contact term's cap are on): the picture is the same either way (the cap
   // moves a little of the contact term's accuracy for its reads: local_lights_rules.h ContactDonors).
-  const uint32_t cost_off = uint32_t(std::clamp<int>(int(st::mcla_gpu_local_lights_cost_off.Get()), 0, int(ll::kCostOffMask))) & ll::kCostOffMask;
+  const uint32_t cost_off = (uint32_t(std::clamp<int>(int(st::mcla_gpu_local_lights_cost_off.Get()), 0, int(ll::kCostOffMask))) & ll::kCostOffMask) |
+                            (st::aa_custom_cpu_perf.Get() ? 0u : ll::kCostOffLampMerge);
   if (cost_off != cost_off_) {
     cost_off_ = cost_off;
     REXLOG_INFO("{} cost savings (mcla_gpu_local_lights_cost_off {}; live): the reach test before the planes are read {}, one draw for a car's neon tube {}, the contact term's cap (two marches a pixel) {}", kPrefix,
@@ -691,6 +692,9 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   in.flags = gb.Has(gbuffer::kPlaneMaterial) ? ll::kFlagMaterial : 0u;
   if (!larecomp::settings::mcla_gpu_headlight_vehicle_response.Get()) {
     in.flags |= ll::kFlagFullHeadlightResponse;
+  }
+  if (larecomp::settings::aa_custom_rt_lighting_fixes.Get()) {
+    in.flags |= ll::kFlagLampGridStrict;
   }
   in.shadow = &frame.shadow;  // Local light replay: the replay's maps of this frame (recorded just before: scene.cpp OnResolve) and their views, which the frame's lights name
   if (lamp_shadows_ != nullptr) {
