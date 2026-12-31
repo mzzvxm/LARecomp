@@ -79,7 +79,7 @@ inline std::string FetchFiles(
     size_t count, size_t streams, const std::atomic<bool>& cancel, DownloadLine& line,
     const std::function<FetchTry(size_t, const std::atomic<bool>& stop)>& fetch,
     const std::function<void()>& waiting = {}, const FetchWait& wait = {},
-    const std::function<void(const std::string&)>& trouble = {}) {
+    const std::function<void(const std::string&, bool new_burst)>& trouble = {}) {
     std::atomic<bool> stop{false};
     std::mutex mutex;  // the queue, the threads still running and the failure
     std::deque<size_t> queue;
@@ -142,7 +142,7 @@ inline std::string FetchFiles(
                     } else {
                         const int64_t at = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
                         const int64_t last = line.troubled_at.exchange(at);
-                        if (trouble && (last == 0 || at - last > wait.burst_gap.count())) trouble(tried.error);
+                        if (trouble) trouble(tried.error, last == 0 || at - last > wait.burst_gap.count());
                     }
                     // In short steps, so that a cancel does not wait out the pause.
                     for (auto slept = std::chrono::milliseconds(0); slept < pause && !cancel.load() && !stop.load();

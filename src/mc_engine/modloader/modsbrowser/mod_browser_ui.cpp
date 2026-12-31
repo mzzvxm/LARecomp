@@ -472,7 +472,8 @@ private:
             ImGui::SameLine();
             const float frac = p.total ? float(double(p.done) / double(p.total)) : 1.0f;
             const std::string label = download_name_ + "  " + br::FormatBytes(p.done) + " / " + br::FormatBytes(p.total) +
-                                      (p.waiting && !p.finished ? "  (server busy)" : "");
+                                      (p.waiting && !p.finished ? "  (server busy)" : "") +
+                                      (p.retrying && !p.finished ? "  (connection lost, trying again)" : "");
             ImGui::ProgressBar(frac, ImVec2(320, 0), label.c_str());
             if (p.finished) {
                 if (p.failed) {

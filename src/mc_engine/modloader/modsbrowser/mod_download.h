@@ -85,6 +85,7 @@ public:
         uint64_t total = 0;
         std::string current;  // "mod/path"
         bool waiting = false;  // the server is busy with other downloads
+        bool retrying = false;  // the connection was lost and is being tried again
         bool finished = false;
         bool failed = false;
         std::string error;

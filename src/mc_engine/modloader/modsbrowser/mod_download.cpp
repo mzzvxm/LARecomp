@@ -596,6 +596,7 @@ download::FetchTry FetchModFile(const std::string& host, uint16_t port, const so
             SetProgress(st, [&](ModDownload::Progress& p) {
                 p.done += n;
                 p.waiting = false;
+                p.retrying = false;
             });
             return bool(out);
         },
@@ -714,10 +715,17 @@ bool DownloadMod(const std::string& host, uint16_t port, const ServerMod& mod, M
         // The staging folder stays fresh however long the server stays busy.
         const auto waiting = [&] {
             note_activity();
-            SetProgress(st, [](ModDownload::Progress& p) { p.waiting = true; });
+            SetProgress(st, [](ModDownload::Progress& p) {
+                p.waiting = true;
+                p.retrying = false;
+            });
         };
-        const auto trouble = [&](const std::string& why) {
-            LARECOMP_APP_WARN("[browser] mod {} download: {}; trying again", mod.name, why);
+        const auto trouble = [&](const std::string& why, bool new_burst) {
+            SetProgress(st, [](ModDownload::Progress& p) {
+                p.retrying = true;
+                p.waiting = false;
+            });
+            if (new_burst) LARECOMP_APP_WARN("[browser] mod {} download: {}; trying again", mod.name, why);
         };
         error = download::FetchFiles(wanted.size(), download::kModDownloadStreams, st.cancel, line, fetch, waiting,
                                      wait, trouble);

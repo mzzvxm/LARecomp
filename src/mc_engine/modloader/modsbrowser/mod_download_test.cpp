@@ -385,6 +385,32 @@ void Bounded(const fs::path& models) {
           std::to_string(Leftovers(models)));
 }
 
+// What the window shows while a connection is lost, and no longer after a byte.
+void Shown(const fs::path& models) {
+    Server server(6);
+    server.act = [&](int n, const std::string&) {
+        if (n == 1) {
+            server.Away(milliseconds(1200));
+            return Act::kReset;
+        }
+        return n <= 4 ? Act::kStall : Act::kServe;
+    };
+    Run run;
+    run.Start(server, models);
+    bool lost = false, back = false;
+    const auto start = Clock::now();
+    while (Clock::now() - start < std::chrono::seconds(20)) {
+        const auto p = run.download->Get();
+        if (p.finished) break;
+        lost = lost || p.retrying;
+        back = back || (lost && !p.retrying && p.done > 0);
+        std::this_thread::sleep_for(milliseconds(1));
+    }
+    Check(lost, "the lost connection is shown");
+    Check(back, "and no longer once bytes arrive");
+    Check(run.Finish() && !run.end.failed, "the download ends", run.end.error);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -405,6 +431,7 @@ int main(int argc, char** argv) {
         {"carries-on", CarriesOn},
         {"closed-game", ClosedGame},
         {"bounded", Bounded},
+        {"shown", Shown},
     };
     for (const auto& [name, run] : cases) {
         if (!only.empty() && only != name) continue;
