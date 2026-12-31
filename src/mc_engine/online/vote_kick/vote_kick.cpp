@@ -489,6 +489,7 @@ class RoomDialog final : public mcla::ui::PanelDialog {
         pad_block_.Set(true);
         first_frame_ = true;
         picked_ = 0;
+        buy_vip_ = 0;
         car_market::ClearSaid();
         State().Watch(true);
     }
@@ -521,6 +522,7 @@ class RoomDialog final : public mcla::ui::PanelDialog {
             return;
         }
         if (votes.Open()) Ballot(votes);
+        car_market::Shown();
         SaleRow();
         if (votes.roster.empty()) {
             Dim(votes.Silent() ? "This server does not have votes to kick."
@@ -586,6 +588,7 @@ class RoomDialog final : public mcla::ui::PanelDialog {
             const bool sure = picked_ == e.vip;
             const char* label = sure ? "Press again to vote###kick" : "Vote to kick###kick";
             const float width = ImGui::CalcTextSize("Press again to vote").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+            BuyButton(e.vip, ImGui::GetContentRegionMax().x - width - ImGui::GetStyle().ItemSpacing.x);
             ImGui::SameLine(ImGui::GetContentRegionMax().x - width);
             ImGui::BeginDisabled(votes.Open());
             if (ImGui::Button(label, ImVec2(width, 0.0f))) {
@@ -597,6 +600,30 @@ class RoomDialog final : public mcla::ui::PanelDialog {
         ImGui::PopID();
     }
 
+    // Two presses as well, and the second one only counts for the car and the price of the first.
+    void BuyButton(uint32_t vip, float right) {
+        const auto item = car_market::ForSale(vip);
+        if (!item) return;
+        const bool can = item->block == car_market::Block::kNone;
+        const bool sure = can && buy_vip_ == vip && buy_car_ == item->car;
+        const std::string price = item->price ? " (" + car_market::Money(item->price) + ")" : "";
+        const std::string label = (sure ? "Press again to buy" : "Buy car") + price + "###buy";
+        const float width = ImGui::CalcTextSize(("Press again to buy" + price).c_str()).x +
+                            ImGui::GetStyle().FramePadding.x * 2.0f;
+        ImGui::SameLine(right - width);
+        ImGui::BeginDisabled(!can || car_market::Busy());
+        if (ImGui::Button(label.c_str(), ImVec2(width, 0.0f))) {
+            if (sure) car_market::Buy(vip, item->car);
+            buy_vip_ = sure ? 0 : vip;
+            buy_car_ = item->car;
+        }
+        ImGui::EndDisabled();
+        if (!can && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", car_market::Why(item->block));
+    }
+
+    uint32_t buy_vip_ = 0;
+    uint64_t buy_car_ = 0;
     rex::ui::IUISystem* ui_;
     mcla::ui::InputBlock pad_block_;
     bool first_frame_ = false;
