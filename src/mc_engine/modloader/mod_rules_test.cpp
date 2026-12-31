@@ -4,6 +4,7 @@
 #include "objmesh.h"
 #include "ordered_parallel.h"
 #include "rim_shop.h"
+#include "stream_files.h"
 
 #include <algorithm>
 #include <atomic>
@@ -557,7 +558,28 @@ void OrderedBuilds() {
     }
 }
 
+void OpenFileTable() {
+    using namespace mc::modloader;
+    Check(StreamCapacity(17000, false) == 17000, "without mods the table is the game's");
+    Check(StreamCapacity(1024, true) == 1024, "other tables stay as asked");
+    Check(StreamCapacity(17000, true) == 32767, "with mods the last handle number stays unused");
+    ModStreamCosts costs;
+    costs["b_car"] = {{"car:vp_b", 220}};
+    costs["A_car"] = {{"car:vp_a", 220}};
+    costs["c_car"] = {{"car:vp_c", 220}};
+    costs["d_copy"] = {{"car:vp_a", 220}};
+    costs["e_small"] = {{"tune/x", 1}};
+    costs["f_paint"] = {};
+    Check(ModsBeyondStreamBudget(costs, 661).empty(), "everything fits, a car two mods ship counted once");
+    Check(ModsBeyondStreamBudget(costs, 660) == std::set<std::string>{"e_small"}, "the last one goes first");
+    Check(ModsBeyondStreamBudget(costs, 440) == std::set<std::string>({"c_car", "e_small"}),
+          "whole mods from the end; a mod that adds nothing new stays");
+    Check(ModsBeyondStreamBudget(costs, 0) == std::set<std::string>({"A_car", "b_car", "c_car", "d_copy", "e_small"}),
+          "no room for any");
+}
+
 int main() {
+    OpenFileTable();
     using larecomp::rim_shop::FitsMovie;
     Check(FitsMovie(1u | (2u << 15)) && !FitsMovie(0), "movie needs a virtual segment");
     Check(!FitsMovie(0x7FFFu) && !FitsMovie(1u | (0x7FFFu << 15)),

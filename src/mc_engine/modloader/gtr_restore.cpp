@@ -46,6 +46,7 @@
 #include "rpf3.h"
 #include "rsc5.h"
 #include "settings/immortal.h"
+#include "stream_files.h"
 #include "xcompress.h"
 
 namespace mc::modloader::gtr {
@@ -586,11 +587,20 @@ std::string_view StockSamples() { return kSamples; }
 #ifndef REXGLUE_HAS_XEO3_TARGET
 REX_EXTERN(__imp__rex_sub_821BDF20);  // fiStream::Open
 REX_EXTERN(__imp__rex_sub_821BCE68);  // pgStreamer::Open
+REX_EXTERN(__imp__rex_sub_821BD3C8);  // pgStreamer initialization
 REX_EXTERN(__imp__rex_sub_821CA100);  // asset manager lookup
 
 extern "C" REX_FUNC(rex_sub_821BDF20) {
     if (const uint32_t path = mc::modloader::gtr::Redirect(base, ctx.r3.u32)) ctx.r3.u64 = path;
     __imp__rex_sub_821BDF20(ctx, base);
+}
+
+// The open-file table is larger when the mods' archive is mounted (stream_files.h).
+extern "C" REX_FUNC(rex_sub_821BD3C8) {
+    const uint32_t requested = ctx.r3.u32;
+    ctx.r3.u64 = mc::modloader::StreamCapacity(requested, mc::modloader::g_mods_add_files);
+    if (ctx.r3.u32 != requested) LARECOMP_APP_INFO("[mods] open-file table: {} slots instead of {}", ctx.r3.u32, requested);
+    __imp__rex_sub_821BD3C8(ctx, base);
 }
 
 extern "C" REX_FUNC(rex_sub_821BCE68) {

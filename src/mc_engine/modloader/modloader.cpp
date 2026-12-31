@@ -60,6 +60,7 @@
 #include "picture_dict.h"
 #include "placement_repair.h"
 #include "read_failures.h"
+#include "stream_files.h"
 #include "mod_source.h"
 #include "mc_engine/hooks/damaged_file_core.h"
 #include "mc_engine/ui/mod_file_toast.h"
@@ -634,6 +635,55 @@ void ScanMods(const std::filesystem::path& models_dir, std::vector<ModEntry>& ch
     rules::SortByName(tires, file);
     rules::SortByName(vehicles, [](const VehicleMod& entry) { return entry.car; });
     rules::SortByName(raw_files, [](const RawFile& entry) { return entry.archive_path; });
+}
+
+std::string RimResourcePath(const std::string& rim);
+
+// Takes out of the scan whole mods whose new files would not fit in the game's table of open files
+// (stream_files.h), so that they are as if switched off. Returns their folders' names.
+std::set<std::string> LeaveOutModsBeyondOpenFiles(const std::filesystem::path& source_archive,
+                                                  std::vector<ModEntry>& characters,
+                                                  std::vector<ModEntry>& rims, std::vector<ModEntry>& tires,
+                                                  std::vector<VehicleMod>& vehicles,
+                                                  std::vector<RawFile>& raw_files) {
+    Rpf3Reader stock;
+    if (!stock.Open(source_archive)) return {};
+    // A new car built from a model brings a copy of its donor's folder; the fullest hold under 220 files.
+    constexpr uint32_t kBuiltCarSlots = 220;
+    constexpr uint32_t kBuiltWheelSlots = 2;  // a mesh and its textures
+    const auto lower = [](std::string text) {
+        std::transform(text.begin(), text.end(), text.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return text;
+    };
+    ModStreamCosts costs;
+    Rpf3Entry entry;
+    for (const RawFile& file : raw_files)
+        if (!stock.Find(file.archive_path, entry))
+            costs[file.mod_name].emplace_back(lower(file.archive_path), 1);
+    for (const VehicleMod& car : vehicles)
+        if (std::vector<Rpf3Entry> own; !stock.ListDirectory("resources/vehicle/" + car.car, own))
+            costs[car.mod_name].emplace_back("car:" + lower(car.car), kBuiltCarSlots);
+    for (const auto* wheels : {&rims, &tires})
+        for (const ModEntry& wheel : *wheels)
+            if (!stock.Find(RimResourcePath(wheel.asset), entry))
+                costs[wheel.mod_name].emplace_back("wheel:" + lower(wheel.asset), kBuiltWheelSlots);
+
+    const std::set<std::string> left_out = ModsBeyondStreamBudget(costs, kModStreamBudget);
+    if (left_out.empty()) return left_out;
+    const auto out = [&](const auto& item) { return left_out.contains(item.mod_name); };
+    std::erase_if(characters, out);
+    std::erase_if(rims, out);
+    std::erase_if(tires, out);
+    std::erase_if(vehicles, out);
+    std::erase_if(raw_files, out);
+    for (const std::string& mod : left_out)
+        LARECOMP_APP_ERROR("[mods] {}: left out. The mods add more files than the game can hold open; "
+                           "turn some car mods off", mod);
+    mcla::ui::ReportRefusedModFile(*left_out.begin(),
+                                   std::to_string(left_out.size()) + " mod(s) left out, this one first",
+                                   "Too many car and wheel mods to load at once. Turn some off.");
+    return left_out;
 }
 
 // Whether an image is meant to cover a surface rather than sit on one.
@@ -5801,6 +5851,7 @@ using RimRenames = std::map<std::string, std::map<std::string, std::string>>;
 // The brands of every mod's rim_shop.txt, each wheel under the name it goes in by.
 std::vector<rim_shop::Brand> ReadRimShops(const std::filesystem::path& models_dir,
                                           const RimRenames& renames,
+                                          const std::set<std::string>& left_out,
                                           std::vector<std::string>& errors) {
     std::error_code ec;
     std::vector<std::filesystem::path> shops;
@@ -5808,6 +5859,7 @@ std::vector<rim_shop::Brand> ReadRimShops(const std::filesystem::path& models_di
         if (ec) break;
         if (!mod_dir.is_directory()) continue;
         if (IsReservedModFolder(mod_dir.path().filename().string())) continue;
+        if (left_out.contains(mod_dir.path().filename().string())) continue;
         std::error_code file_ec;
         const std::filesystem::path shop = mod_dir.path() / rim_shop::kShopFile;
         if (std::filesystem::is_regular_file(shop, file_ec)) shops.push_back(shop);
@@ -7217,8 +7269,11 @@ void BuildModArchivesEnabled() {
     std::vector<ModEntry> mods, rim_mods, tire_mods;
     std::vector<VehicleMod> car_mods;
     std::vector<RawFile> raw_files;
+    std::set<std::string> left_out;
     if (enable_models && have_models) {
         ScanMods(models_dir, mods, rim_mods, tire_mods, car_mods, raw_files);
+        left_out = LeaveOutModsBeyondOpenFiles(game_root / kSourceArchiveName, mods, rim_mods,
+                                               tire_mods, car_mods, raw_files);
         const auto accept = [](const auto& name) { larecomp::mods::NoteActiveMod(name); };
         larecomp::mods::AcceptScannedMods(mods, accept);
         larecomp::mods::AcceptScannedMods(rim_mods, accept);
@@ -7346,7 +7401,7 @@ void BuildModArchivesEnabled() {
         PrepareVehicleLists(merge_archive, models_dir / ".cache", car_mods, raw_files);
         CombineTables(merge_archive, models_dir / ".cache", raw_files);
         if (enable_models && have_models)
-            rim_brands = ReadRimShops(models_dir, rim_renames, rim_shop_errors);
+            rim_brands = ReadRimShops(models_dir, rim_renames, left_out, rim_shop_errors);
         NameShopRims(rim_brands, rim_renames, merge_archive, models_dir / ".cache", raw_files,
                      own_tables);
     }
@@ -8149,6 +8204,7 @@ void BuildModArchivesEnabled() {
     g_mod_archive_path = mod_archive;
     g_mod_entry_sources = writer.Sources();
     g_mod_archive_ready = true;
+    g_mods_add_files = true;
     LARECOMP_APP_INFO("[mods] {} with {} replacement(s) and {} music archive(s), mounted last",
                        kModArchiveName, writer.size(), music_archives);
 
@@ -8162,6 +8218,7 @@ void BuildModArchivesEnabled() {
 namespace archive_build {
 void Reset() {
     g_mod_archive_ready = false;
+    g_mods_add_files = false;
     g_archives_to_mount.clear();
     g_archive_origins.clear();
 }
