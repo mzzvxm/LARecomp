@@ -119,6 +119,7 @@
 #include "settings/immortal.h"
 #include "online_common.h"
 #include "remote_players.h"
+#include "car_market/car_market.h"
 #include "stock_physics.h"
 #include "system_link.h"
 #include "mc_engine/online/chat/chat.h"
@@ -898,6 +899,7 @@ extern "C" REX_FUNC(rex_sub_8229B4F0) {
   Report report;
   Report* const outer = g_importing;
   g_importing = &report;
+  larecomp::car_market::CarReceived(description);
   __imp__rex_sub_8229B4F0(ctx, base);
   g_importing = outer;
   auto* mem = larecomp::car_guard::Mem();
