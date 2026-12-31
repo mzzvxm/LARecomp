@@ -832,6 +832,22 @@ target_include_directories(larecomp_mod_session_test PRIVATE src)
 add_executable(larecomp_mod_path_rules_test EXCLUDE_FROM_ALL
     src/mc_engine/modloader/modsbrowser/mod_path_rules_test.cpp)
 target_include_directories(larecomp_mod_path_rules_test PRIVATE src/mc_engine/modloader/modsbrowser)
+# The mod download itself (mod_download.cpp) against a server on 127.0.0.1 that fails in each way a connection can:
+#   cmake --build <build dir> --target larecomp_mod_download_test, then run <build dir>/larecomp_mod_download_test (exit 0 = passed).
+add_executable(larecomp_mod_download_test EXCLUDE_FROM_ALL
+    src/mc_engine/modloader/modsbrowser/mod_download_test.cpp
+    src/mc_engine/modloader/modsbrowser/mod_download.cpp)
+target_compile_features(larecomp_mod_download_test PRIVATE cxx_std_23)
+target_include_directories(larecomp_mod_download_test PRIVATE
+    src/mc_engine/modloader/modsbrowser/test_stubs
+    src/mc_engine/online/identity/test/stubs
+    src)
+if(WIN32)
+    target_link_libraries(larecomp_mod_download_test PRIVATE ws2_32)
+else()
+    find_package(Threads REQUIRED)
+    target_link_libraries(larecomp_mod_download_test PRIVATE Threads::Threads)
+endif()
 # The mod rig's expressions, smoothing and bone math (src/mc_engine/modloader/features/mod_rig_rules.h) have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_mod_rig_rules_test, then run <build dir>/larecomp_mod_rig_rules_test (exit 0 = passed).
 add_executable(larecomp_mod_rig_rules_test EXCLUDE_FROM_ALL

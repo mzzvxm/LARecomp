@@ -601,7 +601,7 @@ void TestSweepStaleDownloads(const fs::path& root) {
   const auto legacy = root / ".download_Mod";
   const auto unrelated = root / ".download_Mod_7 extra";
   const auto numbered_file = root / ".download_Mod_8_9";
-  const auto old = fs::file_time_type::clock::now() - std::chrono::hours(3);
+  const auto old = fs::file_time_type::clock::now() - std::chrono::hours(24 * 4);
   for (const auto& folder : {stale, fresh, other, legacy, unrelated}) {
     WriteModFiles(folder, {{"files/payload.bin", "incomplete download"}});
     if (folder != fresh) fs::last_write_time(folder, old);

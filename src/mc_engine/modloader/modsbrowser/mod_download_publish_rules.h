@@ -6,6 +6,8 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -48,29 +50,64 @@ inline bool SameModName(std::string_view a, std::string_view b) {
 #endif
 }
 
-inline void SweepStaleModDownloads(const fs::path& root, std::string_view mod = {}) {
-    constexpr std::string_view prefix = ".download_";
+// A download that did not end in an installed mod leaves its fetched files for
+// the next one: in `.kept_<mod>_...` when it failed or was cancelled, and in its
+// `.download_<mod>_...` staging folder when the game was closed under it.
+inline constexpr std::string_view kStagingPrefix = ".download_";
+inline constexpr std::string_view kKeptPrefix = ".kept_";
+// Which server a leftover came from, in a file beside its files.
+inline constexpr const char* kServerNote = "server";
+inline constexpr std::chrono::hours kLeftoverAge{72};
+
+struct ModLeftover {
+    fs::path path;
+    std::string mod;
+    bool kept = false;  // no download is writing into it
+};
+
+inline std::vector<ModLeftover> FindModLeftovers(const fs::path& root, std::string_view mod = {}) {
     std::error_code walk_error;
-    std::vector<fs::path> candidates;
+    std::vector<ModLeftover> found;
     for (fs::directory_iterator it(root, walk_error), end; !walk_error && it != end; it.increment(walk_error)) {
         try {
             const auto leaf = Utf8(it->path().filename());
-            auto name = NumberedModName(leaf, prefix);
-            if (name.empty() && leaf.starts_with(prefix)) {
-                const auto legacy_name = std::string_view(leaf).substr(prefix.size());
+            const bool kept = leaf.starts_with(kKeptPrefix);
+            auto name = NumberedModName(leaf, kept ? kKeptPrefix : kStagingPrefix);
+            if (name.empty() && leaf.starts_with(kStagingPrefix)) {
+                const auto legacy_name = std::string_view(leaf).substr(kStagingPrefix.size());
                 if (ValidModName(legacy_name)) name = legacy_name;
             }
-            if (!name.empty() && (mod.empty() || SameModName(name, mod))) candidates.push_back(it->path());
+            std::error_code error;
+            if (!name.empty() && (mod.empty() || SameModName(name, mod)) &&
+                fs::is_directory(fs::symlink_status(it->path(), error)))
+                found.push_back({it->path(), std::string(name), kept});
         } catch (const std::system_error&) {
             // An unrepresentable name cannot be a download staging folder.
         }
     }
+    return found;
+}
+
+inline void SweepStaleModDownloads(const fs::path& root, std::string_view mod = {}) {
     const auto now = fs::file_time_type::clock::now();
-    for (const auto& path : candidates) {
+    for (const auto& leftover : FindModLeftovers(root, mod)) {
         std::error_code error;
-        if (!fs::is_directory(fs::symlink_status(path, error))) continue;
-        const auto written = fs::last_write_time(path, error);
-        if (!error && now - written >= std::chrono::hours(2)) fs::remove_all(path, error);
+        const auto written = fs::last_write_time(leftover.path, error);
+        if (!error && now - written >= kLeftoverAge) fs::remove_all(leftover.path, error);
+    }
+}
+
+// Removes what was fetched from `server` of mods it no longer offers.
+inline void DropLeftoversNotOffered(const fs::path& root, const std::string& server,
+                                    const std::vector<std::string>& offered) {
+    for (const auto& leftover : FindModLeftovers(root)) {
+        bool listed = false;
+        for (const auto& name : offered) listed = listed || SameModName(name, leftover.mod);
+        if (listed) continue;
+        std::string from;
+        std::ifstream(leftover.path / kServerNote, std::ios::binary) >> from;
+        std::error_code error;
+        if (from == server) fs::remove_all(leftover.path, error);
     }
 }
 
@@ -109,8 +146,19 @@ public:
     ~ModDownloadAttempt() {
         if (scratch_dir_.empty()) return;
         std::error_code ignored;
-        fs::remove_all(scratch_dir_, ignored);
+        // Published: the staged folder has become the mod.
+        if (verified_.empty() || !fs::is_directory(staged_dir_, ignored)) {
+            fs::remove_all(scratch_dir_, ignored);
+        } else {
+            Keep();
+        }
     }
+
+    void SetServer(const std::string& server) {
+        std::ofstream(scratch_dir_ / kServerNote, std::ios::binary) << server;
+    }
+    // A staged file that is complete and matches the server's hash.
+    void Verified(const fs::path& staged) { verified_.insert(staged); }
 
     const fs::path& StagedDir() const { return staged_dir_; }
     const fs::path& BackupDir() const { return backup_dir_; }
@@ -124,6 +172,28 @@ public:
     }
 
 private:
+    // Leaves the verified files, and nothing else, for the next download.
+    void Keep() {
+        try {
+            std::error_code error;
+            std::vector<fs::path> others;
+            for (fs::recursive_directory_iterator it(staged_dir_, error), end; !error && it != end;
+                 it.increment(error)) {
+                if (!it->is_directory(error) && !verified_.count(it->path())) others.push_back(it->path());
+            }
+            for (const auto& other : others) fs::remove(other, error);
+            auto name = Utf8(scratch_dir_.filename());
+            name.replace(0, kStagingPrefix.size(), kKeptPrefix);
+            const auto kept = scratch_dir_.parent_path() / fs::path(std::u8string(name.begin(), name.end()));
+            fs::last_write_time(scratch_dir_, fs::file_time_type::clock::now(), error);
+            // A refused rename leaves a staging folder, which is read all the same.
+            fs::rename(scratch_dir_, kept, error);
+        } catch (const std::exception&) {
+            // The sweep removes it in time.
+        }
+    }
+
+    std::set<fs::path> verified_;
     fs::path scratch_dir_;
     fs::path staged_dir_;
     fs::path backup_dir_;

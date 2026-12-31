@@ -24,6 +24,7 @@
 #include "larecomp_log.h"
 #include "../../online/protocol/browser_protocol.h"
 #include "../../online/socket_safety.h"
+#include "../../online/http_connections.h"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -37,7 +38,6 @@ static void CloseSocket(SocketHandle s) { closesocket(s); }
 #else
 #include <netdb.h>
 #include <sys/socket.h>
-#include <sys/time.h>
 #include <unistd.h>
 using SocketHandle = int;
 constexpr SocketHandle kNoSocket = -1;
@@ -57,7 +57,6 @@ constexpr uint64_t kMaxTotalBytes = 4ull << 30;
 constexpr uint64_t kMaxFileBytes = 2ull << 30;
 constexpr size_t kMaxManifestBytes = 8u << 20;
 constexpr int kMaxMods = 64;
-constexpr int kTimeoutMs = 15000;
 constexpr uint64_t kMaxImageBytes = 1u << 20;
 
 using download::Utf8;
@@ -160,51 +159,91 @@ bool ConnectionReset() {
 #endif
 }
 
+// Waits until the socket is ready, in short steps so that `abort` is heard.
+// False after `timeout` or an abort. A failed socket counts as ready: the call
+// that follows says what went wrong.
+bool WaitFor(SocketHandle s, short events, std::chrono::milliseconds timeout, const std::function<bool()>& abort) {
+    namespace http = larecomp::online::http;
+    const auto deadline = http::Clock::now() + timeout;
+    while (!(abort && abort())) {
+        http::PollFd fd{};
+        fd.fd = s;
+        fd.events = events;
+        const int ready = http::PollFds(&fd, 1, 50);
+        if (ready > 0) return true;
+        if (ready < 0 && !http::InterruptedError(http::LastSocketError())) return true;
+        if (http::Clock::now() >= deadline) break;
+    }
+    return false;
+}
+
+bool Connect(SocketHandle s, const sockaddr_in& address, std::chrono::milliseconds timeout,
+             const std::function<bool()>& abort) {
+    namespace http = larecomp::online::http;
+    if (!http::Nonblocking(s)) return false;
+    if (connect(s, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0) return true;
+#ifdef _WIN32
+    if (WSAGetLastError() != WSAEWOULDBLOCK) return false;
+#else
+    if (errno != EINPROGRESS && errno != EINTR) return false;
+#endif
+    int code = 0;
+    socklen_t size = sizeof(code);
+    return WaitFor(s, POLLOUT, timeout, abort) &&
+           getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&code), &size) == 0 && code == 0;
+}
+
 // GET http://host:port/path, body handed to `sink` as it arrives (sink returns
 // false to stop). Plain HTTP/1.1 with Content-Length, which is what the relay
 // sends; anything else is an error. `resolved` spares the look-up of `host`.
 // `again` says whether the request can be made again: kBusy when the server had
-// no room for another download, kDropped when it closed without an answer.
+// no room for another download, kDropped when it closed without an answer, kLost
+// when the connection could not be made, was cut or went silent. `abort` ends a
+// wait for the network at once.
 bool HttpGet(const std::string& host, uint16_t port, const std::string& path,
              const std::function<bool(const char*, size_t)>& sink, uint64_t* length, std::string* error,
-             const sockaddr_in* resolved = nullptr, download::FetchTry::Result* again = nullptr) {
+             const sockaddr_in* resolved = nullptr, download::FetchTry::Result* again = nullptr,
+             std::chrono::milliseconds timeout = download::FetchWait{}.idle_timeout,
+             const std::function<bool()>& abort = {}) {
     EnsureWinsock();
     sockaddr_in address{};
     if (resolved)
         address = *resolved;
     else if (!Resolve(host, port, &address, error))
         return false;
+    const auto lost = [again](download::FetchTry::Result how) {
+        if (again) *again = how;
+    };
     SocketHandle s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     larecomp::online::NoSigpipe(s);
-#ifdef _WIN32
-    DWORD tv = kTimeoutMs;
-#else
-    timeval tv{kTimeoutMs / 1000, 0};
-#endif
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
-    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
-    const bool connected =
-        s != kNoSocket && connect(s, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0;
-    if (!connected) {
+    if (s == kNoSocket || !Connect(s, address, timeout, abort)) {
         if (s != kNoSocket) CloseSocket(s);
         *error = "cannot connect to " + host + ":" + std::to_string(port);
+        lost(download::FetchTry::Result::kLost);
         return false;
     }
     const std::string req = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n";
-    if (send(s, req.data(), int(req.size()), larecomp::online::SendFlags()) != int(req.size())) {
+    if (!WaitFor(s, POLLOUT, timeout, abort) ||
+        send(s, req.data(), int(req.size()), larecomp::online::SendFlags()) != int(req.size())) {
         CloseSocket(s);
         *error = "send failed";
+        lost(download::FetchTry::Result::kLost);
         return false;
     }
     std::string head;
     std::vector<char> buf(256 * 1024);
+    bool silent = false;
+    const auto receive = [&] {
+        silent = !WaitFor(s, POLLIN, timeout, abort);
+        return silent ? -1 : int(recv(s, buf.data(), int(buf.size()), 0));
+    };
     uint64_t want = UINT64_MAX, got = 0;
-    bool in_body = false, ok = true;
+    bool in_body = false, ok = true, cut = false, closed_unanswered = false;
     for (;;) {
-        const int n = int(recv(s, buf.data(), int(buf.size()), 0));
+        const int n = receive();
         if (n <= 0) {
-            if (!in_body && head.empty() && again && (n == 0 || ConnectionReset()))
-                *again = download::FetchTry::Result::kDropped;
+            cut = true;
+            closed_unanswered = !silent && !in_body && head.empty() && (n == 0 || ConnectionReset());
             break;
         }
         const char* p = buf.data();
@@ -222,7 +261,7 @@ bool HttpGet(const std::string& host, uint16_t port, const std::string& path,
                 if (status == 503 && again) {
                     // The relay says which of its two 503 answers this is.
                     while (head.size() < 16384) {
-                        const int more = int(recv(s, buf.data(), int(buf.size()), 0));
+                        const int more = receive();
                         if (more <= 0) break;
                         head.append(buf.data(), size_t(more));
                     }
@@ -264,7 +303,8 @@ bool HttpGet(const std::string& host, uint16_t port, const std::string& path,
     }
     CloseSocket(s);
     if (ok && (!in_body || got != want)) {
-        *error = in_body ? "connection closed early" : "no answer";
+        *error = silent ? "the server stopped answering" : in_body ? "connection closed early" : "no answer";
+        if (cut) lost(closed_unanswered ? download::FetchTry::Result::kDropped : download::FetchTry::Result::kLost);
         ok = false;
     }
     return ok;
@@ -459,6 +499,13 @@ ModCheck CheckServerMods(const std::string& host, uint16_t http_port, bool with_
     }
 
     const fs::path models = models_dir.empty() ? ModelsDir() : models_dir;
+    // An empty list is also what a server answers while it is still reading its
+    // mods, so it removes nothing.
+    if (!check.mods.empty()) {
+        std::vector<std::string> offered;
+        for (const auto& m : check.mods) offered.push_back(m.name);
+        download::DropLeftoversNotOffered(models, host + ":" + std::to_string(http_port), offered);
+    }
     for (auto& m : check.mods) {
         const fs::path dir = models / FromUtf8(m.name);
         std::error_code ec;
@@ -520,10 +567,12 @@ void SetProgress(ModDownload::State& st, const std::function<void(ModDownload::P
 }
 
 // One file of a mod into the staging folder, checked against the manifest.
+// `furthest` is how far any try at this file has come.
 download::FetchTry FetchModFile(const std::string& host, uint16_t port, const sockaddr_in& address,
                                 const std::string& mod, const ModFile& f, const fs::path& dst,
                                 ModDownload::State& st, const std::atomic<bool>& stop, download::DownloadLine& line,
-                                const std::function<void()>& note_activity) {
+                                const std::function<void()>& note_activity, const download::FetchWait& wait,
+                                uint64_t& furthest) {
     using Result = download::FetchTry::Result;
     std::ofstream out(dst, std::ios::binary | std::ios::trunc);
     if (!out) return {Result::kFailed, "Cannot write " + Utf8(dst) + "."};
@@ -540,26 +589,49 @@ download::FetchTry FetchModFile(const std::string& host, uint16_t port, const so
             out.write(d, std::streamsize(n));
             h.Add(d, n);
             got += n;
-            line.received += n;
+            if (got > furthest) {
+                line.received += got - furthest;
+                furthest = got;
+            }
             SetProgress(st, [&](ModDownload::Progress& p) {
                 p.done += n;
                 p.waiting = false;
             });
             return bool(out);
         },
-        nullptr, &error, &address, &again);
+        nullptr, &error, &address, &again, wait.idle_timeout,
+        [&] { return st.cancel.load() || stop.load(); });
     out.close();
     if (!out) return {Result::kFailed, "Cannot finish writing " + Utf8(dst) + "."};
-    if (!ok) return {again, error};
+    if (!ok) {
+        // The next try fetches the whole file.
+        SetProgress(st, [&](ModDownload::Progress& p) { p.done -= got; });
+        return {again, error};
+    }
     if (got != f.bytes || h.h != f.hash)
         return {Result::kFailed, mod + "/" + f.path + " arrived damaged (size or hash differ)"};
     return {};
 }
 
+// Takes `f` from what an earlier download left, when its hash is the server's.
+bool TakeLeftover(const std::vector<download::ModLeftover>& leftovers, const ModFile& f, const fs::path& dst) {
+    for (const auto& leftover : leftovers) {
+        const fs::path src = LocalPath(leftover.path / "files", f.path);
+        std::error_code ec;
+        if (!fs::is_regular_file(fs::symlink_status(src, ec)) || fs::file_size(src, ec) != f.bytes || ec) continue;
+        // A link costs no second copy; not every drive has them.
+        fs::create_hard_link(src, dst, ec);
+        if (ec) fs::copy_file(src, dst, ec);
+        if (!ec && ReadFileHash(dst) == f.hash) return true;
+        fs::remove(dst, ec);
+    }
+    return false;
+}
+
 // `address` is the server's, looked up once by the first mod that needs it.
 bool DownloadMod(const std::string& host, uint16_t port, const ServerMod& mod, ModDownload::State& st,
                  const fs::path& models, std::optional<sockaddr_in>& address, download::DownloadLine& line,
-                 std::string& error) {
+                 const download::FetchWait& wait, std::string& error) {
     std::error_code ec;
     const auto root = fs::absolute(models, ec);
     if (ec) {
@@ -576,8 +648,11 @@ bool DownloadMod(const std::string& host, uint16_t port, const ServerMod& mod, M
         error = "Cannot create download staging for " + mod.name + " (" + ec.message() + ").";
         return false;
     }
-    // Folders and the files already here first, one at a time; what is left
-    // is fetched.
+    attempt.SetServer(host + ":" + std::to_string(port));
+    auto leftovers = download::FindModLeftovers(root, mod.name);
+    std::erase_if(leftovers, [&](const download::ModLeftover& l) { return l.path == attempt.StagedDir().parent_path(); });
+    // Folders and the files already here or fetched before first, one at a time;
+    // what is left is fetched.
     std::vector<std::pair<const ModFile*, fs::path>> wanted;
     for (const auto& f : mod.files) {
         if (st.cancel.load()) {
@@ -605,7 +680,17 @@ bool DownloadMod(const std::string& host, uint16_t port, const ServerMod& mod, M
                 return false;
             }
         }
+        if (TakeLeftover(leftovers, f, dst)) {
+            attempt.Verified(dst);
+            SetProgress(st, [&](ModDownload::Progress& p) { p.done += f.bytes; });
+            continue;
+        }
         wanted.emplace_back(&f, dst);
+    }
+    // What could be used is staged now. A staging folder that was not given up
+    // may belong to a download still running, so only the sweep removes those.
+    for (const auto& leftover : leftovers) {
+        if (leftover.kept) fs::remove_all(leftover.path, ec);
     }
     if (!wanted.empty()) {
         if (!address) {
@@ -618,16 +703,27 @@ bool DownloadMod(const std::string& host, uint16_t port, const ServerMod& mod, M
             std::lock_guard<std::mutex> lock(activity);
             attempt.NoteActivity();
         };
+        std::vector<uint64_t> furthest(wanted.size());
+        std::vector<char> fetched(wanted.size());
         const auto fetch = [&](size_t i, const std::atomic<bool>& stop) {
-            return FetchModFile(host, port, *address, mod.name, *wanted[i].first, wanted[i].second, st, stop, line,
-                                note_activity);
+            auto tried = FetchModFile(host, port, *address, mod.name, *wanted[i].first, wanted[i].second, st, stop, line,
+                                      note_activity, wait, furthest[i]);
+            fetched[i] = tried.result == download::FetchTry::Result::kDone;
+            return tried;
         };
         // The staging folder stays fresh however long the server stays busy.
         const auto waiting = [&] {
             note_activity();
             SetProgress(st, [](ModDownload::Progress& p) { p.waiting = true; });
         };
-        error = download::FetchFiles(wanted.size(), download::kModDownloadStreams, st.cancel, line, fetch, waiting);
+        const auto trouble = [&](const std::string& why) {
+            LARECOMP_APP_WARN("[browser] mod {} download: {}; trying again", mod.name, why);
+        };
+        error = download::FetchFiles(wanted.size(), download::kModDownloadStreams, st.cancel, line, fetch, waiting,
+                                     wait, trouble);
+        for (size_t i = 0; i < wanted.size(); ++i) {
+            if (fetched[i]) attempt.Verified(wanted[i].second);
+        }
         if (!error.empty()) return false;
     }
     if (st.cancel.load()) {
@@ -642,20 +738,21 @@ bool DownloadMod(const std::string& host, uint16_t port, const ServerMod& mod, M
 
 }  // namespace
 
-ModDownload::ModDownload(std::string host, uint16_t http_port, std::vector<ServerMod> mods, fs::path models_dir)
+ModDownload::ModDownload(std::string host, uint16_t http_port, std::vector<ServerMod> mods, fs::path models_dir,
+                         const download::FetchWait& wait)
     : state_(std::make_shared<State>()) {
     uint64_t total = 0;
     for (const auto& m : mods) total += m.bytes;
     state_->progress.total = total;
     auto st = state_;
-    std::thread([st, host = std::move(host), http_port, mods = std::move(mods), models_dir = std::move(models_dir)] {
+    std::thread([st, host = std::move(host), http_port, mods = std::move(mods), models_dir = std::move(models_dir), wait] {
         std::string error;
         bool ok = true;
         std::optional<sockaddr_in> address;
         download::DownloadLine line;
         for (const auto& m : mods) {
             const fs::path models = models_dir.empty() ? ModelsDir() : models_dir;
-            if (!DownloadMod(host, http_port, m, *st, models, address, line, error)) {
+            if (!DownloadMod(host, http_port, m, *st, models, address, line, wait, error)) {
                 ok = false;
                 break;
             }

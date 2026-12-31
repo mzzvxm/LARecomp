@@ -5,6 +5,8 @@
 // service into models/. Everything here blocks; call it from worker threads.
 //
 
+#include "mod_download_pool.h"
+
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -74,7 +76,7 @@ ModCheck CheckServerMods(const std::string& host, uint16_t http_port, bool with_
                          bool with_images = false, const std::filesystem::path& models_dir = {});
 
 // A download of some of a check's mods. Each attempt stages its files in a private
-// folder. After verification, the old version moves to a backup and the new one
+// folder, and one that fails leaves the complete ones for the next. After verification, the old version moves to a backup and the new one
 // takes its name. A refused update restores the backup or leaves it for retry.
 class ModDownload {
 public:
@@ -89,8 +91,9 @@ public:
     };
 
     // An empty models_dir resolves the local mod root on demand.
+    // `wait` is how long a busy server or a failing connection is put up with.
     ModDownload(std::string host, uint16_t http_port, std::vector<ServerMod> mods,
-                std::filesystem::path models_dir = {});
+                std::filesystem::path models_dir = {}, const download::FetchWait& wait = {});
     ~ModDownload();
     void Cancel();
     Progress Get() const;

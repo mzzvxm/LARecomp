@@ -32,7 +32,7 @@ void FilesAtOnce() {
     using namespace larecomp::browser::download;
     using Result = FetchTry::Result;
     using std::chrono::milliseconds;
-    const FetchWait quick{milliseconds(200), 5, milliseconds(1), milliseconds(5)};
+    const FetchWait quick{milliseconds(200), milliseconds(200), milliseconds(1), milliseconds(5), milliseconds(5)};
     Check(kModDownloadStreams == 2, "one of the relay's three slots is left to another player", "2");
     for (size_t count : {0u, 1u, 2u, 3u, 40u}) {
         std::atomic<bool> cancel{false};
@@ -111,6 +111,7 @@ void FilesAtOnce() {
         std::atomic<bool> cancel{false};
         DownloadLine line;
         std::atomic<int> asked{0};
+        const auto start = std::chrono::steady_clock::now();
         const std::string error = FetchFiles(
             1, 3, cancel, line,
             [&](size_t, const std::atomic<bool>&) -> FetchTry {
@@ -118,7 +119,8 @@ void FilesAtOnce() {
                 return {Result::kDropped, "no answer"};
             },
             {}, quick);
-        Check(error == "no answer" && asked == 5, "a connection that keeps closing is soon given up", error);
+        Check(error == "no answer" && asked > 5 && std::chrono::steady_clock::now() - start >= quick.lost_limit,
+              "a connection that keeps closing is given up at the limit", error);
     }
     {
         std::atomic<bool> cancel{false};
@@ -147,7 +149,8 @@ void FilesAtOnce() {
         // A cancel does not wait out the pause before the next ask.
         std::atomic<bool> cancel{false};
         DownloadLine line;
-        const FetchWait slow{std::chrono::minutes(20), 5, std::chrono::seconds(30), std::chrono::seconds(30)};
+        const FetchWait slow{std::chrono::minutes(20), std::chrono::minutes(1), std::chrono::seconds(30),
+                             std::chrono::seconds(30), std::chrono::seconds(30)};
         std::thread later([&] {
             std::this_thread::sleep_for(milliseconds(50));
             cancel = true;
