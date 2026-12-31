@@ -689,6 +689,14 @@ std::vector<FlagEntry>& GetRegistry() {
     // Preserve declaration order inside MCLA/GPU/Clouds* so global, PBR sky, and per-weather
     // layer/lighting/motion controls appear in logical sequence instead of alphabetical scramble.
     std::stable_sort(built.begin(), built.end(), [](const auto& a, const auto& b) {
+      auto custom_rank = [](const std::string& name) {
+        if (name == "aa_custom_rt_lighting_fixes") return 0;
+        if (name == "aa_custom_cpu_perf") return 1;
+        return 2;
+      };
+      const int ra = custom_rank(a.first.name);
+      const int rb = custom_rank(b.first.name);
+      if (ra != rb) return ra < rb;
       if (a.first.category != b.first.category) return a.first.category < b.first.category;
       if (a.first.category.starts_with("MCLA/GPU/Clouds")) return false;
       return a.first.name < b.first.name;
