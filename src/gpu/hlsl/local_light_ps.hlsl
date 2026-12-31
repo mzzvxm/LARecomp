@@ -85,6 +85,10 @@ static uint LpAtlasLayers = 0u;
 static uint LpLampLayersLo = 0u;  // Street lamp shadows: the layers of the lamps' table's entries 0..15 and 16..31
 static uint LpLampLayersHi = 0u;
 static uint LpKernelWord = 0u;
+static float LpLastT = 0.0f;
+static float LpPixelT = 0.0f;
+static bool LpHaveShadowNormal = false;
+static float3 LpCachedShadowNormal = float3(0.0f, 0.0f, 0.0f);
 
 // The seams of hlsl/rt_mask_read.hlsli: the mask images (at the mask's size) and the occlusion's linear depth image (at the traced size) are heap textures (set 0, whatever LL_PASS_MS says: they are no multisampled planes).
 float4 RtmLoadMask(uint slot, int2 p) {
@@ -129,6 +133,11 @@ float4 LoadPlane(uint slot, int2 p) {
 // The stored depth of the main view's depth plane at the pixel (px, py), at the guest's sample 0 (0 outside the plane: Load returns zeros there, like the sky): the seam of hlsl/local_light.hlsli
 // LpContactVisibility (it keeps its index inside the target), and the one read of a pixel's depth for the reach test (LpWorldAt) and the shadow normal's quad (LpShadowNormal).
 float LpStoredDepth(int px, int py) {
+#ifdef LC_COMPOSITE_CACHE
+  if (g_push.slots.x == lc_cache_depth_slot && px == lc_cache_pixel.x && py == lc_cache_pixel.y) {
+    return lc_cache_depth;
+  }
+#endif
 #if LL_PASS_MS
   return g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(int2(px, py), g_push.info.z).r;
 #else
@@ -242,6 +251,7 @@ bool LpWorldAtDepth(LpGlobals g, int2 p, float far_depth, out float3 world) {
   if (!(t < LP_SKY) || (far_depth > 0.0f && t > far_depth)) {
     return false;
   }
+  LpLastT = t;
   world = LpWorldPosition(g, float(p.x) + 0.5f, float(p.y) + 0.5f, t);
   return true;
 }
@@ -254,22 +264,33 @@ bool LpWorldAt(LpGlobals g, int2 p, out float3 world) {
 // from the depth plane: the quad's top left pixel, its right and its lower neighbour. `fallback` (the G-buffer's normal) where a quad pixel is the sky or the plane's edge, or the quad is
 // degenerate. (local_lights_rules.h QuadNormal is the CPU twin.)
 float3 LpShadowNormal(LpGlobals g, int2 p, float3 world, float3 fallback) {
+  if (LpHaveShadowNormal) {
+    return LpCachedShadowNormal;
+  }
   const int2 q = int2(p.x & ~1, p.y & ~1);
-  float3 w00;
-  float3 w10;
-  float3 w01;
-  if (!LpWorldAt(g, q, w00) || !LpWorldAt(g, q + int2(1, 0), w10) || !LpWorldAt(g, q + int2(0, 1), w01)) {
+  float3 w00 = world;
+  float3 w10 = world;
+  float3 w01 = world;
+  if ((!(p.x == q.x && p.y == q.y) && !LpWorldAt(g, q, w00)) ||
+      (!(p.x == q.x + 1 && p.y == q.y) && !LpWorldAt(g, q + int2(1, 0), w10)) ||
+      (!(p.x == q.x && p.y == q.y + 1) && !LpWorldAt(g, q + int2(0, 1), w01))) {
+    LpHaveShadowNormal = true;
+    LpCachedShadowNormal = fallback;
     return fallback;
   }
   float3 n = cross(w01 - w00, w10 - w00);
   const float len2 = dot(n, n);
   if (!(len2 > 1.0e-14f)) {
+    LpHaveShadowNormal = true;
+    LpCachedShadowNormal = fallback;
     return fallback;
   }
   n = n * rsqrt(len2);
   if (dot(n, g.position - world) < 0.0f) {
     n = -n;
   }
+  LpHaveShadowNormal = true;
+  LpCachedShadowNormal = n;
   return n;
 }
 
@@ -334,7 +355,7 @@ float4 LpShadowed(LlLight l, LpGlobals g, uint flags, int2 p, float3 world, floa
   float rt_vis = 1.0f;
   if (rt_ref) {
     const RtmTable rt_table = LpLoadRtTable();
-    const float t = LpLinearDepth(LpStoredDepth(p.x, p.y), g.lin);  // the view distance of the pixel (one more read of the depth, only for a light with a channel)
+    const float t = LpPixelT > 0.0f ? LpPixelT : LpLinearDepth(LpStoredDepth(p.x, p.y), g.lin);
     rt_vis = RtmVisibility(rt_table, l.mask_channel, p, g.size.x, g.size.y, t, (rt_table.flags & uint(RTM_RAW_VIEW)) != 0u);
     if ((rt_table.flags & uint(RTM_VIEW)) != 0u) {
       return float4(float3(1.0f - rt_vis, rt_vis, 0.0f) * (g.exposure * 0.15f), 1.0f);   // the picture of the visibility instead of the light
@@ -359,7 +380,8 @@ float4 LpShadowed(LlLight l, LpGlobals g, uint flags, int2 p, float3 world, floa
       return float4(-LpGameAdded(l, g, world, normal, lit_albedo, add), 1.0f);
     }
     float lamp_vis = 1.0f;
-    if (l.shadow_kind == uint(LL_SHADOW_ATLAS) && l.view_count != 0u) {
+    if (l.shadow_kind == uint(LL_SHADOW_ATLAS) && l.view_count != 0u &&
+        !(rt_ref && rt_vis <= 0.0f && g_lights.Load(LP_OFF_DEBUG) == uint(LP_DEBUG_NONE))) {
       const uint4 lamp_head = g_lights.Load4(LP_LAMP_OFF_COUNT);  // count, slot, width, height
       if ((flags & uint(LP_FLAG_LAMP_SHADOW)) == 0u || lamp_head.y == 0xFFFFFFFFu || lamp_head.z == 0u || lamp_head.w == 0u) {
         if (!rt_ref) {
@@ -392,6 +414,12 @@ float4 LpShadowed(LlLight l, LpGlobals g, uint flags, int2 p, float3 world, floa
       lamp_vis = RtmCombine(lamp_vis, rt_vis);   // the product of the atlas's visibility and the ray's (each 1 where the lamp has none)
     }
     if (game_lit) {
+      if ((flags & uint(LP_FLAG_LAMP_GRID_STRICT)) != 0u && lamp_vis < 1.0f) {
+        const float3 geo_n = LpShadowNormal(g, p, world, normal);
+        if (dot(geo_n, normal) < 0.45f) {
+          return float4(0.0f, 0.0f, 0.0f, 0.0f);
+        }
+      }
       add = lamp_vis < 1.0f ? -LpGameAdded(l, g, world, normal, lit_albedo, add) * (1.0f - lamp_vis) : float3(0.0f, 0.0f, 0.0f);
     } else {
       add *= lamp_vis;
@@ -403,7 +431,7 @@ float4 LpShadowed(LlLight l, LpGlobals g, uint flags, int2 p, float3 world, floa
   }
 
   // The shadow: only for a light that has views of the atlas and a pixel it lights. The table's header says which bindless depth plane the views are in.
-  if ((flags & uint(LP_FLAG_SHADOW)) != 0u && l.shadow_kind == uint(LL_SHADOW_ATLAS) && l.view_count != 0u) {
+  if ((flags & uint(LP_FLAG_SHADOW)) != 0u && l.shadow_kind == uint(LL_SHADOW_ATLAS) && l.view_count != 0u && (!rt_ref || rt_vis > 0.0f)) {
     const uint4 head = g_lights.Load4(LP_SHADOW_OFF_COUNT);  // count, slot, width, height
     const uint atlas_slot = head.y;
     if (atlas_slot != 0xFFFFFFFFu && head.z != 0u && head.w != 0u) {
@@ -505,6 +533,8 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const uint first = g_push.info.x;
   const uint count = clamp(g_push.info.y, 1u, uint(LP_MAX_DRAW_LIGHTS));
   const LpGlobals g = LpLoadGlobals();
+  LpPixelT = 0.0f;
+  LpHaveShadowNormal = false;
 
   // The position and the reach first: the depth is one read, and a pixel no light of the draw reaches takes nothing whatever the planes hold (the laws are 0 at and beyond the
   // range), so the three planes are left unread for it. LP_PUSH_LATE_REACH is the old order: planes, then the position, the reach only inside the laws.
@@ -516,6 +546,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     if (!LpWorldAtDepth(g, p, far_depth, world)) {
       LP_EMPTY;
     }
+    LpPixelT = LpLastT;
     if (count > 1u && (g_push.info.w & LP_PUSH_REACH_MASK) != 0u) {
       reach_mask = LpReachMask(first, count, world);
     } else if (!LpAnyReaches(first, count, world)) {
@@ -554,6 +585,9 @@ float4 main(float4 position : SV_Position) : SV_Target {
       mat.headlight_response = 1.0f;
     }
     mat.has_lamp_grid = GbRt3HasLampGrid(rt3);
+    if ((flags & LP_FLAG_LAMP_GRID_STRICT) != 0u) {
+      mat.has_lamp_grid = rt3.w >= 0.5f;
+    }
   }
 
   // The position, in the old order: after the planes.
@@ -561,7 +595,24 @@ float4 main(float4 position : SV_Position) : SV_Target {
     if (!LpWorldAt(g, p, world)) {
       LP_EMPTY;
     }
+    LpPixelT = LpLastT;
   }
+
+#if LL_PASS_MS
+  if ((flags & LP_FLAG_LAMP_GRID_STRICT) != 0u && mat.has_lamp_grid && g_push.slots.w != 0xFFFFFFFFu) {
+    uint ms_w, ms_h, ms_samples;
+    g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].GetDimensions(ms_w, ms_h, ms_samples);
+    if (ms_samples > 1u) {
+      const uint other = (g_push.info.z + 1u) % ms_samples;
+      const float other_stored = g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(p, other).r;
+      const float other_rt3_w = g_textures_ms[BindlessTextureMSIndex(g_push.slots.w)].Load(p, other).w;
+      if (other_rt3_w < 0.5f || !(other_stored > 0.0f) ||
+          abs(LpLinearDepth(other_stored, g.lin) - LpPixelT) > 0.04f * LpPixelT + 0.08f) {
+        mat.has_lamp_grid = false;
+      }
+    }
+  }
+#endif
 
   // Each light adds its shadowed term to the total. Discard the pixel if the total is zero. A vehicle pixel takes the contact term unless
   // LP_PUSH_NO_CONTACT (mcla_gpu_neon_contact off) says no, and with three or four lights in the draw (a tube) it marches for the strongest two only unless LP_PUSH_FULL_CONTACT says every light does.

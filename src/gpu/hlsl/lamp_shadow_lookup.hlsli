@@ -32,12 +32,15 @@ float LslLampLit(uint shadow_kind, uint first_view, uint view_count, float weigh
   if (shadow_kind != LSL_SHADOW_ATLAS || view_count == 0u || first_view < uint(LSL_LAMP_ENTRY_BASE)) {
     return 1.0f;
   }
-  float mean = LslLightMean(shadow_kind, first_view, view_count, px, py, pz, nx, ny, nz, slot, mode);
   float reach = asfloat(LslLoadView(first_view).light_index);
   float dx = px - lx;
   float dy = py - ly;
   float dz = pz - lz;
   float edge = LslLampEdge(sqrt(dx * dx + dy * dy + dz * dz), reach);
+  if (!(edge > 0.0f)) {
+    return 1.0f;
+  }
+  float mean = LslLightMean(shadow_kind, first_view, view_count, px, py, pz, nx, ny, nz, slot, mode);
   if (edge < 1.0f) {
     mean = 1.0f + (mean - 1.0f) * edge;
   }

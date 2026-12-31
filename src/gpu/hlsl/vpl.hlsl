@@ -126,7 +126,11 @@ float Linear(float raw) {
 }
 
 float MainDepth(View v, int2 p) {
+#ifdef LC_COMPOSITE_CACHE
+  float stored = (v.slots.w == lc_cache_depth_slot && all(p == lc_cache_pixel)) ? lc_cache_depth : Plane(v, v.slots.w, p).x;
+#else
   float stored = Plane(v, v.slots.w, p).x;
+#endif
   float ndc = 1.0f - saturate(stored);
   float den = v.depth.x - ndc * v.depth.y;
   float t = (v.depth.z - ndc * v.depth.w) / den;
@@ -428,8 +432,7 @@ float4 IrradianceMain(float4 position : SV_Position) : SV_Target {
   return float4(sum, id != 0u ? -depth : depth);
 }
 
-float4 VplComposite(float4 position) {
-  View v = VplView();
+float4 VplCompositeView(View v, float4 position) {
   int2 pixel = int2(position.xy);
   int2 half_size = int2(v.sizes.zw);
   float2 centre = float2(pixel) * 0.5f;
@@ -461,14 +464,52 @@ float4 VplComposite(float4 position) {
     weights += w;
   }
   if (weights <= 0.0001f) return 0.0f;
-  float4 rt2 = v.guides.x == kNoSlot ? 0.0f : Plane(v, v.guides.x, pixel);
-  float3 albedo = (rt2.w > 0.0f || any(rt2.rgb > 0.0f)) ? GbAlbedoDecode(rt2.rgb) * saturate(rt2.w) :
-    SurfaceBase(WorldVector(v, GeometricNormal(v, int2(uv * v.counts.xy), Linear(raw))));
+  float4 rt2 = 0.0f;
+  if (v.guides.x != kNoSlot) {
+#ifdef LC_COMPOSITE_CACHE
+    if (v.guides.x == lc_cache_rt2_slot && all(pixel == lc_cache_pixel)) {
+      rt2 = lc_cache_rt2;
+    } else {
+      rt2 = Plane(v, v.guides.x, pixel);
+      if (all(pixel == lc_cache_pixel)) {
+        lc_cache_rt2_slot = v.guides.x;
+        lc_cache_rt2 = rt2;
+      }
+    }
+#else
+    rt2 = Plane(v, v.guides.x, pixel);
+#endif
+  }
+  bool have_geom_normal = false;
+  float3 geom_normal = 0.0f;
+  float3 albedo;
+  if (rt2.w > 0.0f || any(rt2.rgb > 0.0f)) {
+    albedo = GbAlbedoDecode(rt2.rgb) * saturate(rt2.w);
+  } else {
+    geom_normal = WorldVector(v, GeometricNormal(v, int2(uv * v.counts.xy), Linear(raw)));
+    have_geom_normal = true;
+    albedo = SurfaceBase(geom_normal);
+  }
   if (v.material_code != 0u) {
-    const float3 material = Plane(v, v.material_code - 1u, pixel).xyz;
+    const uint mat_slot = v.material_code - 1u;
+#ifdef LC_COMPOSITE_CACHE
+    float4 mat_raw;
+    if (mat_slot == lc_cache_rt3_slot && all(pixel == lc_cache_pixel)) {
+      mat_raw = lc_cache_rt3;
+    } else {
+      mat_raw = Plane(v, mat_slot, pixel);
+      if (all(pixel == lc_cache_pixel)) {
+        lc_cache_rt3_slot = mat_slot;
+        lc_cache_rt3 = mat_raw;
+      }
+    }
+    const float3 material = mat_raw.xyz;
+#else
+    const float3 material = Plane(v, mat_slot, pixel).xyz;
+#endif
     const uint cls = GbRt3Class(material.xy);
     if (cls != GB_CLASS_NONE) {
-      const float3 normal = WorldVector(v, GeometricNormal(v, int2(uv * v.counts.xy), Linear(raw)));
+      const float3 normal = have_geom_normal ? geom_normal : WorldVector(v, GeometricNormal(v, int2(uv * v.counts.xy), Linear(raw)));
       const float3 to_view = v.eye - world;
       const float nv = saturate(dot(normal, to_view / max(length(to_view), 1.0e-6f)));
       albedo *= PbrScreenDiffuseShare(cls, GbRt3MetalFlag(material), GbRt3Smoothness(material.xy), nv);
@@ -481,6 +522,10 @@ float4 VplComposite(float4 position) {
     ao = lerp(1.0f, saturate(a), saturate(v.lens.w));
   }
   return float4(albedo * (ao * v.exposure) * (sum / weights), 0.0f);
+}
+
+float4 VplComposite(float4 position) {
+  return VplCompositeView(VplView(), position);
 }
 
 float4 CompositeMain(float4 position : SV_Position) : SV_Target {
