@@ -535,6 +535,7 @@ struct GamerWords {
     std::string list_state = "GPSPlayerList";
     std::string prompt_state = "RxVoteKick";
     std::string prompt_key = "RxVoteKickPrompt";
+    int icon = 3;  // the game's number of the button: 1 A, 2 B, 3 X, 4 Y, 6 RB
 };
 
 struct GamerResult {
@@ -587,7 +588,7 @@ inline GamerResult AddGamerList(std::string& text, const GamerWords& words) {
         inserts.push_back(
             {prompts->close,
              std::string("\r\n        <state id=\"") + words.prompt_state + "\" desc=\"" + words.prompt_key +
-                 "\"><data name=\"fs_iconID\" expr=\"3\"></data></state>"});
+                 "\"><data name=\"fs_iconID\" expr=\"" + std::to_string(words.icon) + "\"></data></state>"});
         result.prompt_added = true;
     }
     if (need_transition) {
