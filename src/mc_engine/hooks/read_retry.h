@@ -6,6 +6,21 @@
 // once the read has succeeded, so the flag is cleared then. Standard library only, for the test.
 
 #include <cstdint>
+#include <mutex>
+
+namespace larecomp::archive {
+
+// A packfile open finds an empty slot, prepares the decoder, then marks
+// the slot occupied. Close clears it. Share one lock across both operations
+// and all callers, leaving the reads themselves independent.
+inline std::mutex packfile_slots;
+template <class Change>
+void ChangePackfileSlots(Change change) {
+    std::lock_guard lock(packfile_slots);
+    change();
+}
+
+}  // namespace larecomp::archive
 
 namespace larecomp::readretry {
 

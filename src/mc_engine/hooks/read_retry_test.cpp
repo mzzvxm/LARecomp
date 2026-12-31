@@ -1,7 +1,11 @@
 // read_retry.h against a model of the game's read loop and frame hand-over. The model follows the game's code as read, so it
 // checks the rule, not the game.
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
+#include <future>
+#include <thread>
 
 #include "mc_engine/hooks/read_retry.h"
 
@@ -28,9 +32,45 @@ int GameRead(uint8_t& flag, int failures) {
 // The game thread gets its frame back only when the render thread reports it done, which it does while the flag is clear.
 bool FrameComesBack(uint8_t flag) { return flag == 0; }
 
+// Hold the first open between choosing a slot and publishing it. Without
+// exclusion the second open takes that same slot and loses it on close.
+void CheckPackfileSlots(bool guarded) {
+    using namespace std::chrono_literals;
+    auto run = [guarded](auto change) {
+        if (guarded) larecomp::archive::ChangePackfileSlots(change);
+        else change();
+    };
+    std::atomic<int> slots[2]{};
+    std::promise<void> chosen, competing, published;
+    auto other_ready = competing.get_future();
+    auto other_done = published.get_future();
+    int second = -1;
+    std::thread other([&] {
+        chosen.get_future().wait();
+        competing.set_value();
+        run([&] {
+            second = slots[0] ? 1 : 0;
+            slots[second] = 2;
+        });
+        published.set_value();
+    });
+    run([&] {
+        chosen.set_value();
+        other_ready.wait();
+        other_done.wait_for(guarded ? 100ms : 2s);
+        slots[0] = 1;
+    });
+    other.join();
+    run([&] { slots[0] = 0; });
+    Check(guarded ? second == 1 && slots[second] == 2 : second == 0 && !slots[second],
+          guarded ? "closing the first file leaves the second readable" : "overlapping opens can lose a file");
+}
+
 }  // namespace
 
 int main() {
+    CheckPackfileSlots(false);
+    CheckPackfileSlots(true);
     using larecomp::readretry::ReadAndRelease;
 
     uint8_t flag = 0;

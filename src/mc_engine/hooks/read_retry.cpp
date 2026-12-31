@@ -19,6 +19,16 @@
 
 REX_EXTERN(__imp__rex_sub_821C4F98);  // read at the file's position, retried until it works
 REX_EXTERN(__imp__rex_sub_821C5038);  // read at an offset, retried until it works
+REX_EXTERN(__imp__rex_sub_821CCEA0);  // packfile open, shared by both entry points
+REX_EXTERN(__imp__rex_sub_821CD298);  // packfile close
+
+extern "C" REX_FUNC(rex_sub_821CCEA0) {
+    larecomp::archive::ChangePackfileSlots([&] { __imp__rex_sub_821CCEA0(ctx, base); });
+}
+
+extern "C" REX_FUNC(rex_sub_821CD298) {
+    larecomp::archive::ChangePackfileSlots([&] { __imp__rex_sub_821CD298(ctx, base); });
+}
 
 namespace {
 
