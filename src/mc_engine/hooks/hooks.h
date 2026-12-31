@@ -212,6 +212,8 @@ void MCLA_AudioScriptOpen(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5);
 void MCLA_AudioVoiceOpen(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5);
 bool MCLA_AudioXmlResult(PPCRegister& r3, PPCRegister& r31);
 bool MCLA_AudioVoiceResult(PPCRegister& r3, PPCRegister& r18);
+void MCLA_PoliceAssetListOpen(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCRegister& r23);
+bool MCLA_PoliceAssetListResult(PPCRegister& r3, PPCRegister& r26);
 void MCLA_AudioScriptParsed(const PPCRegister& r1);
 void MCLA_StartInputProbe();
 

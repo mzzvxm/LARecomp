@@ -27624,6 +27624,17 @@ registers = ["r3", "r18"]
 jump_address_on_true = 0x821F3DF4
 
 [[midasm_hook]]
+name = "MCLA_PoliceAssetListOpen"
+address = 0x826FF9BC
+registers = ["r3", "r4", "r5", "r23"]
+
+[[midasm_hook]]
+name = "MCLA_PoliceAssetListResult"
+address = 0x826FF9D8
+registers = ["r3", "r26"]
+jump_address_on_true = 0x826FFB1C
+
+[[midasm_hook]]
 name = "MCLA_AudioScriptParsed"
 address = 0x821F495C
 registers = ["r1"]

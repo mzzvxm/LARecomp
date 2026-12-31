@@ -101,8 +101,22 @@ void MCLA_AudioVoiceOpen(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5) {
     MCLA_AudioScriptOpen(r3, r4, r5);
 }
 
+// The optional list of missing assets follows the police voice and script loads.
+void MCLA_PoliceAssetListOpen(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCRegister& r23) {
+    MCLA_AudioScriptOpen(r3, r4, r5);
+    if (!larecomp::settings::mcla_test_audio_xml.Get()) return;
+    const auto* base = larecomp::guest::Membase();
+    MC_INFO("[audio] police voices={} script lines={}", ReadGuestU32(base, r23.u32 + 32) >> 16,
+            ReadGuestU32(base, r23.u32 + 24) >> 16);
+}
+
+bool MCLA_PoliceAssetListResult(PPCRegister& r3, PPCRegister& r26) {
+    r26.u64 = audio_stream;
+    return !r3.u32;
+}
+
 extern "C" REX_FUNC(rex_sub_821C00E8) {
-    if (ctx.lr != 0x821F3FEC && ctx.lr != 0x821F3AFC) {
+    if (ctx.lr != 0x821F3FEC && ctx.lr != 0x821F3AFC && ctx.lr != 0x826FF9D8) {
         __imp__rex_sub_821C00E8(ctx, base);
         return;
     }
