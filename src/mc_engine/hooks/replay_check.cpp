@@ -21,6 +21,7 @@
 #include <atomic>
 #include "settings/larecomp_settings.h"
 
+#include "axle.h"
 #include "hooks_internal.h"
 #include "mc_engine/core/logging.h"
 #include "replay_check.h"
@@ -179,6 +180,8 @@ extern "C" REX_FUNC(rex_sub_822623E8) {
     const uint8_t before = base[replay + kReplayFlags];
     g_handling = -1;
     g_now = Now::kNeither;  // until this update records or compares
+    // The game calls this once in every update that steps the cars, in free roam too, and never while it is paused.
+    mc::axle::g_updates.fetch_add(1, std::memory_order_relaxed);
     __imp__rex_sub_822623E8(ctx, base);
     if (g_reported || (before & kStopped) || !(base[replay + kReplayFlags] & kStopped)) return;
     const uint32_t recorder = ReadGuestU32(base, kRecorderPtr);

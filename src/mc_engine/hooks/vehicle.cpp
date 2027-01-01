@@ -349,7 +349,7 @@ void MCLAAxleStep(PPCRegister& drive, PPCRegister& result, PPCRegister& old, PPC
         axles.Forget(drive.u32);
         return;
     }
-    axles.Apply(drive.u32, car, g_frame_heartbeat.load(), bits, result.f64, old.f64,
+    axles.Apply(drive.u32, car, mc::axle::g_updates.load(), bits, result.f64, old.f64,
                 change.f64, omega.f64, slope.f64, low.f64);
 }
 

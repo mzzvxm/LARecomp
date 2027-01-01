@@ -77,6 +77,24 @@ int main() {
     table.Forget(50 * 1600);
     if (!step(101, 101, 1.f/120, value)) return 14;
 
+    // A race and its replay, paused for 300 drawn frames halfway through an interval. A clock counted in updates goes on
+    // where it was; one counted in frames would start again and give the car another value.
+    auto run = [&](int pause_at, bool count_frames) {
+        Table cars;
+        uint64_t updates = 0, frames = 0;
+        double car = 1;
+        for (int i = 0; i < 40; ++i) {
+            if (i == pause_at) frames += 300;
+            ++updates;
+            ++frames;
+            cars.Apply(1, 2, count_frames ? frames : updates, std::bit_cast<uint32_t>(1.f / 144), car, car, .02, 40, 10, .95);
+        }
+        return car;
+    };
+    const double race = run(-1, false);
+    if (run(13, false) != race) return 21;
+    if (run(13, true) == race) return 22;
+
     // Destroy a drive halfway through an interval. Its storage now belongs
     // to an unrelated object while a colliding drive finishes its step.
     table = {};

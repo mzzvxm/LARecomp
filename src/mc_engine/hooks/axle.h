@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <bit>
 #include <cstdint>
@@ -37,6 +38,11 @@ struct Clock {
         return old;
     }
 };
+
+// The game's updates that step the cars, which is what Table::Apply counts in. Frames are not updates: a paused game keeps
+// drawing and steps nothing. Counting frames started every clock again after a pause, which a replay does not repeat at
+// the same place as its race, so a pause in either one ended the replay.
+inline std::atomic<uint64_t> g_updates{0};
 
 struct Entry {
     uint32_t drive{}, car{};

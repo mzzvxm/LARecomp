@@ -1878,6 +1878,10 @@ if(Python3_Interpreter_FOUND)
             COMMAND "${CMAKE_COMMAND}" -E env "CXX=${CMAKE_CXX_COMPILER}" "LARECOMP_WIRING_MSVC=${_steering_wiring_msvc}"
                 "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/src/mc_engine/input/test_keyboard_steering_wiring.py")
     endif()
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/mc_engine/hooks/test_axle_wiring.py")
+        add_test(NAME larecomp_axle_wiring
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/src/mc_engine/hooks/test_axle_wiring.py")
+    endif()
 endif()
 # The live button prompts' pure part (src/mc_engine/input/prompt_glyphs.h, header only: the slot tables, the menu / road context, which art each glyph family shows, the PlayStation sources and
 # their override, the reading back of the game's DXT5 bitmaps) has a check that needs no game:
