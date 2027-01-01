@@ -480,12 +480,10 @@ std::string FormatBytes(uint64_t b) {
     return out;
 }
 
-ModCheck CheckServerMods(const std::string& host, uint16_t http_port, bool with_info, bool with_images,
-                         const fs::path& models_dir, const std::atomic<bool>* cancel, const download::FetchWait& wait) {
-    ModCheck check;
-    std::string text;
-    if (!AskFor(host, http_port, kModManifestPath, kMaxManifestBytes, text, cancel, wait, check.error)) return check;
+namespace {
 
+// The mods and files of a manifest, without a look at what is here. False, with `error`, when they are more than this game takes.
+bool ParseManifest(const std::string& text, std::vector<ServerMod>& mods, std::string& error) {
     // Keyed without letter case: on Windows two names that differ only in case are
     // one folder, and two paths one file.
     std::map<std::string, size_t> index;
@@ -505,13 +503,13 @@ ModCheck CheckServerMods(const std::string& host, uint16_t http_port, bool with_
         }
         pos = nl + 1;
         if (f.size() == 5 && f[0] == "mod") {
-            if (!ValidModName(f[1]) || index.count(FoldAscii(f[1])) || int(check.mods.size()) >= kMaxMods)
+            if (!ValidModName(f[1]) || index.count(FoldAscii(f[1])) || int(mods.size()) >= kMaxMods)
                 continue;
             ServerMod m;
             m.name = f[1];
             m.required = f[2] == "1";
-            index[FoldAscii(m.name)] = check.mods.size();
-            check.mods.push_back(std::move(m));
+            index[FoldAscii(m.name)] = mods.size();
+            mods.push_back(std::move(m));
         } else if (f.size() == 5 && f[0] == "file") {
             auto it = index.find(FoldAscii(f[1]));
             if (it == index.end() || !ValidModPath(f[2]) ||
@@ -524,13 +522,25 @@ ModCheck CheckServerMods(const std::string& host, uint16_t http_port, bool with_
             mf.bytes = std::strtoull(f[3].c_str(), nullptr, 10);
             mf.hash = std::strtoull(f[4].c_str(), nullptr, 16);
             if (mf.bytes > kMaxFileBytes || total + mf.bytes > kMaxTotalBytes) {
-                check.error = "the server's mods are larger than this game accepts";
-                return check;
+                error = "the server's mods are larger than this game accepts";
+                return false;
             }
             total += mf.bytes;
-            check.mods[it->second].files.push_back(std::move(mf));
+            mods[it->second].files.push_back(std::move(mf));
         }
     }
+    return true;
+}
+
+}  // namespace
+
+ModCheck CheckServerMods(const std::string& host, uint16_t http_port, bool with_info, bool with_images,
+                         const fs::path& models_dir, const std::atomic<bool>* cancel, const download::FetchWait& wait) {
+    ModCheck check;
+    std::string text;
+    if (!AskFor(host, http_port, kModManifestPath, kMaxManifestBytes, text, cancel, wait, check.error) ||
+        !ParseManifest(text, check.mods, check.error))
+        return check;
 
     const fs::path models = models_dir.empty() ? ModelsDir() : models_dir;
     // An empty list is also what a server answers while it is still reading its
