@@ -488,6 +488,46 @@ int main(int argc, char** argv) {
               "vehicles: a broken list is refused");
     }
 
+    {
+        using Names = std::vector<std::string>;
+        const auto bytes = [](const std::string& s) { return Bytes(s.begin(), s.end()); };
+        const auto text = [](const Bytes& list) { return std::string(list.begin(), list.end()); };
+        const std::string maker = "Manufacturer\n{\n\tName\tZender\n\tCanBeOnFire\t1\n}\n";
+        const auto car = [](const std::string& body) { return "Vehicle\n{\n" + body + "}\n"; };
+        const std::string head = "Name vp_a\nPoliceDesc vp_a\nClass TUNER\nManufacturer Zender\n";
+        const std::string fits = maker + car(head + "Unknown 3\n") + car("NOTFORSALE\n" + head);
+        Bytes out;
+        Names left;
+        std::string error;
+        Check(merge::LeaveOutMisfits(bytes(fits), out, left, error) && left.empty() && out == bytes(fits),
+              "misfits: a whole block, unknown lines and a flag are left alone");
+        Check(merge::LeaveOutMisfits(bytes(maker + car("Name vp_b\nManufacturer Zender\n") +
+                                           car("Name vp_c\nClass TUNER\nManufacturer Zender\n") +
+                                           car("PoliceDesc x\nName vp_d\nClass c\nManufacturer Zender\n") +
+                                           car(head) + "Manufacturer\n{\n\tCanBeOnFire 1\n\tName Other\n}\n"),
+                                     out, left, error) &&
+                  left == Names{"vp_b", "vp_c", "vp_d", "other"} &&
+                  text(out).find("vp_a") != std::string::npos && text(out).find("vp_b") == std::string::npos,
+              "misfits: a car without a field the game reads is left out, and a maker without its name first");
+
+        // The game's reader needs a closing brace outside any comment.
+        const auto closed = [&](const std::string& list) {
+            Names names;
+            if (!merge::LeaveOutMisfits(bytes(list + "Vehicle\n{\nName vp_z\n}"), out, left, error)) return false;
+            return left == Names{"vp_z"} && text(out).find("\n}") != std::string::npos;
+        };
+        Check(closed(maker + car(head + "; old price } 100\n")), "misfits: a brace in a comment is no brace");
+        Bytes merged;
+        Check(merge::MergeVehicleList(nullptr, bytes(maker), bytes("Vehicle\n{\n" + head + "; the end"), merged,
+                                      error) &&
+                  text(merged).find("; the end\r\n}") != std::string::npos,
+              "misfits: the brace a file lacks is added after the comment, not in it");
+        Names names;
+        Check(merge::VehicleNames(bytes("; cars {\n" + car(head) + "; done }\n"), names, error) &&
+                  names == Names{"vp_a"},
+              "misfits: comments between blocks are passed over");
+    }
+
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

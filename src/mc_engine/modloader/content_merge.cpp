@@ -329,15 +329,22 @@ bool ParseVehicleList(const Bytes& data, std::vector<VehicleBlock>& out, std::st
     text.resize(std::min(text.size(), text.find('\0')));
     if (text.starts_with("\xEF\xBB\xBF")) text.erase(0, 3);
     out.clear();
+    // Comments blanked, for finding blocks: a brace after ';' is not one to the game.
+    std::string bare = text;
+    for (size_t pos = 0; (pos = bare.find(';', pos)) != std::string::npos;) {
+        const size_t stop = std::min(bare.find('\n', pos), bare.size());
+        std::fill(bare.begin() + pos, bare.begin() + stop, ' ');
+        pos = stop;
+    }
     for (size_t at = 0;;) {
-        const size_t begin = text.find_first_not_of(kSpace, at);
+        const size_t begin = bare.find_first_not_of(kSpace, at);
         if (begin == std::string::npos) return true;
-        const size_t open = text.find('{', begin);
+        const size_t open = bare.find('{', begin);
         if (open == std::string::npos) {
             error = "text outside a block";
             return false;
         }
-        std::istringstream head(text.substr(begin, open - begin));
+        std::istringstream head(bare.substr(begin, open - begin));
         std::string keyword, more;
         head >> keyword;
         keyword = Lower(keyword);
@@ -345,22 +352,18 @@ bool ParseVehicleList(const Bytes& data, std::vector<VehicleBlock>& out, std::st
             error = "not a list of Vehicle and Manufacturer blocks";
             return false;
         }
-        const size_t close = text.find('}', open);
+        const size_t close = bare.find('}', open);
         // The last block may end with the file.
         const size_t end = std::min(close, text.size());
-        if (text.substr(open + 1, end - open - 1).find('{') != std::string::npos) {
+        if (bare.substr(open + 1, end - open - 1).find('{') != std::string::npos) {
             error = "a block that is not closed";
             return false;
         }
         VehicleBlock block;
         block.vehicle = keyword == "vehicle";
-        block.text = text.substr(begin, end - begin) + "}";
-        std::string fields = text.substr(open + 1, end - open - 1);
-        for (size_t pos = 0; (pos = fields.find(';', pos)) != std::string::npos;) {
-            const size_t stop = std::min(fields.find('\n', pos), fields.size());
-            std::fill(fields.begin() + pos, fields.begin() + stop, ' ');
-            pos = stop;
-        }
+        // A brace the file lacks goes on a line of its own: the last line may be a comment.
+        block.text = text.substr(begin, end - begin) + (close == std::string::npos ? "\r\n}" : "}");
+        const std::string fields = bare.substr(open + 1, end - open - 1);
         std::istringstream body(fields);
         for (std::string word; body >> word;) {
             if (block.vehicle && Lower(word) == "manufacturer") {
@@ -392,6 +395,26 @@ bool ParseVehicleList(const Bytes& data, std::vector<VehicleBlock>& out, std::st
         if (close == std::string::npos) return true;
         at = close + 1;
     }
+}
+
+// sub_82396D18 and sub_823964C0 read a block by position and do not look at the keys: a maker is a name, a
+// vehicle is up to two flags, then name, police description, class and maker. Whatever follows is skipped to
+// the closing brace. With one of these absent the reader takes the next token for it and runs past the file.
+bool FitsTheGame(const VehicleBlock& block) {
+    std::vector<std::string> words;
+    std::istringstream in(block.words);
+    for (std::string word; in >> word;) words.push_back(Lower(word));
+    if (!block.vehicle) return words.size() >= 2 && words[0] == "name";
+    size_t at = 0;
+    if (!words.empty() && words[0] == "notforsale") at = 1;
+    // The other flag: one word before the name.
+    if (at + 1 < words.size() && words[at] != "name" && words[at + 1] == "name") ++at;
+    constexpr const char* kKeys[] = {"name", "policedesc", "class", "manufacturer"};
+    for (const char* key : kKeys) {
+        if (at + 1 >= words.size() || words[at] != key) return false;
+        at += 2;
+    }
+    return true;
 }
 
 Bytes WriteVehicleList(const std::vector<VehicleBlock>& blocks) {
@@ -439,6 +462,20 @@ bool VehicleNames(const Bytes& list, std::vector<std::string>& names, std::strin
     if (!ParseVehicleList(list, blocks, error)) return false;
     for (VehicleBlock& block : blocks)
         if (block.vehicle) names.push_back(std::move(block.name));
+    return true;
+}
+
+bool LeaveOutMisfits(const Bytes& in, Bytes& out, std::vector<std::string>& left_out,
+                     std::string& error) {
+    std::vector<VehicleBlock> blocks;
+    left_out.clear();
+    if (!ParseVehicleList(in, blocks, error)) return false;
+    std::erase_if(blocks, [&](const VehicleBlock& block) {
+        if (FitsTheGame(block)) return false;
+        left_out.push_back(block.name);
+        return true;
+    });
+    out = left_out.empty() ? in : WriteVehicleList(blocks);
     return true;
 }
 

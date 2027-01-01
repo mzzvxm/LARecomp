@@ -76,6 +76,10 @@ bool RemoveVehicles(const Bytes& in, const std::set<std::string>& names, Bytes& 
 bool KeepVehicles(const Bytes& in, const std::function<bool(const std::string&)>& has_model,
                   Bytes& out, std::vector<std::string>& removed, std::string& error);
 
+// `in` without the blocks the game's reader cannot read, which would stop the start. `left_out` gets their
+// names; `out` is `in` itself when there are none.
+bool LeaveOutMisfits(const Bytes& in, Bytes& out, std::vector<std::string>& left_out, std::string& error);
+
 // The number in vehicle<NNNN>.lst, 0 for vehicle.lst, -1 for any other path.
 // The game reads 0 to 8.
 int VehicleListNumber(const std::string& archive_path);

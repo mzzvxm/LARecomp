@@ -6611,6 +6611,17 @@ void PrepareVehicleLists(const Rpf3Reader& stock, const std::filesystem::path& c
             game[n] = std::move(next);
         }
     }
+    for (size_t i = 0; i < mods.size(); ++i) {
+        merge::Bytes fit;
+        std::vector<std::string> misfits;
+        // A list that does not parse is BuildVehicleLists' to report.
+        if (!merge::LeaveOutMisfits(mods[i].data, fit, misfits, error)) continue;
+        for (const std::string& name : misfits)
+            LARECOMP_APP_WARN("[mods] {}/files/{}: {} left out, its block lacks what the game reads (name, "
+                              "then for a car police description, class and manufacturer)",
+                              sources[i].mod_name, sources[i].archive_path, name);
+        mods[i].data = std::move(fit);
+    }
     std::set<std::string> provided;
     for (const auto& vehicle : vehicles) provided.insert(rules::Lower(vehicle.car));
     for (const auto& file : raw_files) provided.insert(rules::Lower(file.archive_path));
