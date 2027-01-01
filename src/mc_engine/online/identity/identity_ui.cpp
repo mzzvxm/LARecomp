@@ -39,6 +39,7 @@
 #include "../server_browser/browser_join.h"
 #include "backup_picker.h"
 #include "identity_client.h"
+#include "recover_field.h"
 #include "identity_rename.h"
 #include "identity_store.h"
 #include "site_link.h"
@@ -264,6 +265,7 @@ private:
     void Go(Page p) {
         if (IsRoot(p)) root_ = p;
         page_ = p;
+        recover_problem_ = {};
         focus_primary_ = true;
     }
 
@@ -493,6 +495,7 @@ private:
         // The detail only says more than the line above when something is wrong.
         if (id::KeyStored() && status_.check != id::Check::kVerified && !status_.detail.empty())
             ImGui::TextWrapped("%s", status_.detail.c_str());
+        DrawMessage(status_.request_result.c_str());
         if (id::KeyStored() && status_.incoming_until) {
             ImGui::Separator();
             DrawIncoming();
@@ -625,18 +628,36 @@ private:
 
     void DrawRecover() {
         Heading("Bring your name back");
-        Note("Enter the recovery code. The name moves after a few days, so its current owner can cancel.");
+        Note("Enter the recovery code, 20 letters and digits. Dashes don't matter. The name moves after a few days, "
+             "so its current owner can cancel.");
         ImGui::SetNextItemWidth(FieldWidth("XXXXX-XXXXX-XXXXX-XXXXX"));
-        ImGui::InputTextWithHint("##code", "XXXXX-XXXXX-XXXXX-XXXXX", recover_, sizeof(recover_));
-        if (Primary("Recover") && recover_[0]) {
-            id::RequestRecover(recover_);
-            std::memset(recover_, 0, sizeof(recover_));
-        }
+        const bool entered = ImGui::InputTextWithHint("##code", "XXXXX-XXXXX-XXXXX-XXXXX", recover_, sizeof(recover_),
+                                                      ImGuiInputTextFlags_EnterReturnsTrue);
+        if (Primary("Recover") || entered) SubmitRecoveryCode();
         ImGui::SameLine();
         if (ImGui::Button("Use a backup file")) Go(Page::kBackup);
         ImGui::Spacing();
         DrawNickState();
         if (!status_.detail.empty()) ImGui::TextWrapped("%s", status_.detail.c_str());
+        DrawMessage(recover_problem_.key ? recover_problem_.english : status_.request_result.c_str());
+    }
+
+    static void DrawMessage(const char* text) {
+        if (!*text) return;
+        ImGui::PushStyleColor(ImGuiCol_Text, kWarn);
+        ImGui::TextWrapped("%s", text);
+        ImGui::PopStyleColor();
+    }
+
+    // Every press of "Recover" gets a message: why the code was not sent, or what the name server said.
+    void SubmitRecoveryCode() {
+        id::RecoverEntry entry =
+            id::CheckRecoverEntry(recover_, status_.check != id::Check::kOff, id::KeyStored());
+        recover_problem_ = entry.problem;
+        if (entry.send.empty()) return;
+        id::RequestRecover(entry.send);
+        status_.request_result.clear();
+        std::memset(recover_, 0, sizeof(recover_));
     }
 
     // A text field as wide as what it is meant to hold, in the current font.
@@ -771,6 +792,7 @@ private:
     Page page_ = Page::kManage;
     Page root_ = Page::kManage;  // the last root page shown
     char recover_[40] = {};
+    id::RecoverText recover_problem_;  // why the last code was not sent
     char newnick_[16] = {};
     std::string nick_msg_;
     std::string nick_done_name_;

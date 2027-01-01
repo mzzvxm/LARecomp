@@ -781,6 +781,12 @@ target_compile_features(larecomp_close_key_latch_test PRIVATE cxx_std_20)
 # When the identity worker asks the relay again, after a normal lease and after a relay restart.
 add_executable(larecomp_identity_schedule_test EXCLUDE_FROM_ALL src/mc_engine/online/identity/identity_schedule_test.cpp)
 target_compile_features(larecomp_identity_schedule_test PRIVATE cxx_std_20)
+# What "Recover" does with a typed code, and the words for each answer.
+add_executable(larecomp_identity_recover_field_test EXCLUDE_FROM_ALL src/mc_engine/online/identity/recover_field_test.cpp thirdparty/monocypher/monocypher.c)
+target_compile_features(larecomp_identity_recover_field_test PRIVATE cxx_std_20)
+if(WIN32)
+    target_link_libraries(larecomp_identity_recover_field_test PRIVATE advapi32)
+endif()
 # Dates from the friends list and the identity server, including ones that cannot be converted.
 add_executable(larecomp_local_date_test EXCLUDE_FROM_ALL src/mc_engine/online/local_date_test.cpp)
 target_compile_features(larecomp_local_date_test PRIVATE cxx_std_20)

@@ -32,6 +32,8 @@ enum class Check {
 struct Status {
     Check check = Check::kOff;
     std::string detail;       // human-readable, for the window
+    // What became of the last recovery code or "Cancel the transfer". No pass writes over it; the next request clears it.
+    std::string request_result;
     std::string relay;        // host:port as signed
     std::string master;       // host:port the relay named
     std::string owner_nick;   // kTaken: how the owner spells it

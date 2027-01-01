@@ -18,6 +18,7 @@
 #include "identity_notice.h"
 #include "identity_schedule.h"
 #include "identity_store.h"
+#include "recover_field.h"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -50,6 +51,8 @@ bool g_admission_lost = false;
 bool g_admission_confirmed = false;
 std::string& g_recover_code = larecomp::Leak<std::string>();
 bool g_cancel = false;
+std::string& g_request_result = larecomp::Leak<std::string>();  // Status::request_result
+bool g_recover_unanswered = false;
 // What the last cycle talked to, for recover/cancel outside a cycle.
 std::string& g_master_host = larecomp::Leak<std::string>();
 uint16_t g_master_port = 0;
@@ -100,6 +103,13 @@ std::chrono::seconds Cycle(Status& s) {
     return next;
 }
 
+void SetRequestResult(std::string result) {
+    std::lock_guard<std::mutex> lk(g_mtx);
+    g_request_result = std::move(result);
+    // Another code may have been typed while this one was away.
+    g_recover_unanswered = !g_recover_code.empty();
+}
+
 void HandleRequests(Status& s) {
     std::string code;
     bool cancel;
@@ -113,7 +123,11 @@ void HandleRequests(Status& s) {
         mhost = g_master_host;
         mport = g_master_port;
     }
-    if (!KeyStored() || mhost.empty() || (code.empty() && !cancel)) return;
+    if (code.empty() && !cancel) return;
+    if (!KeyStored() || mhost.empty()) {
+        SetRequestResult("The name server was not reached yet, so nothing was sent. Try again in a moment.");
+        return;
+    }
     if (!code.empty()) {
         const Fields f = net::MasterCall(mhost, mport, "recover", Nick(), Keys(), code, net::Options{});
         const std::string st = f.count("status") ? f.at("status") : "";
@@ -121,16 +135,9 @@ void HandleRequests(Status& s) {
             s.check = Check::kClaimPending;
             // .at() would throw on a master that answers "pending" without a time, and this thread has no handler.
             s.claim_until = std::atoll(f.count("until") ? f.at("until").c_str() : "0");
-            s.detail = "recovery code accepted";
-        } else if (st == "bad_code") {
-            s.detail = "that recovery code is wrong";
-        } else if (st == "rate_limited") {
-            s.detail = "too many tries; wait an hour";
-        } else if (st == "already_yours") {
-            s.detail = "this nick is already yours";
-        } else {
-            s.detail = TransferFailureDetail("recovery", st);
         }
+        const RecoverText answer = RecoverAnswer(st);
+        SetRequestResult(answer.key ? std::string(answer.english) : TransferFailureDetail("recovery", st));
         LARECOMP_APP_INFO("[identity] recover \"{}\": {}", Nick(), st);
     }
     if (cancel) {
@@ -139,9 +146,9 @@ void HandleRequests(Status& s) {
         if (st == "ok") {
             s.incoming_until = 0;
             if (f.count("recovery") && PlausibleRecoveryCode(f.at("recovery"))) SetPendingRecoveryCode(f.at("recovery"));
-            s.detail = "transfer cancelled; you have a new recovery code";
+            SetRequestResult("transfer cancelled; you have a new recovery code");
         } else {
-            s.detail = TransferFailureDetail("cancel", st);
+            SetRequestResult(TransferFailureDetail("cancel", st));
         }
         LARECOMP_APP_INFO("[identity] cancel transfer of \"{}\": {}", Nick(), st);
     }
@@ -252,7 +259,9 @@ std::vector<const char*> CurrentNameNotice() {
 
 Status GetStatus() {
     std::lock_guard<std::mutex> lk(g_mtx);
-    return g_status;
+    Status s = g_status;
+    s.request_result = g_recover_unanswered ? std::string("Checking your code...") : g_request_result;
+    return s;
 }
 
 bool VerifiedTicket(Ticket& out) {
@@ -285,12 +294,15 @@ void AdmissionConfirmed() {
 void RequestRecover(const std::string& code) {
     std::lock_guard<std::mutex> lk(g_mtx);
     g_recover_code = code;
+    g_recover_unanswered = true;
+    g_request_result.clear();
     g_cv.notify_all();
 }
 
 void RequestCancelTransfer() {
     std::lock_guard<std::mutex> lk(g_mtx);
     g_cancel = true;
+    g_request_result.clear();
     g_cv.notify_all();
 }
 
