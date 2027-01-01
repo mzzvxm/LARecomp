@@ -8987,6 +8987,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_fix_drawable_guard": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Patches",
+  "help": "\"Diagnostic (tests): when a streamed model is given back, pass by the parts of it that were written over instead of crashing, and log what stands there. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_fix_shader_var_guard": {
   "type": "bool",
   "default": "true",
@@ -9003,6 +9014,17 @@
   "default": "0",
   "category": "MCLA/Patches",
   "help": "\"Test: make this many shader variable calls of the driver draw see bad data (from the 600th on). Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_test_bad_drawable": {
+  "type": "i32",
+  "default": "0",
+  "category": "MCLA/Patches",
+  "help": "\"Test: write over one part of this many streamed models as they are given back. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
