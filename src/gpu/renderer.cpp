@@ -3282,6 +3282,13 @@ void Renderer::ReportDeviceLost() {
     lines.emplace_back("device lost: CPU-recorded pass trail for frames in flight");
   }
   for (const PassTiming::RecordedFrame& frame : frames) {
+#if defined(LARECOMP_GPU_HAS_D3D12)
+    // Only the render thread can safely consult the recorded pass labels.
+    if (ActiveBackend() == Backend::kD3D12 && device_.crash_diagnostics() && !frame.open &&
+        frames_.single_list(frame.slot)) {
+      backend::d3d12::AppendDredPasses(device_.device(), frame.slot, frame.labels, lines);
+    }
+#endif
     lines.push_back(std::format("device lost: frame in slot {} ({}), {} passes: {}", frame.slot,
                                 frame.open ? "being recorded" : "submitted", frame.labels.size(),
                                 device_fault::FormatLabelTrail(frame.labels, 12)));

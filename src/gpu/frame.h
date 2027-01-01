@@ -89,6 +89,7 @@ class FrameRing {
     return open_ ? slots_[slot_].lists[slots_[slot_].next_list - 1].get() : nullptr;
   }
   uint32_t slot() const { return slot_; }
+  bool single_list(uint32_t slot) const { return slots_[slot].next_list == 1; }
 #if defined(LARECOMP_GPU_HAS_METAL)
   metal_frame_log::Token MetalLog(uint32_t slot) const { return slots_[slot].metal_log; }
   metal_frame_log::Token TakeMetalLog(uint32_t slot) { return std::move(slots_[slot].metal_log); }

@@ -314,6 +314,12 @@ bool ForceDeviceRemoval(plume::RenderDevice* device);
 
 // Driver diagnostics from DRED or VK_EXT_device_fault. Call only after loss.
 std::vector<std::string> DescribeDeviceFault(plume::RenderDevice* device);
+#if defined(LARECOMP_GPU_HAS_D3D12)
+namespace d3d12 {
+void AppendDredPasses(plume::RenderDevice* device, uint32_t slot, const std::vector<std::string>& labels,
+                      std::vector<std::string>& lines);
+}
+#endif
 
 // How loss is detected and what diagnostics this session collects.
 std::string DescribeLossReporting(plume::RenderDevice* device, void* probe, bool diagnostics);

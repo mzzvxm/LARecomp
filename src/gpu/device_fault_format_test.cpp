@@ -278,7 +278,31 @@ void TestDredBreadcrumbs() {
           "older runtime with no contexts and zero progress");
 }
 
+void TestDredRecovery() {
+  DredBreadcrumbs list{"graphics", "list 0", 5838, 5610, "ResourceBarrier", "ResourceBarrier", {}};
+  const std::vector<std::string> labels{"(frame start)", "scene", "temporal upscale", "(frame end)"};
+  const auto marker = [](uint32_t i) { return i == 1 || i == 20 || i == 5600 || i == 5837; };
+  CheckNum(RecoverDredPasses(list, labels, marker), true, "match a complete marker stream");
+  const auto expected = DescribeBreadcrumbs(list);
+  CheckEq(expected, "DRED breadcrumbs: queue 'graphics', list 'list 0': 5610/5838 operations completed; "
+                    "last completed op ResourceBarrier; last completed pass 'scene'; "
+                    "first unfinished op ResourceBarrier; possible faulting pass 'temporal upscale'",
+          "a synthetic pair of barriers inside a pass");
+  list.markers = {{5837, "(frame end)"}, {5600, "temporal upscale"}, {1, "(frame start)"}, {20, "scene"}};
+  CheckEq(DescribeBreadcrumbs(list), expected, "unordered contexts including a later marker");
+  list.markers.clear();
+  CheckNum(RecoverDredPasses(list, labels, [&](uint32_t i) { return marker(i) || i == 100; }),
+           false, "foreign marker");
+  CheckNum(RecoverDredPasses(list, labels, [&](uint32_t i) { return marker(i) && i != 20; }),
+           false, "missing marker");
+  CheckNum(list.markers.empty(), true, "rejected matches leave no guessed names");
+  list.operation_count = 65537;
+  CheckNum(RecoverDredPasses(list, labels, marker), false, "wrapped history cannot match by order");
+}
+
 void TestDredHistory() {
+  CheckEq(std::string(DredPassLabel("SetMarker: LARecomp pass: hdr scene")), "hdr scene",
+          "pass name in a decorated context");
   CheckEq(std::string(DredPassLabel("LARecomp pass: ao depth")), "ao depth", "decode pass context");
   CheckEq(std::string(DredPassLabel("PIX marker: ao depth")), "", "ignore other markers");
   auto indices = DredHistoryIndices(100, 0);
@@ -480,6 +504,7 @@ int main() {
   TestLabelTrail();
   TestDredBreadcrumbs();
   TestDredHistory();
+  TestDredRecovery();
   TestDredPageFault();
   TestCrashDiagnostics();
   TestLossMarkerHandoff();

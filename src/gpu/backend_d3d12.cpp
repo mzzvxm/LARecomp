@@ -771,12 +771,14 @@ std::string DredAllocationKind(D3D12_DRED_ALLOCATION_TYPE type) {
 }
 
 template <typename Node>
-void ReadBreadcrumbs(std::vector<std::string>& lines, const Node* node) {
+void ReadBreadcrumbs(std::vector<std::string>& lines, const Node* node,
+                     std::string_view target = {}, const std::vector<std::string>& labels = {}) {
   constexpr size_t kMaxLists = 32;
   for (size_t i = 0; node && i < kMaxLists; ++i, node = node->pNext) {
     device_fault::DredBreadcrumbs report;
     report.queue = DredName(node->pCommandQueueDebugNameW, node->pCommandQueueDebugNameA);
     report.list = DredName(node->pCommandListDebugNameW, node->pCommandListDebugNameA);
+    if (!target.empty() && report.list != target) continue;
     report.operation_count = node->BreadcrumbCount;
     if (node->pLastBreadcrumbValue) {
       const uint32_t completed = *node->pLastBreadcrumbValue;
@@ -796,9 +798,7 @@ void ReadBreadcrumbs(std::vector<std::string>& lines, const Node* node) {
         if (node->pBreadcrumbContexts) {
           for (UINT j = 0; j < node->BreadcrumbContextsCount; ++j) {
             const auto& context = node->pBreadcrumbContexts[j];
-            if (context.BreadcrumbIndex > completed) {
-              break;
-            }
+            if (context.BreadcrumbIndex > completed) continue;
             const std::string text = DredName(context.pContextString);
             const std::string_view label = device_fault::DredPassLabel(text);
             if (!label.empty()) {
@@ -808,9 +808,32 @@ void ReadBreadcrumbs(std::vector<std::string>& lines, const Node* node) {
         }
       }
     }
-    lines.push_back(device_fault::DescribeBreadcrumbs(report));
+    if (!target.empty()) {
+      if (!report.markers.empty() || !node->pCommandHistory || !report.completed ||
+          *report.completed == 0 || *report.completed >= report.operation_count) continue;
+      const auto is_marker = [&](uint32_t index) {
+        return node->pCommandHistory[index] == D3D12_AUTO_BREADCRUMB_OP_SETMARKER;
+      };
+      if (device_fault::RecoverDredPasses(report, labels, is_marker)) {
+        lines.push_back(device_fault::DescribeBreadcrumbs(report) + " (from recorded pass order)");
+      } else {
+        const auto count = std::min(report.operation_count, 65536u);
+        const auto markers = std::count(node->pCommandHistory, node->pCommandHistory + count,
+                                        D3D12_AUTO_BREADCRUMB_OP_SETMARKER);
+        lines.push_back(std::format("DRED '{}': cannot match {} retained markers to {} recorded passes",
+                                    target, markers, labels.size()));
+      }
+      return;
+    }
+    std::string line = device_fault::DescribeBreadcrumbs(report);
+    if constexpr (requires { node->BreadcrumbContextsCount; }) {
+      if (report.markers.empty() && report.completed && *report.completed < report.operation_count) {
+        line += std::format("; {} DRED contexts on list", node->BreadcrumbContextsCount);
+      }
+    }
+    lines.push_back(std::move(line));
   }
-  if (node) {
+  if (node && target.empty()) {
     lines.emplace_back("DRED breadcrumbs: more command lists omitted");
   }
 }
@@ -864,6 +887,26 @@ std::vector<std::string> ReadDred(ReadCrumbs get_crumbs, ReadFault get_fault) {
 }
 
 }  // namespace
+
+void AppendDredPasses(plume::RenderDevice* device, uint32_t slot, const std::vector<std::string>& labels,
+                      std::vector<std::string>& lines) {
+  auto* dev = static_cast<plume::D3D12Device*>(device);
+  if (!dev || !dev->d3d) return;
+  const auto target = std::format("LARecomp frame slot {} list 0", slot);
+  Microsoft::WRL::ComPtr<ID3D12DeviceRemovedExtendedData1> dred;
+  D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT1 crumbs{};
+  if (SUCCEEDED(dev->d3d->QueryInterface(IID_PPV_ARGS(&dred))) &&
+      SUCCEEDED(dred->GetAutoBreadcrumbsOutput1(&crumbs))) {
+    ReadBreadcrumbs(lines, crumbs.pHeadAutoBreadcrumbNode, target, labels);
+    return;
+  }
+  Microsoft::WRL::ComPtr<ID3D12DeviceRemovedExtendedData> legacy;
+  D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT old{};
+  if (SUCCEEDED(dev->d3d->QueryInterface(IID_PPV_ARGS(&legacy))) &&
+      SUCCEEDED(legacy->GetAutoBreadcrumbsOutput(&old))) {
+    ReadBreadcrumbs(lines, old.pHeadAutoBreadcrumbNode, target, labels);
+  }
+}
 
 std::vector<std::string> DescribeDeviceFault(plume::RenderDevice* device) {
   auto* dev = static_cast<plume::D3D12Device*>(device);

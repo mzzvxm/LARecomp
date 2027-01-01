@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <utility>
 
 #include "device_fault_format.h"
 
@@ -10,8 +11,8 @@ namespace mcla::gpu::device_fault {
 inline constexpr std::string_view kDredPassPrefix = "LARecomp pass: ";
 
 inline std::string_view DredPassLabel(std::string_view context) {
-  return context.starts_with(kDredPassPrefix) ? context.substr(kDredPassPrefix.size())
-                                              : std::string_view{};
+  const auto prefix = context.find(kDredPassPrefix);
+  return prefix == context.npos ? std::string_view{} : context.substr(prefix + kDredPassPrefix.size());
 }
 
 struct DredOperationIndices {
@@ -48,9 +49,30 @@ struct DredBreadcrumbs {
   std::optional<uint32_t> completed;
   std::string last_completed_operation;
   std::string first_unfinished_operation;
-  // Sorted by operation index, as provided by DRED.
   std::vector<DredPassMarker> markers;
 };
+
+// PassTiming writes one SetMarker per label on an unsplit frame. Even when
+// DRED omits the strings, it can retain those operations. Require the entire
+// list to match so a foreign marker or a dropped label cannot shift the names.
+template <typename IsMarker>
+inline bool RecoverDredPasses(DredBreadcrumbs& list, const std::vector<std::string>& labels,
+                              IsMarker is_marker) {
+  if (!list.completed || *list.completed >= list.operation_count || list.operation_count > 65536 ||
+      labels.empty() || labels.front() != "(frame start)" || labels.back() != "(frame end)") {
+    return false;
+  }
+  std::vector<DredPassMarker> recovered;
+  for (uint32_t i = 0; i < list.operation_count; ++i) {
+    if (is_marker(i)) {
+      if (recovered.size() == labels.size()) return false;
+      recovered.push_back({i, labels[recovered.size()]});
+    }
+  }
+  if (recovered.size() != labels.size()) return false;
+  list.markers = std::move(recovered);
+  return true;
+}
 
 inline std::string DescribeBreadcrumbs(const DredBreadcrumbs& list) {
   const std::string queue = detail::Clean(list.queue);
@@ -67,10 +89,15 @@ inline std::string DescribeBreadcrumbs(const DredBreadcrumbs& list) {
   const DredPassMarker* active_pass = nullptr;
   for (const DredPassMarker& marker : list.markers) {
     if (marker.operation > completed || marker.operation >= list.operation_count) {
-      break;
+      continue;
     }
-    last_pass = active_pass;
-    active_pass = &marker;
+    if (!active_pass || marker.operation > active_pass->operation) {
+      last_pass = active_pass;
+      active_pass = &marker;
+    } else if (marker.operation < active_pass->operation &&
+               (!last_pass || marker.operation > last_pass->operation)) {
+      last_pass = &marker;
+    }
   }
   if (finished) {
     last_pass = active_pass;
