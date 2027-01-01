@@ -103,7 +103,7 @@ struct Known {
 
 struct Rated {
     Samples mod, stock;
-    bool stock_in = false;  // which side the object holds
+    Samples held;  // what the object holds
 };
 
 struct State {
@@ -409,7 +409,7 @@ extern "C" REX_FUNC(rex_sub_8239C698) {
     auto found = g_state.samples.find(object);
     if (found == g_state.samples.end()) {
         Rated rated;
-        rated.mod = rated.stock = ReadGuestSamples(memory, object);
+        rated.mod = rated.stock = rated.held = ReadGuestSamples(memory, object);
         const std::string car = LowerName(GuestCStr(memory, name, kVehicleNameMax));
         Samples stock;
         if (mc::modloader::FindStockSamples(car, stock) && stock.complete() && !SameSamples(rated.mod, stock)) {
@@ -419,10 +419,10 @@ extern "C" REX_FUNC(rex_sub_8239C698) {
         found = g_state.samples.emplace(object, rated).first;
     }
     Rated& rated = found->second;
-    const bool online = Online();
-    if (rated.stock_in == online || rated.mod == rated.stock) return;
-    rated.stock_in = online;
-    WriteGuestSamples(memory, object, online ? rated.stock : rated.mod);
+    const Samples& wanted = Online() ? rated.stock : rated.mod;
+    if (rated.held == wanted) return;
+    rated.held = wanted;
+    WriteGuestSamples(memory, object, wanted);
 }
 
 #else  // REXGLUE_HAS_XEO3_TARGET
