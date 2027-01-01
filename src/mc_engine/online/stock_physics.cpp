@@ -18,6 +18,11 @@
 // The performance samples are the game's all the time online is on: a room and the tournament look at the car's class before
 // the session or the event is there.
 //
+// A server can allow physics of its own (server_tunes.h): in a room of it, a car one of its mods brings runs on the file that
+// server has. Not on the file here, which may have been edited: the server's values take the place of
+// the game's in the same exchange, so a car is always on one of the two. The events that post times stay on the game's, also
+// on such a server, because without a leaderboard of its own its players' times go to another one's.
+//
 // Every machine does this to every car it loads, the other players' and the opponents' too. A car is simulated by the
 // machine that drives it, so a build with this taken out is not held back by it.
 //
@@ -28,6 +33,8 @@
 //   sub_823618E8  type to live car, between base and mods: r3 = type, r4 = car, f1 = share of the upgrades.
 //   sub_82361988  the same, part by part: r3 = type, r4 = car, r5 = CarConfig.
 //   sub_82336128  mcCar::Update: r3 = car. With the byte at +116 set it goes through the two above again.
+//   sub_8255D7F0  the sizes of one vehSim, for sub_82361650: from the model where the file has zero, and the inertia from the size
+//                 times the float at 0x82008F38.
 //   sub_8239C698  the performance samples of a car name in r3: name hash, then three of {int mod, float performance,
 //                 float speed}; null for an unrated car.
 //
@@ -43,6 +50,7 @@
 #include <bit>
 #include <cmath>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -51,11 +59,13 @@
 
 #include "larecomp_guest.h"
 #include "larecomp_log.h"
+#include "mc_engine/modloader/modloader.h"
 #include "mc_engine/modloader/stock_cars.h"
 #include "online_common.h"
 #include "online_enabled.h"
 #include "online_toast.h"
 #include "settings/immortal.h"
+#include "server_tunes.h"
 #include "stock_physics_rules.h"
 #include "system_link.h"
 
@@ -85,6 +95,7 @@ constexpr uint32_t kGoalAttack = 796;      // byte
 constexpr uint32_t kTournament = 797;      // byte
 constexpr uint32_t kStatsWorker = 24;      // the object sub_8229D2E0 gets
 constexpr uint32_t kBestTimeRace = 800;
+constexpr uint32_t kInertiaOfSize = 0x82008F38;  // float
 
 struct GuestImage {
     GuestMemory* memory;
@@ -97,8 +108,17 @@ struct GuestImage {
 struct Known {
     std::string name;
     std::string stock_car;  // whose values the stock side is
-    Plan plan;
+    Plan plan;              // to the game's values
+    bool modded = false;    // a mod changed them
     bool logged = false;    // since the rule came into force
+
+    // For the server's side, of a car a mod's file is for: what the mod's file came to.
+    std::vector<uint8_t> own;
+    Filled raw, filled, natural;
+    float inertia = 0.0f;
+    std::string server_mod;  // empty: the server has nothing for this car
+    Plan server;             // to the server's values
+    bool edited = false;     // the file here is not the server's
 };
 
 struct Rated {
@@ -106,12 +126,20 @@ struct Rated {
     Samples held;  // what the object holds
 };
 
+// Whose values a loaded car has.
+enum class Side { kMods, kGame, kServer };
+
 struct State {
     std::mutex mutex;
     std::map<std::string, Known> cars;                 // under mutex, as the rest
     std::unordered_map<uint32_t, Known*> types;        // loaded files that have something to change
-    std::unordered_map<uint32_t, uint32_t> live;       // car -> the epoch its values were taken in
+    struct Live {
+        uint32_t epoch;  // its values were taken in
+        const Known* car;
+    };
+    std::unordered_map<uint32_t, Live> live;           // cars on the road with one of those files
     std::unordered_map<uint32_t, Rated> samples;       // sample object -> both sides, equal ones included
+    std::shared_ptr<const server_tunes::Tunes> tunes = std::make_shared<const server_tunes::Tunes>();
 };
 State& g_state = larecomp::Leak<State>();
 
@@ -121,6 +149,7 @@ std::atomic<EventSide> g_event{EventSide::kNone};
 
 std::atomic<bool> g_in_force{false};
 std::atomic<bool> g_online{false};
+std::atomic<bool> g_room{false};  // in a room, and in no event that posts times
 std::atomic<uint32_t> g_epoch{1};
 std::atomic<bool> g_any_live{false};
 std::atomic<bool> g_ticked{false};
@@ -140,6 +169,13 @@ bool InForceNow() { return SystemLinkSessionUp() || g_event.load() == EventSide:
 bool Online() { return g_ticked.load() ? g_online.load() : OnlineNow(); }
 bool InForce() { return g_ticked.load() ? g_in_force.load() : InForceNow(); }
 
+bool Room() { return g_ticked.load() && g_room.load(); }
+
+Side SideOf(const Known& car) {
+    if (!InForce()) return Side::kMods;
+    return Room() && !car.server_mod.empty() ? Side::kServer : Side::kGame;
+}
+
 // Whether the car the player drives has physics a mod changed.
 bool PlayerCarModded(GuestMemory* memory) {
     uint32_t object = GuestRead32(memory, kCarManager);
@@ -148,7 +184,8 @@ bool PlayerCarModded(GuestMemory* memory) {
         object = GuestRead32(memory, object + next);
     }
     std::lock_guard<std::mutex> lock(g_state.mutex);
-    return g_state.live.contains(object);
+    const auto found = g_state.live.find(object);
+    return found != g_state.live.end() && found->second.car->modded;
 }
 
 Samples ReadGuestSamples(GuestMemory* memory, uint32_t object) {
@@ -175,13 +212,39 @@ void Enforce(GuestMemory* memory, uint32_t type) {
     const auto found = g_state.types.find(type);
     if (found == g_state.types.end()) return;
     Known& car = *found->second;
-    const bool stock = InForce();
-    const uint32_t lost = Write(GuestImage{memory}, type, car.plan, stock);
+    const Side side = SideOf(car);
+    const bool stock = side != Side::kMods;
+    const uint32_t lost = Write(GuestImage{memory}, type, side == Side::kServer ? car.server : car.plan, stock);
     if (lost) LARECOMP_APP_WARN("[stock-physics] {}: {} value(s) out of reach", car.name, lost);
     if (stock && !car.logged) {
         car.logged = true;
-        LARECOMP_APP_INFO("[stock-physics] {}: on the physics of {}", car.name, car.stock_car);
+        if (side == Side::kServer)
+            LARECOMP_APP_INFO("[stock-physics] {}: on the physics of the server's mod {}{}", car.name, car.server_mod,
+                              car.edited ? ", not on the file here, which is another" : "");
+        else if (car.modded)
+            LARECOMP_APP_INFO("[stock-physics] {}: on the physics of {}", car.name, car.stock_car);
     }
+}
+
+// Takes what the server allows for a car, or that it allows nothing. Under the mutex.
+void TakeServerSide(Known& car) {
+    car.server_mod.clear();
+    car.edited = false;
+    const auto found = g_state.tunes->find(car.name);
+    if (found == g_state.tunes->end() || car.own.empty()) return;
+    std::vector<uint8_t> data = found->second.data;
+    const FileImage own{car.own}, server{data};
+    Plan plan = Compare(own, own.root(), server, server.root());
+    if (plan.missing) {
+        LARECOMP_APP_WARN("[stock-physics] {}: the server's file does not fit this one; it is not used", car.name);
+        return;
+    }
+    const Filled raw = ReadFilled(server, server.root());
+    AddFilled(plan, car.filled, raw == car.raw ? car.filled : FillIn(raw, car.natural, car.inertia));
+    car.edited = static_cast<bool>(plan);
+    Unite(car.plan, plan);  // the file may hold any of the three when a side is written into it
+    car.server = std::move(plan);
+    car.server_mod = found->second.mod;
 }
 
 // First load of a car: finds the game's file for it and what is different. `type` holds the mod's values, and the sizes it
@@ -192,16 +255,31 @@ Known Learn(GuestMemory* memory, const Loading& loading, uint32_t type, uint32_t
     const auto finish = [&] {
         larecomp::guest::Call<uint32_t>(__imp__rex_sub_82361650, type, file_name, model);
     };
-    Known car{name, {}, {}, false};
+    Known car;
+    car.name = name;
     const Filled raw = ReadFilled(image, type);
     finish();
 
-    // The game's own file stays as it is, also when it is the one of the cars that have no physics of their own.
+    // The game's own file stays as it is, also when it is the one of the cars that have no physics of their own. Not when a
+    // mod brings it: the mod may be the server's, and the server's file another.
+    const bool from_mod = !mc::modloader::ModRawFile("resources/vehicle/" + name + "/" + name + ".xct").empty();
     std::vector<uint8_t> shipped;
-    if (mc::modloader::ReadShippedTune(name, shipped)) {
+    if (!from_mod && mc::modloader::ReadShippedTune(name, shipped)) {
         const FileImage own{shipped};
         const Plan plan = Compare(image, type, own, own.root());
         if (!plan && !plan.missing && raw == ReadFilled(own, own.root())) return car;
+    }
+
+    if (from_mod) {
+        if (!Sound(image, type)) LARECOMP_APP_WARN("[stock-physics] {}: its parts lie over each other or are missing", name);
+        car.own = CopyPhysics(image, type);
+        car.raw = raw;
+        car.filled = ReadFilled(image, type);
+        WriteFilled(image, type, Filled{});
+        finish();
+        car.natural = ReadFilled(image, type);
+        WriteFilled(image, type, car.filled);
+        car.inertia = AsFloat(GuestRead32(memory, kInertiaOfSize));
     }
 
     const bool motorcycle = ReadFloat(image, type, kMassAt) < kBikeMassBelow;
@@ -222,7 +300,8 @@ Known Learn(GuestMemory* memory, const Loading& loading, uint32_t type, uint32_t
         AddFilled(car.plan, mod_filled, ReadFilled(image, type));
         WriteFilled(image, type, mod_filled);
     }
-    if (car.plan)
+    car.modded = static_cast<bool>(car.plan);
+    if (car.modded)
         LARECOMP_APP_INFO("[stock-physics] {}: {} value(s) differ from {}'s ({:.0f} hp, top gear {:.0f} mph; the game's "
                           "{:.0f} hp, {:.0f} mph)", name, car.plan.changes.size(), stock.car,
                           ReadFloat(image, type, kPowerAt), ReadFloat(image, type, kTopGearAt),
@@ -253,15 +332,23 @@ void Tick() {
     else if (g_event.load() == EventSide::kNone)
         g_event.store(OnlineEnabled() ? EventSide::kGame : EventSide::kMods);
     const bool stock = InForceNow();
-    const bool changed = g_in_force.exchange(stock) != stock;
+    const bool room = SystemLinkSessionUp() && g_event.load() != EventSide::kGame;
+    const bool changed = (g_in_force.exchange(stock) != stock) | (g_room.exchange(room) != room);
     g_ticked.store(true);
-    if (!changed) return;
+    server_tunes::Tick();
+    const auto tunes = server_tunes::Current();
     std::lock_guard<std::mutex> lock(g_state.mutex);
+    if (tunes != g_state.tunes) {
+        g_state.tunes = tunes;
+        for (auto& [name, car] : g_state.cars) TakeServerSide(car);
+    } else if (!changed) {
+        return;
+    }
     ++g_epoch;
     for (auto& [name, car] : g_state.cars) car.logged = false;
     if (!g_state.types.empty())
         LARECOMP_APP_INFO("[stock-physics] {} loaded car(s) go to {} physics", g_state.types.size(),
-                          stock ? "the game's" : "the mods'");
+                          !stock ? "the mods'" : room ? "the game's or the server's" : "the game's");
 }
 
 bool InTimedEvent() {
@@ -280,7 +367,7 @@ bool InTimedEvent() {
 bool Modded(const std::string& vehicle) {
     std::lock_guard<std::mutex> lock(g_state.mutex);
     const auto found = g_state.cars.find(vehicle);
-    return found != g_state.cars.end() && found->second.plan;
+    return found != g_state.cars.end() && found->second.modded;
 }
 
 }  // namespace larecomp::stock_physics
@@ -332,9 +419,11 @@ extern "C" REX_FUNC(rex_sub_82361650) {
     } else {
         Known learned = Learn(memory, *t_loading, type, file_name, model);
         lock.lock();
-        car = &g_state.cars.try_emplace(t_loading->name, std::move(learned)).first->second;
+        const auto [place, added] = g_state.cars.try_emplace(t_loading->name, std::move(learned));
+        car = &place->second;
+        if (added) TakeServerSide(*car);
     }
-    if (car->plan) {
+    if (car->modded || !car->own.empty()) {
         g_state.types[type] = car;
         Enforce(memory, type);
     } else {
@@ -346,9 +435,9 @@ extern "C" REX_FUNC(rex_sub_823618E8) {
     const uint32_t type = ctx.r3.u32, car = ctx.r4.u32;
     if (auto* memory = larecomp::guest::AddressSpace()) {
         std::lock_guard<std::mutex> lock(g_state.mutex);
-        if (g_state.types.contains(type)) {
+        if (const auto found = g_state.types.find(type); found != g_state.types.end()) {
             Enforce(memory, type);
-            g_state.live[car] = g_epoch.load();
+            g_state.live[car] = {g_epoch.load(), found->second};
         } else if (!g_state.live.empty()) {
             g_state.live.erase(car);
         }
@@ -371,7 +460,7 @@ extern "C" REX_FUNC(rex_sub_82336128) {
     if (g_any_live.load(std::memory_order_relaxed)) {
         std::lock_guard<std::mutex> lock(g_state.mutex);
         const auto found = g_state.live.find(car);
-        if (found != g_state.live.end() && found->second != g_epoch.load()) {
+        if (found != g_state.live.end() && found->second.epoch != g_epoch.load()) {
             auto* memory = larecomp::guest::AddressSpace();
             if (memory && IsGuestPtr(GuestRead32(memory, car + kCarConfig)))
                 GuestWrite8(memory, car + kCarApplyAgain, 1);

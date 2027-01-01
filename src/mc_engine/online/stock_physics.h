@@ -6,7 +6,8 @@ namespace larecomp::stock_physics {
 
 // In a room, and in the events of one player that post times when they begin with online on (Goal Attack, the tournament),
 // every car runs on the physics of the game's own files, and everywhere else on whatever the mods made of it. The change is made in the
-// loaded file, both ways, without a restart (stock_physics.cpp).
+// loaded file, both ways, without a restart (stock_physics.cpp). In a room, a car of one of the server's own mods runs on that
+// server's copy of its physics instead (server_tunes.h).
 
 // Game thread, once a frame: notices the rule coming into force or going out of it.
 void Tick();
