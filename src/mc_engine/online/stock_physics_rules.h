@@ -377,6 +377,41 @@ bool Sound(const Image& image, uint32_t type) {
     return true;
 }
 
+// The physics of a loaded file as a file of its own, for comparing with one that comes later.
+template <class Image>
+std::vector<uint8_t> CopyPhysics(const Image& image, uint32_t type) {
+    std::vector<uint8_t> out(kRootBytes);
+    const uint8_t* root = image.at(type, kRootBytes);
+    if (!root) return out;
+    std::memcpy(out.data(), root, kRootBytes);
+    struct Copied {
+        uint32_t from = 0;  // 0: not there
+        uint32_t to = 0;
+    };
+    // The object the pointer at `slot` of `owner` leads to.
+    const auto copy = [&](const Copied& owner, uint32_t slot, uint32_t bytes) {
+        const uint32_t pointer = owner.to + slot;
+        const uint32_t from = Load(out.data() + pointer, 4);
+        const uint8_t* object = from ? image.at(from, bytes) : nullptr;
+        Store(out.data() + pointer, 4, object ? 0x50000000u + static_cast<uint32_t>(out.size()) : 0);
+        if (!object) return Copied{};
+        const Copied copied{from, static_cast<uint32_t>(out.size())};
+        out.insert(out.end(), object, object + bytes);
+        return copied;
+    };
+    const Copied whole{type, 0};
+    for (const Root& part : kRoots) {
+        const Copied object = copy(whole, part.slot, ObjectBytes(part.fields));
+        if (!object.from || !part.sim) continue;
+        for (const Part& inner : kSimParts) copy(object, inner.slot, ObjectBytes(inner.fields));
+    }
+    const Copied table = copy(whole, kUpgradeTable, kUpgradeTableBytes);
+    if (table.from)
+        for (const Upgrades& upgrades : kUpgrades)
+            copy(table, upgrades.slot, UpgradeCount(image, type, upgrades) * upgrades.record);
+    return out;
+}
+
 // Six values of Size and InertiaBox of the two vehSims.
 struct Filled {
     uint32_t words[2][6] = {};
