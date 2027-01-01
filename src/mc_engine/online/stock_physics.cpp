@@ -379,10 +379,14 @@ bool InTimedEvent() {
     return bytes[kGoalAttack] || bytes[kTournament];
 }
 
-bool Modded(const std::string& vehicle) {
+Standing StandingOf(const std::string& vehicle) {
+    if (!server_tunes::Settled()) return Standing::kNone;
     std::lock_guard<std::mutex> lock(g_state.mutex);
     const auto found = g_state.cars.find(vehicle);
-    return found != g_state.cars.end() && found->second.modded;
+    if (found == g_state.cars.end()) return Standing::kNone;
+    const Known& car = found->second;
+    if (!car.server_mod.empty()) return car.edited ? Standing::kEdited : car.modded ? Standing::kAllowed : Standing::kNone;
+    return car.modded ? Standing::kStock : Standing::kNone;
 }
 
 }  // namespace larecomp::stock_physics
@@ -534,7 +538,7 @@ extern "C" REX_FUNC(rex_sub_8239C698) {
 #include "stock_physics.h"
 namespace larecomp::stock_physics {
 void Tick() {}
-bool Modded(const std::string&) { return false; }
+Standing StandingOf(const std::string&) { return Standing::kNone; }
 bool InTimedEvent() { return false; }
 }  // namespace larecomp::stock_physics
 #endif

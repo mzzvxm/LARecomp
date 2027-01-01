@@ -642,7 +642,7 @@ uint32_t OwnedSlots(GuestMemory* mem) {
 }
 
 // The CarConfig of the garage car being driven when a mod changed its physics, once a run for each car; else 0.
-uint32_t TakeModdedCar(GuestMemory* mem) {
+uint32_t TakeModdedCar(GuestMemory* mem, larecomp::stock_physics::Standing& change) {
   static std::set<std::string>& told = larecomp::Leak<std::set<std::string>>();  // vehicle names
   if (!larecomp::OnlineEnabled() && !SystemLinkSessionUp()) return 0;
   const uint32_t cur = GuestRead32(mem, kCurrentSlot);
@@ -650,7 +650,8 @@ uint32_t TakeModdedCar(GuestMemory* mem) {
   const uint32_t cfg = owned_cars::CarAddress(cur);
   if (!IsGuestPtr(cfg)) return 0;
   const std::string vehicle = Lower(GuestCStr(mem, cfg + kCarVehicleName, 32));
-  return larecomp::stock_physics::Modded(vehicle) && told.insert(vehicle).second ? cfg : 0;
+  change = larecomp::stock_physics::StandingOf(vehicle);
+  return change != larecomp::stock_physics::Standing::kNone && told.insert(vehicle).second ? cfg : 0;
 }
 
 // The report of the garage car being driven, if it has one; taken out of the
@@ -870,10 +871,14 @@ void Tick() {
     }
     return;
   }
-  if (const uint32_t cfg = TakeModdedCar(mem)) {
-    // Fits kCachedTextMax with the longest name (33).
-    Show(mem, "Sneaky! Your " + CarNameOr(mem, cfg) +
-                  " runs stock physics in rooms, Goal Attack and tournaments. Elsewhere, your way.", Report{});
+  using larecomp::stock_physics::Standing;
+  Standing change = Standing::kNone;
+  if (const uint32_t cfg = TakeModdedCar(mem, change)) {
+    // Each fits kCachedTextMax with the longest name (33).
+    const char* what = change == Standing::kAllowed ? " keeps its physics in this server's rooms. Goal Attack and tournaments: stock."
+                       : change == Standing::kEdited ? " isn't this server's version. Rooms use the server's physics."
+                                                   : " runs stock physics in rooms, Goal Attack and tournaments. Elsewhere, your way.";
+    Show(mem, (change == Standing::kAllowed ? "Your " : "Sneaky! Your ") + CarNameOr(mem, cfg) + what, Report{});
   }
 }
 

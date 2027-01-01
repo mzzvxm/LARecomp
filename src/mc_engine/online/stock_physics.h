@@ -12,9 +12,15 @@ namespace larecomp::stock_physics {
 // Game thread, once a frame: notices the rule coming into force or going out of it.
 void Tick();
 
-// Whether a mod changed this car's physics, in force or not. `vehicle` in lower case ("vp_vw_golf_83"). False until the car
-// was loaded once.
-bool Modded(const std::string& vehicle);
+// What a mod's physics of a car come to online, in force or not.
+enum class Standing {
+    kNone,     // nothing to tell: no mod changed it, it was not loaded yet, or the server has not been asked yet
+    kStock,    // it runs on the game's
+    kAllowed,  // a room of this server lets it keep them
+    kEdited,   // the server allows this car, but the file here is not the server's: a room puts it on the server's
+};
+// `vehicle` in lower case ("vp_vw_golf_83").
+Standing StandingOf(const std::string& vehicle);
 
 // Whether the player is in Goal Attack or the tournament. Game thread.
 bool InTimedEvent();
