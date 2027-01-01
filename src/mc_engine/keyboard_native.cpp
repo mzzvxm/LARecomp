@@ -69,6 +69,7 @@
 #include "mc_engine/input/prompt_glyphs.h"
 #include "mc_engine/input/prompt_pictures.h"
 #include "mc_engine/gameplay/air_pitch.h"
+#include "mc_engine/gameplay/cutscene_gallery.h"
 #include "mc_engine/gameplay/wheel_slip.h"
 #include "mc_engine/input/script_keys.h"
 #include "mc_engine/cinematic/scene_runtime.h"
@@ -729,6 +730,7 @@ struct NavKey {
     uint8_t photo_action;  // 0 none, 1..4 pan up/down/left/right, 5 zoom-in key, 6 zoom-out key
     bool photo_latch;  // held while photo mode or the map's pan suppressed this key; off until released
     bool map_pan;      // a letter that pans the full map (map_mouse_core.h: MapPanLetters): no menu key while the map listens
+    bool scene_only = false;  // another key as the menu's Y, to skip a cutscene: only while one plays
 };
 std::vector<NavKey>& g_nav_keys = larecomp::Leak<std::vector<NavKey>>();
 bool g_menu_was_open = false;
@@ -803,11 +805,16 @@ bool KeyDown(const uint8_t* b, uint8_t sc) { return b[kKeysPending + sc] != 0; }
 //    CONTINUE must not reopen it.
 void UpdateNavEntries(uint8_t* b, uint64_t camera_clicks) {
     if (g_nav_mapper == 0 || g_nav_keys.empty()) return;
+    { static int n = 0; static const char* d = std::getenv("LARECOMP_COOP_TEST");  // TEMPTEST
+      if (d && ++n % 10 == 0) { const std::string f = std::string(d) + "/cmd.txt"; int vk = 0;
+        if (FILE* h = std::fopen(f.c_str(), "r")) { const int got = std::fscanf(h, "key %d", &vk); std::fclose(h); std::remove(f.c_str());
+          if (got == 1) { g_keys.Pulse(vk); MC_INFO("[kbnative] TEMPTEST key {}", vk); } } } }
     // The replay viewer's own controls are a form: it is not a menu, and Start opens one from there.
     const bool replay = g_replay_viewer.load(std::memory_order_relaxed);
     const bool open = (MenuOpen(b) && !replay) || g_pause_page;
     const bool photo_front = PhotoSnapShotInFront(b);
     const bool vinyl = g_vinyl_edit.load(std::memory_order_relaxed);
+    const bool scene = CutscenePlaying();
     if (open != g_menu_was_open) {
         MC_INFO("[kbnative] menu {}", open ? "opened" : "closed");  // an edge, a few a minute at most: the tests read it (a pause the game opened by itself shows here)
         // A menu opened or closed: keys held right now (the Esc/Enter that did it) must go
@@ -834,7 +841,8 @@ void UpdateNavEntries(uint8_t* b, uint64_t camera_clicks) {
                                   : larecomp::prompts::PhotoNavKey::ZoomTrigger;
         if (larecomp::prompts::PhotoSuppressesNav(photo_front, kind, g_photo_routing) || (k.map_pan && MapScreenTakesInput()) ||
             (vinyl && kind == larecomp::prompts::PhotoNavKey::Pan) || (replay && k.replay_off) ||
-            (k.road_box_off && g_road_box.load(std::memory_order_relaxed))) {
+            (k.road_box_off && g_road_box.load(std::memory_order_relaxed)) || (k.scene_only && (!scene || std::getenv("TEMPTEST_OFF")))) {
+            // The latch also keeps a key that started the scene (an accepted box) from skipping it.
             if (KeyDown(b, k.sc)) k.photo_latch = true;
             live = false;
         } else if (k.photo_latch) {
@@ -921,6 +929,21 @@ void EnsureNavKeys(uint8_t* b) {
                 g_nav_keys.push_back({idx, sc, bind.button == kBtnStart, sc, replay_off, road_box_off, photo, false, map_pan});
                 if (larecomp::kbm::FindMouseKeyByScancode(sc))
                     MC_INFO("[kbnative] menu button 0x{:X} <- {} (scancode 0x{:02X})", bind.button, k.name, sc);
+            }
+        }
+    }
+    // Y skips a cutscene, and nothing on the screen says so. No menu is up then, so besides the menu's Y the road's key for that
+    // button (the headlights) and the Start keys are Y too while a scene plays. Last, so that they can only cost themselves a slot.
+    if (const uint32_t out = UiOutputFor(b, mapper, kBtnY)) {
+        std::vector<KeyRef> taken = ParseKeyList(larecomp::settings::kb_ui_y.Get());
+        for (const std::string& list : {larecomp::settings::kb_drive_headlights.Get(), start}) {
+            for (const KeyRef& k : ParseKeyList(list)) {
+                const uint8_t sc = ScancodeOf(b, k.vk);
+                const uint32_t idx = ReadGuestU32(b, mapper);
+                if (!sc || has(taken, k) || !MapperAppend(b, mapper, kTypeKey, sc, out)) continue;
+                ++added;
+                taken.push_back(k);
+                g_nav_keys.push_back({idx, sc, false, sc, false, false, 0, false, false, true});
             }
         }
     }
