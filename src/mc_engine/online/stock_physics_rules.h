@@ -26,6 +26,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace larecomp::stock_physics {
@@ -196,8 +197,10 @@ inline constexpr uint16_t kUpgradeTable = 144;
 struct Upgrades {
     uint16_t slot;    // of the pointer, in the table; the count follows it
     uint16_t record;  // bytes
+    uint16_t least;   // records every file of the game has; the game reads some of them without asking for the count
 };
-inline constexpr Upgrades kUpgrades[] = {{12, 32}, {20, 22}, {28, 32}, {36, 16}, {44, 20}, {52, 14}, {60, 14}};
+inline constexpr Upgrades kUpgrades[] = {{12, 32, 7}, {20, 22, 2}, {28, 32, 2}, {36, 16, 1},
+                                         {44, 20, 1}, {52, 14, 2}, {60, 14, 4}};
 inline constexpr uint16_t kMaxUpgradeRecords = 32;
 
 inline uint32_t Load(const uint8_t* p, uint32_t size) {
@@ -320,6 +323,58 @@ uint32_t Write(const Image& image, uint32_t type, const Plan& plan, bool stock) 
         }
     }
     return lost;
+}
+
+inline constexpr uint32_t kRootBytes = 148;
+inline constexpr uint32_t kUpgradeTableBytes = 66;
+inline uint32_t ObjectBytes(std::span<const Field> fields) {
+    const Field& last = fields.back();
+    return last.at + uint32_t(last.size) * last.count;
+}
+
+// Calls visit(pointer place in the file, object, bytes) for every object that holds physics, the vehicle type apart. An
+// object that cannot be reached is visited as 0, and what it leads to is not visited.
+template <class Image, class Visit>
+void ForEachObject(const Image& image, uint32_t type, Visit&& visit) {
+    const auto follow = [&](uint32_t from, uint32_t bytes) -> uint32_t {
+        const uint8_t* pointer = image.at(from, 4);
+        const uint32_t object = pointer ? Load(pointer, 4) : 0;
+        const uint32_t reached = object && image.at(object, bytes) ? object : 0;
+        visit(from, reached, bytes);
+        return reached;
+    };
+    for (const Root& root : kRoots) {
+        const uint32_t object = follow(type + root.slot, ObjectBytes(root.fields));
+        if (!object || !root.sim) continue;
+        for (const Part& part : kSimParts) follow(object + part.slot, ObjectBytes(part.fields));
+    }
+    const uint32_t table = follow(type + kUpgradeTable, kUpgradeTableBytes);
+    if (!table) return;
+    for (const Upgrades& upgrades : kUpgrades)
+        follow(table + upgrades.slot, UpgradeCount(image, type, upgrades) * upgrades.record);
+}
+
+// Whether every value has a place of its own. In a file whose objects lie over each other, or are not all there, a value
+// written for one field turns up as another, so putting the game's values in does not make it the game's car. No file the
+// game ships is like that, and an editor that changes values does not make one.
+template <class Image>
+bool Sound(const Image& image, uint32_t type) {
+    if (!image.at(type, kRootBytes)) return false;
+    std::vector<std::pair<uint32_t, uint32_t>> taken{{type, kRootBytes}};
+    bool whole = true;
+    ForEachObject(image, type, [&](uint32_t, uint32_t object, uint32_t bytes) {
+        whole &= object != 0;
+        taken.emplace_back(object, bytes);
+    });
+    if (!whole) return false;
+    for (const Upgrades& upgrades : kUpgrades) {
+        const uint32_t count = UpgradeCount(image, type, upgrades);
+        if (count < upgrades.least || count > kMaxUpgradeRecords) return false;
+    }
+    std::sort(taken.begin(), taken.end());
+    for (size_t i = 1; i < taken.size(); ++i)
+        if (taken[i].first - taken[i - 1].first < taken[i - 1].second) return false;
+    return true;
 }
 
 // Six values of Size and InertiaBox of the two vehSims.
