@@ -19,7 +19,7 @@
 // the session or the event is there.
 //
 // A server can allow physics of its own (server_tunes.h): in a room of it, a car one of its mods brings runs on the file that
-// server has. Not on the file here, which may have been edited: the server's values take the place of
+// server has, and on its class rating. Not on the file here, which may have been edited: the server's values take the place of
 // the game's in the same exchange, so a car is always on one of the two. The events that post times stay on the game's, also
 // on such a server, because without a leaderboard of its own its players' times go to another one's.
 //
@@ -122,8 +122,9 @@ struct Known {
 };
 
 struct Rated {
-    Samples mod, stock;
-    Samples held;  // what the object holds
+    std::string car;
+    Samples mod, stock, server;  // `server` is not complete when the server has none for it
+    Samples held;                // what the object holds
 };
 
 // Whose values a loaded car has.
@@ -247,6 +248,19 @@ void TakeServerSide(Known& car) {
     car.server_mod = found->second.mod;
 }
 
+void TakeServerRating(Rated& rated) {
+    const auto found = g_state.tunes->find(rated.car);
+    rated.server = found == g_state.tunes->end() ? Samples{} : found->second.rating;
+}
+
+// Whether a car's class is the server's: only along with its physics. A car that is not loaded yet goes by what the server
+// has for it. Under the mutex.
+bool RatedByServer(const Rated& rated) {
+    if (!Room() || !rated.server.complete()) return false;
+    const auto found = g_state.cars.find(rated.car);
+    return found == g_state.cars.end() || !found->second.server_mod.empty();
+}
+
 // First load of a car: finds the game's file for it and what is different. `type` holds the mod's values, and the sizes it
 // left at zero are filled in here. Not under the mutex: it reads archives and calls the game.
 Known Learn(GuestMemory* memory, const Loading& loading, uint32_t type, uint32_t file_name, uint32_t model) {
@@ -341,6 +355,7 @@ void Tick() {
     if (tunes != g_state.tunes) {
         g_state.tunes = tunes;
         for (auto& [name, car] : g_state.cars) TakeServerSide(car);
+        for (auto& [object, rated] : g_state.samples) TakeServerRating(rated);
     } else if (!changed) {
         return;
     }
@@ -499,16 +514,17 @@ extern "C" REX_FUNC(rex_sub_8239C698) {
     if (found == g_state.samples.end()) {
         Rated rated;
         rated.mod = rated.stock = rated.held = ReadGuestSamples(memory, object);
-        const std::string car = LowerName(GuestCStr(memory, name, kVehicleNameMax));
+        const std::string car = rated.car = LowerName(GuestCStr(memory, name, kVehicleNameMax));
         Samples stock;
         if (mc::modloader::FindStockSamples(car, stock) && stock.complete() && !SameSamples(rated.mod, stock)) {
             rated.stock = stock;
             LARECOMP_APP_INFO("[stock-physics] {}: a mod changed its class rating; online it has the game's", car);
         }
+        TakeServerRating(rated);
         found = g_state.samples.emplace(object, rated).first;
     }
     Rated& rated = found->second;
-    const Samples& wanted = Online() ? rated.stock : rated.mod;
+    const Samples& wanted = !Online() ? rated.mod : RatedByServer(rated) ? rated.server : rated.stock;
     if (rated.held == wanted) return;
     rated.held = wanted;
     WriteGuestSamples(memory, object, wanted);
