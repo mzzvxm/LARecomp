@@ -64,6 +64,8 @@ public:
     std::function<Act(int n)> list_act = [](int) { return Act::kServe; };
     // With it, "Pack" and a second mod each have a mod.toml.
     bool toml = false;
+    // Every file is sent with its first byte changed.
+    std::atomic<bool> wrong{false};
 
     explicit Server(size_t files) {
         for (size_t i = 0; i < files; ++i) files_["f/" + std::to_string(i) + ".bin"] = Content(i);
@@ -168,6 +170,7 @@ private:
             }
             what = act(++requests_, name);
             body = name == "mod.toml" ? title : files_[name];
+            if (wrong && !body.empty()) body[0] ^= 1;
         } else if (path.starts_with(br::kModFilePrefix)) {
             std::lock_guard<std::mutex> lock(mutex_);
             ++asked_[path.substr(std::string(br::kModFilePrefix).size())];
@@ -497,6 +500,45 @@ void ListCancelled(const fs::path& models) {
     Check(!check.ok && took < milliseconds(500), "a cancel ends the asking at once", std::to_string(took.count()) + " ms");
 }
 
+// The files read into memory for the online rules.
+void InMemory(const fs::path& models) {
+    Server server(5);
+    const auto small = [](const std::string& mod, const br::ModFile& file) { return mod == "Pack" && file.bytes < 50000; };
+    std::vector<br::ServerFile> files;
+    std::string error;
+    const auto fetch = [&] {
+        error.clear();
+        return br::FetchServerFiles("127.0.0.1", server.Port(), small, files, error, nullptr, Quick());
+    };
+    server.act = [](int n, const std::string&) { return n == 1 ? Act::kReset : n == 2 ? Act::kHalf : Act::kServe; };
+    Check(fetch(), "the files arrive", error);
+    const auto whole = [&] {
+        for (const auto& f : files)
+            if (server.Files().at(f.file.path) != f.data) return false;
+        return files.size() == 4;
+    };
+    Check(whole(), "as the server has them, but the large one", std::to_string(files.size()));
+    const int before = server.Requests();
+    Check(fetch() && whole() && server.Requests() == before, "what has not changed is not asked for again");
+
+    // A file that is not what the list says is taken for no file.
+    files.clear();
+    server.wrong = true;
+    Check(!fetch() && files.empty() && error.find("changed on the server") != std::string::npos, "other bytes are refused", error);
+    server.wrong = false;
+    Check(fetch() && whole(), "and right ones taken after", error);
+
+    server.act = [](int, const std::string&) { return Act::kSilent; };
+    const auto had = files.size();
+    Check(fetch() && files.size() == had, "nothing to ask, nothing to fail");
+    server.list_act = [](int) { return Act::kSilent; };
+    Check(!fetch() && files.size() == had, "a server that goes away leaves what there was", error);
+    server.list_act = [](int) { return Act::kServe; };
+    server.Offer(false);
+    Check(fetch() && files.empty(), "a mod taken off the server is gone", error);
+    Check(fs::is_empty(models), "nothing is written to the disk");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -521,6 +563,7 @@ int main(int argc, char** argv) {
         {"list-asked", ListAsked},
         {"list-gone", ListGone},
         {"list-cancelled", ListCancelled},
+        {"in-memory", InMemory},
     };
     for (const auto& [name, run] : cases) {
         if (!only.empty() && only != name) continue;
