@@ -928,6 +928,12 @@ add_executable(larecomp_stock_physics_rules_test EXCLUDE_FROM_ALL
     src/mc_engine/online/stock_physics_rules_test.cpp)
 target_include_directories(larecomp_stock_physics_rules_test PRIVATE src/mc_engine/online)
 target_compile_features(larecomp_stock_physics_rules_test PRIVATE cxx_std_23)
+# What a server's own mods say of how their cars drive (src/mc_engine/online/server_tunes_rules.h: which files count, and the limits on them) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_server_tunes_test, then run <build dir>/larecomp_server_tunes_test (exit 0 = passed).
+add_executable(larecomp_server_tunes_test EXCLUDE_FROM_ALL
+    src/mc_engine/online/server_tunes_test.cpp)
+target_include_directories(larecomp_server_tunes_test PRIVATE src/mc_engine/online)
+target_compile_features(larecomp_server_tunes_test PRIVATE cxx_std_23)
 # The loader's table of states (src/mc_engine/hooks/statechart_table.h: moved to a larger block when the next state's pointer would not fit) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_statechart_table_test, then run <build dir>/larecomp_statechart_table_test (exit 0 = passed).
 add_executable(larecomp_statechart_table_test EXCLUDE_FROM_ALL
