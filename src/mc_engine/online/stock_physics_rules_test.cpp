@@ -149,6 +149,53 @@ Bytes MakeWhole(uint32_t seed) {
     return file;
 }
 
+// A loaded file goes from any of the mod's, the game's and the server's values to any other, by either way.
+void CheckThreeSides(const std::string& what, const Bytes& game, const Bytes& server, const Bytes& mod) {
+    Bytes game_file = game, server_file = server, loaded = mod;
+    const FileImage game_image{game_file}, server_image{server_file}, image{loaded};
+    // The server's side is worked out from a copy, as the loaded file may be on another side by then.
+    Bytes copy = CopyPhysics(image, kType);
+    const FileImage own{copy};
+    const Plan from_copy = Compare(own, kType, image, kType);
+    Check(!from_copy && !from_copy.missing, what + ": the copy differs from the file");
+    Plan to_game = Compare(image, kType, game_image, kType), to_server = Compare(own, kType, server_image, kType);
+    Check(!to_server.missing, what + ": values missing");
+    Unite(to_game, to_server);
+    Check(to_game.changes.size() == to_server.changes.size(), what + ": the plans do not cover the same");
+    const auto on = [&](int side) {
+        const Plan& plan = side == 2 ? to_server : to_game;
+        Write(image, kType, plan, side != 0);
+        if (side == 0) return loaded == mod;
+        return !Compare(image, kType, side == 1 ? game_image : server_image, kType);
+    };
+    for (const int side : {1, 2, 0, 2, 1, 0, 1, 1, 2, 2, 0, 0}) Check(on(side), what + ": wrong side " + std::to_string(side));
+}
+
+void CheckServerSide() {
+    const Bytes a = MakeWhole(1), b = MakeWhole(2), c = MakeWhole(3);
+    CheckThreeSides("three files", a, b, c);
+    CheckThreeSides("the file is the server's", a, b, b);
+    CheckThreeSides("the file is the game's", a, b, a);
+    CheckThreeSides("the server's is the game's", a, a, c);
+    // One value only the game has, one only the server has.
+    Bytes game = c, server = c;
+    const uint32_t engine = Load(c.data() + Load(c.data() + 104, 4) - kType + 144, 4) - kType;
+    Store(game.data() + engine + 4, 4, 1);
+    Store(server.data() + engine + 16, 4, 2);
+    CheckThreeSides("a value each", game, server, c);
+
+    Filled raw, natural;
+    for (int sim = 0; sim < 2; ++sim)
+        for (int i = 0; i < 6; ++i) natural.words[sim][i] = std::bit_cast<uint32_t>(1.0f + i);
+    raw.words[0][1] = std::bit_cast<uint32_t>(4.0f);
+    raw.words[1][4] = std::bit_cast<uint32_t>(9.0f);
+    const Filled full = FillIn(raw, natural, 0.5f);
+    Check(AsFloat(full.words[0][0]) == 1.0f && AsFloat(full.words[0][1]) == 4.0f && AsFloat(full.words[0][2]) == 3.0f,
+          "a size that is zero comes from the model");
+    Check(AsFloat(full.words[0][3]) == 0.5f && AsFloat(full.words[0][4]) == 2.0f, "the inertia comes from the size");
+    Check(full.words[1][3] == 0 && AsFloat(full.words[1][4]) == 9.0f, "an inertia of the file stays");
+}
+
 // Files made to keep a value of the mod's, or to have one of the game's in the wrong place, once the game's are written.
 void CheckForged() {
     const Bytes good = MakeWhole(1);
@@ -180,6 +227,10 @@ void CheckForged() {
     }
     Bytes shorter(good.begin(), good.begin() + 100);
     Check(!sound(shorter), "a file cut short");
+    // The copy of such a file stays inside it too.
+    Bytes broken = with(base + 144, 0xFFFFFFF0);
+    Bytes copy = CopyPhysics(FileImage{broken}, kType);
+    Check(Compare(FileImage{copy}, kType, FileImage{broken}, kType).missing != 0, "a missing part is not missing in the copy");
 }
 
 void CheckSamples() {
@@ -222,7 +273,12 @@ int CheckFolder(const std::filesystem::path& folder) {
         }
     }
     std::printf("%zu file(s), %d swap(s)\n", files.size(), swaps);
-    for (auto& [name, data] : files) Check(Sound(FileImage{data}, kType), name + ": refused");
+    for (auto it = files.begin(); it != files.end(); ++it) {
+        Check(Sound(FileImage{it->second}, kType), it->first + ": refused");
+        const auto next = std::next(it) == files.end() ? files.begin() : std::next(it);
+        const auto after = std::next(next) == files.end() ? files.begin() : std::next(next);
+        CheckThreeSides(it->first, next->second, after->second, it->second);
+    }
     if (files.contains("vp_vw_golf_83") && files.contains("vp_aud_r8_08")) {
         Bytes stock = files["vp_vw_golf_83"], loaded = files["vp_aud_r8_08"];
         const FileImage image{loaded}, stock_image{stock};
@@ -239,6 +295,7 @@ int CheckFolder(const std::filesystem::path& folder) {
 
 int main(int argc, char** argv) {
     CheckMadeUp();
+    CheckServerSide();
     CheckForged();
     CheckSamples();
     if (argc > 1) Check(CheckFolder(argv[1]) > 0, "no physics file in the folder");
