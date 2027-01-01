@@ -77,8 +77,9 @@ int main() {
     table.Forget(50 * 1600);
     if (!step(101, 101, 1.f/120, value)) return 14;
 
-    // A race and its replay, paused for 300 drawn frames halfway through an interval. A clock counted in updates goes on
-    // where it was; one counted in frames would start again and give the car another value.
+    // A race and its replay, paused for 300 drawn frames late in an interval. A clock counted in updates goes on where it
+    // was; one counted in frames would start again. 40 steps at 144 a second hold 16 whole intervals, and only 15 when the
+    // clock starts again after the 14th.
     auto run = [&](int pause_at, bool count_frames) {
         Table cars;
         uint64_t updates = 0, frames = 0;
@@ -92,8 +93,8 @@ int main() {
         return car;
     };
     const double race = run(-1, false);
-    if (run(13, false) != race) return 21;
-    if (run(13, true) == race) return 22;
+    if (run(14, false) != race) return 21;
+    if (run(14, true) == race) return 22;
 
     // Destroy a drive halfway through an interval. Its storage now belongs
     // to an unrelated object while a colliding drive finishes its step.
