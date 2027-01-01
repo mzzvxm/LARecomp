@@ -325,6 +325,29 @@ uint32_t Write(const Image& image, uint32_t type, const Plan& plan, bool stock) 
     return lost;
 }
 
+// Gives each of two plans of one file the places only the other has, with the file's own value there. Either side of either
+// plan can then be written over any side of the other.
+inline void Unite(Plan& a, Plan& b) {
+    const auto key = [](const Place& p) {
+        return uint64_t(p.first) << 48 | uint64_t(p.second) << 32 | uint64_t(p.at) << 16 | p.size;
+    };
+    const auto places = [&key](const Plan& plan) {
+        std::vector<uint64_t> keys;
+        for (const Change& change : plan.changes) keys.push_back(key(change.place));
+        std::sort(keys.begin(), keys.end());
+        return keys;
+    };
+    const auto add = [&key](Plan& to, const std::vector<uint64_t>& has, const std::vector<Change>& from) {
+        for (const Change& change : from)
+            if (!std::binary_search(has.begin(), has.end(), key(change.place)))
+                to.changes.push_back(Change{change.place, change.mod, change.mod, change.name});
+    };
+    const std::vector<uint64_t> in_a = places(a), in_b = places(b);
+    const std::vector<Change> of_a = a.changes;
+    add(a, in_a, b.changes);
+    add(b, in_b, of_a);
+}
+
 inline constexpr uint32_t kRootBytes = 148;
 inline constexpr uint32_t kUpgradeTableBytes = 66;
 inline uint32_t ObjectBytes(std::span<const Field> fields) {
