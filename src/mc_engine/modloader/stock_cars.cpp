@@ -169,6 +169,41 @@ bool FindStockTune(std::string_view car, const Samples& rating, bool motorcycle,
     return false;
 }
 
+bool UnpackModTune(std::vector<uint8_t> file, std::vector<uint8_t>& out, std::string& error) {
+    constexpr size_t kHeader = 16;
+    constexpr uint32_t kLarc = 0x4C415243u, kRsc5 = 0x05435352u, kCompressed = 0x40000000u;
+    constexpr uint64_t kMost = 1u << 20;  // the game's are 32 KB
+    const auto word = [&file](size_t at) { return larecomp::stock_physics::Load(file.data() + at, 4); };
+    if (file.size() > kHeader && word(0) == kLarc) file.erase(file.begin(), file.begin() + kHeader);
+    if (file.size() <= kHeader || word(0) != kRsc5) {
+        error = "not a resource file";
+        return false;
+    }
+    const uint32_t flag = word(8);
+    const uint64_t memory = uint64_t(flag & 0x7FFu) << (((flag >> 11) & 0xFu) + 8);
+    const uint64_t graphics = uint64_t((flag >> 15) & 0x7FFu) << (((flag >> 26) & 0xFu) + 8);
+    if (memory == 0 || memory + graphics > kMost) {
+        error = "sizes no physics file has";
+        return false;
+    }
+    if (flag & kCompressed) {
+        Rsc5Resource resource;
+        if (!ReadRsc5File(file, resource, error)) return false;
+        out = std::move(resource.data);
+    } else if (file.size() == kHeader + memory + graphics) {
+        out.assign(file.begin() + kHeader, file.end());
+    } else {
+        error = "its size is not the one its header gives";
+        return false;
+    }
+    if (out.size() < memory) {
+        error = "cut short";
+        return false;
+    }
+    out.resize(static_cast<size_t>(memory));
+    return true;
+}
+
 bool FindStockSamples(std::string_view car, Samples& out) {
     std::lock_guard<std::mutex> lock(g_cars.mutex);
     if (!OpenStock()) return false;

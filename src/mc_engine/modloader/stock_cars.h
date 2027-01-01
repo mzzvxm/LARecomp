@@ -32,6 +32,10 @@ bool ReadShippedTune(std::string_view car, std::vector<uint8_t>& out);
 // archives cannot be read. Opens and reads archives: for when a car loads, not for every frame.
 bool FindStockTune(std::string_view car, const larecomp::stock_physics::Samples& rating, bool motorcycle, StockTune& out);
 
+// A physics file as a mod ships it (an archive's resource with or without the LARC wrapper, or bare segments behind a 16-byte
+// header), unpacked. Any thread.
+bool UnpackModTune(std::vector<uint8_t> file, std::vector<uint8_t>& out, std::string& error);
+
 // False for a car the game does not rate and whose donor, if it has one, is not rated either.
 bool FindStockSamples(std::string_view car, larecomp::stock_physics::Samples& out);
 
