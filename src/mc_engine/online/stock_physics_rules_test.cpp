@@ -141,6 +141,47 @@ void CheckMadeUp() {
     Check(Compare(image, kType, FileImage{full}, kType).missing == 0, "a wild record count is followed");
 }
 
+// The same with as many upgrade records as the game's files have.
+Bytes MakeWhole(uint32_t seed) {
+    Bytes file = MakeFile(seed);
+    const uint32_t table = Load(file.data() + kUpgradeTable, 4) - kType;
+    for (const Upgrades& upgrades : kUpgrades) Store(file.data() + table + upgrades.slot + 4, 2, upgrades.least);
+    return file;
+}
+
+// Files made to keep a value of the mod's, or to have one of the game's in the wrong place, once the game's are written.
+void CheckForged() {
+    const Bytes good = MakeWhole(1);
+    const auto sound = [](Bytes file) { return Sound(FileImage{file}, kType); };
+    Check(sound(good), "a whole file is refused");
+    const auto word = [&](uint32_t at) { return Load(good.data() + at, 4); };
+    const uint32_t base = word(104) - kType, mods = word(108) - kType, table = word(kUpgradeTable) - kType;
+    const auto with = [&](uint32_t at, uint32_t value) {
+        Bytes file = good;
+        Store(file.data() + at, 4, value);
+        return file;
+    };
+    Check(!sound(with(104, word(108))), "base and mods in one place");
+    Check(!sound(with(base + 144, word(mods + 144))), "one engine for both");
+    Check(!sound(with(base + 144, word(base + 136) + 92)), "an engine inside a wheel");
+    Check(!sound(with(base + 144, kType)), "an engine over the start of the file");
+    Check(!sound(with(base + 144, word(128) + 400)), "an engine inside the AI's tables");
+    Check(!sound(with(base + 144, 0)), "no engine");
+    Check(!sound(with(base + 144, kType + 0xFFF8)), "an engine past the end");
+    Check(!sound(with(base + 144, 0x4FFFFFF0)), "an engine before the file");
+    Check(!sound(with(base + 144, 0xFFFFFFF0)), "a pointer that wraps");
+    Check(!sound(with(table + 12, word(table + 20))), "two upgrade lists in one place");
+    for (const Upgrades& upgrades : kUpgrades) {
+        Bytes fewer = good, wild = good;
+        Store(fewer.data() + table + upgrades.slot + 4, 2, upgrades.least - 1);
+        Store(wild.data() + table + upgrades.slot + 4, 2, 0xFFFF);
+        Check(!sound(fewer), "an upgrade record less");
+        Check(!sound(wild), "a wild record count");
+    }
+    Bytes shorter(good.begin(), good.begin() + 100);
+    Check(!sound(shorter), "a file cut short");
+}
+
 void CheckSamples() {
     std::map<std::string, Samples> cars;
     ReadSamples("sample\r\n{\r\n\tname VP_One\r\n\tmod 0\r\n\tperformance 0.31\r\n\tspeed 0.24\r\n}\r\n"
@@ -181,6 +222,7 @@ int CheckFolder(const std::filesystem::path& folder) {
         }
     }
     std::printf("%zu file(s), %d swap(s)\n", files.size(), swaps);
+    for (auto& [name, data] : files) Check(Sound(FileImage{data}, kType), name + ": refused");
     if (files.contains("vp_vw_golf_83") && files.contains("vp_aud_r8_08")) {
         Bytes stock = files["vp_vw_golf_83"], loaded = files["vp_aud_r8_08"];
         const FileImage image{loaded}, stock_image{stock};
@@ -197,6 +239,7 @@ int CheckFolder(const std::filesystem::path& folder) {
 
 int main(int argc, char** argv) {
     CheckMadeUp();
+    CheckForged();
     CheckSamples();
     if (argc > 1) Check(CheckFolder(argv[1]) > 0, "no physics file in the folder");
     std::printf("%d check(s), %d failure(s)\n", g_checks, g_failures);
