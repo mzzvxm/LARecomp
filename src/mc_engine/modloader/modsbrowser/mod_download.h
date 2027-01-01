@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -77,6 +78,21 @@ struct ModCheck {
 ModCheck CheckServerMods(const std::string& host, uint16_t http_port, bool with_info = false,
                          bool with_images = false, const std::filesystem::path& models_dir = {},
                          const std::atomic<bool>* cancel = nullptr, const download::FetchWait& wait = {});
+
+// One of the server's mod files, held in memory.
+struct ServerFile {
+    std::string mod;
+    ModFile file;
+    std::string data;
+};
+
+// Reads the files of the server's mods that `wanted` picks, straight from the server: nothing of it touches the disk or is
+// taken from there. A file already in `files` that the server still lists the same way is kept. False, with `files` as they
+// were, when any of it could not be read. `wanted` has to look at the size: the files stay in memory.
+bool FetchServerFiles(const std::string& host, uint16_t http_port,
+                      const std::function<bool(const std::string& mod, const ModFile& file)>& wanted,
+                      std::vector<ServerFile>& files, std::string& error, const std::atomic<bool>* cancel = nullptr,
+                      const download::FetchWait& wait = {});
 
 // A download of some of a check's mods. Each attempt stages its files in a private
 // folder, and one that fails leaves the complete ones for the next. After verification, the old version moves to a backup and the new one

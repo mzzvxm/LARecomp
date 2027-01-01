@@ -534,6 +534,43 @@ bool ParseManifest(const std::string& text, std::vector<ServerMod>& mods, std::s
 
 }  // namespace
 
+bool FetchServerFiles(const std::string& host, uint16_t http_port,
+                      const std::function<bool(const std::string& mod, const ModFile& file)>& wanted,
+                      std::vector<ServerFile>& files, std::string& error, const std::atomic<bool>* cancel,
+                      const download::FetchWait& wait) {
+    std::string text;
+    std::vector<ServerMod> mods;
+    if (!AskFor(host, http_port, kModManifestPath, kMaxManifestBytes, text, cancel, wait, error) ||
+        !ParseManifest(text, mods, error))
+        return false;
+    std::vector<ServerFile> found;
+    for (const ServerMod& mod : mods) {
+        for (const ModFile& file : mod.files) {
+            if (!wanted(mod.name, file)) continue;
+            const auto had = std::find_if(files.begin(), files.end(), [&](const ServerFile& f) {
+                return f.mod == mod.name && f.file.path == file.path && f.file.bytes == file.bytes && f.file.hash == file.hash;
+            });
+            if (had != files.end()) {
+                found.push_back(*had);
+                continue;
+            }
+            ServerFile got{mod.name, file, {}};
+            if (!AskFor(host, http_port, std::string(kModFilePrefix) + UrlEncodePath(mod.name + "/" + file.path),
+                        size_t(file.bytes), got.data, cancel, wait, error))
+                return false;
+            Fnv1a64 hash;
+            hash.Add(got.data.data(), got.data.size());
+            if (got.data.size() != file.bytes || hash.h != file.hash) {
+                error = mod.name + "/" + file.path + " changed on the server";
+                return false;
+            }
+            found.push_back(std::move(got));
+        }
+    }
+    files = std::move(found);
+    return true;
+}
+
 ModCheck CheckServerMods(const std::string& host, uint16_t http_port, bool with_info, bool with_images,
                          const fs::path& models_dir, const std::atomic<bool>* cancel, const download::FetchWait& wait) {
     ModCheck check;
