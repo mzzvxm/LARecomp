@@ -51,7 +51,7 @@ constexpr uint32_t kOptionsFormVtable = 0x82098874;
 constexpr uint32_t kFormSize = 992;
 
 // What sub_8264D4F8 (mcOptionsForm's ctor) hands mcPerspectiveForm's: the
-// description "options_desc" ("What do you want to adjust?"), one column, and
+// description "options_desc", one column, and
 // its prompt strip -- prompt_edit + prompt_back, a static table the game fills
 // at boot.
 constexpr uint32_t kOptionsDescKey     = 0x82098BB0;

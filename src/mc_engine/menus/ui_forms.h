@@ -36,7 +36,7 @@ struct FormHandler {
 };
 
 // A list form titled by the string-table key `title_key` and described by
-// `desc_key` (null = OPTIONS' own "What do you want to adjust?"), with room for
+// `desc_key` (null = OPTIONS' own description), with room for
 // `rows` rows. Both keys must resolve already: the constructor looks each one
 // up once. 0 on failure.
 uint32_t CreateListForm(const char* title_key, const char* desc_key, int rows,
