@@ -5,6 +5,7 @@
 #include "replay_check_rules.h"
 
 #include <cstdio>
+#include <map>
 
 namespace {
 
@@ -44,9 +45,45 @@ int FlightStart(float timer, const float* steps, int count) {
     return count;
 }
 
+// The game's free-roam racers as far as a race's or a replay's start goes: a racer manager at 0x100 with a list of three at
+// 0x200. The first two are of the kind a race takes off the road; the last is asleep, so the game's count stops before it.
+struct Racers {
+    std::map<uint32_t, uint32_t> words{{0x104, 0x200}, {0x108, 3u << 16}, {0x200, 0x1000}, {0x204, 0x2000}, {0x208, 0x3000},
+                                       {0x3000 + 1152, 1}};
+    std::map<uint32_t, uint8_t> bytes{{0x1000 + 872, 1}, {0x2000 + 872, 0}, {0x3000 + 872, 1}, {0x3000 + 880, 1}};
+    int place = 7;  // where the first racer is; 0 is off the road
+
+    // The game's start: the world's reset takes a racer that was taken off again, the cars are put back where they were, and
+    // the racers not yet taken are taken off.
+    void Start(int recorded_place, bool replay) {
+        if (bytes[0x1000 + 880]) place = 0;
+        place = recorded_place;
+        if (replay)
+            mc::replay_check::ForgetTakenRacers(
+                0x100, [&](uint32_t at) { return words[at]; }, [&](uint32_t at) { return bytes[at]; },
+                [&](uint32_t at, uint8_t value) { bytes[at] = value; });
+        if (!bytes[0x1000 + 880]) {
+            bytes[0x1000 + 880] = 1;
+            place = 0;
+        }
+    }
+};
+
 }  // namespace
 
 int main() {
+    Racers racers;
+    racers.Start(7, false);
+    Check(racers.place == 0, "the race takes a free-roam racer off the road");
+    racers.Start(7, true);
+    Check(racers.place == 0, "and so does its replay, though the racer still says it was taken");
+    racers.Start(7, true);
+    Check(racers.place == 0, "and a restarted replay");
+    Check(racers.bytes[0x3000 + 880] == 1 && racers.bytes[0x2000 + 880] == 0,
+          "racers the game does not take keep their flag");
+    mc::replay_check::ForgetTakenRacers(
+        0, [](uint32_t) -> uint32_t { return 0; }, [](uint32_t) -> uint8_t { return 0; }, [](uint32_t, uint8_t) {});
+
     // Measured steps at an uncapped frame rate; the update before the recording took 4.1 ms in the race and 17.2 ms in its replay.
     constexpr float kSteps[] = {0.0333f, 0.0144f, 0.0059f, 0.0166f, 0.0143f, 0.0059f, 0.0164f, 0.0143f, 0.0065f, 0.0161f};
     constexpr float kRaceTimer = 0.0041f, kReplayTimer = 0.0172f;

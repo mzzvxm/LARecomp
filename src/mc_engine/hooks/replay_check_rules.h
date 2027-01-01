@@ -52,6 +52,32 @@ inline float WarpTimerAtStart(uint32_t warper_state, float timer) {
     return warper_state >= 21 && warper_state <= 26 ? 0.0f : timer;
 }
 
+// The city's free-roam racers are taken off the road when a race starts, and a flag on each one says it was taken. The start of a
+// recording and of its replay both put the cars where they were before that and then take the racers off again, but the game skips a
+// racer that still has the flag. In a replay it still has it from the race, so the racer stays on the road and the replay ends in its
+// first update. Clearing the flag lets the replay's start take it off as the race's start did; a racer that was already off when the
+// race started is sent to the same place again.
+//
+// `manager` is the game's racer manager. Only the racers the game is about to take are touched: as many entries from the start of
+// its list as are active, and of those the ones of the kind it takes.
+constexpr uint32_t kRacerList = 4, kRacerListSize = 8, kRacerKind = 872, kRacerTaken = 880, kRacerAsleep = 1152, kRacerTakenKind = 1;
+
+template <class Word, class Byte, class SetByte>
+void ForgetTakenRacers(uint32_t manager, Word word, Byte byte, SetByte set_byte) {
+    if (!manager) return;
+    const uint32_t list = word(manager + kRacerList);
+    const uint32_t size = word(manager + kRacerListSize) >> 16;
+    uint32_t active = 0;
+    for (uint32_t i = 0; i < size; ++i) {
+        const uint32_t racer = word(list + 4 * i);
+        if (racer && !word(racer + kRacerAsleep)) ++active;
+    }
+    for (uint32_t i = 0; i < active; ++i) {
+        const uint32_t racer = word(list + 4 * i);
+        if (racer && byte(racer + kRacerKind) == kRacerTakenKind) set_byte(racer + kRacerTaken, 0);
+    }
+}
+
 // The first differences between a race and its replay, one for the cars and one for the time.
 struct Differences {
     std::optional<std::string> cars;

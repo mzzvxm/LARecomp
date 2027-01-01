@@ -31,7 +31,9 @@ REX_EXTERN(__imp__rex_sub_822621D8);  // the bit from the cars' positions
 REX_EXTERN(__imp__rex_sub_822623E8);  // the replay manager's update: records the bit, or compares it
 REX_EXTERN(__imp__rex_sub_82261E10);  // starts a recording (r4 = 0) or a replay
 REX_EXTERN(__imp__rex_sub_822A8108);  // a car's matrix
-REX_EXTERN(__imp__rex_sub_822B60B0);  // puts the listed cars back, before a recording and before a replay
+REX_EXTERN(__imp__rex_sub_822B60B0);
+REX_EXTERN(__imp__rex_sub_82260FB8);  // starts a recording or a replay, whole: r4 = 1 for a replay
+REX_EXTERN(__imp__rex_sub_82705918);  // takes the free-roam racers off the road and picks what the race does with them  // puts the listed cars back, before a recording and before a replay
 
 namespace {
 
@@ -39,6 +41,7 @@ constexpr uint32_t kReplayPtr = 0x8286EC70, kReplayFlags = 2620;
 constexpr uint32_t kRecorderPtr = 0x828CCFC4, kRecorderMode = 76, kRecorderFrame = 52;
 constexpr uint32_t kRacePtr = 0x8286EBF8, kRaceClockMs = 3748;
 constexpr uint32_t kCarListPtr = 0x828745E4;
+constexpr uint32_t kRacerManagerPtr = 0x8286D8E0;
 constexpr uint32_t kStep = 0x827D7558, kTimeScale = 0x827D7554;
 constexpr uint8_t kStopped = 0x04, kRecording = 0x80, kPlaying = 0x40;
 
@@ -51,6 +54,8 @@ bool g_reported = false;
 bool g_new_race = false;
 // For TakeStart().
 bool g_started = false;
+// Inside a replay's start.
+bool g_starting_replay = false;
 enum class Now { kNeither, kRecording, kPlaying } g_now = Now::kNeither;
 // For the lines that name the car a replay first differs in: where each car was in the race's first
 // update, and where the last reset found it and left it.
@@ -204,6 +209,21 @@ extern "C" REX_FUNC(rex_sub_822B60B0) {
     if (cars) NotePlaces(ctx, base, list, g_reset_from);
     __imp__rex_sub_822B60B0(ctx, base);
     if (cars) NotePlaces(ctx, base, list, g_reset_to);
+}
+
+extern "C" REX_FUNC(rex_sub_82260FB8) {
+    g_starting_replay = (ctx.r4.u32 & 0xFF) != 0;
+    __imp__rex_sub_82260FB8(ctx, base);
+    g_starting_replay = false;
+}
+
+extern "C" REX_FUNC(rex_sub_82705918) {
+    if (g_starting_replay) {
+        mc::replay_check::ForgetTakenRacers(
+            ReadGuestU32(base, kRacerManagerPtr), [&](uint32_t at) { return ReadGuestU32(base, at); },
+            [&](uint32_t at) { return base[at]; }, [&](uint32_t at, uint8_t value) { base[at] = value; });
+    }
+    __imp__rex_sub_82705918(ctx, base);
 }
 
 extern "C" REX_FUNC(rex_sub_82261E10) {
