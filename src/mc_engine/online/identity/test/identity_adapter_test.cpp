@@ -937,7 +937,8 @@ void Client(const fs::path& tmp) {
     }
     idn::RequestRecover("ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ");
     Check(WaitFor([] { return LogHas("recover \"Tester\": bad_code"); }, 15000), "a wrong recovery code is answered bad_code");
-    const std::string wrong = "That code does not fit this name. Only the newest code for the name works.";
+    const std::string wrong = "That code does not fit this name. Only the newest code for the name works. "
+                              "5 and S, 8 and B, 2 and Z, 6 and G look alike. Check those.";
     Check(WaitFor([&] { return idn::GetStatus().request_result == wrong; }, 15000), "and the window says so");
     {
         const uint64_t generation = idn::GetStatus().generation;

@@ -411,11 +411,15 @@ private:
     static void DrawCodeText(const std::string& code) {
         // Large enough to copy out by hand. PushFont with a size, since
         // SetWindowFontScale is ImGui's legacy scaling.
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
         ImGui::PushFont(nullptr, kTextSize * 1.4f);
-        ImGui::TextUnformatted(code.c_str());
+        bool first = true;
+        for (const id::CodeRun& run : id::CodeRuns(code)) {
+            if (!first) ImGui::SameLine(0.0f, 0.0f);
+            first = false;
+            ImGui::TextColored(run.digits ? mcla::ui::kColorCyan : ImVec4(1, 1, 1, 1), "%s", run.text.c_str());
+        }
         ImGui::PopFont();
-        ImGui::PopStyleColor();
+        ImGui::TextColored(kDim, "Numbers are turquoise, letters are white.");
         ImGui::Spacing();
     }
 

@@ -4,6 +4,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "../protocol/identity_protocol.h"
 
@@ -26,6 +27,23 @@ inline std::string CleanTypedCode(std::string_view typed) {
         out += c;
     }
     return out;
+}
+
+// A shown code cut where digits and other characters take turns: the two are drawn in two colours, because the game's
+// font draws 5 like S, 8 like B, 2 like Z and 6 like G.
+struct CodeRun {
+    std::string text;
+    bool digits = false;
+};
+
+inline std::vector<CodeRun> CodeRuns(std::string_view code) {
+    std::vector<CodeRun> runs;
+    for (const char c : code) {
+        const bool digit = c >= '0' && c <= '9';
+        if (runs.empty() || runs.back().digits != digit) runs.push_back({{}, digit});
+        runs.back().text += c;
+    }
+    return runs;
 }
 
 struct RecoverEntry {
@@ -59,7 +77,8 @@ inline RecoverText RecoverAnswer(std::string_view status) {
                 "Code accepted. The name moves to this PC after a few days, unless its owner cancels."};
     if (status == "bad_code")
         return {"online.names.code_wrong",
-                "That code does not fit this name. Only the newest code for the name works."};
+                "That code does not fit this name. Only the newest code for the name works. "
+                "5 and S, 8 and B, 2 and Z, 6 and G look alike. Check those."};
     if (status == "rate_limited") return {"online.names.too_many_tries", "Too many tries. Wait an hour."};
     if (status == "already_yours") return {"online.names.already_yours", "This name is already yours."};
     if (status == "unknown_nick")

@@ -63,6 +63,15 @@ int main() {
     for (const char* other : {"storage_error", "bad_request", "bad_signature", "replay", "bad_nick", "something_new"})
         Check(!RecoverAnswer(other).key, other);
 
+    // A shown code: digits and the rest in turns, nothing lost or added.
+    const auto runs = CodeRuns("S5B-8Z2G6");
+    std::string joined, classes;
+    for (const CodeRun& run : runs) joined += run.text + "|", classes += run.digits ? 'd' : 'l';
+    Check(joined == "S|5|B-|8|Z|2|G|6|" && classes == "ldldldld", "digits are cut apart from letters");
+    Check(CodeRuns("").empty(), "no code, no runs");
+    Check(std::string(RecoverAnswer("bad_code").english).find("8 and B") != std::string::npos,
+          "a refused code names the look-alikes");
+
     std::printf("recover_field_test: %d failures\n", g_failed);
     return g_failed ? 1 : 0;
 }
