@@ -7709,6 +7709,22 @@ void BuildModArchivesEnabled() {
             }
         }
 
+        // A car's physics file whose parts lie over each other, or are not all there, cannot be put back on the
+        // game's physics for a room (online/stock_physics_rules.h, Sound), so it is left out whatever the settings say.
+        if (key.starts_with("resources/vehicle/") && key.ends_with(".xct")) {
+            std::vector<uint8_t> tune;
+            std::string tune_error;
+            if (UnpackModTune(bytes, tune, tune_error)) {
+                const larecomp::stock_physics::FileImage image{tune};
+                if (!larecomp::stock_physics::Sound(image, image.root())) {
+                    LARECOMP_APP_ERROR("[mods] {}/files/{}: REFUSED, broken physics file: its parts lie over each other or "
+                                       "are missing", file.mod_name, file.archive_path);
+                    mcla::ui::ReportRefusedModFile(file.mod_name, file.archive_path, "Broken physics file");
+                    continue;
+                }
+            }
+        }
+
         // A compressed resource that goes in as it is gets the one check the game
         // stops on. A refused file is left out and the game keeps its own copy.
         const auto check_marker = [&]() -> bool {
