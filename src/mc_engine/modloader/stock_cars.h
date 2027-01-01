@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,6 +36,7 @@ bool FindStockTune(std::string_view car, const larecomp::stock_physics::Samples&
 // A physics file as a mod ships it (an archive's resource with or without the LARC wrapper, or bare segments behind a 16-byte
 // header), unpacked. Any thread.
 bool UnpackModTune(std::vector<uint8_t> file, std::vector<uint8_t>& out, std::string& error);
+bool ReadModTune(const std::filesystem::path& path, std::vector<uint8_t>& out);
 
 // False for a car the game does not rate and whose donor, if it has one, is not rated either.
 bool FindStockSamples(std::string_view car, larecomp::stock_physics::Samples& out);

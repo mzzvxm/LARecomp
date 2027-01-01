@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -202,6 +204,12 @@ bool UnpackModTune(std::vector<uint8_t> file, std::vector<uint8_t>& out, std::st
     }
     out.resize(static_cast<size_t>(memory));
     return true;
+}
+
+bool ReadModTune(const std::filesystem::path& path, std::vector<uint8_t>& out) {
+    std::ifstream input(path, std::ios::binary);
+    std::string error;
+    return input && UnpackModTune({std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()}, out, error);
 }
 
 bool FindStockSamples(std::string_view car, Samples& out) {
