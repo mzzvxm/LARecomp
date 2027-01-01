@@ -90,6 +90,27 @@ bool ReadStockTune(const std::string& car, std::vector<uint8_t>& out) {
     return ReadPackageTune(car, out) && !Placeholder(out);
 }
 
+// The police cars a player can own have no driving file: the game gives each the one of the car it is.
+struct Borrow {
+    std::string_view car, of;
+};
+constexpr Borrow kBorrows[] = {
+    {"vp_se_chv_plc_96", "vp_chv_police_96"},  {"vp_se_chv_chp_96", "vp_chv_police_96"},
+    {"vp_se_dge_plc_06", "vp_dge_challenger_06"}, {"vp_se_dge_ubp_06", "vp_dge_challenger_06"},
+    {"vp_se_dge_chp_06", "vp_dge_challenger_06"},
+};
+
+// ReadStockTune of the file the game loads for `car`, which is left as the name that file is under.
+bool ReadLoadedTune(std::string& car, std::vector<uint8_t>& out) {
+    if (ReadStockTune(car, out)) return true;
+    for (const Borrow& borrow : kBorrows) {
+        if (borrow.car != car) continue;
+        car = borrow.of;
+        return ReadStockTune(car, out);
+    }
+    return false;
+}
+
 const std::map<std::string, Samples>& StockSampleMap() {
     if (g_cars.rated) return g_cars.samples;
     g_cars.rated = true;
@@ -148,7 +169,7 @@ bool FindStockTune(std::string_view car, const Samples& rating, bool motorcycle,
     const std::string own = LowerName(car);
     for (const std::string& name : {own, DonorOf(own)}) {
         out.car = name;
-        if (ReadStockTune(name, out.data)) return true;
+        if (ReadLoadedTune(out.car, out.data)) return true;
     }
 
     std::vector<std::pair<float, const std::string*>> close;

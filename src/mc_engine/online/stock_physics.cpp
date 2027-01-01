@@ -222,6 +222,8 @@ Known Learn(GuestMemory* memory, const Loading& loading, uint32_t type, uint32_t
         AddFilled(car.plan, mod_filled, ReadFilled(image, type));
         WriteFilled(image, type, mod_filled);
     }
+    if (!car.plan && !car.plan.missing && stock.car != name)
+        LARECOMP_APP_INFO("[stock-physics] {}: stock, on the physics of {}", name, stock.car);
     if (car.plan)
         LARECOMP_APP_INFO("[stock-physics] {}: {} value(s) differ from {}'s ({:.0f} hp, top gear {:.0f} mph; the game's "
                           "{:.0f} hp, {:.0f} mph)", name, car.plan.changes.size(), stock.car,
