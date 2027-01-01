@@ -4,6 +4,7 @@
 
 #include "replay_check_rules.h"
 
+#include <array>
 #include <cstdio>
 #include <map>
 
@@ -45,44 +46,113 @@ int FlightStart(float timer, const float* steps, int count) {
     return count;
 }
 
-// The game's free-roam racers as far as a race's or a replay's start goes: a racer manager at 0x100 with a list of three at
-// 0x200. The first two are of the kind a race takes off the road; the last is asleep, so the game's count stops before it.
+// The game's free-roam racers as far as a race's or a replay's start goes: a racer manager at 0x100 with a list at 0x200 of two
+// racers a race takes off the road and one of another kind.
 struct Racers {
-    std::map<uint32_t, uint32_t> words{{0x104, 0x200}, {0x108, 3u << 16}, {0x200, 0x1000}, {0x204, 0x2000}, {0x208, 0x3000},
-                                       {0x3000 + 1152, 1}};
-    std::map<uint32_t, uint8_t> bytes{{0x1000 + 872, 1}, {0x2000 + 872, 0}, {0x3000 + 872, 1}, {0x3000 + 880, 1}};
-    int place = 7;  // where the first racer is; 0 is off the road
+    static constexpr uint32_t kA = 0x1000, kB = 0x2000, kOther = 0x3000;
+    using Place = std::array<float, 3>;
+    // Measured: where a racer is sent, and where one that was already off when a race started had come to rest.
+    static constexpr Place kParkSpot{-510.0f, 9.5f, -400.0f}, kSettled{-510.1f, 8.3f, -400.0f};
+    static constexpr Place kRoadA{-15.1f, -2.9f, -13.1f}, kRoadB{-9.8f, -2.9f, -7.9f};
+    std::map<uint32_t, uint32_t> words{{0x104, 0x200}, {0x108, 3u << 16}, {0x200, kA}, {0x204, kB}, {0x208, kOther}};
+    std::map<uint32_t, uint8_t> bytes{{kA + 872, 1}, {kB + 872, 1}, {kOther + 872, 0}, {kOther + 880, 1}};
+    std::map<uint32_t, Place> place{{kA, kRoadA}, {kB, kRoadB}};
+    std::map<uint32_t, Place> before;  // the places the last recording started from
+    mc::replay_check::TakenRacers taken;
 
-    // The game's start: the world's reset takes a racer that was taken off again, the cars are put back where they were, and
-    // the racers not yet taken are taken off.
-    void Start(int recorded_place, bool replay) {
-        if (bytes[0x1000 + 880]) place = 0;
-        place = recorded_place;
+    bool Taken(uint32_t racer) { return bytes[racer + 880] != 0; }
+    // What both starts do: the world's reset parks a taken racer again, the cars are put back where the recording started
+    // from, and the racers not marked as taken are sent to the park spot.
+    void Game(bool replay) {
+        for (const uint32_t racer : {kA, kB})
+            if (Taken(racer)) place[racer] = kParkSpot;
+        for (const uint32_t racer : {kA, kB}) place[racer] = before[racer];
+        const auto word = [&](uint32_t at) { return words[at]; };
+        const auto byte = [&](uint32_t at) { return bytes[at]; };
         if (replay)
-            mc::replay_check::ForgetTakenRacers(
-                0x100, [&](uint32_t at) { return words[at]; }, [&](uint32_t at) { return bytes[at]; },
-                [&](uint32_t at, uint8_t value) { bytes[at] = value; });
-        if (!bytes[0x1000 + 880]) {
-            bytes[0x1000 + 880] = 1;
-            place = 0;
-        }
+            taken.Restore(0x100, word, byte, [&](uint32_t at, uint8_t value) { bytes[at] = value; });
+        else
+            taken.Read(0x100, word, byte);
+        for (const uint32_t racer : {kA, kB})
+            if (!Taken(racer)) {
+                bytes[racer + 880] = 1;
+                place[racer] = kParkSpot;
+            }
+    }
+    // Returns where the two racers are in the race's first update.
+    std::map<uint32_t, Place> Race(bool first_update = true) {
+        before = place;
+        Game(false);
+        if (first_update) taken.Keep();
+        return place;
+    }
+    std::map<uint32_t, Place> Replay() {
+        Game(true);
+        return place;
+    }
+    // A car that has been parked for a while rests a little lower than where it was sent.
+    void Settle() {
+        for (const uint32_t racer : {kA, kB})
+            if (place[racer] == kParkSpot) place[racer] = kSettled;
+    }
+    // Free roam gives a racer back to the road.
+    void Free(uint32_t racer, const Place& at) {
+        bytes[racer + 880] = 0;
+        place[racer] = at;
     }
 };
+
+void CheckRacers() {
+    Racers r;
+    // One racer already off when the race starts, one free.
+    r.bytes[Racers::kA + 880] = 1;
+    r.place[Racers::kA] = Racers::kSettled;
+    auto race = r.Race();
+    Check(race[Racers::kA] == Racers::kSettled, "a racer parked before the race stays where it settled");
+    Check(race[Racers::kB] == Racers::kParkSpot, "the race takes a free racer off the road");
+    r.Settle();
+    const auto before = r.before;
+    r.taken.Read(0, [](uint32_t) -> uint32_t { return 0; }, [](uint32_t) -> uint8_t { return 0; });
+    r.Game(false);  // the start the game makes on the way to showing the replay
+    r.before = before;
+    Check(r.Replay() == race, "the replay starts with both where the race had them");
+    Check(r.Replay() == race, "and so does a second replay, also one started after a pause");
+    Check(r.bytes[Racers::kOther + 880] == 1, "a racer a race does not take keeps its flag");
+
+    // The race restarted, or quit and another started: both are parked now.
+    r.Settle();
+    race = r.Race();
+    Check(race[Racers::kA] == Racers::kSettled && race[Racers::kB] == Racers::kSettled, "a second race finds both parked");
+    Check(r.Replay() == race, "and its replay leaves both there");
+
+    // Back on the road between races.
+    r.Free(Racers::kA, Racers::kRoadA);
+    r.Free(Racers::kB, Racers::kRoadB);
+    race = r.Race();
+    r.Settle();
+    Check(r.Replay() == race && race[Racers::kA] == Racers::kParkSpot, "a later race takes them again, and so does its replay");
+
+    // Seen in a first race: one racer was already off and at rest when it started, and the replay sent it to the park spot
+    // again, which ended it in its first update.
+    Racers first;
+    first.bytes[Racers::kA + 880] = 1;
+    first.place[Racers::kA] = Racers::kSettled;
+    race = first.Race();
+    Check(race[Racers::kA] == Racers::kSettled && first.Replay()[Racers::kA] == Racers::kSettled,
+          "a racer at rest before the first race is not sent off again");
+
+    // A replay with no record of its race, loaded in another session: the game's flags are left alone.
+    Racers loaded;
+    loaded.bytes[Racers::kA + 880] = 1;
+    loaded.before = loaded.place;
+    loaded.Replay();
+    Check(loaded.Taken(Racers::kA) && loaded.place[Racers::kA] == Racers::kRoadA, "a replay without a record is left as the game does it");
+}
 
 }  // namespace
 
 int main() {
-    Racers racers;
-    racers.Start(7, false);
-    Check(racers.place == 0, "the race takes a free-roam racer off the road");
-    racers.Start(7, true);
-    Check(racers.place == 0, "and so does its replay, though the racer still says it was taken");
-    racers.Start(7, true);
-    Check(racers.place == 0, "and a restarted replay");
-    Check(racers.bytes[0x3000 + 880] == 1 && racers.bytes[0x2000 + 880] == 0,
-          "racers the game does not take keep their flag");
-    mc::replay_check::ForgetTakenRacers(
-        0, [](uint32_t) -> uint32_t { return 0; }, [](uint32_t) -> uint8_t { return 0; }, [](uint32_t, uint8_t) {});
+    CheckRacers();
 
     // Measured steps at an uncapped frame rate; the update before the recording took 4.1 ms in the race and 17.2 ms in its replay.
     constexpr float kSteps[] = {0.0333f, 0.0144f, 0.0059f, 0.0166f, 0.0143f, 0.0059f, 0.0164f, 0.0143f, 0.0065f, 0.0161f};

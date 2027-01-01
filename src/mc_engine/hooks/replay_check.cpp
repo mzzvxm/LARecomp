@@ -54,8 +54,9 @@ bool g_reported = false;
 bool g_new_race = false;
 // For TakeStart().
 bool g_started = false;
-// Inside a replay's start.
-bool g_starting_replay = false;
+// Inside the start of a recording or of a replay.
+enum class Start { kNone, kRecording, kReplay } g_start = Start::kNone;
+mc::replay_check::TakenRacers g_taken_racers;
 enum class Now { kNeither, kRecording, kPlaying } g_now = Now::kNeither;
 // For the lines that name the car a replay first differs in: where each car was in the race's first
 // update, and where the last reset found it and left it.
@@ -155,6 +156,7 @@ extern "C" REX_FUNC(rex_sub_822621D8) {
     if (recording) {
         if (g_new_race) {
             g_race.Clear();
+            g_taken_racers.Keep();
             g_new_race = false;
         }
         auto update = Read(ctx, base);
@@ -212,17 +214,19 @@ extern "C" REX_FUNC(rex_sub_822B60B0) {
 }
 
 extern "C" REX_FUNC(rex_sub_82260FB8) {
-    g_starting_replay = (ctx.r4.u32 & 0xFF) != 0;
+    g_start = (ctx.r4.u32 & 0xFF) ? Start::kReplay : Start::kRecording;
     __imp__rex_sub_82260FB8(ctx, base);
-    g_starting_replay = false;
+    g_start = Start::kNone;
 }
 
 extern "C" REX_FUNC(rex_sub_82705918) {
-    if (g_starting_replay) {
-        mc::replay_check::ForgetTakenRacers(
-            ReadGuestU32(base, kRacerManagerPtr), [&](uint32_t at) { return ReadGuestU32(base, at); },
-            [&](uint32_t at) { return base[at]; }, [&](uint32_t at, uint8_t value) { base[at] = value; });
-    }
+    const uint32_t manager = ReadGuestU32(base, kRacerManagerPtr);
+    const auto word = [&](uint32_t at) { return ReadGuestU32(base, at); };
+    const auto byte = [&](uint32_t at) { return base[at]; };
+    if (g_start == Start::kRecording)
+        g_taken_racers.Read(manager, word, byte);
+    else if (g_start == Start::kReplay)
+        g_taken_racers.Restore(manager, word, byte, [&](uint32_t at, uint8_t value) { base[at] = value; });
     __imp__rex_sub_82705918(ctx, base);
 }
 
