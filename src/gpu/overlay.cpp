@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include "overlay.h"
+#include "overlay_blend.h"
 
 #include <cmath>
 #include <cstddef>
@@ -556,15 +557,6 @@ bool OverlayRenderer::BuildTarget(plume::RenderFormat target_format, bool hdr) {
                                 offsetof(OverlayVertex, color)),
   };
 
-  plume::RenderBlendDesc blend;
-  blend.blendEnabled = true;
-  blend.srcBlend = plume::RenderBlend::SRC_ALPHA;
-  blend.dstBlend = plume::RenderBlend::INV_SRC_ALPHA;
-  blend.blendOp = plume::RenderBlendOperation::ADD;
-  blend.srcBlendAlpha = plume::RenderBlend::ONE;
-  blend.dstBlendAlpha = plume::RenderBlend::ONE;
-  blend.blendOpAlpha = plume::RenderBlendOperation::ADD;
-
   plume::RenderGraphicsPipelineDesc desc;
   desc.pipelineLayout = layout_.get();
   desc.vertexShader = vertex_shader_.get();
@@ -574,7 +566,7 @@ bool OverlayRenderer::BuildTarget(plume::RenderFormat target_format, bool hdr) {
   desc.fillMode = plume::RenderFillMode::SOLID;
   desc.multisampling.sampleCount = plume::RenderSampleCount::COUNT_1;
   desc.renderTargetFormat[0] = target_format;
-  desc.renderTargetBlend[0] = blend;
+  desc.renderTargetBlend[0] = OverlayBlend();
   desc.renderTargetCount = 1;
   desc.inputSlots = &input_slot;
   desc.inputSlotsCount = 1;

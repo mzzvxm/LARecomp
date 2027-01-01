@@ -3104,16 +3104,17 @@ void Renderer::RecordPresentPass(plume::RenderCommandList* list, uint32_t slot, 
     dlssg_.Record(list, args);
   }
   if (swap_chain_.using_xess_proxy()) {
-    // The back buffer can show overlays and diagnostic views which the separated layers lack.
+    // The back buffer can show diagnostic views which the separated layers lack. Our overlay is drawn into the UI layer too.
     using Skip = XessFrameInputs::SkipReason;
     if (source != PresentSource::kGuest) xess_inputs_.Skip(Skip::kIdle);
     else if (present_tag_) xess_inputs_.Skip(Skip::kCapture);
-    else if (overlay_draws) xess_inputs_.Skip(Skip::kOverlay);
     else if (larecomp::settings::mcla_gpu_hdr_layers_view.Get() ||
              larecomp::settings::mcla_gpu_hdr_test_pattern.Get()) xess_inputs_.Skip(Skip::kDebugView);
     else {
+      std::function<void()> over_ui;
+      if (overlay_draws) over_ui = [&] { overlay_.Draw(list, slot, swap_chain_.width(), swap_chain_.height()); };
       xess_inputs_.Record(list, frames_, passes_, layers_, present_, temporal_,
-                          {swap_chain_.width(), swap_chain_.height()}, swap_chain_.format(), swap_chain_.hdr());
+                          {swap_chain_.width(), swap_chain_.height()}, swap_chain_.format(), swap_chain_.hdr(), over_ui);
       xess_inputs_.DumpIfRequested(list, device_, frames_);
     }
   }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include "host_passes.h"
 #include "fg_xess_frame_rules.h"
 
@@ -15,7 +17,7 @@ class XessFrameInputs {
  public:
   enum class SkipReason { kAnchor, kView, kMotionMissing, kMotionStale, kMotionSize, kLayers,
                           kRamp, kPicture, kEmptyFit, kAllocation, kFitMismatch, kIdle,
-                          kCapture, kOverlay, kDebugView, kCount };
+                          kCapture, kDebugView, kCount };
   struct Frame {
     XessGeometry geometry;
     const HostImage* depth = nullptr;
@@ -27,9 +29,10 @@ class XessFrameInputs {
     bool reset = true;
   };
 
+  // `over_ui` draws what the back buffer has on top of the game (our overlay), into the UI layer; empty when there is none.
   void Record(plume::RenderCommandList* list, FrameRing& frames, HostPasses& passes,
               FrameLayers& layers, PresentPass& present, const TemporalSystem& temporal,
-              XessExtent output, plume::RenderFormat format, bool hdr);
+              XessExtent output, plume::RenderFormat format, bool hdr, const std::function<void()>& over_ui);
   const Frame& current() const { return current_; }
   void Skip(SkipReason reason);
   void DumpIfRequested(plume::RenderCommandList* list, Device& device, FrameRing& frames);

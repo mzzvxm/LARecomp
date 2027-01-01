@@ -20,7 +20,7 @@ namespace mcla::gpu {
 
 void XessFrameInputs::Record(plume::RenderCommandList* list, FrameRing& frames, HostPasses& passes,
                              FrameLayers& layers, PresentPass& present, const TemporalSystem& temporal,
-                             XessExtent output, plume::RenderFormat format, bool hdr) {
+                             XessExtent output, plume::RenderFormat format, bool hdr, const std::function<void()>& over_ui) {
   const auto previous = history_;
   current_ = {};
   history_ = {};  // Missing inputs break history even when the back buffer is usable.
@@ -72,6 +72,14 @@ void XessFrameInputs::Record(plume::RenderCommandList* list, FrameRing& frames, 
   std::array<uint32_t, 4> layer_fit{};
   present.LastFit(&layer_fit[0], &layer_fit[1], &layer_fit[2], &layer_fit[3]);
   if (layer_fit != geometry.region) return Skip(SkipReason::kFitMismatch);
+  // A counter or a notice is on the back buffer and in neither layer. Drawn over the game's UI, the generated frames hold it as the
+  // rendered ones do.
+  if (over_ui) {
+    list->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderTextureBarrier(ui_.texture.get(), plume::RenderTextureLayout::COLOR_WRITE));
+    list->setFramebuffer(ui_.framebuffer.get());
+    over_ui();
+    list->setFramebuffer(nullptr);
+  }
   const plume::RenderTextureBarrier readable[] = {
       {hudless_.texture.get(), plume::RenderTextureLayout::SHADER_READ},
       {ui_.texture.get(), plume::RenderTextureLayout::SHADER_READ},
@@ -154,7 +162,7 @@ void XessFrameInputs::DumpIfRequested(plume::RenderCommandList* list, Device& de
 void XessFrameInputs::LogSummary() {
   if (!attempts_) return;
   constexpr std::array names{"anchor", "view", "motion-missing", "motion-stale", "motion-size", "layers", "ramp",
-                             "picture", "empty-fit", "allocation", "fit-mismatch", "idle", "capture", "overlay", "debug-view"};
+                             "picture", "empty-fit", "allocation", "fit-mismatch", "idle", "capture", "debug-view"};
   static_assert(names.size() == static_cast<size_t>(SkipReason::kCount));
   std::string counts;
   for (size_t i = 0; i < names.size(); ++i) {
