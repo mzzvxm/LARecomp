@@ -356,6 +356,16 @@ static void Greetings(uint16_t port) {
   g_test_link_ttl_ms.store(1500);
 }
 
+// Asks for a vote that is to be refused. Like the game, it asks again when no answer comes: the server passes over a
+// request in the moment before it sorts the rooms anew.
+static void AskRefused(const Games& all, const Games& room, Game& by, uint32_t target, uint32_t nonce) {
+  by.answers.clear();
+  for (int tries = 0; tries < 4 && by.answers.empty(); ++tries) {
+    by.Start(target, nonce);
+    Until(all, room, [&] { return !by.answers.empty(); }, 1000);
+  }
+}
+
 static void Votes(uint16_t port) {
   Game a(port, 0xA1, "Ana", 1, 11), b(port, 0xB1, "Bob", 2, 12), c(port, 0xC1, "Cid", 3, 13), d(port, 0xD1, "Dan", 4, 14);
   Game x(port, 0xE1, "Eve", 5, 15), y(port, 0xF1, "Fay", 6, 14);
@@ -374,9 +384,7 @@ static void Votes(uint16_t port) {
   a.roster.clear();
   Until(all, room, [&] { a.AskRoster(); return !a.roster.empty(); });
   Check(a.heard.count(x.vip) && a.roster.size() == 4, "who only knocks is not of the room");
-  a.answers.clear();
-  a.Start(x.vip, 3);
-  Until(all, room, [&] { return !a.answers.empty(); });
+  AskRefused(all, room, a, x.vip, 3);
   Check(!a.answers.empty() && a.answers[0].answer == uint8_t(vk::Answer::kGone), "and cannot be voted on");
   a.answers.clear();
   int you = 0;
@@ -384,12 +392,9 @@ static void Votes(uint16_t port) {
   Check(you == 1, "and says which one is me");
 
   Until(all, {&x, &y}, [&] { x.AskRoster(); return x.roster.size() == 2; });
-  x.Start(y.vip, 1);
-  Until(all, {&x, &y}, [&] { return !x.answers.empty(); });
+  AskRefused(all, {&x, &y}, x, y.vip, 1);
   Check(!x.answers.empty() && x.answers[0].answer == uint8_t(vk::Answer::kTooFew), "two players cannot vote");
-  x.answers.clear();
-  x.Start(a.vip, 2);
-  Until(all, room, [&] { return !x.answers.empty(); });
+  AskRefused(all, room, x, a.vip, 2);
   Check(!x.answers.empty() && x.answers[0].answer == uint8_t(vk::Answer::kGone), "no vote against another room");
 
   a.Start(d.vip, 7);
