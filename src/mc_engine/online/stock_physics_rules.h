@@ -459,6 +459,20 @@ void WriteFilled(const Image& image, uint32_t type, const Filled& filled) {
         for (int i = 0; i < 6; ++i)
             if (uint8_t* to = Follow(image, type, FilledPlace(sim, i))) Store(to, 4, filled.words[sim][i]);
 }
+// What the game makes of `raw` (sub_8255D7F0): each number of Size that is zero comes from the model, and an InertiaBox that is
+// zero throughout is Size times `inertia`. `natural` is what it made of zeros with the same model.
+inline Filled FillIn(const Filled& raw, const Filled& natural, float inertia) {
+    Filled out = raw;
+    for (int sim = 0; sim < 2; ++sim) {
+        uint32_t* words = out.words[sim];
+        for (int i = 0; i < 3; ++i)
+            if (AsFloat(words[i]) == 0.0f) words[i] = natural.words[sim][i];
+        if (AsFloat(words[3]) != 0.0f || AsFloat(words[4]) != 0.0f || AsFloat(words[5]) != 0.0f) continue;
+        for (int i = 0; i < 3; ++i) words[3 + i] = std::bit_cast<uint32_t>(AsFloat(words[i]) * inertia);
+    }
+    return out;
+}
+
 // Both sides after the game filled them in, added to the plan.
 inline void AddFilled(Plan& plan, const Filled& mod, const Filled& stock) {
     for (int sim = 0; sim < 2; ++sim)
