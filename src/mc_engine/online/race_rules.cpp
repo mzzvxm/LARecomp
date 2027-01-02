@@ -11,6 +11,7 @@
 //   sub_82289F20  completes the options of a session nobody chose any for, before it is created
 //   sub_82295BC8  (attributes, id, block): the host writes a block attribute; 18 is the race options
 //   sub_8227D1B0  (to, block): a player takes the race options over
+//   sub_823663D0  a car on two wheels: +8 the car's simulation, whose +576 bit 2 is the tournaments' own "no two wheels"
 //
 #include "race_rules_core.h"
 
@@ -29,6 +30,7 @@
 #include "larecomp_log.h"
 #include "mc_engine/menus/pause_menu.h"
 #include "mc_engine/online/online_common.h"
+#include "mc_engine/online/system_link.h"
 
 REX_EXTERN(__imp__rex_sub_8265A4A0);
 REX_EXTERN(__imp__rex_sub_826583C0);
@@ -37,6 +39,7 @@ REX_EXTERN(__imp__rex_sub_8226BAD0);
 REX_EXTERN(__imp__rex_sub_82289F20);
 REX_EXTERN(__imp__rex_sub_82295BC8);
 REX_EXTERN(__imp__rex_sub_8227D1B0);
+REX_EXTERN(__imp__rex_sub_823663D0);
 REX_EXTERN(rex_sub_826349F0);  // (row, label key, values, wrap): makes an option row
 REX_EXTERN(rex_sub_8262FFF0);  // (row, index): selects a value
 REX_EXTERN(rex_sub_82130528);  // (size): the game's heap
@@ -47,8 +50,16 @@ namespace {
 
 using Memory = rex::kernel::GuestAddressSpace;
 
-constexpr uint32_t kUiManager = 0x8286D804;
+constexpr uint32_t kCarManager = 0x82874374, kRace = 0x8286EBF8, kUiManager = 0x8286D804;
 constexpr uint32_t kSessions = 0x8286D800, kSessionName = 0x8202F5BC;
+
+// The race: the players' entries, 192 bytes each.
+constexpr uint32_t kEntriesAt = 8 + 8, kEntrySize = 192, kEntryFinishAt = 32, kEntryCountAt = 8 + 3080, kEntries = 16;
+constexpr uint32_t kNotFinished = 0x7FFFFFFF;
+
+constexpr uint32_t kCarSimAt = 8, kGyroSimAt = 8;
+constexpr uint32_t kSimFlagsAt = 576;
+constexpr uint16_t kNoTwoWheels = 2;
 
 constexpr uint32_t kRaceOptions = 18, kConfirm = 55;
 constexpr uint32_t kUiFormsAt = 48, kUiArcadeAt = 185248;
@@ -90,6 +101,36 @@ void Set(const Rules& rules, const char* from) {
     if (g_rules.exchange(Pack(rules), std::memory_order_relaxed) == Pack(rules)) return;
     LARECOMP_APP_INFO("[race-rules] {}: two wheels {}, hydraulics {}, shifting {}", from, rules.two_wheels ? "on" : "off",
                       rules.hydraulics ? "on" : "off", rules.shifting ? "on" : "off");
+}
+
+uint32_t OwnRacer(Memory* memory) {
+    const uint32_t manager = GuestRead32(memory, kCarManager);
+    const uint32_t racer = IsGuestPtr(manager) ? GuestRead32(memory, manager + 8) : 0;
+    return IsGuestPtr(racer) ? racer : 0;
+}
+uint32_t OwnCar(Memory* memory) {
+    const uint32_t racer = OwnRacer(memory);
+    const uint32_t car = racer ? GuestRead32(memory, racer + 48) : 0;
+    return IsGuestPtr(car) ? car : 0;
+}
+uint32_t OwnSim(Memory* memory) {
+    const uint32_t car = OwnCar(memory);
+    return car ? GuestRead32(memory, car + kCarSimAt) : 0;
+}
+
+// In an online race the player has a place in and has not finished.
+bool Racing(Memory* memory) {
+    if (!SystemLinkSessionUp()) return false;
+    const uint32_t race = GuestRead32(memory, kRace);
+    const uint32_t racer = OwnRacer(memory);
+    if (!IsGuestPtr(race) || !racer || int32_t(GuestRead32(memory, race + kEntryCountAt)) <= 0) return false;
+    for (uint32_t i = 0; i < kEntries; ++i) {
+        const uint32_t entry = race + kEntriesAt + kEntrySize * i;
+        if (GuestRead32(memory, entry) != racer) continue;
+        const uint32_t finish = GuestRead32(memory, entry + kEntryFinishAt);
+        return finish == kNotFinished || int32_t(finish) < 0;
+    }
+    return false;
 }
 
 // Create Match, as opposed to a search or the options of a room that is already up.
@@ -209,6 +250,15 @@ extern "C" REX_FUNC(rex_sub_8227D1B0) {
     auto* memory = larecomp::guest::AddressSpace();
     if (memory && ctx.r4.u32) Set(Read(memory->TranslateVirtual<uint8_t*>(ctx.r4.u32)), "the host's race options");
     __imp__rex_sub_8227D1B0(ctx, base);
+}
+
+extern "C" REX_FUNC(rex_sub_823663D0) {
+    auto* memory = larecomp::guest::AddressSpace();
+    const uint32_t sim = memory ? GuestRead32(memory, ctx.r3.u32 + kGyroSimAt) : 0;
+    // The car's next update takes the bit away again outside the tournaments.
+    if (sim && !Current().two_wheels && sim == OwnSim(memory) && Racing(memory))
+        GuestWrite16(memory, sim + kSimFlagsAt, uint16_t(GuestRead16(memory, sim + kSimFlagsAt) | kNoTwoWheels));
+    __imp__rex_sub_823663D0(ctx, base);
 }
 
 #endif  // REXGLUE_HAS_XEO3_TARGET
