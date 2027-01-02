@@ -18,7 +18,6 @@ inline uint32_t MetalGenerationFromName(std::string_view name) {
   uint32_t number = 0;
   while (i < name.size() && name[i] >= '0' && name[i] <= '9') {
     number = number * 10 + uint32_t(name[i++] - '0');
-    if (number > 4) return 4;
   }
   return number;
 }

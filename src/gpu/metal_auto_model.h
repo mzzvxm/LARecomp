@@ -19,13 +19,13 @@ struct Model {
   double output_ms_per_megapixel;
   std::array<double, 3> p99_ratio;   // 1080p, 1440p, 2160p
   std::array<double, 3> worst_ratio;
-  std::array<double, 4> generation_power;  // M1 through M4, per core relative to M4
+  std::array<double, 5> generation_power;  // M1 through M5, per core relative to M4
 };
 
 inline constexpr Model kM4Model{
     11.5028115, 2.7652411, 1.9641486,
     {1.721, 1.650, 1.370}, {2.081, 1.909, 1.614},
-    {0.740, 0.834, 0.859, 1.0},
+    {0.740, 0.834, 0.859, 1.0, 1.35},
 };
 
 struct Candidate {
@@ -80,8 +80,10 @@ inline Decision Choose(const Model& model, uint32_t cores, uint32_t generation,
                        const std::array<Candidate, 5>& candidates) {
   Decision result;
   if (!width || !height) return result;
-  const double power = double(cores ? cores : 10) / 10.0 *
-      model.generation_power[(generation >= 1 && generation <= 4 ? generation : 4) - 1];
+  const uint32_t gen_idx = (generation >= 1 && generation <= model.generation_power.size())
+                               ? generation
+                               : uint32_t(model.generation_power.size());
+  const double power = double(cores ? cores : 10) / 10.0 * model.generation_power[gen_idx - 1];
   if (!std::isfinite(power) || power <= 0) return result;
   const double refresh = std::isfinite(refresh_hz) && refresh_hz > 0 ? refresh_hz : 60.0;
   const double output_mp = double(width) * height / 1000000.0;

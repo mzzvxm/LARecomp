@@ -350,6 +350,7 @@ struct SpeedRow {
 inline constexpr uint32_t kVendorAmd = 0x1002;
 inline constexpr uint32_t kVendorNvidia = 0x10DE;
 inline constexpr uint32_t kVendorIntel = 0x8086;
+inline constexpr uint32_t kVendorApple = 0x106B;
 
 // A card is capped by the LOWEST cap of the rows its name matches, so rows may overlap (RX 550 is in
 // the Polaris row and in the RX 540/550 row). Every row has an example in gpu_class_test.cpp.
@@ -647,6 +648,19 @@ inline Verdict Classify(const AdapterFacts& facts) {
     return {GpuClass::kLow, "by adapter type: a software or virtual adapter", Rule::kAdapterType};
   }
   if (facts.uma || facts.integrated) {
+    // Apple Silicon unified-memory GPUs have wide memory buses and discrete-class throughput.
+    if (facts.vendor_id == kVendorApple) {
+      const std::string norm = NormalizeName(facts.name);
+      if (speed_detail::HasWord(norm, "ultra") || speed_detail::HasWord(norm, "max") ||
+          speed_detail::HasWord(norm, "pro")) {
+        return {GpuClass::kHigh,
+                "by name: Apple Silicon Pro/Max/Ultra -> high (unified memory with high-bandwidth GPU)",
+                Rule::kName};
+      }
+      return {GpuClass::kMid,
+              "by name: Apple Silicon -> mid (unified memory GPU)",
+              Rule::kName};
+    }
     // Shared memory is Low, except the few named integrated GPUs that are as fast as a mid-range card
     // (kIntegratedMidTable: AMD's Strix Halo, about an RTX 4060). Every other integrated GPU stays Low.
     const SpeedMatch fast = MatchIntegratedMid(facts.vendor_id, facts.name);
