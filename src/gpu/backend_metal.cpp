@@ -95,13 +95,52 @@ bool NeedsSwapChainResize(const plume::RenderSwapChain& chain, bool recovery) { 
 std::string DefaultAdapterName() { return {}; }
 NativeDevice NativeDeviceOf(plume::RenderDevice*) { return {}; }
 void* NativeListHandle(plume::RenderCommandList*) { return nullptr; }
-std::unique_ptr<IndirectCompute> CreateIndirectCompute(plume::RenderDevice*) { return nullptr; }
+namespace {
+class MetalIndirectCompute final : public IndirectCompute {
+ public:
+  plume::RenderBuffer* arguments() const override { return buffer.get(); }
+  void Dispatch(plume::RenderCommandList& list) const override {
+    auto& metalList = static_cast<plume::MetalCommandList&>(list);
+    if (!metalList.mtl || !buffer || !buffer->mtl || !metalList.activeComputeState) return;
+    metalList.checkActiveComputeEncoder();
+    if (!metalList.activeComputeEncoder) return;
+    metalList.activeComputeEncoder->memoryBarrier(MTL::BarrierScopeBuffers);
+    const MTL::Size threadGroupSize = MTL::Size::Make(
+        std::max(1u, metalList.activeComputeState->threadGroupSizeX),
+        std::max(1u, metalList.activeComputeState->threadGroupSizeY),
+        std::max(1u, metalList.activeComputeState->threadGroupSizeZ));
+    metalList.activeComputeEncoder->dispatchThreadgroups(buffer->mtl, 0, threadGroupSize);
+  }
+  std::unique_ptr<plume::MetalBuffer> buffer;
+};
+}  // namespace
+
+std::unique_ptr<IndirectCompute> CreateIndirectCompute(plume::RenderDevice* device) {
+  auto* dev = static_cast<plume::MetalDevice*>(device);
+  if (!dev || !dev->mtl) return nullptr;
+  auto buf = std::make_unique<plume::MetalBuffer>(
+      dev, nullptr,
+      plume::RenderBufferDesc::DefaultBuffer(
+          sizeof(MTL::DispatchThreadgroupsIndirectArguments),
+          plume::RenderBufferFlag::STORAGE | plume::RenderBufferFlag::UNORDERED_ACCESS));
+  if (!buf || !buf->mtl) return nullptr;
+  buf->setName("ssr tile dispatch arguments");
+  auto result = std::make_unique<MetalIndirectCompute>();
+  result->buffer = std::move(buf);
+  return result;
+}
 void* NativeTextureHandle(const plume::RenderTexture*) { return nullptr; }
 NativeImage NativeImageOf(const plume::RenderTexture*, ImageUse) { return {}; }
 void InvalidateAfterExternalWork(plume::RenderCommandList*) {}
 void ForgetImageContents(plume::RenderTexture*) {}
 UpscalerSupport QueryUpscalerSupport(plume::RenderDevice*) { return {false, "FidelityFX is unavailable on Metal", {}}; }
-WaveOps QueryWaveOps(plume::RenderDevice*) { return {}; }
+WaveOps QueryWaveOps(plume::RenderDevice* device) {
+  auto* dev = static_cast<plume::MetalDevice*>(device);
+  if (!dev || !dev->mtl) return {};
+  // Apple Silicon Metal 3.2 supports simd_is_first, simd_ballot, and simd_sum in compute shaders.
+  const bool apple = dev->mtl->supportsFamily(MTL::GPUFamilyApple7) || dev->mtl->supportsFamily(MTL::GPUFamilyMetal3);
+  return {true, apple, apple, apple, apple};
+}
 bool BeginSwapChainFactory(plume::RenderDevice*, bool (*)(void**), void**, void**) { return false; }
 void EndSwapChainFactory(plume::RenderDevice*, void*, void*) {}
 }  // namespace mcla::gpu::backend::metal

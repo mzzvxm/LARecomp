@@ -350,6 +350,7 @@ struct SpeedRow {
 inline constexpr uint32_t kVendorAmd = 0x1002;
 inline constexpr uint32_t kVendorNvidia = 0x10DE;
 inline constexpr uint32_t kVendorIntel = 0x8086;
+inline constexpr uint32_t kVendorApple = 0x106B;
 
 // A card is capped by the LOWEST cap of the rows its name matches, so rows may overlap (RX 550 is in
 // the Polaris row and in the RX 540/550 row). Every row has an example in gpu_class_test.cpp.

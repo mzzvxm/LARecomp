@@ -194,6 +194,12 @@ void ReadDevice(GpuFacts& out, const Device& device) {
   const auto ids = backend::QueryAdapterIds(device.device());
   const auto facts = gc::FactsFor(device.description(), device.capabilities());
   Adapter selected = DescribeAdapter(facts, ids.device_id, {});
+#if defined(LARECOMP_GPU_HAS_METAL)
+  if (ActiveBackend() == Backend::kMetal) {
+    out.api_version = "3.2";
+    out.ray_query = device.capabilities().rayQuery;
+  }
+#endif
 #if defined(LARECOMP_GPU_HAS_VULKAN)
   if (vulkan) {
     if (const auto* native = static_cast<const plume::VulkanDevice*>(device.device())) {

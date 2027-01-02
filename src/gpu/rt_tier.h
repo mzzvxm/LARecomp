@@ -189,6 +189,15 @@ inline constexpr RtNameRow kRtNameRows[] = {
     // Arc A (Alchemist): ray tracing about an RTX 3060's (the A770) down to a third of it (the A380). Arc B (Battlemage): the B580 is about an RTX 4060.
     {kVendorIntel, "arc", "", "a", 300, 799, RtTier::kWeak, "Arc A-series (Alchemist)"},
     {kVendorIntel, "arc", "", "b", 500, 599, RtTier::kWeak, "Arc B570 and B580 (Battlemage)"},
+
+    // --- Apple Silicon ---
+    // M3/M4/M5 and newer (Apple GPU Family 9+) have dedicated hardware ray tracing cores.
+    // M1/M2 only expose shader-emulated traversal with no RT cores (treated like GTX 10/16: kNone).
+    {kVendorApple, "ultra", "", "m", 3, 99, RtTier::kStrong, "Apple Silicon Ultra (hardware RT)"},
+    {kVendorApple, "max", "", "m", 3, 99, RtTier::kStrong, "Apple Silicon Max (hardware RT)"},
+    {kVendorApple, "pro", "", "m", 3, 99, RtTier::kStrong, "Apple Silicon Pro (hardware RT)"},
+    {kVendorApple, "", "", "m", 3, 99, RtTier::kWeak, "Apple Silicon base M3+ (hardware RT)"},
+    {kVendorApple, "", "", "m", 1, 2, RtTier::kNone, "Apple Silicon M1/M2 (no hardware ray tracing cores)"},
 };
 inline constexpr int kRtNameRowCount = static_cast<int>(sizeof(kRtNameRows) / sizeof(kRtNameRows[0]));
 
@@ -377,7 +386,7 @@ inline RtVerdict ClassifyRt(const RtFacts& f) {
   if (f.software) {
     return {RtTier::kNone, true, RtSource::kAdapterType, "by adapter type: a software or virtual adapter"};
   }
-  if (f.uma || f.integrated) {
+  if ((f.uma || f.integrated) && f.vendor_id != kVendorApple) {
     return {RtTier::kWeak, true, RtSource::kAdapterType,
             "by adapter type: shares memory with the CPU (an integrated GPU or an APU): ray tracing units, few of them"};
   }
