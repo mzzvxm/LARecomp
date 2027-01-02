@@ -37,6 +37,8 @@ int main() {
   check(rules::HitWeight(0.0f, 2.0f, true) == 0.0f, "glass must preserve sharp hit/miss edges");
   check(rules::HitWeight(4.0f, 4.2f, true) == 0.0f, "glass must preserve reflected depth edges");
   check(rules::HitWeight(4.0f, 4.2f, false) > 0.8f, "paint cone accepts nearby hit distances");
+  check(rules::HitWeight(2.0f, 20.0f, false) > 0.0f, "paint cone retains limited support across reflected depth jumps");
+  check(rules::HitWeight(2.0f, 20.0f, true) == 0.0f, "glass rejects large reflected depth jumps");
   check(rules::HitWeight(4.0f, 4.04f, true) > 0.6f, "glass accepts a nearby sample of the same hit");
   check(rules::IsConsecutive(39, 40, false, true), "compatible consecutive frames retain history");
   check(!rules::IsConsecutive(39, 41, false, true), "a skipped trace breaks history");

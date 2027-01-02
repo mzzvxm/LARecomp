@@ -369,8 +369,20 @@ void LocalShadow::RequestPools(shadow_atlas::AtlasSpec* spec) const {
   }
   if (banded_) {
     spec->compact = true;
-    for (uint32_t v = 0; v < request_tiles_.size(); ++v) {
-      spec->Add({shadow_atlas::ProviderId::kReplay, shadow_atlas::PoolRole::kSingle, request_tiles_[v], 1, false, v, true});
+    if (larecomp::settings::aa_custom_cpu_perf.Get()) {
+      const light_budget::LightBudget budget = light_picker_ != nullptr
+          ? light_picker_->budget
+          : light_budget::BudgetFor(true, choice_.level, views_override_, light_budget::Level::kOff, rules::kLevelTable);
+      const uint32_t lamp_cars = light_budget::BandedHeadlampCars(budget.shadow_lamp_cars, views_override_, true);
+      const uint32_t max_views = std::min(std::min(budget.shadow_cars + lamp_cars, budget.shadow_views), uint32_t(request_tiles_.size()));
+      const uint32_t tile = rules::TileSize(choice_.level);
+      for (uint32_t v = 0; v < max_views; ++v) {
+        spec->Add({shadow_atlas::ProviderId::kReplay, shadow_atlas::PoolRole::kSingle, tile, 1, false, v, true});
+      }
+    } else {
+      for (uint32_t v = 0; v < request_tiles_.size(); ++v) {
+        spec->Add({shadow_atlas::ProviderId::kReplay, shadow_atlas::PoolRole::kSingle, request_tiles_[v], 1, false, v, true});
+      }
     }
   } else {
     spec->Add({shadow_atlas::ProviderId::kReplay, shadow_atlas::PoolRole::kSingle, rules::TileSize(choice_.level), rules::MaxViews(choice_.level, views_override_), false});
@@ -1053,10 +1065,13 @@ bool LocalShadow::RecordMaps(const ResolveRecord& record, const ResolveCache::Su
     view.camera_distance = view.slot.group.is_player ? 0.0 : rules::detail::Distance(plan.camera.eye, view.slot.group.eye);
     if (use_atlas_) {
       const int pool = banded_ ? atlas_layout_.FindPool(shadow_atlas::ProviderId::kReplay, shadow_atlas::PoolRole::kSingle, v) : replay_pool_;
-      const shadow_atlas::Rect r = atlas_layout_.SlotRect(uint32_t(pool), banded_ ? 0u : v);
+      shadow_atlas::Rect r = atlas_layout_.SlotRect(uint32_t(pool), banded_ ? 0u : v);
       if (!r.valid()) {
         ++no_map_[3];
         return false;
+      }
+      if (banded_ && request_tiles_[v] != 0 && request_tiles_[v] < r.size) {
+        r.size = request_tiles_[v];
       }
       view.tile = rules::TileRect{r.x, r.y, r.size};
       shadow_atlas::UvOf(atlas_layout_, r, view.uv);

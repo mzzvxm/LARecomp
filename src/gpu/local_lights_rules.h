@@ -106,6 +106,7 @@ inline constexpr uint32_t kFlagShadow = 1u << 2;      // Local light replay: the
 inline constexpr uint32_t kFlagLampShadow = 1u << 3;  // Street lamp shadows: the street lamps' table is in the buffer and its atlas is there: a lamp's light with views is shadowed (or, for a lamp the game lights, its shadowed share taken away)
 inline constexpr uint32_t kFlagRtMask = 1u << 4;      // Local light ray tracing: the ray traced visibility's table is in the buffer and its images are this frame's: a light with a channel reads it
 inline constexpr uint32_t kFlagFullHeadlightResponse = 1u << 5;
+inline constexpr uint32_t kFlagLampGridStrict = 1u << 6;  // RT3.a marks every shader that actually samples the street-lamp grid (not just vehicles)
 // The camera projects the picture, which can be smaller than the tiled plane.
 inline constexpr std::array<uint32_t, 2> RenderSize(std::array<uint32_t, 2> picture, uint32_t plane_width, uint32_t plane_height) {
   return {picture[0] <= plane_width ? picture[0] : 0u, picture[1] <= plane_height ? picture[1] : 0u};
@@ -221,6 +222,7 @@ inline constexpr uint32_t kPushNoPbr = 1u << 3;
 inline constexpr uint32_t kCostOffReachFirst = 1u << 0;
 inline constexpr uint32_t kCostOffMerge = 1u << 1;
 inline constexpr uint32_t kCostOffContactCap = 1u << 2;
+inline constexpr uint32_t kCostOffLampMerge = 1u << 3;
 inline constexpr uint32_t kCostOffMask = kCostOffReachFirst | kCostOffMerge | kCostOffContactCap;
 
 // ---------------------------------------------------------------------------
@@ -1210,40 +1212,68 @@ inline bool MergesWithin(const Light& head, const Light& next) {
   return head.source == LightSource::kNeon && next.source == LightSource::kNeon && head.car_key != 0 && next.car_key == head.car_key && !shadowed(head) && !shadowed(next);
 }
 
+// Whether overlapping street lamps should share a draw: only when the union scissor strictly reduces rasterized pixels by at least 15%.
+inline bool MergesOverlappingLamps(const Light& head, const Light& next, const PixelRect& batch_rect, uint64_t batch_area_sum, const PixelRect& next_rect) {
+  if (head.source != LightSource::kLamp || next.source != LightSource::kLamp || head.car_key != 0 || next.car_key != 0) {
+    return false;
+  }
+  if (batch_rect.Empty() || next_rect.Empty()) {
+    return false;
+  }
+  PixelRect u;
+  u.x0 = std::min(batch_rect.x0, next_rect.x0);
+  u.y0 = std::min(batch_rect.y0, next_rect.y0);
+  u.x1 = std::max(batch_rect.x1, next_rect.x1);
+  u.y1 = std::max(batch_rect.y1, next_rect.y1);
+  return u.Area() * 100ULL <= (batch_area_sum + next_rect.Area()) * 85ULL;
+}
+
 // Plan consecutive merged lights in order (up to kMaxDrawLights) when MergesWithin permits; otherwise plan one draw per light.
 // `rects` are the lights' rectangles (ScissorOfLight); a draw whose lights are all off the picture is left out. Returns how many draws were written to `out` (kMaxPassLights at most).
 // `begin` / `last` plan only the lights [begin, last) of the selection (the light pass draws the lights outside the screen-space bounce's pair and the pair's own as two runs; a draw never reaches across
 // the border, whatever the lights' own merge rule says). The defaults are the whole selection.
 inline uint32_t PlanDraws(const Selection& selection, const PixelRect* rects, uint32_t cost_off, PassDraw* out, uint32_t begin = 0, uint32_t last = kMaxPassLights) {
   const bool merge = (cost_off & kCostOffMerge) == 0;
+  const bool merge_lamps = merge && (cost_off & kCostOffLampMerge) == 0;
   const uint32_t count = std::min(std::min(selection.count, kMaxPassLights), last);
   uint32_t drawn = 0;
   uint32_t i = begin;
   while (i < count) {
     uint32_t end = i + 1;
-    while (merge && end < count && end - i < kMaxDrawLights && MergesWithin(selection.lights[i], selection.lights[end])) {
-      ++end;
+    PixelRect batch_rect = rects[i];
+    uint64_t batch_area_sum = batch_rect.Area();
+    while (merge && end < count && end - i < kMaxDrawLights) {
+      if (MergesWithin(selection.lights[i], selection.lights[end])) {
+        const PixelRect& r = rects[end];
+        if (!r.Empty()) {
+          if (batch_rect.Empty()) {
+            batch_rect = r;
+          } else {
+            batch_rect.x0 = std::min(batch_rect.x0, r.x0);
+            batch_rect.y0 = std::min(batch_rect.y0, r.y0);
+            batch_rect.x1 = std::max(batch_rect.x1, r.x1);
+            batch_rect.y1 = std::max(batch_rect.y1, r.y1);
+          }
+          batch_area_sum += r.Area();
+        }
+        ++end;
+      } else if (merge_lamps && MergesOverlappingLamps(selection.lights[i], selection.lights[end], batch_rect, batch_area_sum, rects[end])) {
+        const PixelRect& r = rects[end];
+        batch_rect.x0 = std::min(batch_rect.x0, r.x0);
+        batch_rect.y0 = std::min(batch_rect.y0, r.y0);
+        batch_rect.x1 = std::max(batch_rect.x1, r.x1);
+        batch_rect.y1 = std::max(batch_rect.y1, r.y1);
+        batch_area_sum += r.Area();
+        ++end;
+      } else {
+        break;
+      }
     }
     PassDraw draw;
     draw.first = i;
     draw.count = end - i;
-    bool any = false;
-    for (uint32_t k = i; k < end; ++k) {
-      const PixelRect& r = rects[k];
-      if (r.Empty()) {
-        continue;
-      }
-      if (!any) {
-        draw.rect = r;
-        any = true;
-      } else {
-        draw.rect.x0 = std::min(draw.rect.x0, r.x0);
-        draw.rect.y0 = std::min(draw.rect.y0, r.y0);
-        draw.rect.x1 = std::max(draw.rect.x1, r.x1);
-        draw.rect.y1 = std::max(draw.rect.y1, r.y1);
-      }
-    }
-    if (any) {
+    draw.rect = batch_rect;
+    if (!draw.rect.Empty()) {
       out[drawn++] = draw;
     }
     i = end;

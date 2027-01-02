@@ -87,8 +87,8 @@ float4 TraceOpponentTexel(Texture2D<float4> history, uint2 texel, float4 own, ou
     const uint primaryInstance = first.CommittedInstanceIndex();
     const uint primaryPrimitive = first.CommittedPrimitiveIndex();
     const float3 viewDirection = normalize(direction);
-    const float3 normal = CarRtHitNormal(primaryInstance, primaryPrimitive, first.CommittedTriangleBarycentrics(),
-                                         first.CommittedObjectToWorld3x4(), viewDirection);
+    const float3 normal = CarRtPrimaryNormal(primaryInstance, primaryPrimitive, first.CommittedTriangleBarycentrics(),
+                                             first.CommittedObjectToWorld3x4(), viewDirection);
     if (!(dot(normal, normal) > 0.25))
     {
         return float4(0.0, 0.0, 0.0, kNoData);

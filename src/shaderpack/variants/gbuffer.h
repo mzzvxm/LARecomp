@@ -91,7 +91,8 @@ namespace larecomp::shaderpack {
 // 13: the blended water/window/glass and car-glass kMasked rows clear planes through the shader.
 // 14: the broken glass day/night pane rows and the night pane rows (xCityWindowLOD, xCityLampGlassTint and the other night city panes) write no data;
 //     the material table v4 marks every pane shader row with the pane flag.
-inline constexpr uint32_t kGBufferVariantVersion = 14;
+// 15: opaque night shaders without a per-pixel normal (foliage, palm trunks, store interiors, grime metal, road studs, tunnel tiles) write no-data planes so they clear stale background G-buffer data.
+inline constexpr uint32_t kGBufferVariantVersion = 15;
 
 // The pixel shaders, by name (the group and the entry point, as the translator names its HLSL files). Found by name alone: the identities are whatever
 // the game's containers hold.

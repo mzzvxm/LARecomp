@@ -3,6 +3,17 @@
 // only bounce receives the AO multiplier.
 #include "bindless_slots.hlsli"
 
+#if !LC_IRRADIANCE
+#define LC_COMPOSITE_CACHE 1
+static int2 lc_cache_pixel = int2(-1, -1);
+static uint lc_cache_depth_slot = 0xFFFFFFFFu;
+static float lc_cache_depth = 0.0f;
+static uint lc_cache_rt2_slot = 0xFFFFFFFFu;
+static float4 lc_cache_rt2 = 0.0f;
+static uint lc_cache_rt3_slot = 0xFFFFFFFFu;
+static float4 lc_cache_rt3 = 0.0f;
+#endif
+
 #include "vpl.hlsl"
 #include "light_composite_common.hlsli"
 
@@ -36,7 +47,21 @@ uint4 DirectDraw(uint index) {
 }
 
 uint DirectClass(int2 pixel, out bool vehicle) {
+#ifdef LC_COMPOSITE_CACHE
+  float4 raw_mat;
+  if (lp_push.slots.w == lc_cache_rt3_slot && all(pixel == lc_cache_pixel)) {
+    raw_mat = lc_cache_rt3;
+  } else {
+    raw_mat = LoadPlane(lp_push.slots.w, pixel);
+    if (all(pixel == lc_cache_pixel)) {
+      lc_cache_rt3_slot = lp_push.slots.w;
+      lc_cache_rt3 = raw_mat;
+    }
+  }
+  const float2 material = raw_mat.xy;
+#else
   const float2 material = LoadPlane(lp_push.slots.w, pixel).xy;
+#endif
   vehicle = (GbRt3Flags(material) & GB_FLAG_VEHICLE) != 0u;
   return GbRt3Class(material);
 }
@@ -139,7 +164,14 @@ float3 DirectApply(View v, float4 position) {
   if (!any(total > 0.0f) && taps[0].a > 0.0f && taps[1].a > 0.0f && taps[2].a > 0.0f && taps[3].a > 0.0f) return 0.0f;
   const float depth = MainDepth(v, pixel);
   if (!(depth < kSky)) return 0.0f;
-  const float4 material_colour = LoadPlane(lp_push.slots.z, pixel);
+  float4 material_colour;
+  if (lp_push.slots.z == lc_cache_rt2_slot && all(pixel == lc_cache_pixel)) {
+    material_colour = lc_cache_rt2;
+  } else {
+    material_colour = LoadPlane(lp_push.slots.z, pixel);
+    lc_cache_rt2_slot = lp_push.slots.z;
+    lc_cache_rt2 = material_colour;
+  }
   if (!(material_colour.w > 0.0f)) return 0.0f;
   float3 sum = 0.0f;
   float weights = 0.0f;
@@ -158,9 +190,16 @@ float3 DirectApply(View v, float4 position) {
 
 float4 LightCompositeMain(float4 position : SV_Position) : SV_Target {
   const View v = VplView();
+  const int2 pixel = int2(position.xy);
+  lc_cache_pixel = pixel;
+  lc_cache_depth_slot = v.slots.w;
+  lc_cache_depth = Plane(v, v.slots.w, pixel).x;
+  if (!(lc_cache_depth > 0.0f)) discard;
+  lc_cache_rt2_slot = 0xFFFFFFFFu;
+  lc_cache_rt3_slot = 0xFFFFFFFFu;
   float3 add = 0.0f;
-  if (all(int2(position.xy) < int2(v.sizes.xy))) {
-    if (v.counts.z != 0u) add += VplComposite(position).rgb;
+  if (all(pixel < int2(v.sizes.xy))) {
+    if (v.counts.z != 0u) add += VplCompositeView(v, position).rgb;
     if (v.apply.w != kNoSlot) add += DirectApply(v, position);
   }
   gia_push.slots = g_frame.Load4(kGiPushOffset);

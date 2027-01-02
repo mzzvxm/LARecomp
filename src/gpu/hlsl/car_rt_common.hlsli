@@ -97,7 +97,7 @@ uint CarRtInstanceMask(CarRtInstance i) {
 // any invertible matrix: the draws' matrices are rigid, but the game scales parts (the body's squash and stretch), where the rotation
 // alone would tilt the normal. The sign of the determinant is taken out (a mirrored matrix would turn the normal inside out); the last
 // step turns it against the ray anyway, so the winding of the mesh does not matter.
-float3 CarRtHitNormal(uint instance_index, uint primitive_index, float2 barycentrics, float3x4 object_to_world, float3 ray_direction) {
+float3 CarRtHitNormalUnflipped(uint instance_index, uint primitive_index, float2 barycentrics, float3x4 object_to_world) {
   const uint4 row = gCarRtInstances[instance_index];
   const uint tri = (row.x + primitive_index * 3u) * 4u;
   const uint3 vertex = uint3(gCarRtIndices.Load(tri), gCarRtIndices.Load(tri + 4u), gCarRtIndices.Load(tri + 8u)) + row.y;
@@ -114,7 +114,11 @@ float3 CarRtHitNormal(uint instance_index, uint primitive_index, float2 barycent
   const float determinant = dot(a0, c0);
   float3 world = float3(dot(c0, n), dot(c1, n), dot(c2, n)) * (determinant < 0.0f ? -1.0f : 1.0f);
   const float length_squared = dot(world, world);
-  world = length_squared > 1e-30f ? world * rsqrt(length_squared) : float3(0.0f, 0.0f, -1.0f);
+  return length_squared > 1e-30f ? world * rsqrt(length_squared) : float3(0.0f, 0.0f, -1.0f);
+}
+
+float3 CarRtHitNormal(uint instance_index, uint primitive_index, float2 barycentrics, float3x4 object_to_world, float3 ray_direction) {
+  const float3 world = CarRtHitNormalUnflipped(instance_index, primitive_index, barycentrics, object_to_world);
   return dot(world, ray_direction) > 0.0f ? -world : world;
 }
 

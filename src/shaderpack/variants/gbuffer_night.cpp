@@ -488,8 +488,9 @@ VariantTransformResult TransformGBufferNightHlsl(const VariantShader& shader, st
   while (!helper.empty() && IsSpace(helper.back())) helper.pop_back();
   if (helper.empty()) return fail("the helper text (gbuffer_common.hlsli) is empty");
 
-  if (IsGBufferNightPane(shader.name)) {
-    // A blended glass, window or water pane: the variant writes no data in every plane (the mode bits are clear), as the day and car pane rows do.
+  if (IsGBufferNightPane(shader.name) || IsGBufferNightClear(shader.name)) {
+    // A blended glass/window/water pane or an opaque night shader without a per-pixel normal:
+    // the variant explicitly writes no-data zeros to RT1..RT3 so background surfaces cannot bleed through.
     std::string error;
     static constexpr Piece kOutput[] = {Lit("\tout float4 oC0 : SV_Target0")};
     if (!ReplaceOnce(text, kOutput, 0, 0, "oC0 : SV_Target0 output",

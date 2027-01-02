@@ -1374,6 +1374,12 @@ RealityFXCloudsResult draw_cumulus_clouds(
     bool l1_shape = l1 && rfx_l1_active();
     bool l1_ready = false;
     float2 cov_off = l1 ? L1_OFFSET : float2(0.0f, 0.0f);
+    const float2 w_macro = wind_offset * CLOUDS_CUMULUS_WIND_SPEED;
+    const float evo_t = wind_offset.x;
+    const float sun_l = dot(sun_color, 1.0f);
+    const float moon_l = dot(moon_color, 1.0f);
+    const bool march_sun = sun_l > 0.001f && sun_l > 0.1f * moon_l;
+    const bool march_moon = moon_l > 0.001f && moon_l > 0.1f * sun_l;
 
     [loop]
     for (uint i = 0u; i < primary_steps; ++i) {
@@ -1405,8 +1411,6 @@ RealityFXCloudsResult draw_cumulus_clouds(
         }
 
         // 1. Cheap 2D Macro Coverage Check:
-        float2 w_macro = wind_offset * CLOUDS_CUMULUS_WIND_SPEED;
-        float evo_t = wind_offset.x;
         float macro_n = clouds_cumulus_macro_noise(p.xz + cov_off, w_macro, evo_t);
         float conservative_coverage = l1_shape
             ? rfx_l1_coverage_from_macro(p.xz + cov_off, w_macro, evo_t, params, macro_n)
@@ -1451,13 +1455,12 @@ RealityFXCloudsResult draw_cumulus_clouds(
             // tenth of the other one is not marched at all (the estimate lights
             // it): at twilight that is the moon against the sun, or the reverse.
             bool march_now = density * ext_rate * step_now > 0.04f;
-            float sun_l = dot(sun_color, 1.0f), moon_l = dot(moon_color, 1.0f);
-            if (sun_l > 0.001f && sun_l > 0.1f * moon_l) {
+            if (march_sun) {
                 if (march_now) last_od_sun = rfx_cloud_light_od(p, sun_dir, camPos, wind_offset, params,
                                                                 dist_s, l1_shape, cov_off, w_macro, evo_t, dither);
                 od_sun = last_od_sun;
             }
-            if (moon_l > 0.001f && moon_l > 0.1f * sun_l) {
+            if (march_moon) {
                 if (march_now) last_od_moon = rfx_cloud_light_od(p, moon_dir, camPos, wind_offset, params,
                                                                  dist_s, l1_shape, cov_off, w_macro, evo_t, dither);
                 od_moon = last_od_moon;

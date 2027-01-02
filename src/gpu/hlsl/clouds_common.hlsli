@@ -637,7 +637,7 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
                                : 0.0f;
   float3 cloud_col_tinted = cloud_col_raw;
   float3 sky_amb_raw = max(sky_bg, 0.0f);
-  if (pbr_active > 0.001f) {
+  if (pbr_active * twilight > 0.001f) {
     const float3 dome_a = g_textures[BindlessTexture2DIndex(sky_lut_slot)].SampleLevel(
         g_samplers[BindlessSamplerIndex(kSamplerLinearClamp)], float2(0.25f, 0.30f), 0.0f).rgb;
     const float3 dome_b = g_textures[BindlessTexture2DIndex(sky_lut_slot)].SampleLevel(
@@ -734,17 +734,6 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
 
   // Final output is already premultiplied by opacity; avoid opacity^2.5 edge collapse that
   // would leave thin sunset/twilight rims darker than the warm sky behind them.
-  const float density_w = lerp(0.55f, 1.0f, sqrt(opacity));
-  const float sunset_scatter = exp(-(1.0f - sun_cos) * 4.0f) * 0.55f * grazing;
-  const float sunset_direct = (0.30f + 0.25f * sun_cos) * (0.35f + 0.65f * sun_vis);
-  const float under_mask = (1.0f - smoothstep(0.0f, 0.70f, top)) * grazing * max(CLOUD_TWILIGHT_UNDERLIGHT, 0.0f);
-  const float sunset_glow = (max(sunset_direct, 0.10f) + sunset_scatter) * (1.0f + 0.55f * grazing) * 0.75f * max(CLOUD_TWILIGHT_GLOW, 0.0f);
-  body += sunset_col * (sunset_glow + 0.45f * under_mask * (0.4f + 0.6f * sun_vis)) * density_w * (1.0f - 0.50f * shadow) * sun_up;
-
-  // MCLA's TopCloudColor register can spike 5x (e.g. 0.25 -> 1.20+) during bright day/afternoon
-  // hours, blowing sunlit cloud tops out to flat white. Soft-compress its luminance (hue-preserving,
-  // knee 0.35 -> ceiling 0.75) only when the sun is up (sun_height 0.10..0.35) so dawn/dusk stays
-  // completely untouched.
   const float raw_top_luma = dot(top_col_raw, luma_w);
   float3 top_col_comp = top_col_raw;
   if (raw_top_luma > 0.35f) {
@@ -754,30 +743,41 @@ float4 rfx_rdr1_shade_clouds(float3 ray_rdr, float3 sky_bg, float4 march_res) {
   }
   const float3 top_col_eff = lerp(top_col_raw, top_col_comp, smoothstep(0.10f, 0.35f, sun_height));
 
-  const float game_cloud = max(max(dot(top_col_eff, luma_w), max(cloud_luma, sun_col_luma * 0.65f)), 1e-3f);
-  const float midday_scatter = lerp(0.55f, 1.15f, grazing);
-  const float sun_scatter = (exp(-(1.0f - sun_cos) * 7.0f) * 0.55f + exp(-(1.0f - sun_cos) * 1.8f) * 0.25f) * midday_scatter;
-  const float sun_diffuse = sun_vis * (1.0f - 0.40f * shadow);
-  const float sun_illum = sun_scatter + 0.55f * sun_diffuse;
-  const float tw_sun_boost = lerp(1.0f, max(tw_sun_k, 0.0f), grazing);
-  const float3 direct_sun = sun_key_tint * (game_cloud * sun_exposure * s_rfx_sun_power * tw_sun_boost * sun_up * sun_illum
-                                            * (0.35f + 0.65f * sun_vis) * (1.0f - 0.25f * opacity));
-  const float3 solar_light = direct_sun + rim_col * (lining * twilight);
-  const float3 lunar_rim = rim_col * (lining * night);
-  const float rim_limit = lerp(1.25f, 0.50f, grazing) / sky_exposure;
-  body += rfx_sky_shoulder(solar_light, rim_limit) + lunar_rim;
+  if (sun_up > 0.0f || twilight > 0.0f) {
+    const float density_w = lerp(0.55f, 1.0f, sqrt(opacity));
+    const float sunset_scatter = exp(-(1.0f - sun_cos) * 4.0f) * 0.55f * grazing;
+    const float sunset_direct = (0.30f + 0.25f * sun_cos) * (0.35f + 0.65f * sun_vis);
+    const float under_mask = (1.0f - smoothstep(0.0f, 0.70f, top)) * grazing * max(CLOUD_TWILIGHT_UNDERLIGHT, 0.0f);
+    const float sunset_glow = (max(sunset_direct, 0.10f) + sunset_scatter) * (1.0f + 0.55f * grazing) * 0.75f * max(CLOUD_TWILIGHT_GLOW, 0.0f);
+    body += sunset_col * (sunset_glow + 0.45f * under_mask * (0.4f + 0.6f * sun_vis)) * density_w * (1.0f - 0.50f * shadow) * sun_up;
 
-  const float3 moon_color = max(rfx_sky_g(30u).xyz, 0.0f);
-  const float moon_color_strength = saturate(max(moon_color.r, max(moon_color.g, moon_color.b)) * 0.28f);
-  const float moon_intensity = 0.22f * moon_amount * moon_color_strength * s_rfx_moon_power * max(CLOUD_MOON_POWER, 0.0f);
-  const float moon_corona = exp(-(1.0f - moon_cos) * 28.0f);
-  const float moon_halo   = exp(-(1.0f - moon_cos) * 5.5f);
-  const float moon_hemi   = lerp(0.26f, 0.52f, saturate(moon_cos * 0.5f + 0.5f));
-  const float moon_lit_vol = moon_vis * (1.0f - 0.45f * shadow) * lerp(0.55f, 1.15f, smoothstep(0.10f, 0.90f, top));
-  const float moon_silver = moon_corona * (0.35f + 0.65f * (1.0f - 0.65f * opacity)) * (0.35f + 0.65f * moon_vis);
-  const float moon_near   = moon_halo * moon_lit_vol;
-  const float moon_distant = moon_hemi * moon_lit_vol;
-  body += moon_tint * moon_intensity * (2.20f * moon_silver + 1.15f * moon_near + moon_distant);
+    const float game_cloud = max(max(dot(top_col_eff, luma_w), max(cloud_luma, sun_col_luma * 0.65f)), 1e-3f);
+    const float midday_scatter = lerp(0.55f, 1.15f, grazing);
+    const float sun_scatter = (exp(-(1.0f - sun_cos) * 7.0f) * 0.55f + exp(-(1.0f - sun_cos) * 1.8f) * 0.25f) * midday_scatter;
+    const float sun_diffuse = sun_vis * (1.0f - 0.40f * shadow);
+    const float sun_illum = sun_scatter + 0.55f * sun_diffuse;
+    const float tw_sun_boost = lerp(1.0f, max(tw_sun_k, 0.0f), grazing);
+    const float3 direct_sun = sun_key_tint * (game_cloud * sun_exposure * s_rfx_sun_power * tw_sun_boost * sun_up * sun_illum
+                                              * (0.35f + 0.65f * sun_vis) * (1.0f - 0.25f * opacity));
+    const float3 solar_light = direct_sun + rim_col * (lining * twilight);
+    const float rim_limit = lerp(1.25f, 0.50f, grazing) / sky_exposure;
+    body += rfx_sky_shoulder(solar_light, rim_limit);
+  }
+  body += rim_col * (lining * night);
+
+  if (moon_amount > 0.0f) {
+    const float3 moon_color = max(rfx_sky_g(30u).xyz, 0.0f);
+    const float moon_color_strength = saturate(max(moon_color.r, max(moon_color.g, moon_color.b)) * 0.28f);
+    const float moon_intensity = 0.22f * moon_amount * moon_color_strength * s_rfx_moon_power * max(CLOUD_MOON_POWER, 0.0f);
+    const float moon_corona = exp(-(1.0f - moon_cos) * 28.0f);
+    const float moon_halo   = exp(-(1.0f - moon_cos) * 5.5f);
+    const float moon_hemi   = lerp(0.26f, 0.52f, saturate(moon_cos * 0.5f + 0.5f));
+    const float moon_lit_vol = moon_vis * (1.0f - 0.45f * shadow) * lerp(0.55f, 1.15f, smoothstep(0.10f, 0.90f, top));
+    const float moon_silver = moon_corona * (0.35f + 0.65f * (1.0f - 0.65f * opacity)) * (0.35f + 0.65f * moon_vis);
+    const float moon_near   = moon_halo * moon_lit_vol;
+    const float moon_distant = moon_hemi * moon_lit_vol;
+    body += moon_tint * moon_intensity * (2.20f * moon_silver + 1.15f * moon_near + moon_distant);
+  }
 
   body = max(body, max(body_base * 0.14f, night_sky_floor * (0.38f * night)));
 

@@ -361,7 +361,9 @@ float LslLightMean(uint shadow_kind, uint first_view, uint view_count, float px,
     LslView v = LslLoadView(e);
     float vis = LslViewLit(v, px, py, pz, nx, ny, nz, slot, mode);
     if (LslLayerOf(e) == LSL_LAYER_STATIC && e + 1u < end && LslLayerOf(e + 1u) == LSL_LAYER_LIVE) {
-      vis *= LslViewLit(LslLoadView(e + 1u), px, py, pz, nx, ny, nz, slot, mode);
+      if (vis > 0.0f) {
+        vis *= LslViewLit(LslLoadView(e + 1u), px, py, pz, nx, ny, nz, slot, mode);
+      }
       ++e;
     }
     if (v.valid != 0u) {

@@ -44,6 +44,20 @@ class AppSettings final : public rex::SettingOwner {
   //                    RE-ADDED as settings/validated_setting.h's ValidatedString (the model has no validator trait;
   //                    a SettingBase whose Commit tests the text), with the same functions the reader uses
   //                    (settings/step_cap.h).
+  REX_SETTING(bool, aa_custom_rt_lighting_fixes, true,
+              "Custom RT, lighting, reflection, shadow & G-buffer fixes "
+              "(Car RT 1-ray dither/sharpness/grazing-tear, self-hit retry, LOD0/hysteresis, traffic budget, "
+              "CarRtDenoiseV2, AMD FSR Ray Regeneration, city RT hit pool, strict lamp grid, night G-buffer clear, "
+              "RTAO quality & legacy denoiser, disable cheap AO). Live.",
+              rex::kDebugOnly);
+
+  REX_SETTING(bool, aa_custom_cpu_perf, true,
+              "Custom CPU & frame performance optimizations "
+              "(overlapping street-lamp draw batching, compact banded lamp/local shadow atlas pools, "
+              "2-frame amortized clouds pano & conditional sun readback, AO moving-car stamp reuse). Live. "
+              "Note: znver5/AVX-512 CPU compiler flags are build-time and always active in this exe.",
+              rex::kDebugOnly);
+
   REX_SETTING(bool, debug_menu, false,
               "Unlock the hidden DEBUG menu and the developer settings, for testing and for bug reports. "
               "Turn it on with --debug_menu on the command line, REX_DEBUG_MENU=1 (or REX_LARECOMP_DEBUG_MENU=1) in the "
@@ -205,6 +219,8 @@ class AppSettings final : public rex::SettingOwner {
 inline larecomp::StaticImmortal<AppSettings> g_app_storage;
 inline constexpr AppSettings& g_app = g_app_storage.value;
 constinit inline auto& graphics_backend = g_app.graphics_backend;
+constinit inline auto& aa_custom_rt_lighting_fixes = g_app.aa_custom_rt_lighting_fixes;
+constinit inline auto& aa_custom_cpu_perf = g_app.aa_custom_cpu_perf;
 constinit inline auto& debug_menu = g_app.debug_menu;
 constinit inline auto& dualsense_path_diag = g_app.dualsense_path_diag;
 constinit inline auto& steering_trace = g_app.steering_trace;

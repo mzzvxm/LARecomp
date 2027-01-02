@@ -46,6 +46,21 @@ traffic::Level TrafficLevel(gpu_class::GpuClass budget_class) {
   return traffic::LevelWith(traffic::LevelFor(budget_class), int(larecomp::settings::mcla_gpu_car_rt_traffic_refl.Get()));
 }
 
+void ApplyCustomTrafficBudget(bool one_ray, uint64_t* budget, traffic::Level* level) {
+  if (!larecomp::settings::aa_custom_rt_lighting_fixes.Get()) {
+    return;
+  }
+  // At 4K (1920x1080 history) a single nearby traffic car's AABB is often 200k-600k texels (mostly empty sky/road
+  // that early-outs in one load). With 1-ray paint reflections, the 250k budget x 40% share (100k texels) only
+  // admits one traffic car at a time, causing stationary cars at intersections to swap ON/OFF as AABB areas cross.
+  if (one_ray && *budget > 0 && larecomp::settings::mcla_gpu_car_rt_opp_refl_texels.Get() <= 0) {
+    *budget = std::max<uint64_t>(*budget, 1000000ull);
+  }
+  if (level->on && larecomp::settings::mcla_gpu_car_rt_traffic_refl.Get() < 0) {
+    level->share = std::max(level->share, one_ray ? 0.85 : 0.70);
+  }
+}
+
 // The screen rectangle of each other car's box with a paint instance (BoxRect, in image texels), and which box each rectangle is of: the pass's own rectangles and the parked cars' marks
 // are made from the same ones, so the cars marked are the cars traced.
 void CarRects(const CarRtView& view, double tan_x, double tan_y, uint32_t render_width, uint32_t render_height, uint32_t divisor, uint32_t image_width, uint32_t image_height,
@@ -53,6 +68,7 @@ void CarRects(const CarRtView& view, double tan_x, double tan_y, uint32_t render
   if (!rects || !rect_box) {
     return;
   }
+  const bool custom_fixes = larecomp::settings::aa_custom_rt_lighting_fixes.Get();
   rects->clear();
   rect_box->clear();
   rects->reserve(view.box_count);
@@ -61,12 +77,13 @@ void CarRects(const CarRtView& view, double tan_x, double tan_y, uint32_t render
       continue;  // a car with no draw of a paint shader this frame (a car placed from memory): no pixel of it to find
     }
     const auto& box = view.boxes[i];
-    if (one_ray && box.parked && car_rt_refl::CompleteBox(box) && car_rt_refl::CompleteBox(view.player_box) &&
+    if (!custom_fixes && one_ray && box.parked && car_rt_refl::CompleteBox(box) && car_rt_refl::CompleteBox(view.player_box) &&
         !car_rt_hit::PaintBoxInReach(view.player_box.min, view.player_box.max, box.min, box.max)) {
       continue;
     }
     traffic::CarRect car;
-    car.rect = opp::BoxRect(view.boxes[i], tan_x, tan_y, double(render_width), double(render_height), double(std::max<uint32_t>(divisor, 1)), int32_t(image_width), int32_t(image_height));
+    car.rect = opp::BoxRect(view.boxes[i], tan_x, tan_y, double(render_width), double(render_height), double(std::max<uint32_t>(divisor, 1)), int32_t(image_width), int32_t(image_height),
+                            opp::kRectMargin, custom_fixes);
     car.traffic = view.boxes[i].traffic;
     car.near_depth = traffic::NearDepth(view.boxes[i]);
     rects->push_back(car);
@@ -198,7 +215,7 @@ bool CarRtOppRefl::Record(const Frame& f) {
   push.coverage[0] = f.tile_slot + 1u;
   const bool one_ray = (push.slots[3] & car_rt_refl::kSingleRayFlag) != 0u;
   const auto budget_class = one_ray ? gpu_class::GpuClass::kHigh : gpu_class::CurrentRtClass();
-  const traffic::Level traffic_level = TrafficLevel(budget_class);
+  traffic::Level traffic_level = TrafficLevel(budget_class);
   const uint32_t traffic_paint = std::min(view.traffic_paint_instances, view.other_paint_instances);
   if (view.other_paint_instances - traffic_paint == 0 && (!traffic_level.on || traffic_paint == 0)) {
     ++window_.no_paint;  // no other car's paint in the list: nothing to find (cars not drawn this frame, no other car, traffic paint with the traffic off)
@@ -206,8 +223,9 @@ bool CarRtOppRefl::Record(const Frame& f) {
   }
   // with the city in the reflections the budget is the smaller of the class's and the level's cell's (city_refl_rules.h OppBudget), and a texel casts at most the cell's rays (OppRays).
   const city_refl::Cell& cell = f.city->cell;
-  const uint64_t budget = city_refl::OppBudget(
+  uint64_t budget = city_refl::OppBudget(
       opp::TexelBudget(budget_class, int(larecomp::settings::mcla_gpu_car_rt_cars.Get()), int(larecomp::settings::mcla_gpu_car_rt_opp_refl_texels.Get())), f.city->on ? cell : city_refl::Cell{});
+  ApplyCustomTrafficBudget(one_ray, &budget, &traffic_level);
   if (budget == 0) {
     ++window_.off;
     return false;
@@ -309,9 +327,13 @@ std::vector<car_rt_parked_paint::Mark> CarRtOppRefl::ParkedMarks(const MarkInput
   }
   const bool one_ray = in.one_ray;
   const auto budget_class = one_ray ? gpu_class::GpuClass::kHigh : gpu_class::CurrentRtClass();
-  const traffic::Level level = TrafficLevel(budget_class);
-  const uint64_t budget =
+  traffic::Level level = TrafficLevel(budget_class);
+  uint64_t budget =
       opp::TexelBudget(budget_class, int(larecomp::settings::mcla_gpu_car_rt_cars.Get()), int(larecomp::settings::mcla_gpu_car_rt_opp_refl_texels.Get()));
+  if (larecomp::settings::aa_custom_rt_lighting_fixes.Get()) {
+    budget = city_refl::OppBudget(budget, in.city_on ? in.city_cell : city_refl::Cell{});
+    ApplyCustomTrafficBudget(one_ray, &budget, &level);
+  }
   if (!level.on || budget == 0) {
     return marks;
   }
@@ -319,7 +341,11 @@ std::vector<car_rt_parked_paint::Mark> CarRtOppRefl::ParkedMarks(const MarkInput
   std::vector<uint32_t> rect_box;
   CarRects(*in.view, in.tan_x, in.tan_y, in.render_width, in.render_height, in.divisor, in.image_width, in.image_height, &rects, &rect_box, one_ray);
   const traffic::TrafficPlan plan = traffic::PlanDispatches(rects, budget, level, uint32_t(std::clamp<int32_t>(larecomp::settings::mcla_gpu_car_rt_opp_refl_rays.Get(), 0, 4)));
-  marks = car_rt_parked_paint::PlanMarks(in.view->boxes, in.view->box_count, rects, rect_box, plan);
+  if (larecomp::settings::aa_custom_rt_lighting_fixes.Get()) {
+    marks = car_rt_parked_paint::PlanMarks(in.view->boxes, in.view->box_count, rects, rect_box, plan, 8u);
+  } else {
+    marks = car_rt_parked_paint::PlanMarks(in.view->boxes, in.view->box_count, rects, rect_box, plan);
+  }
   return marks;
 }
 

@@ -875,8 +875,11 @@ void CarSelfRefl::FillConstants(const XenosState& state, bool upscaler_running, 
   // The ray traced image of the same history, if the pass made one (car_rt_refl.h): the variant reads it where it has data.
   const uint32_t rt_slot = rt_ ? rt_->SlotFor(history_frame_) : car_selfrefl::kNoRtImage;
   const bool coat_layer = larecomp::settings::mcla_gpu_car_rt_coat_layer.Get();
+  const bool accept_parked_history = parked ||
+      (!pause_view_ && traffic_paint && larecomp::settings::mcla_gpu_car_rt_parked_paint.Get() &&
+       larecomp::settings::aa_custom_rt_lighting_fixes.Get());
   *out = car_selfrefl::MakeConstants(mode_, tuning_, matrix, history_.slot, kSamplerLinearClamp,
-                                     car_selfrefl::ExpBiasGain(exp_bias), rt_slot, coat_layer, parked);
+                                     car_selfrefl::ExpBiasGain(exp_bias), rt_slot, coat_layer, accept_parked_history);
   ++paint_with_history_;
   if (rt_slot != car_selfrefl::kNoRtImage) {
     ++paint_with_rt_;

@@ -13,6 +13,7 @@
 
 #include <rex/logging/log_category.h>
 
+#include "settings/larecomp_settings.h"
 #include "descriptors.h"
 #include "device.h"
 #include "draw_decode.h"
@@ -1282,41 +1283,53 @@ bool VolumetricClouds::OnResolve(const ResolveRecord& record, const ResolveCache
 
     // 4. 512x128 upper-hemisphere panorama (for reflections & sun-shaft occlusion)
     if (want_pano && pano_[0].texture && pano_[1].texture) {
-      const uint32_t write_pano = pano_parity_ ^ 1u;
-      const uint32_t read_pano = pano_parity_;
-      pass_timing_->Mark(list, "clouds pano");
-      transition(Stage::COMPUTE,
-                 {{&pano_[read_pano], Layout::SHADER_READ}, {&pano_[write_pano], Layout::GENERAL}});
-      list->setComputeDescriptorSet(pano_uav_[write_pano].get(), 4);
-      list->setPipeline(pano_pipeline_.get());
-      ComputePush pano_push{};
-      pano_push.dim_slots[0] = kPanoWidth;
-      pano_push.dim_slots[1] = kPanoHeight;
-      pano_push.dim_slots[2] = pano_[read_pano].slot;
-      pano_push.extra[2] = pano_ready_ ? 0u : 1u;
-      pano_push.extra[3] = noise_frame;
-      list->setComputePushConstants(0, &pano_push, 0, sizeof(pano_push));
-      list->dispatch((kPanoWidth + 7u) / 8u, (kPanoHeight + 7u) / 8u, 1u);
-      if (!sun_readback_[frame_slot]) {
-        sun_readback_[frame_slot] = device_->CreateBuffer(
-            plume::RenderBufferDesc::ReadbackBuffer(kSunReadbackRow * clouds::kSunBox * 8u),
-            "clouds sun readback");
+      const bool custom_fixes = larecomp::settings::aa_custom_cpu_perf.Get();
+      const bool pano_debug = (settings_.debug_view == clouds::DebugView::kPano);
+      const bool run_pano = !custom_fixes || !pano_ready_ || pano_debug || ((frame_ & 1u) == 0u);
+      const bool want_sun_readback = !custom_fixes || (settings_.sun_occlusion > 0.01f && sky_.sun_dir[1] > -0.05f);
+      if (!want_sun_readback) {
+        sun_transmittance_ = 1.0f;
+        sun_readback_frame_[frame_slot] = 0;
       }
-      if (sun_readback_[frame_slot]) {
-        const clouds::SunBox at = clouds::SunPanoBox(sky_.sun_dir, kPanoWidth, kPanoHeight);
-        const plume::RenderBox box(at.x, at.y, at.x + clouds::kSunBox, at.y + clouds::kSunBox);
-        transition(Stage::COPY, {{&pano_[write_pano], Layout::COPY_SOURCE}});
-        list->copyTextureRegion(
-            plume::RenderTextureCopyLocation::PlacedFootprint(
-                sun_readback_[frame_slot].get(), plume::RenderFormat::R16G16B16A16_FLOAT,
-                clouds::kSunBox, clouds::kSunBox, 1, kSunReadbackRow, 0),
-            plume::RenderTextureCopyLocation::Subresource(pano_[write_pano].texture.get()), 0, 0, 0,
-            &box);
-        sun_readback_frame_[frame_slot] = frame_;
+      if (run_pano) {
+        const uint32_t write_pano = pano_parity_ ^ 1u;
+        const uint32_t read_pano = pano_parity_;
+        pass_timing_->Mark(list, "clouds pano");
+        transition(Stage::COMPUTE,
+                   {{&pano_[read_pano], Layout::SHADER_READ}, {&pano_[write_pano], Layout::GENERAL}});
+        list->setComputeDescriptorSet(pano_uav_[write_pano].get(), 4);
+        list->setPipeline(pano_pipeline_.get());
+        ComputePush pano_push{};
+        pano_push.dim_slots[0] = kPanoWidth;
+        pano_push.dim_slots[1] = kPanoHeight;
+        pano_push.dim_slots[2] = pano_[read_pano].slot;
+        pano_push.extra[2] = !pano_ready_ ? 1u : ((!custom_fixes || pano_debug) ? 0u : 2u);
+        pano_push.extra[3] = noise_frame;
+        list->setComputePushConstants(0, &pano_push, 0, sizeof(pano_push));
+        list->dispatch((kPanoWidth + 7u) / 8u, (kPanoHeight + 7u) / 8u, 1u);
+        if (want_sun_readback) {
+          if (!sun_readback_[frame_slot]) {
+            sun_readback_[frame_slot] = device_->CreateBuffer(
+                plume::RenderBufferDesc::ReadbackBuffer(kSunReadbackRow * clouds::kSunBox * 8u),
+                "clouds sun readback");
+          }
+          if (sun_readback_[frame_slot]) {
+            const clouds::SunBox at = clouds::SunPanoBox(sky_.sun_dir, kPanoWidth, kPanoHeight);
+            const plume::RenderBox box(at.x, at.y, at.x + clouds::kSunBox, at.y + clouds::kSunBox);
+            transition(Stage::COPY, {{&pano_[write_pano], Layout::COPY_SOURCE}});
+            list->copyTextureRegion(
+                plume::RenderTextureCopyLocation::PlacedFootprint(
+                    sun_readback_[frame_slot].get(), plume::RenderFormat::R16G16B16A16_FLOAT,
+                    clouds::kSunBox, clouds::kSunBox, 1, kSunReadbackRow, 0),
+                plume::RenderTextureCopyLocation::Subresource(pano_[write_pano].texture.get()), 0, 0, 0,
+                &box);
+            sun_readback_frame_[frame_slot] = frame_;
+          }
+        }
+        transition(Stage::GRAPHICS | Stage::COMPUTE, {{&pano_[write_pano], Layout::SHADER_READ}});
+        pano_parity_ = write_pano;
+        pano_ready_ = true;
       }
-      transition(Stage::GRAPHICS | Stage::COMPUTE, {{&pano_[write_pano], Layout::SHADER_READ}});
-      pano_parity_ = write_pano;
-      pano_ready_ = true;
     } else if (!want_pano) {
       pano_ready_ = false;
     }

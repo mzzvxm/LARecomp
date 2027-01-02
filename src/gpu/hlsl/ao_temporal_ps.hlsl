@@ -333,6 +333,18 @@ float4 main(float4 position : SV_Position) : SV_Target {
 
 #else  // !AO_GI
 
+// Precomputed ring offsets (across * reach, along * reach, normal lift) for the 16 probes of AoMovingCarNear.
+static const float3 kCarRing[16] = {
+  float3( 0.60000000f,  0.00000000f, 0.25f), float3( 0.42426407f,  0.42426407f, 0.25f),
+  float3( 0.00000000f,  0.60000000f, 0.25f), float3(-0.42426407f,  0.42426407f, 0.25f),
+  float3(-0.60000000f,  0.00000000f, 0.25f), float3(-0.42426407f, -0.42426407f, 0.25f),
+  float3( 0.00000000f, -0.60000000f, 0.25f), float3( 0.42426407f, -0.42426407f, 0.25f),
+  float3( 1.10865544f,  0.45922012f, 0.50f), float3( 0.45922012f,  1.10865544f, 0.50f),
+  float3(-0.45922012f,  1.10865544f, 0.50f), float3(-1.10865544f,  0.45922012f, 0.50f),
+  float3(-1.10865544f, -0.45922012f, 0.50f), float3(-0.45922012f, -1.10865544f, 0.50f),
+  float3( 0.45922012f, -1.10865544f, 0.50f), float3( 1.10865544f, -0.45922012f, 0.50f),
+};
+
 // Whether a vehicle that moves by itself is near the road point `pc`: points round it on its plane, a little above, are looked up on the screen, and what is seen there is asked whether it is a
 // vehicle, close by, whose own motion differs from the camera's (the vehicle table). A car that stands, or that is only seen by a moving camera, is not.
 bool AoMovingCarNear(float3 pc, float3 normal, float2 size, uint depth_slot) {
@@ -344,9 +356,8 @@ bool AoMovingCarNear(float3 pc, float3 normal, float2 size, uint depth_slot) {
   const float3 along = cross(normal, across);
   [loop]
   for (uint i = 0u; i < 16u; ++i) {
-    const float angle = (float(i) + (i < 8u ? 0.0f : 0.5f)) * (6.2831853f / 8.0f);
-    const float reach = i < 8u ? 0.5f * kCarReach : kCarReach;
-    const float3 s = pc + (across * cos(angle) + along * sin(angle)) * reach + normal * (i < 8u ? 0.25f : 0.5f);
+    const float3 ring = kCarRing[i];
+    const float3 s = pc + across * ring.x + along * ring.y + normal * ring.z;
     if (s.z < 0.1f) {
       continue;
     }
@@ -479,6 +490,8 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // The stamp (above): the road only, never a vehicle, the ray traced filter or the contact shadows' image.
   if (trace || vehicle != 0u || AoContactHistory() || (g_push.slots2.z & (1u << 31)) != 0u) {
     stamp = 0.0f;
+  } else if ((g_push.slots2.z & (1u << 25)) != 0u && stamp > kCarFrames * 0.5f) {
+    stamp -= 1.0f;
   } else {
     stamp = AoMovingCarNear(pc, normal, size, depth_slot) ? kCarFrames : max(stamp - 1.0f, 0.0f);
   }

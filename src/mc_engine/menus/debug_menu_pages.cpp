@@ -156,6 +156,8 @@ constexpr double kHudAlphaVals[]          = {1.0, 0.75, 0.5, 0.25, 0.0};
 
 // Each submenu row opens its own debug page.
 const ItemDef kDebugHubItems[] = {
+    Bool("PM_RxDbgCustomRtFixes", "aa_custom_rt_lighting_fixes", "RT/LIGHTING FIXES: "),
+    Bool("PM_RxDbgCustomPerf", "aa_custom_cpu_perf", "CPU/PERF OPTS: "),
     Submenu("PM_RxDbgSubFixes", "FIXES",       "RxDbgFixesMenu"),
 #if defined(LARECOMP_HAS_GPU)
     NativeOnly(Submenu("PM_RxDbgSubFixes2", "PICTURE FIXES", "RxDbgFixes2Menu")),

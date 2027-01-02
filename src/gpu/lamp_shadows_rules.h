@@ -849,6 +849,7 @@ inline void CommitStatic(StaticLayer* layer, const PassPlan& plan, uint64_t id, 
 struct Published {
   uint64_t id = 0;
   uint32_t tile = 0;
+  uint32_t band_size = 0;      // optional sub-rect side inside a fixed banded slot (0: use slot's full size)
   float weight = 0.0f;
   bool valid = false;          // a view was made (the planner and the matrices worked)
   bool has_live = false;       // the live tile holds casters this frame
@@ -913,8 +914,12 @@ inline void BuildFrame(const std::vector<Published>& lamps, const PublishInput& 
     const int live_pool = in.banded ? in.layout->FindPool(sa::ProviderId::kLamps, sa::PoolRole::kLive, p.tile) : in.live_pool;
     const int static_pool = in.banded ? in.layout->FindPool(sa::ProviderId::kLamps, sa::PoolRole::kStatic, p.tile) : in.static_pool;
     const uint32_t slot = in.banded ? 0u : p.tile;
-    const sa::Rect live = in.layout->SlotRect(uint32_t(live_pool), slot);
-    const sa::Rect stat = in.cache ? in.layout->SlotRect(uint32_t(static_pool), slot) : sa::Rect{};
+    sa::Rect live = in.layout->SlotRect(uint32_t(live_pool), slot);
+    sa::Rect stat = in.cache ? in.layout->SlotRect(uint32_t(static_pool), slot) : sa::Rect{};
+    if (in.banded && p.band_size != 0) {
+      if (live.valid() && p.band_size < live.size) live.size = p.band_size;
+      if (stat.valid() && p.band_size < stat.size) stat.size = p.band_size;
+    }
     if (!live.valid() || (in.banded && in.cache && !stat.valid())) {
       continue;
     }

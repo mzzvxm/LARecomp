@@ -1726,6 +1726,7 @@ void TemporalSystem::BeginFrame(uint32_t slot, plume::RenderCommandList* list) {
   ReadUpscalerChoice();
   ReadRenderScale();
   if (!frame_open_) {
+    trigger_samples_ = 0;
     // A frame is jittered whole or not at all, and drawn at one scale: the path changes only
     // between frames, here, before the frame's first draw.
     UpdateDenoiserPlan();
@@ -2061,8 +2062,11 @@ rr::RawModes TemporalSystem::RawModes() {
 }
 
 rayregen::SignalModes TemporalSystem::RegenModes() {
-  // The frame's own view is known from its first main draw (OnMainView), as RawModes(): the pause, garage and map worlds are not ones the effects' guides exist for.
-  const bool play_view = frame_.samples != 0 && frame_.view == temporal::View::kPlay;
+  // The frame's own view is known from its first main draw (OnMainView) when an upscaler runs, or from the trigger's main depth samples (NoteTriggerSamples) when no upscaler is active:
+  // the pause, garage and map worlds are not ones the effects' guides exist for.
+  const uint32_t samples = frame_.samples != 0 ? frame_.samples : trigger_samples_;
+  const temporal::View view = frame_.samples != 0 ? frame_.view : temporal::ViewOfSamples(samples);
+  const bool play_view = samples != 0 && view == temporal::View::kPlay;
   auto modes = regen_.Modes(play_view, rr::RawSwitchOn(int(larecomp::settings::mcla_gpu_ray_regen_ssr.Get())));
   using denoiser::Site;
   constexpr denoiser::VendorClaim<rayregen::SignalModes> claims[] = {

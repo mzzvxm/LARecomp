@@ -97,6 +97,30 @@ inline bool IsGBufferNightPane(std::string_view name) {
   return false;
 }
 
+// Opaque/alpha-tested night shaders that have no per-pixel normal (foliage, palm trunks, store interiors, grime metal, road studs, tunnel tiles).
+// Without a G-buffer variant, the host ZERO/ZERO blend cannot clear missing SV_Target1..3 outputs, leaving background walls' RT1/RT2/RT3 behind them.
+inline constexpr std::string_view kGBufferNightClearNames[] = {
+    "xCityStoreInterior__PSMultiLight",
+    "xCityStoreInterior__PSMultiLightInterior",
+    "xPropFoliage__PSMultiLight",
+    "xPropFoliageTrunk__PSMultiLight",
+    "xPropFoliageTrunk__PSMultiLightInterior",
+    "xCityGrimeMetal__PSMultiLight",
+    "xCityGrimeMetal__PSMultiLightInterior",
+    "xCityRoadStud__PSMultiLight",
+    "xCityRoadStud__PSMultiLightInterior",
+    "xCityTunnelTile__PSMultiLight",
+    "xCityTunnelTile__PSMultiLightInterior",
+    "xmc4_rmptfx_model__PSMultiLight",
+};
+inline constexpr size_t kGBufferNightClearCount = sizeof(kGBufferNightClearNames) / sizeof(kGBufferNightClearNames[0]);
+inline bool IsGBufferNightClear(std::string_view name) {
+  for (const std::string_view clear : kGBufferNightClearNames) {
+    if (clear == name) return true;
+  }
+  return false;
+}
+
 // The reasons a shader is left out (also what the tests look for): the variant step counts the shaders left out for the same reason together.
 inline constexpr std::string_view kGBufferNightSkipLampsOnly = "its light has no normal (the lamps by distance only)";
 inline constexpr std::string_view kGBufferNightSkipUnlit = "it has no per pixel light";

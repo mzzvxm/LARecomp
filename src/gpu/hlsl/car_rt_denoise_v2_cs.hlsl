@@ -31,6 +31,7 @@ ConstantBuffer<CarDnPush> g_push : register(b0, space3);
 #endif
 
 bool Glass() { return (g_push.config.z & 1u) != 0u; }
+bool CustomFixes() { return (g_push.config.z & 4u) != 0u; }
 bool Inside(int2 p, int4 rect) { return all(p >= rect.xy) && all(p < rect.zw); }
 float4 Read(uint slot, int2 p) { return g_textures[BindlessTexture2DIndex(slot)].Load(int3(p, 0)); }
 
@@ -57,7 +58,8 @@ float2 Project(float3 p, float2 lens) {
 float HitWeight(float a, float b, bool glass) {
     if (a == 0.0 || b == 0.0) return a == b ? 1.0 : (glass ? 0.0 : 0.4);
     const float tolerance = glass ? 0.03 + 0.025 * min(a, b) : 0.15 + 0.35 * min(a, b);
-    return saturate(1.0 - abs(a - b) / tolerance);
+    const float weight = saturate(1.0 - abs(a - b) / tolerance);
+    return (glass || !CustomFixes()) ? weight : max(weight, 0.25);
 }
 
 float Sharp(int2 p) {
@@ -106,6 +108,7 @@ struct Moment {
     float3 colour;
     float weight;
     float hidden;
+    float hit;
     float count;
     float variance;
     float support;
@@ -159,6 +162,7 @@ Moment GatherHistory(float3 position, float3 normal, uint instance, float hit) {
         history.colour = lerp(history.colour, signal.rgb, fraction);
         history.weight = lerp(history.weight, abs(signal.a), fraction);
         history.hidden = lerp(history.hidden, max(0.0, -signal.a), fraction);
+        history.hit = lerp(history.hit, guide.z, fraction);
         history.count = lerp(history.count, Samples(guide.w), fraction);
         history.support += weight;
     }
@@ -227,8 +231,10 @@ void Temporal(int2 p, float4 raw, float4 guide) {
     const float hidden = lerp(max(0.0, -signal.a), min(history.hidden, weight), keep);
     const float variance = Dn2Variance(history.variance, dot(deviation * deviation, float3(1.0, 0.25, 0.25)),
                                        Square(colour - previous), keep);
+    const float filteredHit = (Glass() || !CustomFixes()) ? hit
+        : (hit > 0.0 && history.hit > 0.0 ? lerp(hit, history.hit, keep) : max(hit, history.hit * keep));
     g_out[outPixel] = Finish(lerp(colour, previous, keep), mixedWeight, hidden);
-    g_features[outPixel] = float4(guide.xy, hit, PackMoments(variance, min(16.0, 1.0 + history.count * keep)));
+    g_features[outPixel] = float4(guide.xy, filteredHit, PackMoments(variance, min(16.0, 1.0 + history.count * keep)));
 }
 
 void Spatial(int2 p, float4 raw, float4 guide) {
@@ -268,7 +274,9 @@ void Spatial(int2 p, float4 raw, float4 guide) {
         if (!(geo * hit > 0.0)) continue;
         const float4 tap = Signal(Read(g_push.slots.x, g_push.config.x == 1u ? q - g_push.rect.xy : q));
         const float difference = sqrt(Square(own.rgb - tap.rgb));
-        const float scale = Glass() ? max(0.005, sigma * 2.0 + signal * 0.10) : sigma * 4.0 + signal + 0.025;
+        const float pairSignal = max(signal, Dn2YCoCg(tap.rgb).x);
+        const float scale = Glass() ? max(0.005, sigma * 2.0 + signal * 0.10)
+                                    : (CustomFixes() ? sigma * 4.0 + pairSignal * 0.15 + 0.025 : sigma * 4.0 + signal + 0.025);
         const float kernel = (offset.x == 0 || offset.y == 0 ? 2.0 : 1.0) * geo * hit /
                              (1.0 + difference / scale);
         total += kernel;

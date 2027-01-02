@@ -49,6 +49,7 @@ float4 Dn2Feature(RtDnPixel c, uint surface, float variance) {
 
 float4 Dn2ReadFeature(int2 p) { return g_textures[BindlessTexture2DIndex(Dn2W(kDn2Features))].Load(int3(p, 0)); }
 float4 Dn2ReadHistory(int2 p) { return g_textures[BindlessTexture2DIndex(Dn2W(kDn2Control) & 65535u)].Load(int3(p, 0)); }
+bool Dn2CustomFixes() { return (Dn2W(kDn2Control) & (1u << 21u)) != 0u; }
 
 float Dn2Samples(float a) {
 #ifdef RT_DN_OUT_UNORM8
@@ -145,7 +146,15 @@ Dn2History Dn2Gather(float2 pixel, float2 lens, float3 origin, float3 normal, ui
 #else
       if (surface != id) continue;
 #endif
+#if RT_DN_PROFILE == RT_DN_PROFILE_AMBIENT
+      if (Dn2CustomFixes()) {
+        if (abs(guide.x - origin.z) > 0.04f * origin.z + 0.03f || plane > 0.025f * origin.z + 0.04f || cosine < 0.78f) continue;
+      } else if (!Dn2AcceptGeometry(guide.x, origin.z, plane, cosine)) {
+        continue;
+      }
+#else
       if (!Dn2AcceptGeometry(guide.x, origin.z, plane, cosine)) continue;
+#endif
     }
     const float4 value = Dn2ReadHistory(q);
     const float samples = Dn2Samples(value.a);
@@ -241,11 +250,20 @@ void Dn2Temporal(uint3 id) {
     }
   }
   const float3 sigma = sqrt(spread);
-  const float3 a = max(min(low, clip), mean - 1.8f * sigma);
-  const float3 b = min(max(high, clip), mean + 1.8f * sigma);
+  float3 a = max(min(low, clip), mean - 1.8f * sigma);
+  float3 b = min(max(high, clip), mean + 1.8f * sigma);
+  float tolerance = 2.0f * sqrt(spatialVariance) + 0.015f + 0.08f * Dn2Magnitude(current);
+#if RT_DN_PROFILE == RT_DN_PROFILE_AMBIENT || defined(RT_DN_VIS)
+  if (Dn2CustomFixes()) {
+    const float boxFloor = count < 4.0f ? 0.35f : 0.22f;
+    const float3 radius = max(2.0f * sigma, float3(boxFloor, boxFloor, boxFloor));
+    a = mean - radius;
+    b = mean + radius;
+    tolerance = 2.5f * sqrt(spatialVariance) + 0.12f;
+  }
+#endif
   const float3 clipped = Dn2FromClip(RtDnClipToBox(Dn2ClipSpace(h.colour), a, b));
   const float change = sqrt(Dn2Square(h.colour - clipped));
-  const float tolerance = 2.0f * sqrt(spatialVariance) + 0.015f + 0.08f * Dn2Magnitude(current);
   const float consistent = 1.0f / (1.0f + change / tolerance);
   const float prior = h.weight >= 0.20f ? min(h.samples, cap - 1.0f) * min(1.0f, 1.8f * h.weight) * reliability * consistent : 0.0f;
   const float keep = prior / (1.0f + prior);
@@ -289,9 +307,16 @@ void Dn2Spatial(uint3 id) {
   const float rough = Dn2Rough(guide.z);
   const float share = Dn2Share(guide.z);
   const float step = float(1u << iteration);
-  float deviation = iteration == 0 ? sqrt(guide.w) : signal.a;
+#if RT_DN_PROFILE == RT_DN_PROFILE_AMBIENT || defined(RT_DN_VIS)
+  const bool customVis = Dn2CustomFixes();
+#else
+  const bool customVis = false;
+#endif
+  const float guideDev = customVis && samples < 8.0f ? max(sqrt(guide.w), 0.08f) : sqrt(guide.w);
+  float deviation = iteration == 0 ? guideDev : signal.a;
   float3 value = signal.rgb;
-  if (guide.x > 0.0f && share > 0.0f && guide.w > 1.0e-8f && step * 0.8f <= Dn2SpatialRadius(guide, rough, samples, sqrt(guide.w), temporal.rgb)) {
+  if (guide.x > 0.0f && share > 0.0f && (guide.w > 1.0e-8f || (customVis && samples < 8.0f)) &&
+      step * 0.8f <= Dn2SpatialRadius(guide, rough, samples, guideDev, temporal.rgb)) {
     const float2 lens = Dn2Lens();
     const float3 n = Dn2Normal(guide.y);
     const float3 pos = Dn2Position(float2(p), guide.x, lens);

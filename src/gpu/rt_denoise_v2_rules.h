@@ -9,6 +9,7 @@ inline constexpr uint32_t kControl = 31;
 inline constexpr uint32_t kIterationShift = 16;
 inline constexpr uint32_t kHasHistory = 1u << 19;
 inline constexpr uint32_t kFinal = 1u << 20;
+inline constexpr uint32_t kCustomFixes = 1u << 21;
 inline constexpr uint32_t kMaxIterations = 5;
 inline constexpr uint32_t kFeatureBytes = 16;
 

@@ -8,6 +8,7 @@
 
 #include <rex/logging/log_category.h>
 
+#include "settings/larecomp_settings.h"
 #include "car_rt_scene.h"
 #include "descriptors.h"
 #include "device.h"
@@ -285,7 +286,7 @@ void CarRtDenoiseV2::Record(plume::RenderCommandList* list, History& history, Ho
   push.lens[2] = history.frame.tan_x;
   push.lens[3] = history.frame.tan_y;
   push.config[1] = frame_.divisor;
-  push.config[2] = (glass ? 1u : 0u) | (have_last ? 2u : 0u);
+  push.config[2] = (glass ? 1u : 0u) | (have_last ? 2u : 0u) | (larecomp::settings::aa_custom_rt_lighting_fixes.Get() ? 4u : 0u);
   push.config[3] = aux;
   push.trace[0] = frame_.cone;
   push.trace[1] = float(instance_count_);

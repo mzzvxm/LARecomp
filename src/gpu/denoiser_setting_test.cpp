@@ -834,6 +834,7 @@ void ConsumerWiringChecks(const std::string& dir) {
   const size_t se = At(ssr, "\n}\n", sb == std::string::npos ? 0 : sb);
   const std::string sfn = (sb == std::string::npos || se == std::string::npos) ? std::string() : ssr.substr(sb, se - sb);
   Check(!sfn.empty() && Has(sfn, "denoiser::NoteConsumer(rr::Consumer::kSsr, raw_for_rr && level_ != ssr::Level::kOff);") && Has(sfn, "rr::RawSwitchOn(int(larecomp::settings::mcla_gpu_dlss_rr_ssr.Get()))"), "ScreenReflections::BeginFrame tells the board whether SSR would hand Ray Reconstruction its rays");
+  Check(Has(sfn, "rayregen::RowListed()") && Has(sfn, "rr::RawSwitchOn(int(larecomp::settings::mcla_gpu_ray_regen_ssr.Get()))"), "ScreenReflections::BeginFrame uses mcla_gpu_ray_regen_ssr when AMD FSR Ray Regeneration is listed");
   Check(Before(sfn, "level_ = level;", "denoiser::NoteConsumer(rr::Consumer::kSsr"), "... after the level is settled (a setting that cannot be made reads as off)");
   Check(Has(sfn, "denoiser::NoteConsumer(rr::Consumer::kCityRtReflections, raw_for_rr && rt_.wanted());") && Before(sfn, "rt_.BeginFrame(garage ? ssr::Level::kOff : level_, classify_enabled_);", "denoiser::NoteConsumer(rr::Consumer::kCityRtReflections"),
         "ScreenReflections::BeginFrame tells the board whether the ray traced fallback is wanted, after the fallback has decided its level");

@@ -146,6 +146,19 @@ float3 GiaLookupNetMixed(GiSample s, float3 n, GiaFrame fr, float4 pixelTerm)
 
 float4 GiaLoadPlane(uint slot, int2 p)
 {
+#ifdef LC_COMPOSITE_CACHE
+    if (all(p == lc_cache_pixel))
+    {
+        if (slot == lc_cache_rt2_slot)
+        {
+            return lc_cache_rt2;
+        }
+        if (slot == lc_cache_rt3_slot)
+        {
+            return lc_cache_rt3;
+        }
+    }
+#endif
 #if GIA_MS
     return g_textures_ms[BindlessTextureMSIndex(slot)].Load(p, g_push.info.z);
 #else
@@ -316,6 +329,28 @@ float4 main(float4 position : SV_Position) : SV_Target
     GiaFrame fr = GiaLoadFrame();
     float4 none = float4(0.0f, 0.0f, 0.0f, 0.0f);
 
+    // Check depth first so sky pixels skip RT1/RT2 G-buffer plane reads.
+#ifdef LC_COMPOSITE_CACHE
+    float stored = (g_push.slots.x == lc_cache_depth_slot && all(pixel == lc_cache_pixel))
+        ? lc_cache_depth
+        : GiaLoadPlane(g_push.slots.x, pixel).r;
+#else
+#if GIA_MS
+    float stored = g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(pixel, g_push.info.z).r;
+#else
+    float stored = g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(pixel, 0)).r;
+#endif
+#endif
+    float t = GiaLinearDepth(stored, fr.lin);
+    if (!(t < GIA_SKY))
+    {
+        if (view != 0u)
+        {
+            return none;
+        }
+        GIA_EMPTY;
+    }
+
     // The surface: no normal, nothing to light (a family the G-buffer does not cover yet, the sky).
     float2 rt1 = GiaLoadPlane(g_push.slots.y, pixel).xy;
     if (!GbRt1Valid(rt1))
@@ -330,20 +365,6 @@ float4 main(float4 position : SV_Position) : SV_Target
     if (view == 0u && (!any(rt2 > 0.0f) || !(rt2.w > 0.0f)))
     {
         GIA_EMPTY;  // no albedo (a family that writes none yet, a road) or an emissive surface: it takes no bounce
-    }
-#if GIA_MS
-    float stored = g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(pixel, g_push.info.z).r;
-#else
-    float stored = g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(pixel, 0)).r;
-#endif
-    float t = GiaLinearDepth(stored, fr.lin);
-    if (!(t < GIA_SKY))
-    {
-        if (view != 0u)
-        {
-            return none;
-        }
-        GIA_EMPTY;
     }
     float3 n = GbRt1Decode(rt1);
 
@@ -428,7 +449,8 @@ float4 main(float4 position : SV_Position) : SV_Target
                 if (!guidesDone)
                 {
                     // A valid anchor guarantees a positive weight in the same quad.
-                    float2 centre = GiaLoadPlane(g_push.slots.y, min(pixel & ~1, rlast)).xy;
+                    int2 anchor = min(pixel & ~1, rlast);
+                    float2 centre = all(anchor == pixel) ? rt1 : GiaLoadPlane(g_push.slots.y, anchor).xy;
                     guidesDone = GbRt1Valid(centre);
                 }
                 if (guidesDone)

@@ -274,7 +274,8 @@ rtao::Plan RtAo::PlanFrame(const Inputs& in, const CarRtView& top_level, bool bo
   facts.reach_override = reach_override_;
   facts.scale = scale_ == 1 || scale_ == 2 || scale_ == 4 ? scale_ : 2u;
   // CHECK: sweep tyre contacts, thin poles and silhouettes during a live scale change on both APIs.
-  if (rtao::UseQuarterAt4k(settings::mcla_gpu_rtao_quarter_at_4k.Get(), in.render[1], scale_ == 0, raw_, in.interior)) {
+  if (!settings::aa_custom_rt_lighting_fixes.Get() &&
+      rtao::UseQuarterAt4k(settings::mcla_gpu_rtao_quarter_at_4k.Get(), in.render[1], scale_ == 0, raw_, in.interior)) {
     facts.scale = 4;
   }
   if (facts.wanted && facts.view_supported && available()) {

@@ -159,6 +159,36 @@ inline uint32_t MaterialRt3ClassAndFlags(uint32_t word) { return (word >> kMater
 constexpr uint32_t VehicleLampGridMode(uint64_t pixel_key) {
   return pixel_key == 0xFC6118250A283237ull ? kModeVehicleLampGrid : 0u;
 }
+// Street-lamp grid fetch slots (local_lights.cpp: ColorT1=7, ColorT2=8, Position=9, IndexGrid2=11, IndexGrid1=12).
+inline constexpr uint32_t kLampGridFetchMask = (1u << 7) | (1u << 8) | (1u << 9) | (1u << 11) | (1u << 12);
+// True for every pixel shader (vehicle or world) that actually reads the street-lamp grid; excludes non-grid world
+// shaders such as foliage trunks/leaves, props, pedestrians, road studs, and day shaders drawn at night.
+constexpr uint32_t LampGridMode(uint64_t pixel_key, uint32_t texture_fetch_mask, uint32_t features, uint32_t headlight_feature_bit) {
+  if (VehicleLampGridMode(pixel_key) != 0u) return kModeVehicleLampGrid;
+  if ((features & headlight_feature_bit) != 0u) return kModeVehicleLampGrid;
+  if ((texture_fetch_mask & kLampGridFetchMask) == kLampGridFetchMask) return kModeVehicleLampGrid;
+  return 0u;
+}
+// Retail pixel shader keys for kGBufferNightClearNames (used so aa_custom_rt_lighting_fixes can live-toggle clearing G-buffer planes on these shaders).
+constexpr bool IsNightClearShaderKey(uint64_t pixel_key) {
+  switch (pixel_key) {
+    case 0x0696A9BDCE63F632ull:  // xCityStoreInterior__PSMultiLight
+    case 0xF438A7335EB830C0ull:  // xCityStoreInterior__PSMultiLightInterior
+    case 0x4D4C81A14673B59Full:  // xPropFoliage__PSMultiLight
+    case 0x47CE0D65B082F7BCull:  // xPropFoliageTrunk__PSMultiLight
+    case 0x0C97C8D0093BFC6Eull:  // xPropFoliageTrunk__PSMultiLightInterior
+    case 0xC7221D261DB78F18ull:  // xCityGrimeMetal__PSMultiLight
+    case 0xC9FFE9D84C205785ull:  // xCityGrimeMetal__PSMultiLightInterior
+    case 0xE99FAC98BA8AC8C3ull:  // xCityRoadStud__PSMultiLight
+    case 0x55DC912974F9F491ull:  // xCityRoadStud__PSMultiLightInterior
+    case 0x93381F4DEFDAC6AFull:  // xCityTunnelTile__PSMultiLight
+    case 0x884A48ED7B9CA1D5ull:  // xCityTunnelTile__PSMultiLightInterior
+    case 0x840949CCF4C5CE2Full:  // xmc4_rmptfx_model__PSMultiLight
+      return true;
+    default:
+      return false;
+  }
+}
 inline uint32_t MaterialLitByte(uint32_t word) { return (word >> kMaterialLitShift) & 255u; }
 // The consumer's side, from the stored bytes.
 inline SurfaceClass ClassOfByte(uint32_t class_and_flags) { return SurfaceClass(class_and_flags & kClassMask); }

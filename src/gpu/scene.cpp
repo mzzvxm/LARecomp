@@ -3595,6 +3595,10 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
       // The texture's row on top of it (gbuffer_materials.h): a texture that says it is glass, chrome or wet asphalt, or how rough it is; the census counts the draw.
       block.material = gbuffer_texmat_.Finish(block.material, d.gbuffer_texture, d.ps ? d.ps->key : 0, d.geometry.count);
       if (!d.gbuffer_zero_planes) block.mode |= gbuffer::VehicleLampGridMode(d.ps ? d.ps->key : 0);
+      if (!d.gbuffer_zero_planes && larecomp::settings::aa_custom_rt_lighting_fixes.Get() && d.ps != nullptr) {
+        block.mode |= gbuffer::LampGridMode(d.ps->key, d.ps->texture_fetch_mask, d.ps->features,
+                                            ShaderStore::FeatureBit(larecomp::shaderpack::kFeatureHeadlight));
+      }
       block.frame = uint32_t(frame_serial_);
       std::memcpy(out, &block, sizeof(block));
       return;
@@ -3702,6 +3706,9 @@ PipelineKey Scene::GBufferKey(const XenosState& state, const DrawRecord& r, Prep
     GBufferWord out;
     out.vs_word = d.key.vs_variant;
     if (!d.ps || (d.ps->features & ShaderStore::FeatureBit(larecomp::shaderpack::kFeatureGBuffer)) == 0) {
+      return out;
+    }
+    if (!larecomp::settings::aa_custom_rt_lighting_fixes.Get() && gbuffer::IsNightClearShaderKey(d.ps->key)) {
       return out;
     }
     const uint32_t word = shaders_.ChooseVariant(*d.ps, chain::FeaturesOf(asked) | chain::FeatureBit(larecomp::shaderpack::kFeatureGBuffer), chain::SpecOf(asked), d.vs,
@@ -5406,6 +5413,9 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
     ao_->SetFrameJitter(jitter, temporal_ ? temporal_->RenderToOutput() : 1.0f);
     const bool ao_ran = ao_->OnResolve(record, summary, list, UpscalerRunning());
     order_.Note(frame_order::Step::kAo, ao_ran);
+  }
+  if (larecomp::settings::aa_custom_rt_lighting_fixes.Get() && temporal_ && rayregen::RowListed()) {
+    temporal_->NoteTriggerSamples(temporal::MainDepthSamples(summary.source_key));
   }
   const rayregen::SignalModes regen_modes = temporal_ && rayregen::RowListed() ? temporal_->RegenModes() : rayregen::SignalModes{};
   RegenAsk regen_ask;

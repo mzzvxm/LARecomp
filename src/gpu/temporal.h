@@ -485,6 +485,7 @@ class TemporalSystem {
   // frame: the twin of RawModes() (the effect's own debug switch is the A/B; no upscaled frame is needed). With the plan not Ray Regeneration (every PC but a Radeon RX 9000 with the row on its value) it
   // says "not Ray Regeneration's" for every effect and nothing else happens. The frame's jitter, render pixels +y down, is what the effect's guide pass takes the jitter out with.
   rayregen::SignalModes RegenModes();
+  void NoteTriggerSamples(uint32_t samples) { trigger_samples_ = samples; }
   void FrameJitter(float out[2]) const {
     out[0] = frame_.jitter[0];
     out[1] = frame_.jitter[1];
@@ -895,6 +896,7 @@ class TemporalSystem {
   rr::Plan rr_plan_;
   rr::RawModes rr_raw_last_;               // The raw answer last logged
   rayregen::Planner regen_;                // AMD FSR Ray Regeneration's plan, context and modes
+  uint32_t trigger_samples_ = 0;           // Main depth guest samples at the trigger when the temporal upscaler is off
   bool rr_raw_logged_ = false;
   const HostImage* rr_hit_[2] = {nullptr, nullptr};   // This frame's hit distance images (NoteRrHit)
   const HostImage* rr_bounce_hit_ = nullptr;          // This frame's bounce light hit distance image (NoteRrBounceHit)
