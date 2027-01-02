@@ -771,6 +771,7 @@ private:
                 ImGui::BeginTooltip();
                 if (!r.name.empty() && r.name != r.gamertag) ImGui::TextUnformatted(r.name.c_str());
                 ImGui::TextUnformatted(under.c_str());
+                RoomRules(r.props);
                 ImGui::EndTooltip();
             }
             const int est = (s.ping_ms >= 0 && r.host_rtt_ms >= 0) ? s.ping_ms + r.host_rtt_ms : -1;
