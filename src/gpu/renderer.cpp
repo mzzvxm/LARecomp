@@ -365,8 +365,8 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     // asks for it. Initialized before the effects that use it (the ray traced car reflections).
     {
       const bool vulkan = ActiveBackend() == Backend::kVulkan;
-      const std::string why = ActiveBackend() == Backend::kMetal ? "Metal ray tracing is not implemented" :
-                              CarRtUnsupportedReason(device_.capabilities(), vulkan, device_.wave_ops());
+      const bool metal = ActiveBackend() == Backend::kMetal;
+      const std::string why = CarRtUnsupportedReason(device_.capabilities(), vulkan, device_.wave_ops());
       if (!why.empty()) {
         REXLOG_INFO("[gpu] car ray tracing: not available: {}", why);
       } else if (car_rt_.Initialize(device_, frames_, upload_, heap_, passes_, edram_, pass_timing_, car_frame_)) {
@@ -376,6 +376,9 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
           // the structures are still set up, so mcla_gpu_rt_tier can force a tier for a test. The launcher reads this line like the others.
           REXLOG_INFO("[gpu] car ray tracing: not available: the ray tracing tier is none on this graphics card or class (see the '[gpu] ray tracing tier' line), "
                       "so the ray traced car effects stay off");
+        } else if (metal) {
+          REXLOG_INFO("[gpu] car ray tracing: available (Metal ray queries, MTLAccelerationStructure): the player's car is built into ray tracing "
+                      "structures while an effect asks for them");
         } else if (vulkan) {
           REXLOG_INFO("[gpu] car ray tracing: available (Vulkan ray queries, VK_KHR_ray_query): the player's car is built into ray tracing "
                       "structures while an effect asks for them");

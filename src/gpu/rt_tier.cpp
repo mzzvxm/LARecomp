@@ -107,9 +107,9 @@ void InitializeRt(const plume::RenderDeviceDescription& description, const plume
     g_key.driver_version = probe.driver_version;
     g_key.vulkan = probe.vulkan;
     g_key.name = description.name;
-    // A benchmark makes sense for a card that can trace and is a real discrete one of a class above Low: nothing is measured for a card that
-    // shares memory (nothing heavy runs on it) or one that has no ray tracing at all.
-    g_bench_wanted = probe.api_rt && verdict.tier != RtTier::kNone && !adapter.software && !adapter.uma && !adapter.integrated &&
+    // A benchmark makes sense for a card that can trace and is a real discrete one (or Apple Silicon) of a class above Low.
+    const bool discrete_or_apple = (!adapter.uma && !adapter.integrated) || adapter.vendor_id == kVendorApple;
+    g_bench_wanted = probe.api_rt && verdict.tier != RtTier::kNone && !adapter.software && discrete_or_apple &&
                      ClassDetected() != GpuClass::kLow;
   }
   g_table_tier.store(static_cast<uint8_t>(verdict.tier), std::memory_order_relaxed);

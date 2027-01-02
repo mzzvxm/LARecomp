@@ -88,6 +88,15 @@ double Mib(uint64_t bytes) {
 // ---------------------------------------------------------------------------
 
 std::string CarRtUnsupportedReason(const plume::RenderDeviceCapabilities& caps, bool vulkan, const backend::WaveOps& waves) {
+  if (ActiveBackend() == Backend::kMetal) {
+    if (!caps.rayQuery) {
+      return "the Metal device does not support hardware ray tracing (requires Apple Silicon M3 / Apple GPU Family 9 or newer)";
+    }
+    if (!caps.bufferDeviceAddress || !caps.descriptorIndexing) {
+      return "the Metal device lacks argument buffers tier 2 or GPU buffer addresses";
+    }
+    return rr::WaveProblem(waves);
+  }
   // Plume's rayQuery is VK_KHR_ray_query with VK_KHR_acceleration_structure, buffer device addresses and Vulkan 1.2 together (plume_vulkan.cpp),
   // the whole of what the structures' builds and the SPIR-V 1.5 shaders (hlsl/car_rt_*.hlsl) need. The ray tracing pipelines are not needed.
   // The wave operations are not in Plume's capabilities: backend::QueryWaveOps asks the device (hlsl/car_rt_check_cs.hlsl and rt_bench_cs.hlsl use them).

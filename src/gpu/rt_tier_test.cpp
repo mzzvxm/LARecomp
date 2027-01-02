@@ -160,6 +160,16 @@ const NameCase kNames[] = {
     {kVendorIntel, "Intel(R) Arc(TM) B570 Graphics", true, RtTier::kWeak},
     {kVendorIntel, "Intel(R) Arc(TM) Graphics", false, RtTier::kWeak},
     {kVendorIntel, "Intel(R) Arc(TM) Pro A60 Graphics", false, RtTier::kWeak},
+    // Apple Silicon: M3+ have hardware RT cores; M1/M2 have no hardware RT cores
+    {kVendorApple, "Apple M5 Ultra", true, RtTier::kStrong},
+    {kVendorApple, "Apple M4 Max", true, RtTier::kStrong},
+    {kVendorApple, "Apple M5 Pro", true, RtTier::kStrong},
+    {kVendorApple, "Apple M3 Pro", true, RtTier::kStrong},
+    {kVendorApple, "Apple M3", true, RtTier::kWeak},
+    {kVendorApple, "Apple M4", true, RtTier::kWeak},
+    {kVendorApple, "Apple M2 Max", true, RtTier::kNone},
+    {kVendorApple, "Apple M1 Pro", true, RtTier::kNone},
+    {kVendorApple, "Apple M1", true, RtTier::kNone},
     // a name of another vendor's family never matches
     {kVendorAmd, "NVIDIA GeForce RTX 3060", false, RtTier::kWeak},
     {kVendorNvidia, "AMD Radeon RX 7800 XT", false, RtTier::kWeak},
@@ -300,7 +310,7 @@ void CheckTablesAreSound(const std::set<int>& name_hit, const std::set<int>& sku
     Check(!row.word.empty() || !row.series.empty(), what + ": has a word or a series, or it would match every card of its vendor");
     Check(row.series.empty() || row.lo <= row.hi, what + ": lo <= hi");
     Check(!row.family.empty(), what + ": has a family text for the log");
-    Check(row.vendor == kVendorNvidia || row.vendor == kVendorAmd || row.vendor == kVendorIntel, what + ": a known vendor");
+    Check(row.vendor == kVendorNvidia || row.vendor == kVendorAmd || row.vendor == kVendorIntel || row.vendor == kVendorApple, what + ": a known vendor");
     Check(name_hit.count(i) == 1, what + ": the test has an example that reaches it");
   }
   for (int i = 0; i < kRtIdSkuRows; ++i) {
@@ -358,6 +368,19 @@ void CheckDetection() {
     g.uma = true;
     const RtVerdict w = ClassifyRt(g);
     Check(w.tier == RtTier::kWeak && w.known && w.source == RtSource::kAdapterType, "a UMA card (the Deck's RDNA 2): weak, known");
+    // Apple Silicon UMA cards use the Apple Silicon hardware RT rows rather than the generic UMA fallback.
+    {
+      RtFacts m5pro = Facts(kVendorApple, "Apple M5 Pro");
+      m5pro.uma = true;
+      const RtVerdict v = ClassifyRt(m5pro);
+      Check(v.tier == RtTier::kStrong && v.known && v.source == RtSource::kName, "Apple M5 Pro (UMA): strong by name");
+      RtFacts m3 = Facts(kVendorApple, "Apple M3");
+      m3.uma = true;
+      Check(ClassifyRt(m3).tier == RtTier::kWeak, "Apple M3 base (UMA): weak by name");
+      RtFacts m2max = Facts(kVendorApple, "Apple M2 Max");
+      m2max.uma = true;
+      Check(ClassifyRt(m2max).tier == RtTier::kNone, "Apple M2 Max (UMA): none (no hardware RT cores)");
+    }
     RtFacts h = Facts(kVendorAmd, "AMD Radeon RX 7900 XTX");
     h.integrated = true;  // the type alone
     Check(ClassifyRt(h).tier == RtTier::kWeak, "an integrated type: weak whatever its name");
