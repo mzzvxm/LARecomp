@@ -31,6 +31,15 @@ int main() {
         for (uint8_t& b : block) b = fill;
         Check(Read(block) == kEverything, "a block without the mark allows everything");
     }
+    for (int bits = 0; bits < 8; ++bits) {
+        Rules rules;
+        Check(FromRoomValue(RoomValue(uint8_t(bits)), &rules), "a room's rules are known");
+        Check(rules == Rules{(bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0}, "and come back as sent");
+    }
+    for (const uint32_t other : {0u, 1u, 7u, 0x5A08u, 0x15A00u, 0xFFFFFFFFu}) {
+        Rules rules;
+        Check(!FromRoomValue(other, &rules) && rules == kDefault, "another value is not taken for them");
+    }
     Check(kDefault.two_wheels && !kDefault.hydraulics && !kDefault.shifting, "the defaults");
 
     BoostGate gate;
