@@ -13,6 +13,8 @@
 //   sub_8227D1B0  (to, block): a player takes the race options over
 //   sub_822A0210  a player's controls to the hydraulics: +40 flags (0x8000 on, 0xFF0000 the corners), +72 the car
 //   sub_823663D0  a car on two wheels: +8 the car's simulation, whose +576 bit 2 is the tournaments' own "no two wheels"
+//   sub_824574C8  (user, context, value, overlapped): sets a session context. The SDK keeps them in the order they first
+//                 came and a relay lists the first 24 of a room, so the rules go in ahead of the game's own
 //   sub_825586E8  (engine, 0): fills the engine's torque boost
 //
 #include "race_rules.h"
@@ -42,6 +44,7 @@ REX_EXTERN(__imp__rex_sub_8265A4A0);
 REX_EXTERN(__imp__rex_sub_826583C0);
 REX_EXTERN(__imp__rex_sub_8265DBF8);
 REX_EXTERN(__imp__rex_sub_8226BAD0);
+REX_EXTERN(__imp__rex_sub_824574C8);
 REX_EXTERN(__imp__rex_sub_82289F20);
 REX_EXTERN(__imp__rex_sub_82295BC8);
 REX_EXTERN(__imp__rex_sub_8227D1B0);
@@ -272,6 +275,16 @@ extern "C" REX_FUNC(rex_sub_8265DBF8) {
         g_chosen = true;
     }
     __imp__rex_sub_8265DBF8(ctx, base);
+}
+
+extern "C" REX_FUNC(rex_sub_824574C8) {
+    PPCContext rules = ctx;
+    rules.r1.u32 -= 256;
+    rules.r4.u64 = kRoomContext;
+    rules.r5.u64 = RoomValue(g_rules.load(std::memory_order_relaxed));
+    rules.r6.u64 = 0;
+    __imp__rex_sub_824574C8(rules, base);
+    __imp__rex_sub_824574C8(ctx, base);
 }
 
 extern "C" REX_FUNC(rex_sub_82289F20) {
