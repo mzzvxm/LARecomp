@@ -554,6 +554,12 @@ class Fixture(unittest.TestCase):
         with patch('checks.subprocess.run', side_effect=fake_run):
             checks.check_bitcode_paths(archive, ['member.o'], 'llvm-ar', 'llvm-dis')
 
+    def test_the_linux_disk_list_is_allowed_and_nothing_under_it(self):
+        checks.check_member_path_text('linux.cpp.o', '/sys/dev/block/')
+        for path in ('/sys/dev/block/8:1', '/sys/dev/private/'):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'absolute path'):
+                checks.check_member_path_text('linux.cpp.o', path)
+
     def test_bitcode_path_match_distinguishes_unc_paths_from_llvm_escapes(self):
         self.assertIsNotNone(checks.ABSOLUTE_PATH.search(r'\\\\server\\share\\toolchain\\clang.exe'))
         for text in (r'\\t\00', r'\\n\00', r'\\r\00', r'\\22\00', r'/\\00\\00\\DC.\\/\\00', r'/-0-0/102030'):

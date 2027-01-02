@@ -344,6 +344,8 @@ RUNTIME_PATHS = (
     '/proc/meminfo',
     '/bin/sh',
     '/etc/machine-id',
+    # Where Linux lists the disks.
+    '/sys/dev/block',
 )
 GAME_VIRTUAL_PATH_PREFIXES = ('a:/archive/',)
 KNOWN_RELATIVE_URL_PATHS = ('/identity/v1', '/identity/v1/pubkey', '/mods/manifest', '/rmr/v1', '/lb/v1',
