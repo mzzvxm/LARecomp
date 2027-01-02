@@ -1,6 +1,7 @@
 #pragma once
-// The rules of an online race a host can set: what they are and how they travel.
+// The rules of an online race a host can set: what they are, how they travel and when a car earns its torque boost.
 // No game in here (race_rules_test.cpp); race_rules.cpp has the hooks.
+#include <algorithm>
 #include <cstdint>
 
 namespace larecomp::race_rules {
@@ -34,5 +35,52 @@ inline Rules Read(const uint8_t* block) {
     const uint8_t bits = block[kRulesAt];
     return {(bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0};
 }
+
+// The engine gives extra torque for a moment after every gear change, and the game refills it whole each time, so going
+// down and up a gear over and over keeps it on. Here a refill has to be earned: by a gear higher than any since the last
+// slow-down, or by slowing down. A run through the gears and the way out of a corner get what they always got.
+class BoostGate {
+public:
+    static constexpr float kSlowed = 0.9f;      // of the best speed since the last refill
+    static constexpr float kStanding = 5.0f;    // m/s: a launch is always free
+
+    void Reset() { *this = BoostGate{}; }
+
+    // Every step of the car, before the game's own.
+    void Step(float speed, float throttle, int gear) {
+        if (coasting_ && throttle > 0.0f) {
+            coasting_ = false;
+            Spend(speed, gear);
+        }
+        best_ = std::max(best_, speed);
+        if (speed < kStanding || speed < best_ * kSlowed) earned_ = true;
+    }
+
+    // The game refills after a gear change.
+    bool GearChange(float speed, int gear) {
+        if (!earned_ && gear <= top_) return false;
+        Spend(speed, gear);
+        return true;
+    }
+
+    // The game refills on every step with the throttle closed: it is spent once the throttle opens.
+    bool Coast() {
+        if (!earned_) return false;
+        coasting_ = true;
+        return true;
+    }
+
+private:
+    void Spend(float speed, int gear) {
+        top_ = gear;
+        best_ = speed;
+        earned_ = speed < kStanding;
+    }
+
+    float best_ = 0.0f;
+    int top_ = 0;
+    bool earned_ = true;
+    bool coasting_ = false;
+};
 
 }  // namespace larecomp::race_rules
