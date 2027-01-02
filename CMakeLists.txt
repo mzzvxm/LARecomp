@@ -937,6 +937,11 @@ add_executable(larecomp_gtr_lists_test EXCLUDE_FROM_ALL
     src/mc_engine/modloader/gtr_lists.cpp)
 target_include_directories(larecomp_gtr_lists_test PRIVATE src/mc_engine/modloader)
 target_compile_features(larecomp_gtr_lists_test PRIVATE cxx_std_23)
+# The rules of an online race (src/mc_engine/online/race_rules_core.h: how they travel) have a check that needs no game:
+#   cmake --build <build dir> --target larecomp_race_rules_test, then run <build dir>/larecomp_race_rules_test (exit 0 = passed).
+add_executable(larecomp_race_rules_test EXCLUDE_FROM_ALL src/mc_engine/online/race_rules_test.cpp)
+target_compile_features(larecomp_race_rules_test PRIVATE cxx_std_23)
+
 # The physics a car has online (src/mc_engine/online/stock_physics_rules.h: which values of its file are put back to the game's, and back again) have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_stock_physics_rules_test, then run <build dir>/larecomp_stock_physics_rules_test [folder of unpacked .xct files] (exit 0 = passed).
 add_executable(larecomp_stock_physics_rules_test EXCLUDE_FROM_ALL
