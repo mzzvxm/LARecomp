@@ -1,4 +1,4 @@
-// larecomp_race_rules_test: the rules' block, without the game. Exit 0 = passed.
+// larecomp_race_rules_test: the rules' block and the boost gate, without the game. Exit 0 = passed.
 #include <cstdio>
 #include <initializer_list>
 
@@ -32,6 +32,41 @@ int main() {
         Check(Read(block) == kEverything, "a block without the mark allows everything");
     }
     Check(kDefault.two_wheels && !kDefault.hydraulics && !kDefault.shifting, "the defaults");
+
+    BoostGate gate;
+    const auto run = [&gate](float speed, int gear, float throttle = 1.0f) { gate.Step(speed, throttle, gear); };
+    for (int i = 0; i < 200; ++i) {
+        run(0, 2, 0);
+        Check(gate.Coast(), "standing on the grid keeps it full");
+    }
+    run(0.1f, 2);
+    float speed = 8;
+    for (int gear = 3; gear <= 7; ++gear, speed += 10) {
+        run(speed, gear);
+        Check(gate.GearChange(speed, gear), "every gear on the way up");
+    }
+    int given = 0;
+    for (int i = 0; i < 40; ++i, speed += 0.2f) {
+        run(speed, 6 + i % 2);
+        given += gate.GearChange(speed, 6 + i % 2);
+    }
+    Check(given == 0, "down and up again gives nothing");
+    given = 0;
+    for (int i = 0; i < 40; ++i) {
+        run(speed, 7, 0);
+        given += gate.Coast();
+        run(speed, 7, 1);
+    }
+    Check(given == 0, "letting go of the throttle at speed gives nothing");
+    const float corner = speed * 0.6f;
+    for (float v = speed; v > corner; v -= 0.5f) run(v, 7, 0), gate.Coast();
+    Check(gate.Coast(), "braking for a corner earns it");
+    run(corner, 4, 0);
+    Check(gate.GearChange(corner, 4), "and so does the gear for the corner");
+    run(corner, 4);
+    run(corner + 5, 5);
+    Check(gate.GearChange(corner + 5, 5), "then up the gears again");
+    Check(!gate.GearChange(corner + 5, 4), "but not back down");
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed != 0;
 }
