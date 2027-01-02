@@ -80,6 +80,7 @@ std::atomic<bool> g_have_tune{false};
 // the pointer and a second reader would only ever see a delta of zero.
 float g_yaw = 0.0f;
 float g_pitch = 0.0f;
+std::atomic<bool> g_reset_look_target{false};
 std::atomic<bool> g_look_active{false};
 bool g_applied = false;
 
@@ -289,6 +290,23 @@ void TickCameraLook() {
                 if (t.complete()) RestoreOriginals(t);
             }
             g_applied = false;
+        }
+        // Scale LookaroundLerpFactor (right-stick look smoothing) from the 30 FPS
+        // console value to the current frame's dt so stick look feels consistent
+        // above 30 FPS instead of stiffening with frame rate.
+        const bool scale_lerp = larecomp::settings::smooth_chase_cam.Get();
+        const float dt = ReadGuestFloat(0x827D7508u);  // kGuestFrameDelta
+        if (dt > 0.0f && dt < 0.25f) {
+            for (auto& t : g_tunes) {
+                if (!t.complete() || !t.lerp_factor) continue;
+                SaveOriginals(t);
+                const double k30 = t.saved[1];
+                if (k30 <= 0.0 || k30 >= 1.0) continue;
+                const float scaled = scale_lerp
+                    ? static_cast<float>(1.0 - std::pow(1.0 - k30, double(dt) * 30.0))
+                    : t.saved[1];
+                WriteGuestFloat(t.lerp_factor, scaled);
+            }
         }
         return;
     }
@@ -638,8 +656,14 @@ void UpdateLookAngles() {
     TightenMouseLookCaps(params);
     params.parked = g_car_parked.load(std::memory_order_relaxed);
     params.keep = larecomp::settings::cam_freelook.Get() && larecomp::mouselook::KeepsViewWhenParked();
-    state.yaw = g_yaw;
-    state.pitch = g_pitch;
+    if (g_reset_look_target.exchange(false, std::memory_order_relaxed)) {
+        state.yaw = 0.0f;
+        state.pitch = 0.0f;
+        state.swinging = false;
+        state.idle = 0.0f;
+        g_yaw = 0.0f;
+        g_pitch = 0.0f;
+    }
     static larecomp::mouselook::LookBackKeep look_back_keep;
     const uint8_t* guest = GetMembase();
     const bool pad_stick = guest && larecomp::camorbit::AnyPadRightStick(guest + 0x82905388u);  // the pad records
@@ -647,8 +671,25 @@ void UpdateLookAngles() {
                                               larecomp::mouselook::DeviceAloneIsAway(), pad_stick,
                                               larecomp::mouselook::LookCountsX(dx) * (boom_path ? g_turn_speed_x : 1.0f),
                                               larecomp::mouselook::LookCountsY(dy) * (boom_path ? g_turn_speed_y : 1.0f), dt, params);
-    g_yaw = state.yaw;
-    g_pitch = state.pitch;
+    // Smooth the applied mouse-look angle with a frame-rate-independent
+    // exponential filter (45 ms) while keeping state.yaw/pitch as the exact target.
+    // At 60 FPS (16.7 ms), 15 ms gave alpha=0.67 and still let 3x-5x frame-to-frame
+    // velocity jitter through; 45 ms gives alpha=0.31 for a smooth orbit glide.
+    constexpr float kTwoPi = 6.28318530717958647692f;
+    constexpr float kMouseSmoothTau = 0.045f;
+    const float alpha = 1.0f - std::exp(-dt / kMouseSmoothTau);
+    const float dyaw = std::remainder(state.yaw - g_yaw, kTwoPi);
+    const float dpitch = state.pitch - g_pitch;
+    g_yaw = std::remainder(g_yaw + dyaw * alpha, kTwoPi);
+    g_pitch += dpitch * alpha;
+    if (std::fabs(std::remainder(state.yaw - g_yaw, kTwoPi)) < 1e-4f ||
+        (state.yaw == 0.0f && std::fabs(g_yaw) < 1e-3f)) {
+        g_yaw = state.yaw;
+    }
+    if (std::fabs(state.pitch - g_pitch) < 1e-4f ||
+        (state.pitch == 0.0f && std::fabs(g_pitch) < 1e-3f)) {
+        g_pitch = state.pitch;
+    }
 
     // mouse_look_log: the counts that came in and where the view is, about every tenth of a second while something moves (the chain reads the turn and the return from it).
     if (larecomp::settings::mouse_look_log.Get() && log_lines < 4000 &&
@@ -1465,7 +1506,10 @@ static void BoomMouseLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister&
     // The car's speed, from where its frame is in the world.
     static larecomp::mouselook::CarMotion motion;
     const Vec3 world = ReadVec3(cs + kBoomFrame + kRowPos);
-    if (motion.Sample(double(now_ns) * 1.0e-9, cs, world.x, world.y, world.z)) g_yaw = g_pitch = 0.0f;
+    if (motion.Sample(double(now_ns) * 1.0e-9, cs, world.x, world.y, world.z)) {
+        g_yaw = g_pitch = 0.0f;
+        g_reset_look_target.store(true, std::memory_order_relaxed);
+    }
     g_car_parked.store(motion.parked, std::memory_order_relaxed);
 
     larecomp::camorbit::Params params;

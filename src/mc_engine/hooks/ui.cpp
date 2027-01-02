@@ -89,6 +89,65 @@ extern "C" REX_FUNC(rex_sub_821F8038) {
             result.steps, ms, result.reached ? "reached" : "not reached");
 }
 
+// sub_821F9918 updates the startup movie (legals.swf / sc_legals.swf): disclaimer, car logos
+// and Rockstar logos. It is called both from the boot loading thread (sub_821FC018) and from
+// mcUIManager::Update (sub_821FC588), and always passes a fixed dt (*(0x82011130)) straight to
+// swf->vtbl[1], bypassing rex_sub_82720898's 30 Hz UI movie pacer. With fps_limit uncapped or
+// above 30 FPS (or when both threads call it), the later logos play much faster than real time
+// even while HoldUntimedSwap holds the boot swaps at 30 FPS. Pace it to at most 30 steps a
+// second when intro_original_speed is enabled.
+REX_EXTERN(__imp__rex_sub_821F9918);
+
+extern "C" REX_FUNC(rex_sub_821F9918) {
+    if (!larecomp::settings::intro_original_speed.Get()) {
+        __imp__rex_sub_821F9918(ctx, base);
+        return;
+    }
+
+    const uint32_t legals = ctx.r3.u32;
+    constexpr uint32_t kLegalsGlobal = 0x82830B14u;
+    if (!IsGuestPtr(legals) || ReadGuestU32(base, kLegalsGlobal) == 0 ||
+        static_cast<int32_t>(ReadGuestU32(base, legals + 8u)) <= 1000) {
+        __imp__rex_sub_821F9918(ctx, base);
+        return;
+    }
+
+    constexpr int64_t kLegalsPeriodNs = 1'000'000'000 / 30;
+    static std::mutex s_mutex;
+    static uint32_t s_legals = 0;
+    static uint32_t s_epoch = 0;
+    static int64_t s_next_due_ns = 0;
+
+    {
+        std::lock_guard<std::mutex> lock(s_mutex);
+        const int64_t now = mc::cinematic::SceneClockNowNs();
+        const uint32_t epoch = mc::cinematic::SceneClockEpoch();
+        if (s_legals != legals || s_epoch != epoch) {
+            s_legals = legals;
+            s_epoch = epoch;
+            s_next_due_ns = 0;
+        }
+        if (s_next_due_ns != 0 && now + kLegalsPeriodNs / 4 < s_next_due_ns) {
+            return;
+        }
+        s_next_due_ns = (s_next_due_ns == 0 || now - s_next_due_ns > kLegalsPeriodNs)
+                            ? now + kLegalsPeriodNs
+                            : s_next_due_ns + kLegalsPeriodNs;
+    }
+
+    __imp__rex_sub_821F9918(ctx, base);
+}
+
+bool IntroScreenActive() {
+    auto* base = larecomp::guest::Membase();
+    if (!base) return false;
+    constexpr uint32_t kLegalsGlobal = 0x82830B14u;
+    const uint32_t legals = ReadGuestU32(base, kLegalsGlobal);
+    // legals+14 is set to 1 in sub_821F9918 right before enabling the 3D title
+    // screen render passes (sub_822E5B00(..., 0xFEFFFFFF)).
+    return IsGuestPtr(legals) && base[legals + 14u] == 0;
+}
+
 // 0x821315E4 in sub_82131508, the branch taken when dword_82830B14 (the legals
 // screen object) is null:
 //
