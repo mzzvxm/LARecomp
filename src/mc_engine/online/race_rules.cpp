@@ -5,6 +5,7 @@
 // options, which every player gets from the host; free roam and everything offline are as the game made them.
 //
 //   sub_8265A4A0  mcUIArcade, the match options: fills the list of rows (array +848, count u16 +852, capacity u16 +854)
+//   sub_826583C0  puts every row back to its default
 //   sub_8226BAD0  creates the session
 //   sub_82295BC8  (attributes, id, block): the host writes a block attribute; 18 is the race options
 //   sub_8227D1B0  (to, block): a player takes the race options over
@@ -28,6 +29,7 @@
 #include "mc_engine/online/online_common.h"
 
 REX_EXTERN(__imp__rex_sub_8265A4A0);
+REX_EXTERN(__imp__rex_sub_826583C0);
 REX_EXTERN(__imp__rex_sub_8226BAD0);
 REX_EXTERN(__imp__rex_sub_82295BC8);
 REX_EXTERN(__imp__rex_sub_8227D1B0);
@@ -156,6 +158,12 @@ extern "C" REX_FUNC(rex_sub_8265A4A0) {
     auto* runtime = REX_RUNTIME();
     if (PPCFunc* call = runtime ? runtime->FindFunction(refresh).value_or(nullptr) : nullptr)
         larecomp::guest::Call<uint32_t>(call, form);
+}
+
+extern "C" REX_FUNC(rex_sub_826583C0) {
+    const uint32_t form = ctx.r3.u32;
+    __imp__rex_sub_826583C0(ctx, base);
+    if (form == g_form) ResetRows();
 }
 
 extern "C" REX_FUNC(rex_sub_8226BAD0) {
