@@ -937,6 +937,7 @@
 {"mcla_handling_stock", "MCLA/Cinematic"},
 {"mcla_test_bad_shader_var", "MCLA/Patches"},
 {"mcla_test_bad_drawable", "MCLA/Patches"},
+{"mcla_test_empty_picture", "MCLA/Patches"},
 {"mcla_test_player_model", "MCLA/Cinematic"},
 {"mcla_test_achievement", "MCLA/Debug"},
 {"mcla_test_crash", "MCLA/Debug"},

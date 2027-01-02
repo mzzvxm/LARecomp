@@ -9031,6 +9031,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_test_empty_picture": {
+  "type": "i32",
+  "default": "0",
+  "category": "MCLA/Patches",
+  "help": "\"Test: this many large pictures reach their textures without pixels, as after a failed allocation. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "photo_album_keep_new_preview": {
   "type": "bool",
   "default": "true",
