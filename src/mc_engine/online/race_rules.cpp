@@ -6,7 +6,9 @@
 //
 //   sub_8265A4A0  mcUIArcade, the match options: fills the list of rows (array +848, count u16 +852, capacity u16 +854)
 //   sub_826583C0  puts every row back to its default
+//   sub_8265DBF8  (form, event, _): 55 is the confirm button
 //   sub_8226BAD0  creates the session
+//   sub_82289F20  completes the options of a session nobody chose any for, before it is created
 //   sub_82295BC8  (attributes, id, block): the host writes a block attribute; 18 is the race options
 //   sub_8227D1B0  (to, block): a player takes the race options over
 //
@@ -30,7 +32,9 @@
 
 REX_EXTERN(__imp__rex_sub_8265A4A0);
 REX_EXTERN(__imp__rex_sub_826583C0);
+REX_EXTERN(__imp__rex_sub_8265DBF8);
 REX_EXTERN(__imp__rex_sub_8226BAD0);
+REX_EXTERN(__imp__rex_sub_82289F20);
 REX_EXTERN(__imp__rex_sub_82295BC8);
 REX_EXTERN(__imp__rex_sub_8227D1B0);
 REX_EXTERN(rex_sub_826349F0);  // (row, label key, values, wrap): makes an option row
@@ -46,13 +50,13 @@ using Memory = rex::kernel::GuestAddressSpace;
 constexpr uint32_t kUiManager = 0x8286D804;
 constexpr uint32_t kSessions = 0x8286D800, kSessionName = 0x8202F5BC;
 
-constexpr uint32_t kRaceOptions = 18;
+constexpr uint32_t kRaceOptions = 18, kConfirm = 55;
 constexpr uint32_t kUiFormsAt = 48, kUiArcadeAt = 185248;
 constexpr uint32_t kSearchingAt = 960, kHostingAt = 961, kCreatingAt = 962;
 constexpr uint32_t kRowsAt = 848, kRowCountAt = 852, kRowRoomAt = 854;
 constexpr uint32_t kRefreshSlot = 184;
 constexpr uint32_t kOffOnValues = 1024;  // in the form: its list of "off" and "on"
-constexpr uint32_t kRowSize = 240;
+constexpr uint32_t kRowSize = 240, kRowSelectAt = 208;
 
 struct Row {
     const char* key;
@@ -68,6 +72,9 @@ constexpr uint32_t kRowCount = uint32_t(std::size(kRows));
 
 // The room's rules, everything allowed until a host says otherwise. Written by the game thread, read by the cars' updates.
 std::atomic<uint8_t> g_rules{7};
+// What Create Match was confirmed with, until the session is made. Game thread.
+bool g_chosen = false;
+Rules g_choice;
 uint32_t g_form = 0;              // the form the rows were made for
 uint32_t g_row[kRowCount] = {};
 
@@ -166,8 +173,24 @@ extern "C" REX_FUNC(rex_sub_826583C0) {
     if (form == g_form) ResetRows();
 }
 
+extern "C" REX_FUNC(rex_sub_8265DBF8) {
+    const uint32_t form = ctx.r3.u32, event = ctx.r4.u32;
+    auto* memory = larecomp::guest::AddressSpace();
+    if (memory && event == kConfirm && form == g_form && CreatingMatch(memory)) {
+        for (uint32_t i = 0; i < kRowCount; ++i) g_choice.*kRows[i].rule = GuestRead32(memory, g_row[i] + kRowSelectAt) != 0;
+        g_chosen = true;
+    }
+    __imp__rex_sub_8265DBF8(ctx, base);
+}
+
+extern "C" REX_FUNC(rex_sub_82289F20) {
+    g_chosen = false;
+    __imp__rex_sub_82289F20(ctx, base);
+}
+
 extern "C" REX_FUNC(rex_sub_8226BAD0) {
-    Set(kDefault, "a room of the game's own");
+    Set(g_chosen ? g_choice : kDefault, g_chosen ? "a match with the host's choice" : "a room of the game's own");
+    g_chosen = false;
     __imp__rex_sub_8226BAD0(ctx, base);
 }
 
