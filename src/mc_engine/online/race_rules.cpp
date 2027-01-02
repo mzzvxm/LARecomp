@@ -245,6 +245,10 @@ void AfterCarStep() {
     g_stepping = false;
 }
 
+Rules RoomRules() {
+    return Current();
+}
+
 }  // namespace larecomp::race_rules
 
 using namespace larecomp::race_rules;

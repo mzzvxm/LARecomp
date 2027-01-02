@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "vote_kick.h"
 
+#include "mc_engine/online/race_rules.h"
+#include "mc_engine/online/race_rules_ui.h"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -509,6 +512,9 @@ class RoomDialog final : public mcla::ui::PanelDialog {
             Dim("You are not in a room. Join or host one to see its players here.");
             return;
         }
+        ImGui::TextColored(mcla::ui::kColorYellow, "RACE RULES");
+        larecomp::race_rules::DrawRules(larecomp::race_rules::RoomRules());
+        ImGui::Separator();
         if (!larecomp::online::VotesEnabled()) {
             Dim("Votes to kick are unavailable while this server accepts older games.");
             return;
