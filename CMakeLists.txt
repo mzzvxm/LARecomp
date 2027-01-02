@@ -504,6 +504,8 @@ set(LARECOMP_SOURCES
     src/mc_engine/online/net_peer_list.cpp
     src/mc_engine/online/net_race.cpp
     src/mc_engine/online/race_ranks.cpp
+    # Two wheels, hydraulics and shifting in an online race, as the host of the room chose.
+    src/mc_engine/online/race_rules.cpp
     src/mc_engine/online/net_sync_rate.cpp
     # online_tables.json: the stats views + session property names the game holds in memory, for the launcher.
     src/mc_engine/online/online_tables.cpp
