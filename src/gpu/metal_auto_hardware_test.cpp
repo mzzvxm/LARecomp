@@ -9,7 +9,8 @@ namespace plume { std::unique_ptr<RenderInterface> CreateMetalInterface(); }
 int main() {
   using namespace mcla::gpu;
   if (MetalGenerationFromName("Apple M1") != 1 || MetalGenerationFromName("Apple M4 Pro") != 4 ||
-      MetalGenerationFromName("Apple M9 Max") != 4 || MetalGenerationFromName("unknown") != 0) {
+      MetalGenerationFromName("Apple M5 Pro") != 5 || MetalGenerationFromName("Apple M9 Max") != 9 ||
+      MetalGenerationFromName("unknown") != 0) {
     std::puts("FAIL: Metal device name generation");
     return 1;
   }

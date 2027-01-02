@@ -182,6 +182,22 @@ void CheckClassify() {
   igpu.dedicated_bytes = 512ull << 20;
   Check(Classify(igpu).cls == GpuClass::kLow, "the 2-CU iGPU: low");
 
+  // Apple Silicon unified-memory GPUs: Pro/Max/Ultra are high, base chips are mid.
+  for (const char* name : {"Apple M1 Pro", "Apple M3 Max", "Apple M4 Ultra", "Apple M5 Pro"}) {
+    AdapterFacts apple;
+    apple.vendor_id = kVendorApple;
+    apple.uma = true;
+    apple.name = name;
+    Check(Classify(apple).cls == GpuClass::kHigh, std::string(name) + ": high");
+  }
+  for (const char* name : {"Apple M1", "Apple M2", "Apple M3", "Apple M4", "Apple M5"}) {
+    AdapterFacts apple;
+    apple.vendor_id = kVendorApple;
+    apple.uma = true;
+    apple.name = name;
+    Check(Classify(apple).cls == GpuClass::kMid, std::string(name) + ": mid");
+  }
+
   AdapterFacts deck;  // Steam Deck on Vulkan: integrated and UMA, 1 GiB carve-out
   deck.uma = true;
   deck.integrated = true;
