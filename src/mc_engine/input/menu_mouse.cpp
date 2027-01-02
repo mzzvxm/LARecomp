@@ -28,6 +28,9 @@
 
 #include "mc_engine/core/logging.h"
 #include "mc_engine/display/ultrawide.h"
+#if defined(__APPLE__) && defined(LARECOMP_HAS_GPU)
+#include "gpu/gpu.h"
+#endif
 #include "mc_engine/hooks/hooks_internal.h"
 #include "mc_engine/input/adaptive_triggers.h"
 #include "mc_engine/input/input_state.h"
@@ -1400,6 +1403,14 @@ bool TakeMenuInput(State& s, uint64_t context, mm::ButtonGestures::Event* event)
 // ── the tick ────────────────────────────────────────────────────────────
 
 mm::HudRect HudNow(uint32_t w, uint32_t h) {
+#if defined(__APPLE__) && defined(LARECOMP_HAS_GPU)
+    uint32_t cw = 0, ch = 0;
+    if (mcla::gpu::GetCustomFullscreenResolution(cw, ch) && cw > 0 && ch > 0) {
+        // CAMetalLayer uses kCAGravityResizeAspect to letterbox the cw x ch drawable inside w x h.
+        return mm::HudOf(mc::frame::FrameOf(w, h, mc::ultrawide::DisplayAspect()),
+                         mc::ultrawide::UiWidthFraction(), mc::ultrawide::UiHeightFraction());
+    }
+#endif
     return mm::HudOf(mc::ultrawide::FrameFor(w, h), mc::ultrawide::UiWidthFraction(), mc::ultrawide::UiHeightFraction());
 }
 

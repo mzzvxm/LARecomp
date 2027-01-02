@@ -676,4 +676,12 @@ uint32_t DlssFrameGenerationMultiplier();
 // runs. 0 is uncapped. Counts rendered frames.
 int32_t DlssFrameGenerationFpsLimit(int32_t player_limit);
 
+#if defined(__APPLE__)
+// Sets or clears a custom Metal swap chain drawable size (0, 0 = native window size).
+// Used by FULLSCREEN mode on macOS to render at any custom resolution while keeping
+// the display in native ProMotion refresh rate and HDR10/EDR without mode-switch flicker.
+void SetCustomFullscreenResolution(uint32_t width, uint32_t height);
+bool GetCustomFullscreenResolution(uint32_t& width, uint32_t& height);
+#endif
+
 }  // namespace mcla::gpu

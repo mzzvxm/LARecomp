@@ -40,6 +40,9 @@
 #include "backend.h"
 #include "device_fault_format.h"
 #include "display_refresh.h"
+#if defined(__APPLE__)
+#include <plume_apple.h>
+#endif
 #include "present_rules.h"
 #include "draw_decode.h"
 #include "draw_state.h"
@@ -3907,6 +3910,16 @@ PublishedWindowExtent GetPublishedWindowExtent() {
   const uint64_t size = g_window_size.load(std::memory_order_relaxed);
   return {uint32_t(size >> 32), uint32_t(size)};
 }
+
+#if defined(__APPLE__)
+void SetCustomFullscreenResolution(uint32_t width, uint32_t height) {
+  plume::setMetalCustomDrawableSize(width, height);
+}
+
+bool GetCustomFullscreenResolution(uint32_t& width, uint32_t& height) {
+  return plume::getMetalCustomDrawableSize(width, height);
+}
+#endif
 
 RenderScaleChoice PreviewRenderScale(double asked, bool fsr, FsrPreset preset) {
   const mc::frame::Rect frame = FrameOfPublishedWindow();
