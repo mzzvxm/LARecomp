@@ -77,7 +77,7 @@ void Pause() {
 #if defined(_WIN32)
 struct Input {
     HANDLE file;
-    ~Input() { CloseHandle(file); }
+    ~Input() { if (file != INVALID_HANDLE_VALUE) CloseHandle(file); }
 };
 #endif
 
@@ -93,7 +93,11 @@ void ReadAhead(std::filesystem::path path) try {
                (Clock::now() - loaded < std::chrono::milliseconds(500) || !Quiet(Clock::now()))) Pause();
     }
     if (os::WorkersStopping() || path.empty()) return;
+#ifdef _WIN32
+    const bool simulate = GetEnvironmentVariableW(L"LARECOMP_TEST_SLOW_ARCHIVE", nullptr, 0) != 0;
+#else
     const bool simulate = std::getenv("LARECOMP_TEST_SLOW_ARCHIVE") != nullptr;
+#endif
     if (!BackgroundDisk(path, simulate)) return;
     std::error_code ec;
     const auto size = std::filesystem::file_size(path, ec);
@@ -102,7 +106,8 @@ void ReadAhead(std::filesystem::path path) try {
     Input input{CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                             nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
     if (input.file == INVALID_HANDLE_VALUE) return;
-    FILE_IO_PRIORITY_HINT_INFO hint{IoPriorityHintLow};
+    // The native file information call can reject a four-byte aligned buffer.
+    alignas(8) FILE_IO_PRIORITY_HINT_INFO hint{IoPriorityHintLow};
     if (!SetFileInformationByHandle(input.file, FileIoPriorityHintInfo, &hint, sizeof(hint))) return;
 #else
     std::ifstream file(path, std::ios::binary);

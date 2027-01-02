@@ -63,7 +63,7 @@ void Warm(bool seek_penalty, uint64_t size, Memory memory, Stop stop, Pause paus
         if (offset % (16u << 20) == 0 && !HasRoom(memory(), size)) return;
         const auto count = static_cast<unsigned>(std::min<uint64_t>(kBlock, size - offset));
         if (stop()) return;
-        if (!Quiet(Clock::now())) continue;
+        if (!Quiet(Clock::now())) { pause(); continue; }
         if (!read(count)) return;
         offset += count;
     }

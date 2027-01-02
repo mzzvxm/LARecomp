@@ -11,11 +11,11 @@
 
 #include "mc_engine/hooks/read_retry.h"
 
-bool MCLA_UseGameArchive();
-
 #include <fstream>
 #include <thread>
 #include "os/worker_lifecycle.h"
+
+bool MCLA_UseGameArchive();
 
 static int requests = 0;
 static bool direct = false;
