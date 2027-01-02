@@ -36,6 +36,18 @@ inline Rules Read(const uint8_t* block) {
     return {(bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0};
 }
 
+// The same rules in the list of rooms: a session context of the host's, which the relay hands on as it is.
+inline constexpr uint32_t kRoomContext = 0x00525221;
+inline constexpr uint32_t kRoomMark = 0x5A00, kRoomRules = 7;
+
+inline constexpr uint32_t RoomValue(uint8_t bits) { return kRoomMark | (bits & kRoomRules); }
+// False for a value that is not one of ours.
+inline constexpr bool FromRoomValue(uint32_t value, Rules* rules) {
+    if ((value & ~kRoomRules) != kRoomMark) return false;
+    *rules = {(value & 1) != 0, (value & 2) != 0, (value & 4) != 0};
+    return true;
+}
+
 // The engine gives extra torque for a moment after every gear change, and the game refills it whole each time, so going
 // down and up a gear over and over keeps it on. Here a refill has to be earned: by a gear higher than any since the last
 // slow-down, or by slowing down. A run through the gears and the way out of a corner get what they always got.
