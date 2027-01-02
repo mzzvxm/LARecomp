@@ -27,6 +27,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <plume_apple.h>
 #elif defined(PLUME_SDL_VULKAN_ENABLED)
 #include <SDL3/SDL_video.h>
 #endif
@@ -44,6 +46,9 @@ inline DisplayRefreshSnapshot ReadDisplayRefreshSnapshot(plume::RenderWindow win
   mode.dmSize = sizeof(mode);
   if (!EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode)) return {identity, 0};
   return {identity, mode.dmDisplayFrequency > 1 ? mode.dmDisplayFrequency : 0u};
+#elif defined(__APPLE__)
+  const auto apple = plume::queryAppleDisplayRefreshRate(window.window);
+  return {apple.displayId, apple.hz > 1 ? apple.hz : 0u};
 #elif defined(PLUME_SDL_VULKAN_ENABLED)
   const SDL_DisplayID display = window ? SDL_GetDisplayForWindow(window) : 0;
   const SDL_DisplayMode* mode = display ? SDL_GetCurrentDisplayMode(display) : nullptr;

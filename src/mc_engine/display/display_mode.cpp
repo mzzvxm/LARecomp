@@ -25,6 +25,10 @@
 #include <rex/platform/native_window.h>
 
 #include "mc_engine/core/logging.h"
+#include "mc_engine/display/ultrawide.h"
+#if defined(LARECOMP_HAS_GPU)
+#include "gpu/gpu.h"
+#endif
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -156,7 +160,7 @@ void SettingChanged(std::string_view, std::string_view) {
 // ── Settings, sizes (every platform) ───────────────────────────────────────────────────────────
 
 bool ExclusiveSupported() {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
   return true;
 #else
   return false;
@@ -278,6 +282,14 @@ Size WantedExclusiveSize() {
   // The size chosen in FULLSCREEN, not `resolution` (a window's): none is the display's own size.
   Size saved;
   if (!ParseSize(larecomp::cvar::GetFlagByName("fullscreen_resolution"), &saved)) saved = {};
+#if defined(__APPLE__)
+  // On macOS Metal, CAMetalLayer supports arbitrary custom fullscreen drawable resolutions
+  // (downscaling or supersampling), so honor any valid custom WxH verbatim without snapping.
+  if (!saved.empty() && saved.width >= 640 && saved.height >= 360 &&
+      saved.width <= 7680 && saved.height <= 4320) {
+    return saved;
+  }
+#endif
   return sizes::ChooseExclusive(ExclusiveSizes(), DesktopSize(), saved);
 }
 
@@ -892,6 +904,9 @@ struct DisplayView {
   Size desktop;  // the display's own mode
   Size work;     // its usable area (the display less panels and docks; all of it where SDL has no idea)
   Size frame;    // what the window's frame takes from it (nothing where the compositor draws the frame)
+#if defined(__APPLE__)
+  std::vector<Size> exclusive;  // Metal FULLSCREEN custom drawable sizes (16:9, 16:10, and SDL modes)
+#endif
 };
 std::mutex g_view_mutex;
 DisplayView g_view;
@@ -918,6 +933,40 @@ void RefreshView() {
     if (SDL_GetDisplayUsableBounds(display, &area)) {
       view.work = {ToPixels(area.w, density), ToPixels(area.h, density)};
     }
+#if defined(__APPLE__)
+    auto add_exclusive = [&](Size s) {
+      if (s.width < kMinWidth || s.height < kMinHeight) return;
+      view.exclusive.push_back(s);
+    };
+    int mode_count = 0;
+    if (SDL_DisplayMode** modes = SDL_GetFullscreenDisplayModes(display, &mode_count)) {
+      for (int i = 0; i < mode_count; ++i) {
+        const SDL_DisplayMode* m = modes[i];
+        if (!m || m->w <= 0 || m->h <= 0) continue;
+        const float md = m->pixel_density > 1.0f ? m->pixel_density : 1.0f;
+        add_exclusive({ToPixels(m->w, md), ToPixels(m->h, md)});
+      }
+      SDL_free(modes);
+    }
+    constexpr Size kApplePresets[] = {
+        {1280, 720},  {1280, 800},  {1440, 810},  {1440, 900},  {1512, 982},
+        {1600, 900},  {1680, 1050}, {1920, 1080}, {1920, 1200}, {2048, 1152},
+        {2048, 1330}, {2560, 1440}, {2560, 1600}, {2880, 1620}, {3008, 1692},
+        {3200, 1800}, {3840, 2160},
+    };
+    for (const Size& s : kApplePresets) {
+      if (view.desktop.empty() || (s.width <= view.desktop.width && s.height <= view.desktop.height)) {
+        add_exclusive(s);
+      }
+    }
+    if (!view.desktop.empty()) add_exclusive(view.desktop);
+    if (SDL_GetWindowFlags(sdl) & SDL_WINDOW_FULLSCREEN) {
+      const Size cur = PixelSizeOf(sdl);
+      if (!cur.empty()) add_exclusive(cur);
+    }
+    std::sort(view.exclusive.begin(), view.exclusive.end(), sizes::SizeBefore);
+    view.exclusive.erase(std::unique(view.exclusive.begin(), view.exclusive.end()), view.exclusive.end());
+#endif
   }
   int top = 0;
   int left = 0;
@@ -945,6 +994,12 @@ void AskForFreshView() {
 }  // namespace
 
 Size OutputSize() {
+#if defined(__APPLE__) && defined(LARECOMP_HAS_GPU)
+  uint32_t custom_w = 0, custom_h = 0;
+  if (mcla::gpu::GetCustomFullscreenResolution(custom_w, custom_h) && custom_w > 0 && custom_h > 0) {
+    return {custom_w, custom_h};
+  }
+#endif
   return g_ui.load() && SdlWindow() ? PixelSizeOf(SdlWindow()) : Size{};
 }
 
@@ -960,7 +1015,14 @@ Size DesktopSize() {
   return View().desktop;
 }
 
-std::vector<Size> ExclusiveSizes() { return {}; }
+std::vector<Size> ExclusiveSizes() {
+#if defined(__APPLE__)
+  AskForFreshView();
+  return View().exclusive;
+#else
+  return {};
+#endif
+}
 
 std::vector<Size> WindowedSizes() {
   AskForFreshView();
@@ -1049,21 +1111,57 @@ bool ResizeWindow(SDL_Window* sdl, Size want, bool last_look) {
 
 // The mode the window was last put in: the UI system applies the fullscreen setting by itself, so this only notes the change (to look again).
 std::atomic<int> g_last_mode{-1};
+#if defined(__APPLE__)
+Size g_last_metal_custom_size{};
+#endif
 
 void ApplyNow(int pass) {
   if (!g_ui.load()) return;
   const int look = g_size_refusal.StartLook(pass);
   if (look == 0) g_asked = {};
   bool again = false;
-  LogMode(WantedMode());
-  const int wanted = WantedMode() == Mode::kWindowed ? 0 : 1;
+  const Mode mode = WantedMode();
+  LogMode(mode);
+  const int wanted = int(mode);
   const int before = g_last_mode.exchange(wanted);
-  const int opened_as = WindowIsFullscreen() ? 1 : 0;
+  const int opened_as = WindowIsFullscreen() ? int(Mode::kBorderless) : int(Mode::kWindowed);
   if (before >= 0 && before != wanted) {
     g_size_refusal.ModeChanged();
     g_refused_want = {};
   }
-  if (WantedMode() == Mode::kWindowed) {
+#if defined(__APPLE__) && defined(LARECOMP_HAS_GPU)
+  {
+    const Size desktop = DesktopSize();
+    const Size sdl_px = SdlWindow() ? PixelSizeOf(SdlWindow()) : Size{};
+    Size target_custom{};
+    if (mode == Mode::kExclusive) {
+      const Size want = WantedExclusiveSize();
+      const bool is_native = want.empty() || want == desktop ||
+                             (!sdl_px.empty() && want == sdl_px &&
+                              (SDL_GetWindowFlags(SdlWindow()) & SDL_WINDOW_FULLSCREEN));
+      if (!is_native) {
+        target_custom = want;
+      }
+    }
+    if (target_custom != g_last_metal_custom_size) {
+      g_last_metal_custom_size = target_custom;
+      mcla::gpu::SetCustomFullscreenResolution(target_custom.width, target_custom.height);
+      if (!target_custom.empty()) {
+        mc::ultrawide::SetWindowSize(target_custom.width, target_custom.height);
+        MC_INFO("[display] FULLSCREEN: Metal drawable resolution set to {}x{} (native display {}x{}; "
+                "aspect-preserved scaling, HDR10/ProMotion active)",
+                target_custom.width, target_custom.height, desktop.width, desktop.height);
+      } else {
+        if (!sdl_px.empty()) {
+          mc::ultrawide::SetWindowSize(sdl_px.width, sdl_px.height);
+        }
+        MC_INFO("[display] Metal drawable resolution restored to native window size ({}x{})",
+                sdl_px.width, sdl_px.height);
+      }
+    }
+  }
+#endif
+  if (mode == Mode::kWindowed) {
     if ((before < 0 ? opened_as : before) != wanted) again = true;
     // The size comes from `resolution` alone (see AskedWindowedSize). Not asked of a compositor that
     // has refused one (gamescope), nor when the SDK's SDL window was not found.
@@ -1122,7 +1220,11 @@ void InitSdl(rex::ui::IUISystem& ui) {
 
 }  // namespace
 
-void Shutdown() {}
+void Shutdown() {
+#if defined(__APPLE__) && defined(LARECOMP_HAS_GPU)
+  mcla::gpu::SetCustomFullscreenResolution(0, 0);
+#endif
+}
 void OnFocusChanged(bool) {}
 
 #endif  // _WIN32

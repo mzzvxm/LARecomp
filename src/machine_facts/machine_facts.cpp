@@ -94,8 +94,9 @@ void ReadDisplayFacts(Facts& out, bool probe) {
     const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(id);
     if (!mode || mode->w <= 0 || mode->h <= 0) return;
     const char* name = SDL_GetDisplayName(id);
-    Display display{.name = name ? name : "", .width = uint32_t(mode->w),
-                    .height = uint32_t(mode->h), .hz = mode->refresh_rate};
+    const float density = mode->pixel_density > 1.0f ? mode->pixel_density : 1.0f;
+    Display display{.name = name ? name : "", .width = uint32_t(std::lround(mode->w * density)),
+                    .height = uint32_t(std::lround(mode->h * density)), .hz = mode->refresh_rate};
 #if defined(SDL_PROP_DISPLAY_HDR_ENABLED_BOOLEAN)
     const auto properties = SDL_GetDisplayProperties(id);
     if (SDL_HasProperty(properties, SDL_PROP_DISPLAY_HDR_ENABLED_BOOLEAN)) {
@@ -121,10 +122,14 @@ void ReadDisplayFacts(Facts& out, bool probe) {
     if (out.windowed_sizes.empty()) {
       SDL_Rect usable{};
       if (SDL_GetDisplayUsableBounds(primary, &usable) && usable.w > 0 && usable.h > 0) {
+        const SDL_DisplayMode* pmode = SDL_GetDesktopDisplayMode(primary);
+        const float density = (pmode && pmode->pixel_density > 1.0f) ? pmode->pixel_density : 1.0f;
+        const uint32_t usable_w = uint32_t(std::lround(usable.w * density));
+        const uint32_t usable_h = uint32_t(std::lround(usable.h * density));
         constexpr Size steps[] = {{1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440},
                                   {3200, 1800}, {3840, 2160}, {5120, 2880}, {7680, 4320}};
         for (const Size size : steps) {
-          if (size.width <= uint32_t(usable.w) && size.height <= uint32_t(usable.h)) {
+          if (size.width <= usable_w && size.height <= usable_h) {
             out.windowed_sizes.push_back({size.width, size.height});
           }
         }
@@ -140,10 +145,26 @@ void ReadDisplayFacts(Facts& out, bool probe) {
       for (int i = 0; modes && i < count; ++i) {
         const auto& mode = *modes[i];
         if (mode.w <= 0 || mode.h <= 0) continue;
-        look.modes.push_back({{uint32_t(mode.w), uint32_t(mode.h)},
+        const float mdensity = mode.pixel_density > 1.0f ? mode.pixel_density : 1.0f;
+        look.modes.push_back({{uint32_t(std::lround(mode.w * mdensity)),
+                               uint32_t(std::lround(mode.h * mdensity))},
                               mode.refresh_rate > 0 ? uint32_t(mode.refresh_rate + 0.5f) : 0});
       }
       SDL_free(modes);
+#if defined(__APPLE__)
+      // Metal CAMetalLayer supports arbitrary fullscreen drawable resolutions directly.
+      constexpr Size kApplePresets[] = {
+          {1280, 720},  {1280, 800},  {1440, 810},  {1440, 900},  {1512, 982},
+          {1600, 900},  {1680, 1050}, {1920, 1080}, {1920, 1200}, {2048, 1152},
+          {2048, 1330}, {2560, 1440}, {2560, 1600}, {2880, 1620}, {3008, 1692},
+          {3200, 1800}, {3840, 2160},
+      };
+      for (const Size& s : kApplePresets) {
+        if (s.width <= display.width && s.height <= display.height) {
+          look.modes.push_back({s, look.desktop_hz});
+        }
+      }
+#endif
       mcla::display::sizes::Book book;
       book.Add(look, false, {1280, 720});
       const auto sizes = probe ? book.Sizes() : mcla::display::ExclusiveSizes();

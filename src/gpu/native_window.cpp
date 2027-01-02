@@ -9,6 +9,7 @@
 
 #if defined(__APPLE__)
 #include "cocoa_window.h"
+#include <plume_apple.h>
 #include <SDL3/SDL_video.h>
 #endif
 
@@ -61,6 +62,12 @@ bool GetRenderWindow(const rex::NativeWindow& window, plume::RenderWindow& out) 
 }
 
 void GetWindowPixelSize(const rex::NativeWindow& window, uint32_t& width, uint32_t& height) {
+  uint32_t custom_w = 0, custom_h = 0;
+  if (plume::getMetalCustomDrawableSize(custom_w, custom_h) && custom_w > 0 && custom_h > 0) {
+    width = custom_w;
+    height = custom_h;
+    return;
+  }
   int w = 0, h = 0;
   width = height = 0;
   if (window.sdl && SDL_GetWindowSizeInPixels(static_cast<SDL_Window*>(window.sdl), &w, &h)) {
