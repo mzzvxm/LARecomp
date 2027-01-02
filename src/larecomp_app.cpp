@@ -1,6 +1,7 @@
 // LarecompApp on rexglue 0.11. See larecomp_app.h for the hook-by-hook map from the 0.10 ReXApp.
 // Not compiled yet: each `CHECK:` is a question only the build or a run can answer.
 
+#include "mc_engine/hooks/archive_read.h"
 #include "larecomp_app.h"
 #include "title_exit_rules.h"
 
@@ -1820,6 +1821,7 @@ void LarecompApp::FinishWindowCloseWork() {
 void LarecompApp::StopBeforeTitleEnds([[maybe_unused]] bool ran_title) {
   if (before_title_end_done_.exchange(true, std::memory_order_acq_rel)) return;
   mcla::gpu::fallback::Watch().Finish();  // the game closes by itself: that start did not crash (renderer_fallback.h StartWatch)
+  larecomp::archive::StopReadAhead();
   FinishWindowCloseWork();
   // Use one snapshot for the renderer's decision and FinishProcess, while settings still work.
   larecomp::exitfast::Arm(ls::mcla_fast_exit.Get());

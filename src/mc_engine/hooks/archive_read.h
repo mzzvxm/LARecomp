@@ -13,6 +13,7 @@ namespace larecomp::archive {
 std::filesystem::path GameArchive();
 bool Direct();
 bool Loaded();
+void StopReadAhead();
 #ifdef LARECOMP_ARCHIVE_TEST
 bool TestDisk();
 void TestBlock(const char* bytes, unsigned count);

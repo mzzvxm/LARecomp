@@ -20,7 +20,6 @@
 
 #include "larecomp_guest.h"
 #include "mc_engine/keyboard_native.h"
-#include "settings/generated/settings_debug.h"
 #include "mc_engine/core/logging.h"
 #include "mc_engine/hooks/hooks_internal.h"
 #include "mc_engine/hooks/read_retry.h"

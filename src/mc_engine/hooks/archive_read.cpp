@@ -1,6 +1,6 @@
 #include "archive_read.h"
 
-#include "os/worker_lifecycle.h"
+#include <mutex>
 
 #include <cstdlib>
 #include <cstdio>
@@ -23,6 +23,26 @@
 #endif
 
 namespace larecomp::archive {
+namespace {
+std::atomic<bool> stopping{false};
+// Only Loaded touches the game. Never hold this lock across file access.
+std::mutex& StateLock() {
+    static auto* lock = new std::mutex;
+    return *lock;
+}
+
+bool Ready() {
+    std::lock_guard lock(StateLock());
+    return stopping || Loaded();
+}
+bool Stopping() { return stopping.load(); }
+}
+
+void StopReadAhead() {
+    std::lock_guard lock(StateLock());
+    stopping = true;
+}
+
 namespace {
 
 bool BackgroundDisk(const std::filesystem::path& path, bool simulate) {
@@ -71,7 +91,7 @@ bool BackgroundDisk(const std::filesystem::path& path, bool simulate) {
 }
 
 void Pause() {
-    os::WaitForWorkersUntil(Clock::now() + std::chrono::milliseconds(20), [] { return false; });
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
 }
 
 #if defined(_WIN32)
@@ -82,17 +102,14 @@ struct Input {
 #endif
 
 void ReadAhead(std::filesystem::path path) try {
-    // Only the wait uses game state. Leave the worker count before touching
-    // the drive, so shutdown can abandon even a stuck open, read or close.
     {
-        os::WorkerScope scope;
-        while (!os::WorkersStopping() && !Loaded()) Pause();
-        if (os::WorkersStopping()) return;
+        while (!Ready()) Pause();
+        if (Stopping()) return;
         const auto loaded = Clock::now();
-        while (!os::WorkersStopping() &&
+        while (!Stopping() &&
                (Clock::now() - loaded < std::chrono::milliseconds(500) || !Quiet(Clock::now()))) Pause();
     }
-    if (os::WorkersStopping() || path.empty()) return;
+    if (Stopping() || path.empty()) return;
 #ifdef _WIN32
     const bool simulate = GetEnvironmentVariableW(L"LARECOMP_TEST_SLOW_ARCHIVE", nullptr, 0) != 0;
 #else
@@ -101,7 +118,7 @@ void ReadAhead(std::filesystem::path path) try {
     if (!BackgroundDisk(path, simulate)) return;
     std::error_code ec;
     const auto size = std::filesystem::file_size(path, ec);
-    if (ec || os::WorkersStopping()) return;
+    if (ec || Stopping()) return;
 #ifdef _WIN32
     Input input{CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                             nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
@@ -115,14 +132,14 @@ void ReadAhead(std::filesystem::path path) try {
 #endif
     auto buffer = std::make_unique_for_overwrite<char[]>(kBlock);
     bool first = true;
-    Warm(true, size, memline::Read, os::WorkersStopping, Pause, [&](unsigned count) {
+    Warm(true, size, memline::Read, Stopping, Pause, [&](unsigned count) {
 #ifdef _WIN32
         DWORD got = 0;
         if (!ReadFile(input.file, buffer.get(), count, &got, nullptr) || got != count) return false;
 #else
         if (!file.read(buffer.get(), count)) return false;
 #endif
-        if (os::WorkersStopping()) return false;
+        if (Stopping()) return false;
 #ifdef LARECOMP_ARCHIVE_TEST
         TestBlock(buffer.get(), count);
 #endif

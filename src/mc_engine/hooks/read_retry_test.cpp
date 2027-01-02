@@ -12,8 +12,6 @@
 #include "mc_engine/hooks/read_retry.h"
 
 #include <fstream>
-#include <thread>
-#include "os/worker_lifecycle.h"
 
 bool MCLA_UseGameArchive();
 
@@ -194,9 +192,8 @@ void CheckArchive() {
         return flag.load();
     };
     Check(wait(blocked) && probed && observed == expected, "worker probes disk and reads through the tail");
-    os::RequestWorkerShutdown();
     const auto start = Clock::now();
-    os::WaitForWorkers(1s);
+    StopReadAhead();
     Check(Clock::now() - start < 500ms, "shutdown abandons a hung read");
     release_io = true;
     if (blocked) Check(wait(done), "release the test read");
