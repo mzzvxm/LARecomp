@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
@@ -31,6 +32,7 @@
 #include "larecomp_log.h"
 #include "mc_engine/menus/pause_menu.h"
 #include "mc_engine/online/online_common.h"
+#include "mc_engine/online/online_toast.h"
 #include "mc_engine/online/system_link.h"
 
 REX_EXTERN(__imp__rex_sub_8265A4A0);
@@ -61,7 +63,7 @@ constexpr uint32_t kEntriesAt = 8 + 8, kEntrySize = 192, kEntryFinishAt = 32, kE
 constexpr uint32_t kNotFinished = 0x7FFFFFFF;
 
 constexpr uint32_t kCarSimAt = 8, kGyroSimAt = 8;
-constexpr uint32_t kSimFlagsAt = 576;
+constexpr uint32_t kSimFlagsAt = 576, kSimHydraulicsAt = 676, kHydraulicsFittedAt = 12;
 constexpr uint16_t kNoTwoWheels = 2;
 constexpr uint32_t kControlFlagsAt = 40, kControlCarAt = 72;
 constexpr uint32_t kHydraulicsOn = 0x8000, kHydraulicsCorners = 0xFF0000;
@@ -195,6 +197,15 @@ bool AddRows(Memory* memory, uint32_t form) {
     return true;
 }
 
+void SayNoHydraulics() {
+    static std::chrono::steady_clock::time_point last;
+    const auto now = std::chrono::steady_clock::now();
+    if (last.time_since_epoch().count() && now - last < std::chrono::seconds(5)) return;
+    last = now;
+    LARECOMP_APP_INFO("[race-rules] the hydraulics are off in this race");
+    OnlineToastNotice("Hydraulics are off in this race");
+}
+
 }  // namespace
 
 }  // namespace larecomp::race_rules
@@ -267,6 +278,8 @@ extern "C" REX_FUNC(rex_sub_822A0210) {
             GuestWrite32(memory, controls + kControlFlagsAt, flags & ~(kHydraulicsOn | kHydraulicsCorners));
             if (flags & kHydraulicsOn) {
                 larecomp::guest::Call<uint32_t>(rex_sub_822A00C0, controls, 0u);  // the sticks back to driving
+                const uint32_t part = GuestRead32(memory, OwnSim(memory) + kSimHydraulicsAt);
+                if (part && GuestRead32(memory, part + kHydraulicsFittedAt) >> 24) SayNoHydraulics();
             }
         }
     }
