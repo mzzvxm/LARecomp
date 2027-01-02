@@ -34,6 +34,8 @@
 
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "user32.lib")
+#elif defined(__APPLE__)
+#include <plume_apple.h>
 #endif
 
 
@@ -79,6 +81,8 @@ std::atomic<float> g_last_confirmed_sdr_white{0.0f};
 std::string& g_mode_text = larecomp::Leak<std::string>();
 #if defined(_WIN32)
 HWND g_window = nullptr;
+#elif defined(__APPLE__)
+void* g_window = nullptr;
 #endif
 std::thread& g_thread = larecomp::Leak<std::thread>();
 std::mutex g_mutex;
@@ -214,6 +218,17 @@ void Poll(bool immediate) {
   if (g_window) {
     ReadDisplay(g_window, info);
   }
+#elif defined(__APPLE__)
+  {
+    const auto apple = plume::queryAppleDisplayHdrInfo(g_window);
+    info.known = apple.known;
+    info.hdr_enabled = apple.hdrEnabled;
+    info.peak_nits = apple.peakNits;
+    info.full_frame_nits = apple.fullFrameNits;
+    info.min_nits = apple.minNits;
+    info.sdr_white_nits = apple.sdrWhiteNits;
+    info.monitor = apple.displayId;
+  }
 #endif
   std::unique_lock lock(g_poll_mutex);
   const bool known_before = g_display.known.load();
@@ -340,6 +355,8 @@ void Start(plume::RenderWindow window, bool sdr_transport_eligible) {
   g_mode.store(ParseMode(g_mode_text));
 #if defined(_WIN32)
   g_window = window;
+#elif defined(__APPLE__)
+  g_window = window.window;
 #else
   (void)window;
   if (g_mode.load() != Mode::kOff) {
