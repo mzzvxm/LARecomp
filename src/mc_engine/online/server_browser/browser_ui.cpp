@@ -33,6 +33,7 @@
 #include "../online_toast.h"
 #include "../online_preflight.h"
 #include "../online_version.h"
+#include "../race_rules_ui.h"
 #include "../relay_info.h"
 #include "../server_alias.h"
 #include "../server_auto.h"
@@ -705,6 +706,19 @@ private:
             SaveSetting("server_browser_show_icons", icons ? "true" : "false", icons ? "true" : "false");
     }
 
+    // What the host allows in the room's races.
+    static void RoomRules(const std::vector<br::Prop>& props) {
+        larecomp::race_rules::Rules rules;
+        const bool known = std::any_of(props.begin(), props.end(), [&](const br::Prop& p) {
+            return p.id == larecomp::race_rules::kRoomContext && larecomp::race_rules::FromRoomValue(p.value, &rules);
+        });
+        if (!known) {
+            ImGui::TextDisabled("No race rules (older version)");
+            return;
+        }
+        larecomp::race_rules::DrawRules(rules);
+    }
+
     // Who to play with: one row each, the Join button where the eye ends.
     void DrawRooms(const br::ServerView& s) {
         ImGui::TextColored(mcla::ui::kColorTextDim, "OPEN ROOMS");
@@ -739,7 +753,7 @@ private:
             const float right = ImGui::GetContentRegionMax().x;
             const float button = ButtonWidth("Join") + 16.0f;
             const float line = ImGui::GetTextLineHeight();
-            const float row_h = line * 2.0f + ImGui::GetStyle().ItemSpacing.y;
+            const float row_h = line * 3.0f + ImGui::GetStyle().ItemSpacing.y * 2.0f;
             const ImVec2 origin = ImGui::GetCursorScreenPos();
             const float ping_x = origin.x + ImGui::GetContentRegionAvail().x - button - PingWidth() - 12.0f;
             ImGui::BeginGroup();
@@ -750,6 +764,7 @@ private:
                 ImGui::TextColored(mcla::ui::kColorCyan, "friend");
             }
             ImGui::TextDisabled("%s", under.c_str());
+            RoomRules(r.props);
             ImGui::PopClipRect();
             ImGui::EndGroup();
             if (ImGui::IsItemHovered()) {  // the row cuts long lines
