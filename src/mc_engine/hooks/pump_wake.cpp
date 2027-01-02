@@ -17,29 +17,22 @@
 // cap below it) nothing sets the event and the thread keeps its rhythm, so a cap behaves as
 // before.
 //
-// Audio is the known risk: a main thread that runs flat out leaves less CPU to the rest, and
-// on a small CPU the game's audio ran dry. Two guards:
-//  * it stays off below 6 logical processors (the process's affinity mask);
-//  * a watchdog on the game's audio mixer thread (sub_823EC8C8), which finishes a frame about
-//    every 5.3 ms, and the SDK queues 8 of them (audio_maxqframes). A mixer that finishes
-//    none for 40 ms, with a round that came early less than 2 s before, is taken as the audio
-//    running dry: the thread goes back to the game's own Sleep for 60 s, and a second time
-//    for the rest of the session. The SDK does not count its underruns where this file can
-//    read them, so the mixer's pace stands in for them.
-//
-// The ring wait is itself a poll: for up to 1,000 microseconds the main thread calls Sleep(0)
-// (a SwitchToThread) and reads the clock and the word at +4 again, then gives up. The freeing
-// thread comes round once per rhythm, so a wait often runs its whole length. On a PC with 5 or
-// fewer logical processors that poll holds a core the game's other threads need, with the pump
-// wake off as well as on. There the wait is a short spin on the word, a sleep on a
-// high-resolution timer that the freeing thread ends early (it sets an event right after it
-// stores the word: Hook_PumpWakeSlotFreed), and a spin again for the last 400 microseconds,
-// since the timer wakes late. The loop stays the game's own: it reads the word and the clock
-// after every wait, so its give-up is where it was, and a wake that never comes costs only the
-// sleep's length. Bigger CPUs keep the Sleep(0).
+// Four usable logical processors are needed for early wakes. If the mixer stalls for
+// 40 ms during play and the SDK found an empty stream in that interval, an early wake
+// in the past two seconds costs a minute of normal sleeps. Repeated starvation doubles
+// that pause up to ten minutes. Ten healthy minutes restore the initial penalty.
+// On small CPUs a slot-ready signal also lets the main thread sleep between polls.
 
 #if defined(_WIN32) && !defined(REXGLUE_HAS_XEO3_TARGET)
 #include "settings/larecomp_settings.h"
+#include "pump_watchdog.h"
+#include "hooks_internal.h"
+#include "mc_engine/music/audio_output.h"
+#include "mc_engine/sdk_access.h"
+#include "mc_engine/online/server_browser/browser_join.h"
+#include "mc_engine/gameplay/cutscene_gallery.h"
+#include "mc_engine/keyboard_native.h"
+#include "mc_engine/input/prompt_glyphs.h"
 #include <rex/ppc/context.h>
 #include <rex/kernel/title_runtime.h>
 #include <atomic>
@@ -69,15 +62,11 @@ namespace {
 // audio gap (Xenia renderer: 3 gaps without it, none with it); on 2 the audio ran dry (4 gaps), so 2 stays off.
 constexpr unsigned kMinProcessors = 4;
 constexpr int64_t kMixerGapNs = 40'000'000;       // the SDK's queue: 8 frames of 5.3 ms
-constexpr int64_t kRecentNs = 2'000'000'000;      // a round that came early this recently is blamed
-constexpr int64_t kPauseNs = 60'000'000'000;      // the first trip pauses the wake this long
-
+std::atomic<int64_t> g_play_since{0};
 std::atomic<bool> g_waiting{false};         // the freeing thread is inside its wait
 std::atomic<int64_t> g_last_early_ns{0};    // its last round that came early (0 = none)
 std::atomic<int64_t> g_mixer_ns{0};         // the mixer's last finished frame (0 = none yet)
 std::atomic<int64_t> g_paused_until_ns{0};
-std::atomic<uint32_t> g_trips{0};           // 1 = paused once, 2 = off for the session
-
 int64_t NowNs() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
                std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -104,7 +93,6 @@ bool EnoughProcessors() {
 
 bool Allowed(int64_t now) {
     return larecomp::settings::pump_wake_on_demand.Get() && EnoughProcessors() &&
-           g_trips.load(std::memory_order_relaxed) < 2 &&
            now >= g_paused_until_ns.load(std::memory_order_relaxed);
 }
 
@@ -250,32 +238,47 @@ bool Hook_PumpWake(PPCRegister& r3) {
     return true;
 }
 
-// 0x823EC978 in sub_823EC8C8, the call to KeSetEvent with which the audio mixer thread reports a
-// frame done. A gap of 40 ms or more since the previous one is the audio running dry. It is
-// logged (the first 50) with the wake on or off; with the wake on and a round that came early
-// within 2 s, it also trips the watchdog.
-void Hook_PumpWakeMixerDone() {
-    const int64_t now = NowNs();
-    const int64_t last = g_mixer_ns.exchange(now, std::memory_order_relaxed);
-    if (last == 0) {
-        LARECOMP_APP_INFO("[PumpWake] the audio watchdog sees the mixer");
-        return;
+// Read guest state on the update thread. Both ends of a mixer gap must
+// belong to the same uninterrupted stretch of driving.
+void TickPumpWake() {
+    char movie[64]{};
+    larecomp::keyboard::CurrentMovieName(movie, sizeof(movie));
+    const auto* base = GuestBase();
+    auto* ui = larecomp::sdk::UI();
+    if (!base || !ui || !ui->IsFocused() || !larecomp::browser::WorldReady() ||
+        !ReadGuestU32(base, 0x8286D8E4u) || ReadGuestMenuView(base).paused ||
+        (movie[0] && !larecomp::prompts::IsRoadMovieName(movie)) || CutscenePlaying()) {
+        g_play_since.store(0);
+    } else if (!g_play_since.load()) {
+        g_play_since.store(NowNs());
     }
-    if (now - last < kMixerGapNs) return;
+}
 
-    const int64_t gap_ms = (now - last) / 1'000'000;
-    const int64_t early = g_last_early_ns.load(std::memory_order_relaxed);
-    if (early != 0 && now - early < kRecentNs && Allowed(now)) {
-        const uint32_t trips = g_trips.fetch_add(1, std::memory_order_relaxed) + 1;
-        if (trips == 1) g_paused_until_ns.store(now + kPauseNs, std::memory_order_relaxed);
-        LARECOMP_APP_WARN("[PumpWake] mixer idle {} ms while the thread was coming round early: {}", gap_ms,
-                          trips == 1 ? "back to the game's own Sleep for 60 s, off for the session if it happens again"
-                                     : "off for the rest of the session");
-        return;
-    }
-    static std::atomic<int> logged{0};
-    if (logged.fetch_add(1, std::memory_order_relaxed) < 50) {
-        LARECOMP_APP_INFO("[PumpWake] mixer idle {} ms", gap_ms);
+// Single mixer thread. A frame may already have refilled the stream at this hook.
+// Compare the SDK's empty-period count with the previous callback instead of depth.
+void Hook_PumpWakeMixerDone() {
+    static pump::Watchdog guard;
+    static uint64_t previous = 0;
+    const int64_t now = NowNs();
+    auto* audio = mcla::audio::AudioSystem();
+    const uint64_t count = audio ? audio->GetStats().underruns : previous;
+    const bool empty = audio && count > previous;
+    previous = count;
+    const int64_t last = g_mixer_ns.exchange(now, std::memory_order_relaxed);
+    if (!last || now - last < kMixerGapNs) return;
+    const auto since = g_play_since.load();
+    auto* ui = larecomp::sdk::UI();
+    const bool playing = since && since <= last && ui && ui->IsFocused();
+    const auto early = g_last_early_ns.load(std::memory_order_relaxed);
+    if (Allowed(now) && guard.Trip(now, last, early, playing, empty)) {
+        g_paused_until_ns.store(guard.until);
+        LARECOMP_APP_WARN("[PumpWake] mixer idle {} ms, empty audio queue, normal sleep for {} s",
+                          (now - last) / 1'000'000, guard.seconds);
+    } else {
+        static int logged = 0;
+        if (logged++ < 50)
+            LARECOMP_APP_INFO("[PumpWake] mixer idle {} ms, playing={}, empty={}",
+                              (now - last) / 1'000'000, playing, empty);
     }
 }
 #elif !defined(REXGLUE_HAS_XEO3_TARGET)
@@ -285,4 +288,5 @@ bool Hook_PumpWakeRingWait(PPCRegister&, PPCRegister&, PPCRegister&, PPCRegister
 void Hook_PumpWakeSlotFreed() {}
 bool Hook_PumpWake(PPCRegister&) { return false; }
 void Hook_PumpWakeMixerDone() {}
+void TickPumpWake() {}
 #endif  // _WIN32 && !REXGLUE_HAS_XEO3_TARGET

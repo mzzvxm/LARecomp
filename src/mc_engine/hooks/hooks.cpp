@@ -156,6 +156,8 @@ void Patch_DeltaTimePre() {
     TickButtonPrompts();        // picks up a live button_prompts change and the controller family in use
     TickCustomMusic();          // custom radio: volume + end-of-track advance
     TickHudUnits();             // hud_speed_units: mph -> km/h, live
+    extern void TickPumpWake();
+    TickPumpWake();
     TickCutsceneGallery();      // cutscene replay: close the menu, start the script
     TickMapMouse();             // full map: notices the screen closed, frees the cursor
     TickCursorHide();           // mouse pointer: hidden on pad use or after 3 s still, live

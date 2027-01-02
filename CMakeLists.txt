@@ -825,6 +825,9 @@ target_include_directories(larecomp_damaged_file_test PRIVATE src/mc_engine/hook
 
 # A file read that failed once must not stop the frames (src/mc_engine/hooks/read_retry.h).
 #   cmake --build <build dir> --target larecomp_read_retry_test, then run <build dir>/larecomp_read_retry_test (exit 0 = passed).
+add_executable(larecomp_pump_wake_test EXCLUDE_FROM_ALL src/mc_engine/hooks/pump_wake_test.cpp)
+target_compile_features(larecomp_pump_wake_test PRIVATE cxx_std_20)
+
 add_executable(larecomp_read_retry_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/read_retry_test.cpp src/mc_engine/hooks/archive_read.cpp)
 target_compile_definitions(larecomp_read_retry_test PRIVATE LARECOMP_ARCHIVE_TEST)
