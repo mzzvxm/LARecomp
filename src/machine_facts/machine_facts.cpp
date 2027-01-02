@@ -244,6 +244,8 @@ Facts ReadFacts(const Paths& paths, bool probe) {
 #if defined(_WIN32)
   out.hdr_output = true;
   out.wheel_ffb = true;
+#elif defined(__APPLE__)
+  out.hdr_output = true;
 #endif
   out.os_build = OsBuild();
   out.cpu_threads = std::max(1u, std::thread::hardware_concurrency());

@@ -659,20 +659,16 @@ void MetalFxLauncherFrameGeneration(const RuleBook& rules) {
     f.State("PM_RxFpsCap", true);
 }
 
-// The renderer has no HDR output on the Mac: the row can't be turned on there, whatever the settings file says.
+// Native HDR output is available on Windows, Linux, and macOS (EDR/HDR10).
 void HdrOnTheMac(const RuleBook& rules) {
     Fixture f(rules);
     f.S("mcla_gpu_hdr", "on");
-    for (const char* system : {"windows", "linux"}) {
+    for (const char* system : {"windows", "linux", "macos"}) {
         f.F("os.name", system);
         f.State("PM_RxGpuHdr", true);
         f.State("PM_RxGpuHdrWhite", true);
         f.Decodes("PM_RxGpuHdr", "on");
     }
-    f.F("os.name", "macos");
-    f.State("PM_RxGpuHdr", false, " (N/A)");
-    f.State("PM_RxGpuHdrWhite", false, " (HDR OFF)");
-    f.Decodes("PM_RxGpuHdr", "off");
 }
 
 // Real Clock beats a held hour, and either one stops the day's own pace.
