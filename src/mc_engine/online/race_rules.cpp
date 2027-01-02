@@ -11,6 +11,7 @@
 //   sub_82289F20  completes the options of a session nobody chose any for, before it is created
 //   sub_82295BC8  (attributes, id, block): the host writes a block attribute; 18 is the race options
 //   sub_8227D1B0  (to, block): a player takes the race options over
+//   sub_822A0210  a player's controls to the hydraulics: +40 flags (0x8000 on, 0xFF0000 the corners), +72 the car
 //   sub_823663D0  a car on two wheels: +8 the car's simulation, whose +576 bit 2 is the tournaments' own "no two wheels"
 //
 #include "race_rules_core.h"
@@ -39,10 +40,12 @@ REX_EXTERN(__imp__rex_sub_8226BAD0);
 REX_EXTERN(__imp__rex_sub_82289F20);
 REX_EXTERN(__imp__rex_sub_82295BC8);
 REX_EXTERN(__imp__rex_sub_8227D1B0);
+REX_EXTERN(__imp__rex_sub_822A0210);
 REX_EXTERN(__imp__rex_sub_823663D0);
 REX_EXTERN(rex_sub_826349F0);  // (row, label key, values, wrap): makes an option row
 REX_EXTERN(rex_sub_8262FFF0);  // (row, index): selects a value
 REX_EXTERN(rex_sub_82130528);  // (size): the game's heap
+REX_EXTERN(rex_sub_822A00C0);  // (controls, hydraulics on): builds the control map again
 REX_EXTERN(rex_sub_822701C8);  // (sessions, name): the attributes of a session
 
 namespace larecomp::race_rules {
@@ -60,6 +63,8 @@ constexpr uint32_t kNotFinished = 0x7FFFFFFF;
 constexpr uint32_t kCarSimAt = 8, kGyroSimAt = 8;
 constexpr uint32_t kSimFlagsAt = 576;
 constexpr uint16_t kNoTwoWheels = 2;
+constexpr uint32_t kControlFlagsAt = 40, kControlCarAt = 72;
+constexpr uint32_t kHydraulicsOn = 0x8000, kHydraulicsCorners = 0xFF0000;
 
 constexpr uint32_t kRaceOptions = 18, kConfirm = 55;
 constexpr uint32_t kUiFormsAt = 48, kUiArcadeAt = 185248;
@@ -250,6 +255,22 @@ extern "C" REX_FUNC(rex_sub_8227D1B0) {
     auto* memory = larecomp::guest::AddressSpace();
     if (memory && ctx.r4.u32) Set(Read(memory->TranslateVirtual<uint8_t*>(ctx.r4.u32)), "the host's race options");
     __imp__rex_sub_8227D1B0(ctx, base);
+}
+
+extern "C" REX_FUNC(rex_sub_822A0210) {
+    const uint32_t controls = ctx.r3.u32;
+    auto* memory = larecomp::guest::AddressSpace();
+    if (memory && !Current().hydraulics) {
+        const uint32_t flags = GuestRead32(memory, controls + kControlFlagsAt);
+        if ((flags & (kHydraulicsOn | kHydraulicsCorners)) && GuestRead32(memory, controls + kControlCarAt) == OwnCar(memory) &&
+            Racing(memory)) {
+            GuestWrite32(memory, controls + kControlFlagsAt, flags & ~(kHydraulicsOn | kHydraulicsCorners));
+            if (flags & kHydraulicsOn) {
+                larecomp::guest::Call<uint32_t>(rex_sub_822A00C0, controls, 0u);  // the sticks back to driving
+            }
+        }
+    }
+    __imp__rex_sub_822A0210(ctx, base);
 }
 
 extern "C" REX_FUNC(rex_sub_823663D0) {
