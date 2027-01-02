@@ -13,13 +13,16 @@
 //   sub_8227D1B0  (to, block): a player takes the race options over
 //   sub_822A0210  a player's controls to the hydraulics: +40 flags (0x8000 on, 0xFF0000 the corners), +72 the car
 //   sub_823663D0  a car on two wheels: +8 the car's simulation, whose +576 bit 2 is the tournaments' own "no two wheels"
+//   sub_825586E8  (engine, 0): fills the engine's torque boost
 //
+#include "race_rules.h"
 #include "race_rules_core.h"
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -44,6 +47,7 @@ REX_EXTERN(__imp__rex_sub_82295BC8);
 REX_EXTERN(__imp__rex_sub_8227D1B0);
 REX_EXTERN(__imp__rex_sub_822A0210);
 REX_EXTERN(__imp__rex_sub_823663D0);
+REX_EXTERN(__imp__rex_sub_825586E8);
 REX_EXTERN(rex_sub_826349F0);  // (row, label key, values, wrap): makes an option row
 REX_EXTERN(rex_sub_8262FFF0);  // (row, index): selects a value
 REX_EXTERN(rex_sub_82130528);  // (size): the game's heap
@@ -63,7 +67,9 @@ constexpr uint32_t kEntriesAt = 8 + 8, kEntrySize = 192, kEntryFinishAt = 32, kE
 constexpr uint32_t kNotFinished = 0x7FFFFFFF;
 
 constexpr uint32_t kCarSimAt = 8, kGyroSimAt = 8;
-constexpr uint32_t kSimFlagsAt = 576, kSimHydraulicsAt = 676, kHydraulicsFittedAt = 12;
+constexpr uint32_t kSimEngineAt = 16, kSimGearboxAt = 20, kSimThrottleAt = 136, kSimSpeedAt = 224, kSimFlagsAt = 576,
+                   kSimHydraulicsAt = 676, kHydraulicsFittedAt = 12;
+constexpr uint32_t kGearAt = 20;
 constexpr uint16_t kNoTwoWheels = 2;
 constexpr uint32_t kControlFlagsAt = 40, kControlCarAt = 72;
 constexpr uint32_t kHydraulicsOn = 0x8000, kHydraulicsCorners = 0xFF0000;
@@ -96,6 +102,12 @@ Rules g_choice;
 uint32_t g_form = 0;              // the form the rows were made for
 uint32_t g_row[kRowCount] = {};
 
+// The player's own car. One car is stepped at a time.
+BoostGate g_gate;
+uint32_t g_gate_sim = 0;
+bool g_stepping = false;
+bool g_gated = false;
+
 uint8_t Pack(const Rules& rules) {
     return uint8_t((rules.two_wheels ? 1 : 0) | (rules.hydraulics ? 2 : 0) | (rules.shifting ? 4 : 0));
 }
@@ -108,6 +120,10 @@ void Set(const Rules& rules, const char* from) {
     if (g_rules.exchange(Pack(rules), std::memory_order_relaxed) == Pack(rules)) return;
     LARECOMP_APP_INFO("[race-rules] {}: two wheels {}, hydraulics {}, shifting {}", from, rules.two_wheels ? "on" : "off",
                       rules.hydraulics ? "on" : "off", rules.shifting ? "on" : "off");
+}
+
+float ReadFloat(Memory* memory, uint32_t at) {
+    return std::bit_cast<float>(GuestRead32(memory, at));
 }
 
 uint32_t OwnRacer(Memory* memory) {
@@ -208,6 +224,24 @@ void SayNoHydraulics() {
 
 }  // namespace
 
+void BeforeCarStep(uint32_t sim) {
+    auto* memory = larecomp::guest::AddressSpace();
+    if (!memory || !sim || sim != OwnSim(memory)) return;
+    const bool gated = !Current().shifting && Racing(memory);
+    if (!gated || !g_gated || g_gate_sim != sim) g_gate.Reset();
+    g_gated = gated;
+    g_gate_sim = sim;
+    g_stepping = true;
+    const uint32_t gearbox = GuestRead32(memory, sim + kSimGearboxAt);
+    if (gated && gearbox)
+        g_gate.Step(ReadFloat(memory, sim + kSimSpeedAt), ReadFloat(memory, sim + kSimThrottleAt),
+                    int(GuestRead32(memory, gearbox + kGearAt)));
+}
+
+void AfterCarStep() {
+    g_stepping = false;
+}
+
 }  // namespace larecomp::race_rules
 
 using namespace larecomp::race_rules;
@@ -293,6 +327,21 @@ extern "C" REX_FUNC(rex_sub_823663D0) {
     if (sim && !Current().two_wheels && sim == OwnSim(memory) && Racing(memory))
         GuestWrite16(memory, sim + kSimFlagsAt, uint16_t(GuestRead16(memory, sim + kSimFlagsAt) | kNoTwoWheels));
     __imp__rex_sub_823663D0(ctx, base);
+}
+
+extern "C" REX_FUNC(rex_sub_825586E8) {
+    auto* memory = larecomp::guest::AddressSpace();
+    if (memory && g_gated && g_gate_sim && g_gate_sim == OwnSim(memory) &&
+        GuestRead32(memory, g_gate_sim + kSimEngineAt) == ctx.r3.u32) {
+        // Within the car's step the throttle tells the two refills apart; the others follow a key of the player's.
+        const bool coast = g_stepping && ReadFloat(memory, g_gate_sim + kSimThrottleAt) == 0.0f;
+        const uint32_t gearbox = GuestRead32(memory, g_gate_sim + kSimGearboxAt);
+        const bool given = coast ? g_gate.Coast()
+                                 : g_gate.GearChange(ReadFloat(memory, g_gate_sim + kSimSpeedAt),
+                                                     gearbox ? int(GuestRead32(memory, gearbox + kGearAt)) : 0);
+        if (!given) return;
+    }
+    __imp__rex_sub_825586E8(ctx, base);
 }
 
 #endif  // REXGLUE_HAS_XEO3_TARGET

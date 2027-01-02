@@ -16,6 +16,7 @@
 #include "mc_engine/core/logging.h"
 #include "mc_engine/hooks/hooks_internal.h"
 #include "mc_engine/input/mouse_look.h"
+#include "mc_engine/online/race_rules.h"
 
 namespace mc::steering_trace {
 Gate gate;
@@ -165,7 +166,9 @@ extern "C" REX_FUNC(rex_sub_822A1EA8) {
 }
 extern "C" REX_FUNC(mcVehicleControlTick) {
     const bool on = mc::steering_trace::gate.Enabled(); const uint32_t vehicle = on ? ctx.r3.u32 : 0;
+    larecomp::race_rules::BeforeCarStep(ctx.r3.u32);
     __imp__mcVehicleControlTick(ctx, base);
+    larecomp::race_rules::AfterCarStep();
     if (on) mc::steering_trace::Vehicle(base, vehicle);
 }
 #endif
