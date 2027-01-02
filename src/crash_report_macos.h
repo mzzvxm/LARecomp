@@ -4,6 +4,7 @@
 // interrupted thread may hold. The SDK's protected-page handler runs first.
 #include "crash_report_util.h"
 #include "rage_fatal_note.h"
+#include "mc_engine/hooks/swf_string_pool_note.h"
 #include "title_memory.h"
 
 #include <atomic>
@@ -70,6 +71,13 @@ inline void Format(Text& text, const Report& r, const rage_fatal::Note& fatal_no
     char fatal[rage_fatal::kLineBufferBytes];
     Text note(fatal, sizeof(fatal));
     if (fatal_note.Append(note)) {
+      Prefix(text, r); text.Chars(note.data(), note.size()); text.Char('\n');
+    }
+  }
+  {
+    char pool[swf_pool::kLineBytes];
+    Text note(pool, sizeof(pool));
+    if (swf_pool::latest.Append(note)) {
       Prefix(text, r); text.Chars(note.data(), note.size()); text.Char('\n');
     }
   }

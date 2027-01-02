@@ -19,6 +19,7 @@
 #include "hang_report_os.h"
 #include "process_exit.h"
 #include "rage_fatal_note.h"
+#include "mc_engine/hooks/swf_string_pool_note.h"
 #include "title_memory.h"
 
 #include <atomic>
@@ -96,6 +97,13 @@ void LogRageFatal() {
     char buffer[larecomp::rage_fatal::kLineBufferBytes];
     larecomp::crash::Text text(buffer, sizeof(buffer));
     if (!larecomp::rage_fatal::latest.Append(text)) return;
+    LARECOMP_CRASH_ERROR("{}", std::string_view(text.data(), text.size()));
+}
+
+void LogUiTextPool() {
+    char buffer[larecomp::swf_pool::kLineBytes];
+    larecomp::crash::Text text(buffer, sizeof(buffer));
+    if (!larecomp::swf_pool::latest.Append(text)) return;
     LARECOMP_CRASH_ERROR("{}", std::string_view(text.data(), text.size()));
 }
 
@@ -397,6 +405,7 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* ep) {
     LogOwnNamesState();
     LogTitleMemory();
     LogRageFatal();
+    LogUiTextPool();
     LARECOMP_CRASH_ERROR("Code: 0x{:08X} at address 0x{:016X}",
                          static_cast<unsigned>(er->ExceptionCode),
                          reinterpret_cast<std::uintptr_t>(er->ExceptionAddress));
@@ -574,6 +583,7 @@ void WriteReport(const ReportInput& in) {
     LogOwnNamesState();
     LogTitleMemory();
     LogRageFatal();
+    LogUiTextPool();
     LARECOMP_CRASH_ERROR("Thread: {} (this report is written by a helper thread: the [t...] tag is the helper's)", static_cast<unsigned>(in.thread_id));
     if (in.detail[0]) {
         LARECOMP_CRASH_ERROR("Detail: {}", static_cast<const char*>(in.detail));

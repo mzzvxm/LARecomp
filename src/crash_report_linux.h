@@ -63,6 +63,7 @@
 
 #include "crash_report_util.h"
 #include "rage_fatal_note.h"
+#include "mc_engine/hooks/swf_string_pool_note.h"
 #include "title_memory.h"
 
 namespace larecomp::crash::lx {
@@ -549,6 +550,8 @@ inline bool Report(const Fault& f) {
   EmitBody(fd_log, fd_err, b);
   b.Clear();
   if (rage_fatal::latest.Append(b)) EmitBody(fd_log, fd_err, b);
+  b.Clear();
+  if (swf_pool::latest.Append(b)) EmitBody(fd_log, fd_err, b);
 
   if (f.is_abort) {
     if (f.detail && *f.detail) {

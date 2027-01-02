@@ -12986,6 +12986,50 @@
   "comments": [],
   "pp_depth": 0
  },
+ "ui_text_pool_repair": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Diagnostics",
+  "help": "\"A menu or HUD movie whose text blocks have run out is given more, where the game stops with \\\"string pool is full\\\". Off = the game's own code. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "ui_text_pool_blocks": {
+  "type": "i32",
+  "default": "0",
+  "category": "MCLA/Diagnostics",
+  "help": "\"Debug: make each menu or HUD movie's text pool this many blocks, to reach its end quickly. 0 = what the game asks for. Read when a movie is loaded.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "ui_text_pool_limit": {
+  "type": "i32",
+  "default": "65535",
+  "category": "MCLA/Diagnostics",
+  "help": "\"Debug: the most text blocks a movie's pool grows to. At the limit a text is shortened or left empty. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "ui_text_pool_log_seconds": {
+  "type": "i32",
+  "default": "60",
+  "category": "MCLA/Diagnostics",
+  "help": "\"Debug: how often the log says how full a movie's pools are, while that changes. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_hang_close_at": {
   "type": "std::string",
   "default": "\"\"",

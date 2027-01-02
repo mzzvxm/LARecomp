@@ -249,6 +249,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/job_workers.cpp
     src/mc_engine/hooks/script_aes.cpp
     src/mc_engine/hooks/diagnostics.cpp
+    src/mc_engine/hooks/swf_string_pool.cpp
     src/mc_engine/hooks/vibration.cpp
     src/mc_engine/hooks/stick_deadzone.cpp
     src/mc_engine/hooks/warper.cpp
@@ -673,6 +674,10 @@ add_executable(larecomp_vinyl_prefetch_gate_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/vinyl_prefetch_gate_test.cpp src/mc_engine/hooks/vinyl_prefetch_policy.cpp)
 target_include_directories(larecomp_vinyl_prefetch_gate_test PRIVATE src/mc_engine/hooks)
 target_compile_features(larecomp_vinyl_prefetch_gate_test PRIVATE cxx_std_20)
+# The text pool of the UI movies (src/mc_engine/hooks/swf_string_pool_rules.h): no game, no SDK.
+add_executable(larecomp_swf_string_pool_rules_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/swf_string_pool_rules_test.cpp)
+target_compile_features(larecomp_swf_string_pool_rules_test PRIVATE cxx_std_20)
 # The car damage texture's registry (src/mc_engine/hooks/car_damage_texture.h): no game, no SDK.
 add_executable(larecomp_car_damage_texture_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/car_damage_texture_test.cpp)
